@@ -342,7 +342,7 @@ img.arch { width: 100%; height: auto; display: block; background: #f4f5f2; borde
     <aside class="side">
       <div class="head"><b>Storia</b><span class="small muted">comandi e azioni della run, in diretta</span></div>
       <div id="nowBox" class="nowbox" hidden></div>
-      <div class="hist" id="hist"></div>
+      <div class="hist" id="hist" data-stick></div>
     </aside>
     <div class="main">
       <div class="canvas" id="canvas">
@@ -415,6 +415,21 @@ function asp(code) {
 }
 const codeBox = (code, tall = false) => `<pre class="code${tall ? " tall" : ""}">${asp(code) || '<span class="muted">(vuoto)</span>'}</pre>`;
 const pre = text => `<pre class="code">${esc(text) || '<span class="muted">(vuoto)</span>'}</pre>`;
+// A part of the page drawn again (every few seconds) as the reader left it: with the same html nothing changes; else the
+// open <details> stay open and every box keeps its scroll, but a box with data-stick that was at its end follows the new
+// text. Boxes are matched by the closest [data-k] (an event of the history) or, without one, by their order.
+function keepView(el, html) {
+  if (el._html === html) return;
+  const boxes = () => [el, ...el.querySelectorAll("pre, .code, .msgs, details")];
+  const keyOf = (b, i) => { const k = b.closest("[data-k]"); return k && k !== el && el.contains(k) ? `${k.dataset.k}|${b.tagName}|${b.className}` : `#${i}`; };
+  const was = new Map(boxes().map((b, i) => [keyOf(b, i), { top: b.scrollTop, end: b.scrollTop + b.clientHeight >= b.scrollHeight - 30, open: b.open }]));
+  el.innerHTML = html; el._html = html;
+  boxes().forEach((b, i) => {
+    const w = was.get(keyOf(b, i)); if (!w) return;
+    if (b.tagName === "DETAILS") b.open = w.open;
+    b.scrollTop = w.end && b.dataset.stick != null ? b.scrollHeight : w.top;
+  });
+}
 function md(text) {
   const inline = s => esc(s).replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>").replace(/(^|[\s(])\*(\S[^*]*\S|\S)\*(?=$|[\s.,;:)])/g, "$1<i>$2</i>");
   const cells = row => row.trim().replace(/^\||\|$/g, "").split("|").map(c => inline(c.trim()));
@@ -515,17 +530,17 @@ async function loadHistory() {
   if (!S.folder) return;
   try { const h = await api("history", { folder: S.folder }); S.offset = h.now - Date.now() / 1000; S.hist = h.events; S.llm = h.llm; S.running = h.running; } catch { return; }
   renderHistory();
+  if (S.sel === "__live") renderDetails();
 }
 const KIND_IT = { command: "comando", step: "passo", tool: "tool", decision: "decisione", vote: "voto", encoding: "encoding", run: "run",
                   failure: "fallimento", error: "errore", subtask: "subtask", decomposition: "decomp.", end: "fine", result: "esito" };
 function renderHistory() {
-  const box = $("hist"), stick = box.scrollTop + box.clientHeight >= box.scrollHeight - 30;
-  if (!S.folder) { box.innerHTML = '<p class="muted small" style="padding:10px">Nessuna run scelta.</p>'; $("nowBox").hidden = true; return; }
-  box.innerHTML = S.hist.map(e => {
+  const box = $("hist");
+  if (!S.folder) { keepView(box, '<p class="muted small" style="padding:10px">Nessuna run scelta.</p>'); $("nowBox").hidden = true; return; }
+  keepView(box, S.hist.map(e => {
     const body = e.kind === "tool" ? `<details><summary class="x">${esc(trunc(e.text, 160))}</summary><pre>${esc(e.result || "")}</pre></details>` : `<span class="x">${esc(e.text)}</span>`;
-    return `<div class="ev ${esc(e.kind)}"><span class="t">${clock(e.time)}</span><div><span class="k">${esc(KIND_IT[e.kind] || e.kind)}</span>${body}</div></div>`;
-  }).join("") || '<p class="muted small" style="padding:10px">Ancora nessuna azione: scrivi un comando nel terminale.</p>';
-  if (stick) box.scrollTop = box.scrollHeight;
+    return `<div class="ev ${esc(e.kind)}" data-k="${e.time}|${esc(trunc(e.text, 80))}"><span class="t">${clock(e.time)}</span><div><span class="k">${esc(KIND_IT[e.kind] || e.kind)}</span>${body}</div></div>`;
+  }).join("") || '<p class="muted small" style="padding:10px">Ancora nessuna azione: scrivi un comando nel terminale.</p>');
   const r = S.running, l = S.llm;
   $("nowBox").hidden = !r;
   if (r) $("nowBox").innerHTML = `<b>In esecuzione:</b> <span class="mono">${esc(r.command)}</span> da ${since(r.start)}` +
@@ -711,9 +726,9 @@ async function renderDetails() {
   $("dSub").innerHTML = subOf(n);
   $("dTabs").innerHTML = tabs.map(t => `<a class="${t === S.tab ? "on" : ""}" data-t="${t}">${t}</a>`).join("");
   $("dTabs").querySelectorAll("a").forEach(a => a.onclick = () => { S.tab = a.dataset.t; renderDetails(); });
-  const body = $("dBody"), top = body.scrollTop, key = `${S.sel}|${S.tab}`;
-  body.innerHTML = await bodyOf(n, S.tab);
-  if (S.bodyKey === key) body.scrollTop = top; S.bodyKey = key;
+  const body = $("dBody"), key = `${S.sel}|${S.tab}`, html = await bodyOf(n, S.tab);
+  if (S.bodyKey === key) return keepView(body, html);  // the same view drawn again: as the reader left it
+  body.innerHTML = html; body._html = html; body.scrollTop = 0; S.bodyKey = key;
 }
 function subOf(n) {
   if (n.kind === "encoding") return `<span class="badge ${n.status === "correct" ? "ok" : n.status === "wrong" ? "bad" : "part"}">${esc(STATUS_IT[n.status] || n.status)}</span> ${n.right ? `${n.right[0]}/${n.right[1]} istanze giuste` : ""}`;
@@ -758,9 +773,18 @@ async function bodyOf(n, tab) {
   }
   if (n.kind === "live") {
     const r = g.running, steps = (g.live || {}).steps || [];
-    return kv([["comando", `<span class="mono">${esc(r.command)}</span>`], ["da", since(r.start)], ["passi aperti", steps.map(s => `${esc(s.step)} (${since(s.since)})`).join(", ") || "–"]]) + (S.llm ? `<div class="small muted">LLM ora:</div>${pre(S.llm.text || "")}` : "");
+    return kv([["comando", `<span class="mono">${esc(r.command)}</span>`], ["da", since(r.start)], ["passi aperti", steps.map(s => `${esc(s.step)} (${since(s.since)})`).join(", ") || "–"]]) + llmNow(S.llm);
   }
   return "";
+}
+// What the LLM does now: the whole reasoning and answer of the call under way (each in a box that follows the new text
+// while it is scrolled to its end, and stays where the reader left it otherwise).
+function llmNow(l) {
+  if (!l) return "";
+  const what = l.status === "streaming" ? (l.phase === "answer" ? "scrive la risposta" : "ragiona") : l.status === "waiting" ? "in attesa" : "ha risposto";
+  const box = (title, text) => text ? `<div class="small muted">${title}:</div><pre class="code" data-stick>${esc(text)}</pre>` : "";
+  return `<div class="small muted">LLM ora: ${what}${l.tokens ? ` · ${fmt(l.tokens)} token` : ""}</div>` +
+    (l.reasoning || l.answer ? box("ragionamento", l.reasoning) + box("risposta", l.answer) : pre(l.text || ""));
 }
 const right = i => i.status !== "ERROR" && !(i.errors || []).length;
 function runView(run) {

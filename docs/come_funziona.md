@@ -141,6 +141,8 @@ On example, its constraints removed one at a time (3 of 3): without one of these
 - **Barra in alto**: la raccolta (le esecuzioni singole o un benchmark), la run da aprire, il riepilogo del benchmark, e "Crea" per una cartella nuova da un problema del benchmark. In alto a destra, i comandi in esecuzione adesso.
 - **Grafo**: la catena di quello che l'agente ha fatto (problema, analisi, encoding, voti, decomposizione, encoding finali) in ordine di tempo; i subtask sotto la decomposizione; le linee tratteggiate dai subtask agli encoding che ne applicano il template; il nodo "In corso" mentre un comando gira. Un clic apre il pannello del nodo (codice, esecuzione per istanza con le regole per origine, tentativi, conversazioni); i nodi si trascinano.
 - **Storia** (a sinistra): i comandi e le azioni della run, in diretta, con quello che il LLM sta facendo adesso.
+- **Nodo "In corso"**: tutto il testo della chiamata al LLM in corso, il ragionamento e la risposta fin lì, in due riquadri. Ogni evento di streaming porta il testo arrivato dall'evento prima, e la pagina li rimette insieme dall'inizio della chiamata.
+- **Aggiornamento**: la pagina si ridisegna ogni pochi secondi senza spostare la vista. I `<details>` aperti restano aperti e ogni riquadro tiene il suo scroll; un riquadro scrollato in fondo segue il testo nuovo (la storia, il ragionamento).
 - **Terminale** (sotto il grafo): `solve`, `decompose`, `code`, `run --encoding-n=K`, `stop`, `help`, `clear`.
 
 ## Worker e benchmark

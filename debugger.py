@@ -47,6 +47,7 @@ HOW = ROOT / "docs" / "come_funziona.md"
 PAGE = ROOT / "debugger.html"
 TAIL = 400_000  # bytes read from the end of a terminal.log
 EVENTS = 400  # last events of a history sent to the page
+LIVE_BYTES = 3_000_000  # the end of live.jsonl read for the LLM now: the streamed pieces of a long call fit in it
 COMMAND = re.compile(r"^(solve|decompose|code|run)(?:\s+--encoding-n[= ](\d+))?$")
 
 
@@ -248,9 +249,20 @@ def live_step(folder: Folder) -> dict | None:
 def history(given: dict) -> dict:
     """The commands and actions of a folder (its last EVENTS), the command running and what its LLM does now."""
     folder = folder_of(given)
-    llm = [e for e in read_jsonl(folder.path / "live.jsonl", 200_000) if e.get("kind") == "llm"]
-    return {"events": read_history(folder)[-EVENTS:], "running": running_of(folder), "llm": llm[-1] if llm and running_of(folder) else None,
+    llm = [e for e in read_jsonl(folder.path / "live.jsonl", LIVE_BYTES) if e.get("kind") == "llm"]
+    return {"events": read_history(folder)[-EVENTS:], "running": running_of(folder), "llm": llm_now(llm) if llm and running_of(folder) else None,
             "now": time.time()}
+
+
+def llm_now(events: list[dict]) -> dict:
+    """The last LLM event with the whole text of the call under way (or just ended): its reasoning and its answer, put
+    together from the pieces of the streamed events (thought, wrote) since the call began: its event waiting, or the end
+    (answered) of the call before (the think tool's call has no event waiting)."""
+    last = len(events) - 1
+    start = max((i + (e["status"] == "answered") for i, e in enumerate(events)
+                 if e.get("status") == "waiting" or (e.get("status") == "answered" and i < last)), default=0)
+    call = events[start:]
+    return events[-1] | {"reasoning": "".join(e.get("thought", "") for e in call), "answer": "".join(e.get("wrote", "") for e in call)}
 
 
 def read_history(folder: Folder) -> list[dict]:

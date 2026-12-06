@@ -51,12 +51,16 @@ def server_failed(error: Exception) -> bool:
 
 def streaming(parts: dict, tokens: int, start: float) -> float:
     """A progress event on a streamed answer: tokens so far, their rate, whether the LLM reasons or writes the
-    answer, and its last words; the time it was sent."""
+    answer, and its last words; thought and wrote: the reasoning and the answer that came since the last event (the
+    page puts them together into the whole text of the call). The time it was sent."""
     answering = bool(parts["content"] or parts["tool_calls"])
     tail = " ".join("".join((parts["content"] if answering else parts["thinking"])[-60:]).split())[-220:]
-    seconds = time.time() - start
+    seconds, told = time.time() - start, parts.setdefault("told", {"thinking": 0, "content": 0})
+    new = {key: "".join(parts[key][told[key]:]) for key in ("thinking", "content")}
+    told |= {key: len(parts[key]) for key in ("thinking", "content")}
     progress.step("llm", f"{'writing the answer' if answering else 'reasoning'}: {tokens} tokens in {seconds:.0f} s "
-                  f"({tokens / max(seconds, 1):.0f}/s) … {tail}", status="streaming", tokens=tokens, phase="answer" if answering else "reasoning")
+                  f"({tokens / max(seconds, 1):.0f}/s) … {tail}", status="streaming", tokens=tokens, phase="answer" if answering else "reasoning",
+                  thought=new["thinking"], wrote=new["content"])
     return time.time()
 
 
@@ -313,6 +317,7 @@ class LLM:
                         told = streaming(parts, tokens, start)
                     if time.time() - start > self.timeout:
                         raise httpx.ReadTimeout("over the timeout in all")
+            streaming(parts, tokens, start)  # the text that came after the last event
         except httpx.TimeoutException:
             return self._timed_out()
         self.calls += 1
