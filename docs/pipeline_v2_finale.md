@@ -86,6 +86,7 @@ Attempts done: 2. List of failures:
 - **The agent decides which templates to use**, also in the light of the wrong encoding of branch A, if there was one. It can:
   - use all of them;
   - use only some of them and add specific rules or constraints outside the templates.
+- **Only the templates that exist.** A subtask whose template could not be written leaves the list of templates to use, and the task of the final encoding names the templates there are. On ball_sort (2026-12-06) S7 had no template, yet the agent applied `tiger/S7` in 3 final encodings, each one an error.
 - **What the round ends with.** After 5 failed final encodings, the agent keeps the last encoding that runs (with wrong results). It keeps the very last one only when none of those before it runs. On ball_sort (2026-12-06) the last of 22 encodings did not expand (a dumbo-asp error), while encoding 14 ran.
 - **No adapters.** The code of a template lives entirely in the template; if it needs adapting, the agent does it in the encoding.
 

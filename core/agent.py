@@ -318,9 +318,15 @@ class Agent:
                 "measured": measured, "inputs": subtask.inputs, "outputs": subtask.outputs}
 
     def done(self, subtask: Subtask, passed: bool) -> bool:
-        """The end of the implementation of a subtask."""
+        """The end of the implementation of a subtask. One that ends without a template (its code could never be used)
+        leaves the templates to use (subtasks/chosen.json): the final encoding would apply a template that is not
+        there."""
         self.folder.event("subtask", f"{subtask.id}: {'tests pass' if passed else 'stopped, its tests do not pass'}",
                           subtask=subtask.id, status="passed" if passed else "failed")
+        if not passed and f"tiger/{subtask.id}" not in self.folder.templates():
+            chosen = self.folder.read("subtasks/chosen.json") or []
+            self.folder.write_json("subtasks/chosen.json", [i for i in chosen if i != subtask.id])
+            self.folder.event("decision", f"{subtask.id}: no template could be written, it leaves the templates to use", subtask=subtask.id)
         return passed
 
     # ---------------------------------------------------------------- 4. final encoding
@@ -351,8 +357,10 @@ class Agent:
         return kept
 
     def final_text(self) -> str:
-        """The task of the final encoding: the direct encoding that failed, the attempts, the last final encoding."""
-        return prompt("agent", "final", attempts=self.folder.attempts_text("final"), **self.direct_fields(), **self.last_fields("final"))
+        """The task of the final encoding: the templates there are (only those: a subtask whose template could not be
+        written has none), the direct encoding that failed, the attempts, the last final encoding."""
+        return prompt("agent", "final", templates=", ".join(self.folder.templates()) or "none", attempts=self.folder.attempts_text("final"),
+                      **self.direct_fields(), **self.last_fields("final"))
 
     def blame(self, k: int, result: dict) -> str | None:
         """The subtask that makes final encoding k fail: from the statistics when the run is too large or too slow and

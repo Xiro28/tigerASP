@@ -318,3 +318,15 @@ def test_after_the_last_final_attempt_the_last_encoding_that_runs_is_kept(folder
     assert folder.kept() == last  # a new encoding: the round ends with it, unless kept again
     assert agent.kept(last) == wrong and folder.kept() == wrong
     assert folder.program(wrong).strip() == WRONG  # scored as it ran
+
+
+def test_a_subtask_without_a_template_leaves_the_templates_to_use(folder):
+    agent = Agent(folder, FakeLLM(codes=[]))
+    s1 = Subtask("S1", "reach", "", ["link/2", "origin/1"], ["reached/1"], code=S1)
+    folder.save_template(s1, template_text(s1), {})
+    folder.write_json("subtasks/chosen.json", ["S1", "S2"])
+    agent.done(Subtask("S2", "never written", "", [], []), False)
+    assert folder.read("subtasks/chosen.json") == ["S1"]
+    agent.done(s1, False)  # its tests fail, but its template is there: it stays
+    assert folder.read("subtasks/chosen.json") == ["S1"]
+    assert "The templates there are: tiger/S1." in agent.final_text()

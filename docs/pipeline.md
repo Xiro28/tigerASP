@@ -266,6 +266,8 @@ Its `in` and `visible` predicates are its interface. Every other predicate gets 
 
 ## 8. The final encoding
 
+**Only the templates that exist.** A subtask whose implementation ends without a template (its code could never be used) leaves the templates to use: it is removed from the chosen subtasks. The task of the final encoding names the templates there are ("The templates there are: tiger/S5, tiger/S8. Apply only these: a subtask whose template could not be written has none."). On ball_sort (gpt-oss:120b, 2026-12-06) S7 never had usable code, so it has no template; the final step read a note the agent had written while implementing S7 (`__template__("tiger/S7")`) and applied `tiger/S7` in 3 encodings, each one the error "there is no template tiger/S7".
+
 **The task** points to the templates, their tests and measurements, and the failed direct encodings ("look at them to avoid their mistakes"). It also gives the attempts of the final phase and, after a wrong one, the last final encoding with its run. The agent chooses which templates to apply, renames their interface onto the problem's predicates, and adds rules of its own:
 
 ```
