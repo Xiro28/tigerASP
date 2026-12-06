@@ -94,6 +94,7 @@ Sono deterministici: il modello dà solo i contenuti (un percorso, un testo, del
 **Il ragionamento è un tool.** L'agente risponde senza thinking e decide lui quando ragionare: chiama `think` con una domanda (per esempio "perché l'encoding 8 lascia una bottiglia mezza piena?").
 
 - Il tool fa una chiamata con thinking attivo, sulla conversazione fino a quel punto più la domanda, senza tool.
+- Con `THINK=false` anche questa chiamata è senza thinking: il run non ragiona da nessuna parte (il tool resta, come una risposta in più a una domanda).
 - Il risultato sono le conclusioni; il ragionamento non resta nella conversazione. Se la risposta è vuota, il risultato è la fine del ragionamento.
 - Il ragionamento si salva sul risultato del tool, nella conversazione del passo: nella pagina si apre sotto "ragionamento". Non viene mai rimandato al LLM.
 - Motivo: nel bench del 6 dicembre, con il thinking sempre attivo, quasi tutti i passi su ball_sort finivano con una risposta vuota dopo 5–10 minuti di ragionamento.
