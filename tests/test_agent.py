@@ -227,3 +227,31 @@ def test_a_run_ties_the_ground_rules_to_the_rules_of_the_encoding(folder):
     assert Agent(folder, FakeLLM()).solve() == 1
     heaviest = folder.run(1)["instances"]["i1"]["heaviest"]
     assert heaviest and all(h["lines"] for h in heaviest)
+
+
+class RepeatingLLM(FakeLLM):
+    """Two thinks in one turn and a clingo call made twice, then the right encoding."""
+
+    def chat(self, messages, tools, think=None, schema=None):
+        last = messages[-1]
+        clingo = {"function": {"name": "clingo", "arguments": {"code": RIGHT, "instance": "i1"}}}
+        if last["role"] == "user" and "Write the encoding of the problem" in last["content"]:
+            thinks = [{"function": {"name": "think", "arguments": {"question": q}}} for q in ("which guess?", "which check?")]
+            return {"role": "assistant", "content": "", "tool_calls": thinks + [clingo]}
+        if last["role"] == "user" and last["content"].startswith("Reason on this question"):
+            return {"role": "assistant", "content": "Guess the colour of every node."}
+        if last["role"] == "tool" and last.get("tool_name") == "clingo" and sum(m.get("tool_name") == "clingo" for m in messages) == 1:
+            return {"role": "assistant", "content": "", "tool_calls": [clingo]}
+        if last["role"] == "tool" and last.get("tool_name") == "clingo":
+            return {"role": "assistant", "content": asp(RIGHT)}
+        return super().chat(messages, tools, think, schema)
+
+
+def test_one_think_per_turn_and_a_repeated_call_is_not_run(folder):
+    from core.agent import ONE_THINK, SAME
+    assert Agent(folder, RepeatingLLM()).solve() == 1
+    saved = json.loads(sorted((folder.path / "conversations").glob("*_code.json"))[-1].read_text())
+    results = [(m["tool_name"], m["content"]) for m in saved if m["role"] == "tool"]
+    assert [c for n, c in results if n == "think"] == ["Guess the colour of every node.", ONE_THINK]
+    clingo = [c for n, c in results if n == "clingo"]
+    assert "status: SAT" in clingo[0] and clingo[1] == SAME

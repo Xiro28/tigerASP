@@ -55,6 +55,10 @@ LIBRARY = ROOT / "core" / "library" / "templates.yaml"
 LAST = ("You reached the limit of tool calls: answer now, in the required format, with what you have.")
 EMPTY = "Your answer was empty: everything stayed in your reasoning. Answer now, in the required format."
 NO_CODE = "your answer has no ```asp block with the code"
+SAME = ("Not run: you made this same call before (and no file changed since), so its result is the same as above. "
+        "Change the code or the arguments, or answer.")
+ONE_THINK = ("Not run: one think at a time. Read the result of the think above first: it may already hold the whole "
+             "solution. Call think again only for what it leaves open.")
 
 
 @dataclass
@@ -357,11 +361,25 @@ class Agent:
         text = f"The files of the problem folder (your memory):\n{self.folder.listing()}\n\n{task}"
         messages = [{"role": "system", "content": prompt("agent")}, {"role": "user", "content": text}]
 
+        done: dict[str, str] = {}  # the calls since the last echo, and their results: a call made again is not run
+        thought: list[int] = []  # the turn (its message) of the last think
+
         async def use(tool: str, args: dict) -> str:
-            if tool == "think":
+            key = f"{tool} {json.dumps(args, sort_keys=True)}"
+            turn = id(next(m for m in reversed(messages) if m.get("role") == "assistant"))
+            if key in done:
+                result = SAME
+            elif tool == "think" and thought and thought[-1] == turn:
+                result = ONE_THINK
+            elif tool == "think":
+                thought.append(turn)
                 result = await asyncio.to_thread(self.think, llm, messages, str(args.get("question") or ""))
             else:
                 result = await asyncio.to_thread(tools, tool, args)
+            if tool == "echo":
+                done.clear()  # a file changed: the same call may give another result
+            elif result not in (SAME, ONE_THINK):
+                done[key] = result[0] if isinstance(result, tuple) else result
             text = result[0] if isinstance(result, tuple) else result
             self.folder.event("tool", f"{tool} {json.dumps(args, ensure_ascii=False)[:300]}", tool=tool, result=text[:500], echo=False)
             return result

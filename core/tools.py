@@ -21,9 +21,14 @@ from core.templater import expand
 from core.template_search import DESCRIPTION as SEARCH, Search
 
 RESULT_CHARS = 6000  # a result longer than this is cut
+ADAPT = ("\n\nA template whose predicates have other arguments than yours (a pair (R,C) where you have R,C, a size where "
+         "you have another number) still applies: rename its predicates to predicates of your own and write rules around "
+         "the application that convert, before it (given((R,C),V) :- clue(R,C,V).) and after it (out(R,C,V) :- "
+         "cell((R,C),V).). Try it with clingo before you write the code it already has.")
 THINK = ("Reason step by step on a question, with all the time you need: your answers are written without reasoning, "
          "so call this when something needs thought (the choice of a strategy, why an encoding fails, a hard rule). "
-         "The result is your conclusions; your reasoning itself is not kept.")
+         "The result is your conclusions; your reasoning itself is not kept. One think at a time: before you call it "
+         "again, read the result of your last think, which may already hold the whole solution.")
 GROUND = 30  # seconds of grounding of a run of the tools
 SOLVE = 30  # seconds of solving of a run of the tools
 MODELS = 3  # answer sets shown by clingo
@@ -146,4 +151,4 @@ class Tools:
 
     def search_templates(self, keywords: str) -> str:
         found = self.search(keywords)
-        return re.sub(r'^- "', '- "@dumbo/', found, flags=re.M) if found.startswith("- ") else found
+        return re.sub(r'^- "', '- "@dumbo/', found, flags=re.M) + ADAPT if found.startswith("- ") else found

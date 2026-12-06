@@ -61,6 +61,23 @@ Read problem.md and look at the instances. Then choose how to solve the problem:
 
 The decomposer, its checker, the test generator and the votes reason as `THINK` says.
 
+Rules around `think`:
+
+- **No tools inside it.** Its prompt says that the model cannot read or run anything there, and must end with its conclusions and the whole code, not with its next action. On sudoku a `think` reasoned 2,210 characters, ended with "Let me write the encoding and test." and wrote no conclusions.
+- **One per turn.** A second `think` in the same turn is not run. Its result is: "Not run: one think at a time. Read the result of the think above first: it may already hold the whole solution. Call think again only for what it leaves open."
+
+**Repeated calls.** A call identical to an earlier one in the step (same tool, same arguments) is not run when no file was written since (`echo` clears the record). Its result is: "Not run: you made this same call before (and no file changed since), so its result is the same as above. Change the code or the arguments, or answer." Without reasoning, the agent repeated one `clingo` call 7 times on ball_sort and 5 times on sudoku, until the turn limit.
+
+**Adapting templates.** The result of `search_templates` ends with a note: a template whose predicates have other arguments (a pair `(R,C)` where the problem has `R,C`) still applies, with conversion rules before the application (`given((R,C),V) :- clue(R,C,V).`) and after it (`out(R,C,V) :- cell((R,C),V).`). On sudoku the agent judged `@dumbo/Sudoku` unusable for that reason and wrote its own encoding, with syntax errors. Three conversion rules make the template right on all three instances:
+
+```asp
+size(N) :- subgrid(K), N = K*K.
+value(1..N) :- size(N).
+given((R,C),V) :- clue(R,C,V).
+__apply_template__("@dumbo/Sudoku", (clue, given), (assign, cell)).
+assign(R,C,V) :- cell((R,C),V).
+```
+
 Why: in the run of 2026-12-06 with reasoning on every turn, most steps of ball_sort ended empty. The model reasoned for 5–10 minutes (up to 60,000 characters) and the reasoning stopped mid-sentence, with no answer. Asked again without reasoning, the model called tools instead of answering. Every empty answer became an encoding that does not run, and some counted as attempts:
 
 ```
@@ -81,7 +98,7 @@ Why: in the run of 2026-12-06 with reasoning on every turn, most steps of ball_s
 | `echo` | a path, the whole text | written, or the reason it is refused |
 | `time` | an encoding file, an instance | `SAT: grounding 0.005 s, solving 0.002 s, 700 ground rules` |
 | `clingo` | code or a file, an optional instance | status, seconds, ground rules, clingo's messages, up to 3 answer sets (the optimal ones when the code optimizes) |
-| `search_templates` | keywords | the 8 library templates closest by embedding, prefixed `@dumbo/` |
+| `search_templates` | keywords | the 8 library templates closest by embedding, prefixed `@dumbo/`, and how to adapt their arguments |
 | `think` | a question | the conclusions of a call with reasoning on the conversation so far |
 
 Before running, `clingo` and `time` expand every `__apply_template__` call with dumbo-asp: the templates of the folder's subtasks (`tiger/S1`, ...) and those of the library (`@dumbo/<name>`). A tool run stops after 30 s of grounding and 30 s of solving.
