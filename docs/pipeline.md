@@ -357,8 +357,8 @@ Results are given for all instances and for the hidden ones. The baseline (agent
 ## 12. The LLM layer
 
 - **API.** Native Ollama API, streamed, with progress events every 4 s. Transport errors and 5xx answers are retried after 30, 120 and 300 s.
-- **Cache.** Answers are cached in SQLite. The key hashes the model, temperature, seed, reasoning setting, all messages, the tools and the JSON schema. Empty answers are never cached.
-- **Votes.** Seeds seed, seed + 1, ... make the votes independent calls. At temperature 0 they often still agree.
+- **Cache.** Answers are cached in SQLite. The key hashes the model, temperature, top_p, top_k, seed, reasoning setting, all messages, the tools and the JSON schema. Empty answers are never cached.
+- **Votes.** Seeds seed, seed + 1, ... make the votes independent calls; with temperature 0.6 they can differ.
 
 ---
 
@@ -372,7 +372,7 @@ Results are given for all instances and for the hidden ones. The baseline (agent
 | `ERROR_FIXES` (constant) | 3 | clingo-error fixes in a row |
 | `DECOMPOSER_REVIEWS` | 3 | checker rounds (0: no checker) |
 | `TOOL_CALLS` | 12 | tool turns before the answer is forced |
-| `THINK` / `TEMPERATURE` / `SEED` | `true` / 0 / 0 | reasoning of the decomposer, checker, test generator and votes (the agent reasons only with `think`); sampling |
+| `THINK` / `TEMPERATURE` / `TOP_P` / `TOP_K` / `SEED` | `true` / 0.6 / 0.95 / 20 / 0 | reasoning of the decomposer, checker, test generator and votes (the agent reasons only with `think`); sampling |
 | `NUM_CTX` | 0 | context size; 0 uses the server's default |
 | `LLM_CACHE` | SQLite file | `off` disables the cache |
 | `LLM_TIMEOUT` | 600 | seconds per LLM call |

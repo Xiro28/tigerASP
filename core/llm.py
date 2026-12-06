@@ -30,7 +30,7 @@ log = logging.getLogger("tigerasp")
 ROOT = Path(__file__).resolve().parents[1]
 PROMPTS = Path(__file__).resolve().parent / "prompts"
 ENV = {"provider": ("PROVIDER", "ollama"), "model": ("MODEL_NAME", "gpt-oss:20b"), "base_url": ("PROVIDER_BASE_URL", "http://localhost:11434"),
-       "api_key": ("PROVIDER_API_KEY", "ollama"), "temperature": ("TEMPERATURE", "0.0"), "num_ctx": ("NUM_CTX", "32768"),
+       "api_key": ("PROVIDER_API_KEY", "ollama"), "temperature": ("TEMPERATURE", "0.6"), "top_p": ("TOP_P", "0.95"), "top_k": ("TOP_K", "20"), "num_ctx": ("NUM_CTX", "32768"),
        "timeout": ("LLM_TIMEOUT", "600"), "max_tokens": ("MAX_TOKENS", "0"),
        "think": ("THINK", ""), "seed": ("SEED", "0"), "cache": ("LLM_CACHE", "cache/llm.sqlite"), "stream": ("LLM_STREAM", "1")}
 
@@ -136,7 +136,9 @@ class LLM:
     model: str = "gpt-oss:20b"
     base_url: str = "http://localhost:11434"
     api_key: str = "ollama"
-    temperature: float = 0.0
+    temperature: float = 0.6  # with top_p and top_k: the sampling Qwen advises with reasoning (greedy decoding degrades it)
+    top_p: float = 0.95
+    top_k: int = 20
     num_ctx: int = 32768
     timeout: float = 600.0
     max_tokens: int = 0
@@ -177,7 +179,8 @@ class LLM:
         """The key of a call in the cache (model, temperature and seed added); "" without a cache."""
         if self.cache == "off":
             return ""
-        key = json.dumps({"model": self.model, "temperature": self.temperature, "seed": self.seed} | call, sort_keys=True, default=str)
+        key = json.dumps({"model": self.model, "temperature": self.temperature, "seed": self.seed} | self._sampling() | call,
+                         sort_keys=True, default=str)
         return hashlib.sha256(key.encode()).hexdigest()
 
     def _db(self) -> sqlite3.Connection:
@@ -204,7 +207,7 @@ class LLM:
 
     def _save(self, key: str, kind: str, call: dict) -> None:
         """Save a call in the cache: kind "answer" (ask) or "message" (a turn with tools)."""
-        record = {"model": self.model, "temperature": self.temperature, "seed": self.seed} | call
+        record = {"model": self.model, "temperature": self.temperature, "seed": self.seed} | self._sampling() | call
         with closing(self._db()) as db, db:
             db.execute("insert or replace into calls values (?, ?, ?, ?, ?, datetime('now'), ?)",
                        (key, self.model, kind, call.get("tokens"), call.get("seconds"), json.dumps(record)))
@@ -262,14 +265,15 @@ class LLM:
     def _ollama_body(self, messages: list[dict], think: str) -> dict:
         """The request for the Ollama native API; think: false/true, or low/medium/high for gpt-oss (which cannot
         turn reasoning off: low is the least)."""
-        options = {"temperature": self.temperature, "seed": self.seed, "num_predict": self.max_tokens or -1}
+        options = {"temperature": self.temperature, "seed": self.seed, "num_predict": self.max_tokens or -1,
+                   "top_p": self.top_p, "top_k": self.top_k}
         options |= {"num_ctx": self.num_ctx} if self.num_ctx else {}  # NUM_CTX=0: the server's default (Ollama 0.40.11: the model's maximum)
         body = {"model": self.model, "messages": messages, "stream": False, "options": options}
         return body | ({"think": {"false": False, "true": True}.get(think, think)} if think else {})
 
     def _openai_body(self, messages: list[dict], think: str) -> dict:
         """The request for an OpenAI-compatible API."""
-        body = {"model": self.model, "messages": messages, "temperature": self.temperature, "seed": self.seed}
+        body = {"model": self.model, "messages": messages, "temperature": self.temperature, "seed": self.seed, "top_p": self.top_p}
         body |= {"max_tokens": self.max_tokens} if self.max_tokens else {}
         return body | ({"reasoning_effort": think} if think in ("low", "medium", "high") else {})
 
@@ -357,6 +361,10 @@ class LLM:
                         "stream ended %s", reason, data.get("eval_count"), data.get("prompt_eval_count"),
                         len(message.get("thinking") or message.get("reasoning_content") or ""), "with done" if data.get("done") else "without done")
         return message
+
+    def _sampling(self) -> dict:
+        """top_p and top_k, for the cache key and record."""
+        return {"top_p": self.top_p, "top_k": self.top_k}
 
     def _url(self, ollama_path: str, openai_path: str) -> str:
         """The URL of an endpoint of the server: Ollama native API, else OpenAI-compatible."""

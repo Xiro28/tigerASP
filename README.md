@@ -88,7 +88,7 @@ python debugger.py            # http://0.0.0.0:8502, token WEB_TOKEN
 
 | what | variables |
 |---|---|
-| LLM | `PROVIDER`, `MODEL_NAME`, `PROVIDER_BASE_URL`, `PROVIDER_API_KEY`, `TEMPERATURE`, `SEED`, `THINK` (the agent reasons only with its `think` tool), `NUM_CTX` (0: the server's default), `LLM_TIMEOUT` |
+| LLM | `PROVIDER`, `MODEL_NAME`, `PROVIDER_BASE_URL`, `PROVIDER_API_KEY`, `TEMPERATURE` (0.6), `TOP_P` (0.95), `TOP_K` (20), `SEED`, `THINK` (the agent reasons only with its `think` tool), `NUM_CTX` (0: the server's default), `LLM_TIMEOUT` |
 | agent | `TOOL_CALLS` (tool turns per step, 12), `DECOMPOSER_REVIEWS` (checker rounds, 3), `DECOMPOSER_RETRIES` (1) |
 | cache | `LLM_CACHE` (SQLite file, default `cache/llm.sqlite`; `off`: no cache) |
 | template search | `EMBED_MODEL` (default `qwen3-embedding:8b`), `EMBED_URL` (default: the LLM's server) |

@@ -63,7 +63,7 @@ def test_llm_answers_are_cached_by_model_temperature_seed_think_and_prompt(tmp_p
     assert llm.ask("s", "other") == "answer 2"  # another prompt
     assert llm.ask("s", "u", think="true") == "answer 3"  # another reasoning setting
     assert LLM(model="m", cache=str(tmp_path / "llm.sqlite"), seed=2).ask("s", "u") == "answer 4"
-    assert LLM(model="m", cache=str(tmp_path / "llm.sqlite"), temperature=0.6).ask("s", "u") == "answer 5"
+    assert LLM(model="m", cache=str(tmp_path / "llm.sqlite"), temperature=0.2).ask("s", "u") == "answer 5"
     assert LLM(model="other", cache=str(tmp_path / "llm.sqlite")).ask("s", "u") == "answer 6"
     assert LLM(model="m", cache=str(tmp_path / "llm.sqlite")).ask("s", "u") == "answer 1"  # a new LLM finds the saved answer
     assert LLM(model="m", cache="off").ask("s", "u") == "answer 7"

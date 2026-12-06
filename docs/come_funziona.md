@@ -145,8 +145,8 @@ Il bench (`bench.py`) prepara per ogni problema una cartella con il testo, l'ese
 
 ## Modello e server
 
-- Il LLM è `qwen3.8:27b` su laia-1 gpu-0 (l'agente ragiona solo con `think`; gli altri ruoli con `THINK=true`), temperature 0 e seed 0, contesto di default del server (`NUM_CTX=0`).
-- I voti usano seed diversi (seed, seed+1, ...), ma con temperature 0 le risposte tendono a coincidere.
+- Il LLM è `qwen3.8:27b` su laia-1 gpu-0 (l'agente ragiona solo con `think`; gli altri ruoli con `THINK=true`), temperature 0.6, top_p 0.95, top_k 20 (il campionamento che Qwen consiglia con il ragionamento) e seed 0, contesto di default del server (`NUM_CTX=0`).
+- I voti usano seed diversi (seed, seed+1, ...): con temperature 0.6 le risposte possono differire.
 - Le risposte del LLM sono salvate in una cache sqlite (`LLM_CACHE`); la chiave comprende lo schema JSON.
 
 ## I prompt
