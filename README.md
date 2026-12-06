@@ -72,6 +72,13 @@ python bench.py -c agent,baseline -n 3 --workers workers.json
 python bench.py --list
 ```
 
+The current benchmark runs gpt-oss:120b with its advised sampling (the code defaults are Qwen's):
+
+```bash
+MODEL_NAME=gpt-oss:120b TEMPERATURE=1.0 TOP_P=1.0 TOP_K=0 python bench.py -c agent --label v2-gptoss120 \
+  -p ball_sort,buttons_and_scissors,centered_door,crazy_frog,slant,strawberry_vanilla,hot_pots,minizinc_derby,water_sort
+```
+
 `workers.example.json` shows the workers file. A token written `"$LAIA_API_KEY"` is read from the environment. Results go to `results/bench/<time>-<label>/`: `summary.md`, `runs.jsonl`, and the folder of every run, which the page opens like any other. Never run two benchmarks on the same server: they slow each other down and the times are no longer comparable.
 
 ## Web page

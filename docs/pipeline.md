@@ -357,7 +357,7 @@ The agent's other steps use the first worker.
 
 For each problem the benchmark makes a folder with the problem text, the example, and the 2 seen instances: the smallest and the largest by size, preferring those with an official solution. It then runs `solve`. Every other instance stays hidden from the agent and is used only for the score.
 
-The final encoding is scored on **every** instance, with 60 s of grounding and 180 s of solving:
+The encoding the round ends with is scored on **every** instance, with 60 s of grounding and 180 s of solving. It is the last encoding, or the one kept after `MAX_ATTEMPTS` failed final encodings (§8), taken as it ran, with its templates expanded as they were then:
 
 | criterion | an instance is correct when |
 |---|---|
@@ -375,6 +375,8 @@ Results are given for all instances and for the hidden ones. The baseline (agent
 - **API.** Native Ollama API, streamed, with progress events every 4 s. Transport errors and 5xx answers are retried after 30, 120 and 300 s.
 - **Cache.** Answers are cached in SQLite. The key hashes the model, temperature, top_p, top_k, seed, reasoning setting, all messages, the tools and the JSON schema. Empty answers are never cached.
 - **Votes.** Seeds seed, seed + 1, ... make the votes independent calls; with temperature 0.6 they can differ.
+- **Models.** The code defaults are the sampling Qwen advises with reasoning (`qwen3.8:27b`: 0.6, 0.95, 20). The benchmark now runs `gpt-oss:120b` on laia-1 gpu-0, with its own advised sampling passed in the environment: `TEMPERATURE=1.0 TOP_P=1.0 TOP_K=0`. On sudoku (2026-12-06), Qwen had no right encoding after more than 20 minutes: its hidden reasoning was long, and some answers came back empty after 7 minutes or more. gpt-oss:120b solved 4/4 instances in 15 minutes. gpt-oss also answers empty at times, but after 10–70 s.
+- **Time.** The target is about 20 minutes per problem on average, with no hard limit: a problem can take longer, and the round always ends with an encoding. The first run of the 9 problems on gpt-oss:120b (2026-12-06) took 51 minutes on ball_sort (0/10, 355 LLM calls, 1.8 M tokens) and 55 minutes on buttons_and_scissors (0/10, 265 calls) before it was restarted with the changes of §3 (templates without their wrapping) and §8 (the encoding kept).
 
 ---
 

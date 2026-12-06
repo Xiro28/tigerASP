@@ -19,6 +19,7 @@ analisi ─► A: encoding diretto ─► run sulle istanze ─► corretto: fin
                encoding finale: l'agente applica i template che vuole (+ regole sue) ─► run
                      │ sbagliato: la colpa va a un subtask (statistiche di grounding, altrimenti lo sceglie l'agente)
                      └─ quel subtask viene reimplementato, poi un nuovo encoding finale (max 5 tentativi)
+                            dopo 5: si tiene l'ultimo encoding che gira (l'ultimo in assoluto se nessuno gira)
 ```
 
 ## La cartella del problema
@@ -156,11 +157,14 @@ I server LLM e la strategia si danno con un file JSON (`--workers`, come `worker
 - `multi-problem`: ogni worker lavora su un problema alla volta (bench);
 - `subtasks`: i problemi uno alla volta, e i subtask di un problema distribuiti sui worker.
 
-Il bench (`bench.py`) prepara per ogni problema una cartella con il testo, l'esempio e le 2 istanze viste (la più piccola e la più grande), lancia `solve` e dà il punteggio all'encoding finale su tutte le istanze, con le stesse regole della v1 (riferimento, soluzione ufficiale, checker del contest). Le altre istanze restano **nascoste**. La baseline (`agentic-asp-solver`, branch main, con i suoi prompt) non vede nessuna istanza. I testi dei problemi contengono solo la definizione.
+Il bench (`bench.py`) prepara per ogni problema una cartella con il testo, l'esempio e le 2 istanze viste (la più piccola e la più grande), lancia `solve` e dà il punteggio all'encoding con cui il giro finisce (l'ultimo, o quello tenuto dopo 5 encoding finali falliti, com'è girato con i template di allora) su tutte le istanze, con le stesse regole della v1 (riferimento, soluzione ufficiale, checker del contest). Le altre istanze restano **nascoste**. La baseline (`agentic-asp-solver`, branch main, con i suoi prompt) non vede nessuna istanza. I testi dei problemi contengono solo la definizione.
 
 ## Modello e server
 
-- Il LLM è `qwen3.8:27b` su laia-1 gpu-0 (l'agente ragiona solo con `think`; gli altri ruoli con `THINK=true`), temperature 0.6, top_p 0.95, top_k 20 (il campionamento che Qwen consiglia con il ragionamento) e seed 0, contesto di default del server (`NUM_CTX=0`).
+- I default del codice sono quelli di `qwen3.8:27b` su laia-1 gpu-0 (l'agente ragiona solo con `think`; gli altri ruoli con `THINK=true`): temperature 0.6, top_p 0.95, top_k 20 (il campionamento che Qwen consiglia con il ragionamento) e seed 0, contesto di default del server (`NUM_CTX=0`).
+- Il benchmark ora gira su `gpt-oss:120b` (laia-1 gpu-0), con il campionamento consigliato per gpt-oss passato dall'ambiente: `TEMPERATURE=1.0 TOP_P=1.0 TOP_K=0`. Il motivo è la lentezza di Qwen: su sudoku Qwen dopo più di 20 minuti non aveva nessun encoding giusto (ragionamenti nascosti lunghi, risposte vuote dopo 7+ minuti), gpt-oss:120b ha risolto 4/4 istanze in 15 minuti. Anche gpt-oss dà risposte vuote, ma brevi (10–70 s).
+- Prima run dei 9 problemi con gpt-oss:120b (6 dicembre, fermata dopo 2 problemi): ball_sort 0/10 in 51 minuti (355 chiamate), con 7 encoding su 22 persi sul template annidato e l'ultimo encoding che non girava; buttons_and_scissors 0/10 in 55 minuti (265 chiamate), encoding UNSAT. Rilanciata dopo il cambio di `cat`/`grep` e dell'encoding tenuto alla fine.
+- L'obiettivo di tempo è circa 20 minuti a problema **in media**, senza un limite rigido: un problema può metterci di più, e il giro finisce sempre con un encoding.
 - I voti usano seed diversi (seed, seed+1, ...): con temperature 0.6 le risposte possono differire.
 - Le risposte del LLM sono salvate in una cache sqlite (`LLM_CACHE`); la chiave comprende lo schema JSON.
 
