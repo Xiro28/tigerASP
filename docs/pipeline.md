@@ -51,7 +51,25 @@ problem.md (722 bytes)
 Read problem.md and look at the instances. Then choose how to solve the problem: ...
 ```
 
-**Tool turns.** The LLM calls tools until it answers without tool calls, for at most `TOOL_CALLS` (12) turns. After the last turn it is told to answer now, without tools. A tool result is cut at 4,000 characters. An empty answer, where everything stayed in the reasoning, is asked again once.
+**Tool turns.** The LLM calls tools until it answers without tool calls, for at most `TOOL_CALLS` (12) turns. After the last turn it is told to answer now, without tools. A tool result is cut at 6,000 characters. An empty answer is asked again once.
+
+**Reasoning is a tool.** Every turn of the agent is sent with reasoning off (`think: false`), including the structured answers. The agent reasons only when it calls `think`:
+
+- The call gets the conversation up to the `think` call, plus the question in a user message, with reasoning on and no tools.
+- Its answer, the conclusions, is the tool result. The reasoning is not kept. When the answer is empty, the result is the last 6,000 characters of the reasoning.
+- The reasoning is kept on the tool result in the saved conversation of the step, where the page shows it. It is never sent to the LLM again.
+
+The decomposer, its checker, the test generator and the votes reason as `THINK` says.
+
+Why: in the run of 2026-12-06 with reasoning on every turn, most steps of ball_sort ended empty. The model reasoned for 5–10 minutes (up to 60,000 characters) and the reasoning stopped mid-sentence, with no answer. Asked again without reasoning, the model called tools instead of answering. Every empty answer became an encoding that does not run, and some counted as attempts:
+
+```
+05:20 step code: started
+05:30 step code: answered (0 characters)
+05:30 error encoding 1 does not run: fixed (not an attempt)
+...
+07:16 failure F3: encoding 12, - -> error: your answer has no ```asp block with the code
+```
 
 **The tools:**
 
@@ -64,6 +82,7 @@ Read problem.md and look at the instances. Then choose how to solve the problem:
 | `time` | an encoding file, an instance | `SAT: grounding 0.005 s, solving 0.002 s, 700 ground rules` |
 | `clingo` | code or a file, an optional instance | status, seconds, ground rules, clingo's messages, up to 3 answer sets (the optimal ones when the code optimizes) |
 | `search_templates` | keywords | the 8 library templates closest by embedding, prefixed `@dumbo/` |
+| `think` | a question | the conclusions of a call with reasoning on the conversation so far |
 
 Before running, `clingo` and `time` expand every `__apply_template__` call with dumbo-asp: the templates of the folder's subtasks (`tiger/S1`, ...) and those of the library (`@dumbo/<name>`). A tool run stops after 30 s of grounding and 30 s of solving.
 
@@ -307,7 +326,7 @@ Results are given for all instances and for the hidden ones. The baseline (agent
 | `ERROR_FIXES` (constant) | 3 | clingo-error fixes in a row |
 | `DECOMPOSER_REVIEWS` | 3 | checker rounds (0: no checker) |
 | `TOOL_CALLS` | 12 | tool turns before the answer is forced |
-| `THINK` / `TEMPERATURE` / `SEED` | `true` / 0 / 0 | reasoning and sampling |
+| `THINK` / `TEMPERATURE` / `SEED` | `true` / 0 / 0 | reasoning of the decomposer, checker, test generator and votes (the agent reasons only with `think`); sampling |
 | `NUM_CTX` | 0 | context size; 0 uses the server's default |
 | `LLM_CACHE` | SQLite file | `off` disables the cache |
 | `LLM_TIMEOUT` | 600 | seconds per LLM call |

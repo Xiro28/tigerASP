@@ -44,7 +44,7 @@ from core.library import load_library
 from core.llm import LLM, ROOT, env, prompt
 from core.template_test_generator import generate
 from core.templater import applied_templates, expand, template_text
-from core.tools import Tools
+from core.tools import RESULT_CHARS, Tools
 from core.validate import check_subtask, declared, run_test, runnable_tests, test_text
 from core.vote import VOTES, vote
 from core.workers import Workers
@@ -358,19 +358,37 @@ class Agent:
         messages = [{"role": "system", "content": prompt("agent")}, {"role": "user", "content": text}]
 
         async def use(tool: str, args: dict) -> str:
-            result = await asyncio.to_thread(tools, tool, args)
-            self.folder.event("tool", f"{tool} {json.dumps(args, ensure_ascii=False)[:300]}", tool=tool, result=result[:500], echo=False)
+            if tool == "think":
+                result = await asyncio.to_thread(self.think, llm, messages, str(args.get("question") or ""))
+            else:
+                result = await asyncio.to_thread(tools, tool, args)
+            text = result[0] if isinstance(result, tuple) else result
+            self.folder.event("tool", f"{tool} {json.dumps(args, ensure_ascii=False)[:300]}", tool=tool, result=text[:500], echo=False)
             return result
-        answer = asyncio.run(turns(llm, use, messages, tools.specs(), LAST, EMPTY))
+        answer = asyncio.run(turns(llm, use, messages, tools.specs(), LAST, EMPTY, think="false"))
         self.folder.event("step", f"{name}: answered ({len(answer)} characters)")
         return answer, messages
+
+    def think(self, llm: LLM, messages: list[dict], question: str) -> tuple[str, dict]:
+        """The think tool: the conversation so far (up to the call of think) and the question, in a call with reasoning
+        and without tools; its answer, the conclusions (the end of its reasoning when it gave none), is the result of
+        the tool. The reasoning is kept on the result in the saved conversation (the page shows it), never sent again."""
+        call = max(i for i, m in enumerate(messages) if m.get("role") == "assistant" and m.get("tool_calls"))
+        asked = messages[:call] + [{"role": "user", "content": prompt("agent", "think", question=question)}]
+        reply = llm.chat(asked, [], think="true")
+        conclusions = strip_think(reply.get("content") or "").strip()
+        reasoning = reply.get("thinking") or reply.get("reasoning_content") or ""
+        if not conclusions:
+            conclusions = f"(no conclusions written; the end of the reasoning:)\n...{reasoning[-RESULT_CHARS:]}" if reasoning else "(no answer)"
+        cut = conclusions if len(conclusions) <= RESULT_CHARS else conclusions[:RESULT_CHARS] + "\n... (cut)"
+        return cut, ({"thinking": reasoning} if reasoning else {})
 
     def decide(self, name: str, task: str, question: str, schema: dict) -> dict | None:
         """A step that ends with a JSON answer: the conversation with the tools, then the question answered in the form
         of the schema (structured output); None when it cannot be read."""
         _, messages = self.talk(name, task, self.llm)
         messages.append({"role": "user", "content": question})
-        message = self.llm.chat(messages, [], schema=schema)
+        message = self.llm.chat(messages, [], think="false", schema=schema)
         messages.append(message)
         self.folder.save_conversation(name, messages)
         try:

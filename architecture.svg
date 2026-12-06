@@ -39,16 +39,16 @@
   <text class="m" x="928" y="157">system prompt + folder listing + task</text>
   <text class="s" x="928" y="178">it calls tools until it answers, with</text>
   <text class="m" x="928" y="197">&lt;strategy&gt; + ```asp```  or  JSON (schema)</text>
-  <text class="s" x="928" y="220">at most TOOL_CALLS = 12 turns, then it must answer</text>
+  <text class="s" x="928" y="220">no reasoning (it calls think); ≤ 12 tool turns</text>
 
   <path class="call" d="M1080 240 L1080 300" marker-end="url(#b)"/>
   <text class="labb" x="918" y="268">tool call</text>
   <text class="m" x="918" y="286">{name, arguments}</text>
   <path class="call" d="M1190 300 L1190 240" marker-end="url(#b)"/>
   <text class="labb" x="1200" y="268">result</text>
-  <text class="m" x="1200" y="286">≤ 4,000 chars</text>
+  <text class="m" x="1200" y="286">≤ 6,000 chars</text>
 
-  <rect class="chk" x="910" y="300" width="370" height="200" rx="10"/>
+  <rect class="chk" x="910" y="300" width="370" height="222" rx="10"/>
   <text class="h" x="928" y="326">Tools (code, deterministic)</text>
   <text class="s" x="928" y="344">the model gives only contents; the code runs them</text>
   <text class="m" x="928" y="370">ls · cat · grep</text><text class="s" x="1068" y="370">read the folder</text>
@@ -58,9 +58,10 @@
   <text class="s" x="1068" y="446">run on an instance (30 s + 30 s)</text>
   <text class="m" x="928" y="468">time</text><text class="s" x="1068" y="468">seconds + ground rules</text>
   <text class="m" x="928" y="488">search_templates</text><text class="s" x="1068" y="488">k closest (embeddings)</text>
-  <path class="ln" d="M1095 500 L1095 548" marker-end="url(#a)"/>
-  <path class="ln" d="M1060 548 L1060 500" marker-end="url(#a)"/>
-  <text class="lab" x="1104" y="528">read · write · run on instances/</text>
+  <text class="m" x="928" y="510">think</text><text class="s" x="1068" y="510">a call with reasoning: conclusions</text>
+  <path class="ln" d="M1095 522 L1095 548" marker-end="url(#a)"/>
+  <path class="ln" d="M1060 548 L1060 522" marker-end="url(#a)"/>
+  <text class="lab" x="1104" y="540">read · write · run on instances/</text>
 
   <rect class="pan" x="910" y="548" width="370" height="380" rx="10"/>
   <text class="k" x="928" y="572">THE FOLDER (THE ONLY STATE)</text>

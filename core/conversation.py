@@ -154,25 +154,27 @@ def local_tool(name: str, description: str, argument: str = "code") -> dict:
 
 
 async def turns(llm: LLM, run_tool, messages: list[dict], tools: list[dict], last: str = LAST, empty: str = EMPTY,
-                latest: bool = False) -> str:
+                latest: bool = False, think: str | None = None) -> str:
     """Ask, run the tools the LLM calls and give it their results, until it answers without tool calls (at most
     TOOL_CALLS turns with tool calls; then last is sent and it answers without tools). latest (the writers, with
-    CONVERSATION=last): before each call only the last tool call of this turn and its results are kept."""
+    CONVERSATION=last): before each call only the last tool call of this turn and its results are kept. think: the
+    reasoning of every call ("false" for the agent of v2, which reasons only with its think tool; None: as THINK says)."""
     start = len(messages)
     for turn in range(1, int(env("TOOL_CALLS", "12")) + 1):
         if latest and env("CONVERSATION", "last") != "all":
             latest_call(messages, start)
-        message = await asked(llm, messages, tools, turn, planned(latest, turn))
+        message = await asked(llm, messages, tools, turn, planned(latest, turn) or think)
         messages.append(message)
         if not (calls := llm.tool_calls(message)):
             return strip_think(message.get("content") or "") or await not_empty(llm, messages, message, empty)
         for i, name, args in calls:
             progress.step("tool", f"{name}: {args.get('code', '') or args.get('keywords', '') or json.dumps(args)}", tool=name)
             result = await run_tool(name, args)
+            result, kept = result if isinstance(result, tuple) else (result, {})  # kept: fields saved, not sent (the reasoning of think)
             progress.step("result", f"{name}: {result}", tool=name)
-            messages.append(llm.tool_reply(i, name, result))
+            messages.append(llm.tool_reply(i, name, result) | kept)
     messages.append({"role": "user", "content": last})
-    messages.append(await asked(llm, messages, [], "last (no tools)", planned(latest, 2)))
+    messages.append(await asked(llm, messages, [], "last (no tools)", planned(latest, 2) or think))
     return strip_think(messages[-1].get("content") or "") or await not_empty(llm, messages, messages[-1], empty)
 
 

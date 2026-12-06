@@ -182,3 +182,38 @@ def test_a_helper_of_a_template_is_local_and_each_rule_has_its_origin():
     code, error, origins = expand(FINAL + "\nok :- reach(c).", {"tiger/S1": template_text(s1)})
     assert not error and "__step_" in code and "reach(Y) :- reach(X)" in code
     assert origins["reach"] == "S1" and origins["ok"] == "encoding" and any(n.startswith("__step_") and o == "S1" for n, o in origins.items())
+
+
+class ThinkingLLM(FakeLLM):
+    """The agent calls think before writing the direct encoding; the reasoning flag of every call is recorded."""
+
+    def __init__(self):
+        super().__init__()
+        self.thinks, self.sent = [], []
+
+    def chat(self, messages, tools, think=None, schema=None):
+        from core.llm import without_old_reasoning
+        self.thinks.append((think, messages[-1].get("content", "")))
+        self.sent += [(think, m) for m in without_old_reasoning(messages)]
+        last = messages[-1]
+        if last["role"] == "user" and "Write the encoding of the problem" in last["content"]:
+            return {"role": "assistant", "content": "", "tool_calls": [{"function": {"name": "think", "arguments": {"question": "which guess?"}}}]}
+        if last["role"] == "user" and last["content"].startswith("Reason on this question"):
+            assert not tools and "which guess?" in last["content"]
+            return {"role": "assistant", "content": "Guess the colour of every node.", "thinking": "long reasoning"}
+        if last["role"] == "tool" and last.get("tool_name") == "think":
+            assert last["content"] == "Guess the colour of every node."
+            return {"role": "assistant", "content": asp(RIGHT)}
+        return super().chat(messages, tools, think, schema)
+
+
+def test_the_agent_reasons_only_with_the_think_tool(folder):
+    llm = ThinkingLLM()
+    assert Agent(folder, llm).solve() == 1
+    reasoned = [text for think, text in llm.thinks if think != "false"]
+    assert len(reasoned) == 1 and reasoned[0].startswith("Reason on this question")
+    saved = json.loads(sorted((folder.path / "conversations").glob("*_code.json"))[-1].read_text())
+    reply = next(m for m in saved if m.get("tool_name") == "think")
+    assert reply["thinking"] == "long reasoning"  # saved for the page
+    sent = [m for _, m in llm.sent if m.get("tool_name") == "think"]
+    assert sent and all("thinking" not in m for m in sent)  # never sent again

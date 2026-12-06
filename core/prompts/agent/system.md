@@ -17,7 +17,8 @@ The folder:
 
 The tools: ls, cat and grep read the folder; echo writes a file (notes, test facts); clingo runs code or a file on an
 instance and shows the answer sets; time measures an encoding file on an instance; search_templates finds templates in
-the library of tested templates.
+the library of tested templates; think reasons on a question and gives back your conclusions. You answer
+without reasoning: when something needs thought, call think first.
 
 Templates: apply one with dumbo-asp, writing
     __apply_template__("name", (template_predicate, your_predicate), ...).

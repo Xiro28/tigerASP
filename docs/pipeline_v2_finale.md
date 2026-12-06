@@ -90,8 +90,17 @@ Attempts done: 2. List of failures:
 | `time` | misura i run, per confrontare le versioni |
 | clingo + dumbo-asp (da Python) | esegue un encoding sulle istanze ed espande i template |
 | ricerca template | recupera i k template più adatti dalla libreria |
+| `think` | ragiona su una domanda e restituisce le conclusioni (vedi sotto) |
 
 **Tool deterministici:** dove possibile il modello fornisce solo il contenuto (un percorso, il testo di un file) e il framework costruisce il comando. Così si evitano errori di sintassi nei comandi.
+
+**Ragionamento come tool (`think`).** L'agente risponde **senza thinking**: il ragionamento lo attiva lui, quando serve, chiamando il tool `think` con una domanda (per esempio quale strategia usare, o perché un encoding fallisce).
+
+- Il tool fa una chiamata con thinking attivo. Riceve la conversazione fino a quel punto più la domanda, e non ha tool.
+- Restituisce come risultato le **conclusioni** del ragionamento. Il ragionamento stesso non resta nella conversazione. Se la risposta è vuota, restituisce la fine del ragionamento.
+- Il ragionamento si salva nella conversazione del passo, sul risultato del tool, così si può leggere nella UI. Al LLM non viene più rimandato.
+- Motivo: con il thinking sempre attivo, nel benchmark del 2026-12-06 quasi tutti i passi di ball_sort finivano con una risposta vuota. Il modello ragionava per 5–10 minuti e non scriveva nulla. Ogni risposta vuota diventava un encoding che non gira, e alcune contavano come tentativi.
+- Le altre chiamate restano come dice `THINK`: decomposer, checker, template_test_generator e voti.
 
 ---
 

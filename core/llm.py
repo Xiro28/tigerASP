@@ -93,12 +93,12 @@ def call(ask, system: str, text: str) -> tuple[str, dict]:
 
 
 def without_old_reasoning(messages: list[dict]) -> list[dict]:
-    """The messages of a conversation with tools as they are sent: the reasoning of every assistant turn but the last
-    one is left out. The server puts it back into the prompt (Qwen keeps the reasoning of the turns after the last
-    user message): in v39 a writer's conversation grew by its whole reasoning at each run_code, to 108k tokens and
-    11 minutes a call in 8 turns."""
+    """The messages of a conversation with tools as they are sent: the reasoning of every message but the last
+    assistant turn is left out (also the reasoning kept on the result of the agent's think tool). The server puts it
+    back into the prompt (Qwen keeps the reasoning of the turns after the last user message): in v39 a writer's
+    conversation grew by its whole reasoning at each run_code, to 108k tokens and 11 minutes a call in 8 turns."""
     last = max((i for i, m in enumerate(messages) if m.get("role") == "assistant"), default=-1)
-    return [{k: v for k, v in m.items() if k not in ("thinking", "reasoning_content")} if m.get("role") == "assistant" and i != last else m
+    return [{k: v for k, v in m.items() if k not in ("thinking", "reasoning_content")} if i != last else m
             for i, m in enumerate(messages)]
 
 

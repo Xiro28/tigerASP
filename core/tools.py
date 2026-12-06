@@ -8,6 +8,8 @@ the text of a file, keywords) and the framework does the rest, so there is no co
     time              measure a run of an encoding file on an instance: seconds of grounding and solving, ground rules
     clingo            run ASP code (or a file) on an instance, with its templates expanded by dumbo-asp
     search_templates  the k templates of the library closest to some keywords (core/template_search.py)
+    think             reason on a question: the agent answers without reasoning, and reasons only when it calls this
+                      tool (run by the agent, core/agent.py: it has the conversation)
 """
 
 import json
@@ -19,6 +21,9 @@ from core.templater import expand
 from core.template_search import DESCRIPTION as SEARCH, Search
 
 RESULT_CHARS = 6000  # a result longer than this is cut
+THINK = ("Reason step by step on a question, with all the time you need: your answers are written without reasoning, "
+         "so call this when something needs thought (the choice of a strategy, why an encoding fails, a hard rule). "
+         "The result is your conclusions; your reasoning itself is not kept.")
 GROUND = 30  # seconds of grounding of a run of the tools
 SOLVE = 30  # seconds of solving of a run of the tools
 MODELS = 3  # answer sets shown by clingo
@@ -54,7 +59,8 @@ class Tools:
                 spec("clingo", "Run ASP code with clingo on an instance (templates applied with __apply_template__ are expanded "
                      "by dumbo-asp first): status, answer sets, errors, seconds, ground rules.",
                      **{"code?": "the ASP code", "path?": "or a file of the folder with the code", "instance?": instance}),
-                spec("search_templates", SEARCH, keywords="keywords of the piece you need, comma separated")]
+                spec("search_templates", SEARCH, keywords="keywords of the piece you need, comma separated"),
+                spec("think", THINK, question="what to reason about")]
 
     def __call__(self, name: str, args: dict) -> str:
         """The text result of a tool call; errors are results too."""

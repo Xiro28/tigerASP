@@ -81,8 +81,18 @@ Sono deterministici: il modello dà solo i contenuti (un percorso, un testo, del
 | `time` | secondi di grounding e solving e regole ground di un encoding su un'istanza |
 | `clingo` | gira codice ASP su un'istanza, dopo aver espanso i template con dumbo-asp (`tiger/S<k>` della cartella e `@dumbo/...` della libreria) |
 | `search_templates` | i k template della libreria più vicini a delle parole chiave (embedding) |
+| `think` | ragiona su una domanda e restituisce le conclusioni |
 
-Il risultato di un tool è tagliato a 4.000 caratteri; il `clingo` dei tool si ferma dopo 30 s di grounding e 30 s di solving. Dopo 12 turni con tool l'agente deve rispondere.
+**Il ragionamento è un tool.** L'agente risponde senza thinking e decide lui quando ragionare: chiama `think` con una domanda (per esempio "perché l'encoding 8 lascia una bottiglia mezza piena?").
+
+- Il tool fa una chiamata con thinking attivo, sulla conversazione fino a quel punto più la domanda, senza tool.
+- Il risultato sono le conclusioni; il ragionamento non resta nella conversazione. Se la risposta è vuota, il risultato è la fine del ragionamento.
+- Il ragionamento si salva sul risultato del tool, nella conversazione del passo: nella pagina si apre sotto "ragionamento". Non viene mai rimandato al LLM.
+- Motivo: nel bench del 6 dicembre, con il thinking sempre attivo, quasi tutti i passi su ball_sort finivano con una risposta vuota dopo 5–10 minuti di ragionamento.
+
+Decomposer, checker, template_test_generator e voti ragionano come dice `THINK`.
+
+Il risultato di un tool è tagliato a 6.000 caratteri; il `clingo` dei tool si ferma dopo 30 s di grounding e 30 s di solving. Dopo 12 turni con tool l'agente deve rispondere.
 
 ## Un esempio reale
 
@@ -114,7 +124,7 @@ Il bench (`bench.py`) prepara per ogni problema una cartella con il testo, l'ese
 
 ## Modello e server
 
-- Il LLM è `qwen3.8:27b` su laia-1 gpu-0, con reasoning attivo, temperature 0 e seed 0, contesto di default del server (`NUM_CTX=0`).
+- Il LLM è `qwen3.8:27b` su laia-1 gpu-0 (l'agente ragiona solo con `think`; gli altri ruoli con `THINK=true`), temperature 0 e seed 0, contesto di default del server (`NUM_CTX=0`).
 - I voti usano seed diversi (seed, seed+1, ...), ma con temperature 0 le risposte tendono a coincidere.
 - Le risposte del LLM sono salvate in una cache sqlite (`LLM_CACHE`); la chiave comprende lo schema JSON.
 
