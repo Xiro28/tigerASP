@@ -1,10 +1,12 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 980" width="1240" height="980" font-family="system-ui, -apple-system, Segoe UI, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1300 1010" width="1300" height="1010" font-family="system-ui, -apple-system, Segoe UI, sans-serif">
   <defs>
     <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#5d6762"/></marker>
     <marker id="r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#c2453a"/></marker>
     <marker id="t" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#2f7d55"/></marker>
+    <marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#2c5f8a"/></marker>
     <style>
       .llm { fill: #e8f0f7; stroke: #2c5f8a; stroke-width: 1.8; }
+      .agent { fill: #dce8f3; stroke: #2c5f8a; stroke-width: 2.6; }
       .chk { fill: #e7f2ec; stroke: #2f7d55; stroke-width: 1.8; }
       .dec { fill: #efe9f6; stroke: #7a5aa6; stroke-width: 1.8; }
       .tpl { fill: #f8f0e1; stroke: #b9862f; stroke-width: 1.8; }
@@ -18,45 +20,72 @@
       .ln { fill: none; stroke: #5d6762; stroke-width: 1.6; }
       .bad { fill: none; stroke: #c2453a; stroke-width: 1.6; }
       .ok { fill: none; stroke: #2f7d55; stroke-width: 1.6; }
+      .call { fill: none; stroke: #2c5f8a; stroke-width: 2.2; }
+      .step { fill: none; stroke: #2c5f8a; stroke-width: 1.4; stroke-dasharray: 3 4; }
       .use { fill: none; stroke: #b9862f; stroke-width: 1.5; stroke-dasharray: 5 4; }
       .lab { fill: #5d6762; font-size: 11.5px; }
+      .labb { fill: #2c5f8a; font-size: 11.5px; font-weight: 600; }
       .labr { fill: #c2453a; font-size: 11.5px; }
-      .labg { fill: #2f7d55; font-size: 11.5px; }
     </style>
   </defs>
-  <rect width="1240" height="980" fill="#f6f7f4"/>
+  <rect width="1300" height="1010" fill="#f6f7f4"/>
   <text class="tl" x="30" y="40">tigerASP v2: one agent with tools, working in the folder of a problem</text>
-  <text class="s" x="30" y="62">Every step is a new conversation: the list of the folder's files, then the task. State lives only in the folder. Decisions are JSON answers (structured output).</text>
+  <text class="s" x="30" y="62">Left: the steps of a command. Right: what every blue step is, the agent's loop of tool calls on the folder. State lives only in the folder.</text>
 
-  <!-- folder panel -->
-  <rect class="pan" x="900" y="90" width="310" height="560" rx="10"/>
-  <text class="k" x="918" y="114">THE FOLDER (THE ONLY STATE)</text>
-  <text class="m" x="918" y="140">problem.md, instances/</text>
-  <text class="s" x="918" y="156">  inputs: never written by the agent</text>
-  <text class="m" x="918" y="182">analysis.json</text>
-  <text class="m" x="918" y="204">encodings/encoding_K.lp (+.json)</text>
-  <text class="m" x="918" y="226">runs/encoding_K.json</text>
-  <text class="s" x="918" y="242">  per instance: outcome, seconds,</text>
-  <text class="s" x="918" y="258">  ground rules by origin</text>
-  <text class="m" x="918" y="284">failures.json  F1, F2, ...</text>
-  <text class="m" x="918" y="306">votes/vote_K.json</text>
-  <text class="m" x="918" y="328">subtasks/  S1.json ... chosen.json</text>
-  <text class="m" x="918" y="350">templates/ S1.lp, S1.tests.yaml,</text>
-  <text class="m" x="918" y="366">           S1.json (measurements)</text>
-  <text class="m" x="918" y="392">conversations/, history.jsonl</text>
-  <text class="s" x="918" y="408">  for the page, hidden from the agent</text>
-  <text class="k" x="918" y="446">TOOLS (DETERMINISTIC)</text>
-  <text class="m" x="918" y="470">ls · cat · grep · echo</text>
-  <text class="m" x="918" y="490">time   seconds + ground rules</text>
-  <text class="m" x="918" y="510">clingo templates expanded by</text>
-  <text class="m" x="918" y="526">       dumbo-asp, then run</text>
-  <text class="m" x="918" y="546">search_templates  k closest</text>
-  <text class="s" x="918" y="580">echo never writes an input or a</text>
-  <text class="s" x="918" y="596">file of the framework.</text>
-  <text class="k" x="918" y="626">COMMANDS: solve · decompose · code</text>
-  <text class="k" x="918" y="642">          run --encoding-n=K</text>
+  <!-- ============ right: the agent and its tool calls ============ -->
+  <rect class="agent" x="910" y="90" width="370" height="150" rx="10"/>
+  <text class="h" x="928" y="116">The agent (one LLM)</text>
+  <text class="s" x="928" y="138">each step is a new conversation:</text>
+  <text class="m" x="928" y="157">system prompt + folder listing + task</text>
+  <text class="s" x="928" y="178">it calls tools until it answers, with</text>
+  <text class="m" x="928" y="197">&lt;strategy&gt; + ```asp```  or  JSON (schema)</text>
+  <text class="s" x="928" y="220">at most TOOL_CALLS = 12 turns, then it must answer</text>
 
-  <!-- analysis -->
+  <path class="call" d="M1080 240 L1080 300" marker-end="url(#b)"/>
+  <text class="labb" x="918" y="268">tool call</text>
+  <text class="m" x="918" y="286">{name, arguments}</text>
+  <path class="call" d="M1190 300 L1190 240" marker-end="url(#b)"/>
+  <text class="labb" x="1200" y="268">result</text>
+  <text class="m" x="1200" y="286">≤ 4,000 chars</text>
+
+  <rect class="chk" x="910" y="300" width="370" height="200" rx="10"/>
+  <text class="h" x="928" y="326">Tools (code, deterministic)</text>
+  <text class="s" x="928" y="344">the model gives only contents; the code runs them</text>
+  <text class="m" x="928" y="370">ls · cat · grep</text><text class="s" x="1068" y="370">read the folder</text>
+  <text class="m" x="928" y="392">echo</text><text class="s" x="1068" y="392">write notes (never the inputs</text>
+  <text class="s" x="1068" y="408">or the framework's files)</text>
+  <text class="m" x="928" y="430">clingo</text><text class="s" x="1068" y="430">expand the templates (dumbo-asp),</text>
+  <text class="s" x="1068" y="446">run on an instance (30 s + 30 s)</text>
+  <text class="m" x="928" y="468">time</text><text class="s" x="1068" y="468">seconds + ground rules</text>
+  <text class="m" x="928" y="488">search_templates</text><text class="s" x="1068" y="488">k closest (embeddings)</text>
+  <path class="ln" d="M1095 500 L1095 548" marker-end="url(#a)"/>
+  <path class="ln" d="M1060 548 L1060 500" marker-end="url(#a)"/>
+  <text class="lab" x="1104" y="528">read · write · run on instances/</text>
+
+  <rect class="pan" x="910" y="548" width="370" height="380" rx="10"/>
+  <text class="k" x="928" y="572">THE FOLDER (THE ONLY STATE)</text>
+  <text class="m" x="928" y="598">problem.md, instances/*.lp, .expected</text>
+  <text class="s" x="928" y="614">  the inputs: never written by the agent</text>
+  <text class="m" x="928" y="640">analysis.json</text>
+  <text class="m" x="928" y="660">encodings/encoding_K.lp (+ .json)</text>
+  <text class="m" x="928" y="680">runs/encoding_K.json</text>
+  <text class="s" x="928" y="696">  per instance: outcome, seconds, ground rules by origin</text>
+  <text class="m" x="928" y="720">failures.json   F1, F2, ...</text>
+  <text class="m" x="928" y="740">votes/vote_K.json</text>
+  <text class="m" x="928" y="760">subtasks/   S1.json ... chosen.json</text>
+  <text class="m" x="928" y="780">templates/  S1.lp, S1.tests.yaml, S1.json</text>
+  <text class="m" x="928" y="806">conversations/, history.jsonl</text>
+  <text class="s" x="928" y="822">  for the page, hidden from the agent</text>
+  <text class="s" x="928" y="852">The framework writes the artifacts from the</text>
+  <text class="s" x="928" y="868">agent's answers (code, JSON), never the agent.</text>
+  <text class="k" x="928" y="900">COMMANDS: solve · decompose · code</text>
+  <text class="k" x="928" y="916">          run --encoding-n=K</text>
+
+  <!-- the steps are runs of the loop -->
+  <path class="step" d="M590 112 C700 100 820 110 910 125" marker-end="url(#b)"/>
+  <text class="labb" x="640" y="94">every blue box is one step of the agent</text>
+
+  <!-- ============ left: the steps ============ -->
   <rect class="llm" x="330" y="90" width="260" height="70" rx="9"/>
   <text class="h" x="346" y="114">Analysis</text>
   <text class="m" x="346" y="136">{"decompose": bool, "why": str}</text>
@@ -67,7 +96,6 @@
   <path class="ln" d="M520 160 L640 300" marker-end="url(#a)"/>
   <text class="lab" x="590" y="200">true: B</text>
 
-  <!-- branch A -->
   <rect class="llm" x="40" y="210" width="380" height="100" rx="9"/>
   <text class="h" x="56" y="234">A. Direct encoding</text>
   <text class="s" x="56" y="254">search_templates, apply them, write the rest, try with clingo</text>
@@ -81,7 +109,8 @@
   <path class="ln" d="M230 310 L230 350" marker-end="url(#a)"/>
 
   <path class="bad" d="M40 380 C0 380 0 260 40 260" marker-end="url(#r)"/>
-  <text class="labr" x="242" y="326">clingo error (red loop): fixed</text><text class="labr" x="242" y="341">at once, ×3 in a row, not an attempt</text>
+  <text class="labr" x="242" y="326">clingo error (red loop): fixed</text>
+  <text class="labr" x="242" y="341">at once, ×3 in a row, not an attempt</text>
 
   <rect class="dat" x="40" y="470" width="180" height="40" rx="8"/>
   <text class="h" x="56" y="495">correct: done</text>
@@ -99,7 +128,6 @@
   <path class="ln" d="M550 520 L640 420" marker-end="url(#a)"/>
   <text class="lab" x="558" y="545">decompose</text>
 
-  <!-- branch B -->
   <rect class="dec" x="600" y="300" width="270" height="118" rx="9"/>
   <text class="h" x="616" y="324">B. Decomposer + checker (v1)</text>
   <text class="s" x="616" y="344">subtasks: goal, description, in, visible,</text>
@@ -112,7 +140,6 @@
   <text class="m" x="616" y="496">{"implement": ["S1", ...]}</text>
   <path class="ln" d="M735 418 L735 450" marker-end="url(#a)"/>
 
-  <!-- subtasks -->
   <rect class="pan" x="330" y="600" width="540" height="150" rx="10"/>
   <text class="k" x="346" y="622">EACH CHOSEN SUBTASK (IN PARALLEL WITH THE STRATEGY "subtasks")</text>
   <rect class="chk" x="346" y="636" width="160" height="96" rx="8"/>
@@ -134,27 +161,27 @@
   <path class="ok" d="M686 684 L706 684" marker-end="url(#t)"/>
   <path class="ln" d="M735 512 L735 600" marker-end="url(#a)"/>
 
-  <!-- final -->
-  <rect class="llm" x="330" y="800" width="380" height="110" rx="9"/>
-  <text class="h" x="346" y="824">Final encoding (no composer, no adapters)</text>
-  <text class="m" x="346" y="846">__apply_template__("tiger/S1", (in, pred), ...).</text>
-  <text class="s" x="346" y="866">the agent chooses the templates, adds its own rules;</text>
-  <text class="s" x="346" y="884">sees the failed direct encodings, the measurements</text>
-  <text class="s" x="346" y="900">then: run on every instance, as in A</text>
-  <path class="use" d="M780 750 L640 800" marker-end="url(#a)"/>
-  <text class="lab" x="720" y="785">applies</text>
+  <rect class="llm" x="40" y="800" width="400" height="110" rx="9"/>
+  <text class="h" x="56" y="824">Final encoding (no composer, no adapters)</text>
+  <text class="m" x="56" y="846">__apply_template__("tiger/S1", (in, pred), ...).</text>
+  <text class="s" x="56" y="866">the agent chooses the templates, adds its own rules;</text>
+  <text class="s" x="56" y="884">sees the failed direct encodings, the measurements</text>
+  <text class="s" x="56" y="900">then: run on every instance, as in A</text>
+  <path class="use" d="M480 750 L330 800" marker-end="url(#a)"/>
+  <text class="lab" x="420" y="785">applies</text>
 
-  <rect class="llm" x="760" y="800" width="440" height="110" rx="9"/>
-  <text class="h" x="776" y="824">Blame (wrong final encoding)</text>
-  <text class="s" x="776" y="846">too large or slow: the subtask with ≥ half the ground rules</text>
-  <text class="s" x="776" y="864">(counted by origin, from the AST of the expansion)</text>
-  <text class="s" x="776" y="884">else the agent: </text>
-  <text class="m" x="870" y="884">{"subtask": "S1" | ... | "none"}</text>
-  <text class="s" x="776" y="902">it is implemented again; max 5 final attempts</text>
-  <path class="bad" d="M710 855 L760 855" marker-end="url(#r)"/>
-  <path class="bad" d="M980 800 C980 760 900 700 870 690" marker-end="url(#r)"/>
-  <text class="labr" x="930" y="760">reimplement</text>
+  <rect class="llm" x="470" y="800" width="410" height="110" rx="9"/>
+  <text class="h" x="486" y="824">Blame (wrong final encoding)</text>
+  <text class="s" x="486" y="846">too large or slow: the subtask with ≥ half the ground rules</text>
+  <text class="s" x="486" y="864">(counted by origin, from the AST of the expansion)</text>
+  <text class="s" x="486" y="884">else the agent: </text>
+  <text class="m" x="580" y="884">{"subtask": "S1" | ... | "none"}</text>
+  <text class="s" x="486" y="902">it is implemented again; max 5 final attempts</text>
+  <path class="bad" d="M440 855 L470 855" marker-end="url(#r)"/>
+  <path class="bad" d="M760 800 C760 780 775 760 780 734" marker-end="url(#r)"/>
+  <text class="labr" x="790" y="785">reimplement</text>
 
-  <text class="s" x="30" y="950">Workers (JSON): LLM servers + strategy multi-problem (one problem per worker) or subtasks (the subtasks of one problem spread over the workers).</text>
-  <text class="s" x="30" y="968">Limits: ERROR_FIXES 3 · MAX_ATTEMPTS 5 per phase · VOTES 3 · TOOL_CALLS 12 turns per step.</text>
+  <text class="s" x="30" y="950">Colours: blue = a step of the agent (the loop on the right) · green = code, no LLM · purple = the decomposer and its checker (LLM, from v1) · orange = template.</text>
+  <text class="s" x="30" y="970">Workers (JSON): LLM servers + strategy multi-problem (one problem per worker) or subtasks (the subtasks of one problem spread over the workers).</text>
+  <text class="s" x="30" y="990">Limits: ERROR_FIXES 3 · MAX_ATTEMPTS 5 per phase · VOTES 3 · TOOL_CALLS 12 turns per step.</text>
 </svg>
