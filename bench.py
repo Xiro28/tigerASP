@@ -177,16 +177,20 @@ def prepare_folder(problem: dict, path: Path) -> Folder:
 
 
 def final_program(folder: Folder) -> str:
-    """The last encoding of the agent with its templates expanded ("" when there is none or it cannot be expanded)."""
-    found = folder.encodings()
-    return expand(folder.encoding(found[-1]), folder.templates())[0] if found else ""
+    """The encoding the agent ends with (the one kept, else the last) as it ran, its templates expanded ("" when there
+    is none or it cannot be expanded)."""
+    k = folder.kept()
+    if k is None:
+        return ""
+    program = folder.program(k)
+    return program if program is not None else expand(folder.encoding(k), folder.templates())[0]
 
 
 def agent_fields(folder: Folder) -> dict:
-    """What the agent did in a run: the outcome of its last encoding on the instances it saw, the encodings, the
+    """What the agent did in a run: the outcome of the encoding it ends with (Folder.kept) on the instances it saw, the encodings, the
     attempts, the decomposition and the subtasks implemented."""
-    found = folder.encodings()
-    run = folder.run(found[-1]) if found else None
+    found, k = folder.encodings(), folder.kept()
+    run = folder.run(k) if k else None
     decomposition = folder.decomposition()
     return {"outcome": (run or {}).get("status", "none"), "encodings": len(found), "attempts": len(folder.failures()),
             "decomposed": decomposition is not None, "subtasks": len(decomposition.subtasks) if decomposition else 0,

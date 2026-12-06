@@ -43,7 +43,7 @@ def run_encoding(folder: Folder, k: int) -> dict:
                   "by_origin": dict(sum((Counter(i["by_origin"]) for i in instances.values()), Counter()).most_common())}
         if unsat := first_unsat(instances, folder.instances()):
             result["unsat"] = {"instance": unsat} | unsat_causes(program, folder.instances()[unsat], origins, rules)
-    folder.save_run(k, result)
+    folder.save_run(k, result, "" if error else program)
     folder.event("run", f"encoding {k}: {summary(result)}", encoding=k, status=result["status"])
     return result
 

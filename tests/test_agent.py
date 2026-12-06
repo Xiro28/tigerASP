@@ -299,3 +299,18 @@ def test_an_unsat_run_names_the_constraint_without_which_it_has_answer_sets(fold
     assert result["unsat"]["instance"] == "i1" and result["unsat"]["of"] == 2
     assert [(c["line"], c["rule"]) for c in result["unsat"]["found"]] == [(3, "#false :- reach(c).")]
     assert "line 3: #false :- reach(c)." in runner.report(result)
+
+
+def test_after_the_last_final_attempt_the_last_encoding_that_runs_is_kept(folder):
+    from core import runner
+    agent = Agent(folder, FakeLLM(codes=[]))
+    broken = folder.add_encoding(BROKEN, {"step": "final", "phase": "final"})
+    runner.run_encoding(folder, broken)
+    assert agent.kept(broken) == broken and folder.kept() == broken  # none runs: the last one
+    wrong = folder.add_encoding(WRONG, {"step": "final", "phase": "final"})
+    runner.run_encoding(folder, wrong)
+    last = folder.add_encoding(BROKEN, {"step": "final", "phase": "final"})
+    runner.run_encoding(folder, last)
+    assert folder.kept() == last  # a new encoding: the round ends with it, unless kept again
+    assert agent.kept(last) == wrong and folder.kept() == wrong
+    assert folder.program(wrong).strip() == WRONG  # scored as it ran

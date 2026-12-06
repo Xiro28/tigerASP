@@ -316,7 +316,7 @@ On example, its constraints removed one at a time (4 of 4): without one of these
    ```
 2. **Otherwise the agent names it.** It reads the encoding, the report and the applied subtasks, and answers with the schema `{"subtask": {"enum": ["S1", "S2", "none"]}}`. `none` means the encoding's own rules.
 
-The failure is recorded with that subtask. The subtask is implemented again (its tests stay; its failures are in the task), and then a new final encoding is written. A final encoding that does not run is fixed like a direct one (§5) and is not an attempt. After `MAX_ATTEMPTS` (5) final attempts the last encoding is kept.
+The failure is recorded with that subtask. The subtask is implemented again (its tests stay; its failures are in the task), and then a new final encoding is written. A final encoding that does not run is fixed like a direct one (§5) and is not an attempt. After `MAX_ATTEMPTS` (5) final attempts, the encoding kept is the last one that runs (with wrong results); the very last one only when none before it runs. It is saved as `{"encoding": K}` and scored as it ran: every run saves its program with the templates expanded as they were then, since a subtask implemented again later changes its template. On ball_sort (2026-12-06) the last of 22 encodings did not expand (a dumbo-asp error), while encoding 14 ran and gave answer sets.
 
 ---
 

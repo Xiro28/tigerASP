@@ -29,6 +29,8 @@ analisi ─► A: encoding diretto ─► run sulle istanze ─► corretto: fin
 | `analysis.json` | la scelta iniziale: `{"decompose": false, "why": "..."}` |
 | `encodings/encoding_K.lp` (+ `.json`) | gli encoding, numerati da 1; il json dice passo, fase, strategia e conversazione |
 | `runs/encoding_K.json` | come è andato l'encoding K su ogni istanza: esito, secondi di grounding e solving, regole ground divise per origine |
+| `runs/encoding_K.lp` | il programma che è girato: l'encoding con i template espansi com'erano in quel momento |
+| `kept.json` | `{"encoding": K}`: l'encoding con cui finisce il giro dopo 5 encoding finali falliti |
 | `failures.json` | i tentativi falliti: `F1`, `F2`, ... con la strategia e cosa è andato storto |
 | `votes/vote_K.json` | i voti: le N risposte, la probabilità e la decisione |
 | `subtasks/` | la decomposizione (un json per subtask) e `chosen.json` |
@@ -55,7 +57,7 @@ L'agente può scrivere file suoi (note, prove) ma non i file del framework: gli 
 - se un'istanza è troppo grande o troppo lenta e un subtask fa almeno metà delle regole ground, la colpa è sua (le statistiche sono divise per origine con l'AST: ogni predicato è attribuito al template che lo definisce);
 - altrimenti l'agente sceglie il subtask colpevole (JSON con un enum degli id), oppure `none` (le regole sue).
 
-Il subtask colpevole viene reimplementato con i suoi fallimenti, poi si scrive di nuovo l'encoding finale, fino a 5 tentativi.
+Il subtask colpevole viene reimplementato con i suoi fallimenti, poi si scrive di nuovo l'encoding finale, fino a 5 tentativi. Dopo 5 encoding finali falliti si tiene l'ultimo encoding che gira (con risultati sbagliati); l'ultimo in assoluto solo se nessuno di quelli prima gira. Il benchmark valuta quell'encoding com'è girato, con i template di allora: su ball_sort (2026-12-06) l'ultimo encoding era un errore di dumbo-asp, mentre l'encoding 14 girava.
 
 ## I comandi
 

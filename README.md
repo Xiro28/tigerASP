@@ -44,6 +44,8 @@ problem.md, instances/<name>.lp, .expected  the inputs (never written by the age
 analysis.json                               {"decompose": bool, "why": str}
 encodings/encoding_K.lp, encoding_K.json    the encodings, numbered from 1, and what each tried
 runs/encoding_K.json                        per instance: outcome, seconds, ground rules, by origin, the heaviest rules of the encoding; unsat: the constraints that make it UNSAT
+runs/encoding_K.lp                          the program that ran: the encoding with its templates expanded as they were then
+kept.json                                   {"encoding": K}: the encoding the round ends with after 5 failed final encodings
 failures.json                               [{"id": "F1", "phase", "encoding", "subtask", "text"}]
 votes/vote_K.json                           {"answers": [...], "p": 0.667, "decision": true, ...}
 subtasks/                                   decomposition.json, S1.json, ..., chosen.json

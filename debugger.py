@@ -108,10 +108,11 @@ def collection_path(name: str) -> Path:
 
 
 def folder_summary(path: Path) -> dict:
-    """One folder in the list: its id, its problem, its last encoding and its outcome, whether a command runs on it."""
+    """One folder in the list: its id, its problem, the encoding it ends with (Folder.kept) and its outcome, whether a
+    command runs on it."""
     folder = Folder(path)
-    found = folder.encodings()
-    run = folder.run(found[-1]) if found else None
+    found, k = folder.encodings(), folder.kept()
+    run = folder.run(k) if k else None
     return {"id": str(path.relative_to(RESULTS)), "problem": problem_name(path), "encodings": len(found),
             "status": (run or {}).get("status", ""), "right": right_of(run), "running": running_of(folder),
             "modified": path.stat().st_mtime}

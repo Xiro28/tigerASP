@@ -80,6 +80,7 @@ class Folder:
         """Save a new encoding (the next number) with its info; its number."""
         with _lock:
             k = max(self.encodings(), default=0) + 1
+            (self.path / "kept.json").unlink(missing_ok=True)  # a new encoding: the round ends with it, unless kept again
             self.write(f"encodings/encoding_{k}.lp", code.strip() + "\n")
             self.write_json(f"encodings/encoding_{k}.json", info | {"encoding": k, "time": round(time.time())})
         return k
@@ -88,9 +89,25 @@ class Folder:
         """How encoding k ran (None when it was never run)."""
         return self.read(f"runs/encoding_{k}.json")
 
-    def save_run(self, k: int, result: dict) -> None:
-        """Save how encoding k ran."""
+    def save_run(self, k: int, result: dict, program: str = "") -> None:
+        """Save how encoding k ran, and the program that ran (its templates expanded as they were then)."""
         self.write_json(f"runs/encoding_{k}.json", result)
+        if program:
+            self.write(f"runs/encoding_{k}.lp", program)
+
+    def program(self, k: int) -> str | None:
+        """The program encoding k ran as, its templates expanded (None when it never ran or did not expand)."""
+        file = self.path / "runs" / f"encoding_{k}.lp"
+        return file.read_text(encoding="utf-8") if file.exists() else None
+
+    def keep(self, k: int) -> None:
+        """Encoding k is the one the round ends with (kept.json)."""
+        self.write_json("kept.json", {"encoding": k})
+
+    def kept(self) -> int | None:
+        """The encoding the round ends with: the one kept, else the last one (None when there is none)."""
+        found = self.encodings()
+        return (self.read("kept.json") or {}).get("encoding") or (found[-1] if found else None)
 
     # ------------------------------------------------------------ attempts, failures, votes
 

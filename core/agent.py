@@ -335,11 +335,20 @@ class Agent:
             blamed = self.blame(k, result)
             self.failed(k, result, "final", blamed)
             if len(self.folder.failures("final")) >= MAX_ATTEMPTS:
-                self.folder.event("decision", f"{MAX_ATTEMPTS} final encodings failed: the last one is kept")
-                return k
+                return self.kept(k)
             subtask = next((s for s in decomposition.subtasks if s.id == blamed), None)
             if subtask:
                 self.implement(subtask, self.llm)
+
+    def kept(self, k: int) -> int:
+        """The encoding kept after MAX_ATTEMPTS failed final encodings: the last one that runs (with wrong results), or
+        the last one, k, when none before it runs."""
+        running = [n for n in self.folder.encodings() if (self.folder.run(n) or {}).get("status", "error") != "error"]
+        kept = running[-1] if running else k
+        why = "the last one that runs" if running else "none runs, the last one"
+        self.folder.event("decision", f"{MAX_ATTEMPTS} final encodings failed: {why} is kept, encoding {kept}", encoding=kept)
+        self.folder.keep(kept)
+        return kept
 
     def final_text(self) -> str:
         """The task of the final encoding: the direct encoding that failed, the attempts, the last final encoding."""
