@@ -2,7 +2,7 @@
 the text of a file, keywords) and the framework does the rest, so there is no command to get wrong.
 
     ls                list the files of the folder (or of a folder in it)
-    cat               read a file
+    cat               read a file, in blocks (BLOCK_LINES lines, BLOCK_CHARS characters at most)
     grep              search the files for a regular expression
     echo              write a file (never problem.md or instances/)
     time              measure a run of an encoding file on an instance: seconds of grounding and solving, ground rules
@@ -21,6 +21,8 @@ from core.templater import expand
 from core.template_search import DESCRIPTION as SEARCH, Search
 
 RESULT_CHARS = 6000  # a result longer than this is cut
+BLOCK_LINES = 80  # lines of a block of a file read with cat
+BLOCK_CHARS = 3000  # characters of a block of a file read with cat
 ADAPT = ("\n\nA template whose predicates have other arguments than yours (a pair (R,C) where you have R,C, a size where "
          "you have another number) still applies: rename its predicates to predicates of your own and write rules around "
          "the application that convert, before it (given((R,C),V) :- clue(R,C,V).) and after it (out(R,C,V) :- "
@@ -43,6 +45,24 @@ def spec(name: str, description: str, **params: str) -> dict:
                                              "parameters": {"type": "object", "properties": properties, "required": required}}}
 
 
+def block(text: str, path: str, start: int) -> str:
+    """A block of a file read with cat: from line start, at most BLOCK_LINES lines and BLOCK_CHARS characters (a longer
+    line comes alone, cut); the whole text when it fits in one block, else the block with where it is and how to get the
+    next one."""
+    lines = text.splitlines()
+    if start <= 1 and len(lines) <= BLOCK_LINES and len(text) <= BLOCK_CHARS:
+        return text
+    if not 1 <= start <= len(lines):
+        return f"{path} has {len(lines)} lines: start must be between 1 and {len(lines)}"
+    end, size = start - 1, 0
+    while end < len(lines) and end - start + 1 < BLOCK_LINES and (end == start - 1 or size + len(lines[end]) + 1 <= BLOCK_CHARS):
+        size += len(lines[end]) + 1
+        end += 1
+    body = "\n".join(lines[start - 1:end])[:BLOCK_CHARS]
+    more = f"; the next block: cat with path {path} and start {end + 1}" if end < len(lines) else " (the end of the file)"
+    return f"{body}\n... lines {start}-{end} of {len(lines)}{more}"
+
+
 class Tools:
     """The tools of the agent on one folder."""
 
@@ -53,7 +73,9 @@ class Tools:
         """The tools, as the LLM gets them."""
         instance = "the name of an instance (e.g. c1 for instances/c1.lp), or empty for none"
         return [spec("ls", "List the files of the problem folder, with their size.", **{"path?": "a folder in it (default: all)"}),
-                spec("cat", "Read a file of the problem folder.", path="its path in the folder"),
+                spec("cat", f"Read a file of the problem folder, in blocks of at most {BLOCK_LINES} lines and {BLOCK_CHARS} "
+                     "characters: a longer file comes one block at a time, and the result says how to get the next one.",
+                     path="its path in the folder", **{"start?": "the first line of the block (default 1)"}),
                 spec("grep", "Search the files of the folder for a regular expression; the matching lines.", pattern="a Python regular expression",
                      **{"path?": "a file or folder in it (default: all)"}),
                 spec("echo", "Write a file in the folder (created or replaced): notes, facts to try. Never problem.md, instances/ or "
@@ -85,11 +107,11 @@ class Tools:
         lines = self.folder.listing().splitlines()
         return "\n".join(line for line in lines if line.startswith(path.strip("./"))) or f"nothing in {path}"
 
-    def cat(self, path: str) -> str:
+    def cat(self, path: str, start: str = "1") -> str:
         file = self.folder.inside(path)
         if not file.is_file() or not self.folder.visible(file):
             return f"there is no file {path} (see ls)"
-        return file.read_text(encoding="utf-8", errors="replace")
+        return block(file.read_text(encoding="utf-8", errors="replace"), path, int(start or 1))
 
     def grep(self, pattern: str, path: str = "") -> str:
         found, regex = [], re.compile(pattern)

@@ -255,3 +255,15 @@ def test_a_repeated_call_is_not_run(folder):
     assert [c for n, c in results if n == "think"] == ["Guess the colour of every node."] * 2  # two thinks, both run
     clingo = [c for n, c in results if n == "clingo"]
     assert "status: SAT" in clingo[0] and clingo[1] == SAME
+
+
+def test_cat_gives_a_long_file_in_blocks(folder):
+    from core.tools import BLOCK_LINES
+    tools = Tools(folder, FakeLLM(), [])
+    tools("echo", {"path": "notes/long.lp", "text": "\n".join(f"p({i})." for i in range(1, 201))})
+    first = tools("cat", {"path": "notes/long.lp"})
+    assert first.startswith("p(1).") and f"p({BLOCK_LINES})." in first and f"p({BLOCK_LINES + 1})." not in first
+    assert f"lines 1-{BLOCK_LINES} of 200; the next block: cat with path notes/long.lp and start {BLOCK_LINES + 1}" in first
+    last = tools("cat", {"path": "notes/long.lp", "start": "161"})
+    assert last.startswith("p(161).") and "lines 161-200 of 200 (the end of the file)" in last
+    assert "start must be between 1 and 200" in tools("cat", {"path": "notes/long.lp", "start": "300"})

@@ -93,13 +93,20 @@ Why: in the run of 2026-12-06 with reasoning on every turn, most steps of ball_s
 | tool | input | result |
 |---|---|---|
 | `ls` | an optional folder | the visible files with their size |
-| `cat` | a path | the file |
+| `cat` | a path, an optional first line | the file, in blocks of at most 80 lines and 3,000 characters |
 | `grep` | a regular expression, an optional path | `path:line: text` for each match |
 | `echo` | a path, the whole text | written, or the reason it is refused |
 | `time` | an encoding file, an instance | `SAT: grounding 0.005 s, solving 0.002 s, 700 ground rules` |
 | `clingo` | code or a file, an optional instance | status, seconds, ground rules, clingo's messages, up to 3 answer sets (the optimal ones when the code optimizes) |
 | `search_templates` | keywords | the 8 library templates closest by embedding, prefixed `@dumbo/`, and how to adapt their arguments |
 | `think` | a question | the conclusions of a call with reasoning on the conversation so far |
+
+**Files in blocks.** `cat` does not give a long file whole, so a large instance or a long encoding does not fill the conversation. A block is at most 80 lines and 3,000 characters; a single longer line comes alone, cut. A file that fits in one block comes whole and unchanged. Otherwise the block ends with its place and the call for the next one:
+
+```
+... lines 1-80 of 200; the next block: cat with path notes/long.lp and start 81
+... lines 161-200 of 200 (the end of the file)
+```
 
 Before running, `clingo` and `time` expand every `__apply_template__` call with dumbo-asp: the templates of the folder's subtasks (`tiger/S1`, ...) and those of the library (`@dumbo/<name>`). A tool run stops after 30 s of grounding and 30 s of solving.
 

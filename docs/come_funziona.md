@@ -76,12 +76,14 @@ Sono deterministici: il modello dà solo i contenuti (un percorso, un testo, del
 
 | tool | cosa fa |
 |---|---|
-| `ls`, `cat`, `grep` | leggono la cartella (senza i file interni) |
+| `ls`, `cat`, `grep` | leggono la cartella (senza i file interni); `cat` dà i file a blocchi |
 | `echo` | scrive un file dell'agente (mai `problem.md`, un'istanza o un file del framework) |
 | `time` | secondi di grounding e solving e regole ground di un encoding su un'istanza |
 | `clingo` | gira codice ASP su un'istanza, dopo aver espanso i template con dumbo-asp (`tiger/S<k>` della cartella e `@dumbo/...` della libreria) |
 | `search_templates` | i k template della libreria più vicini a delle parole chiave (embedding) |
 | `think` | ragiona su una domanda e restituisce le conclusioni |
+
+**File a blocchi.** `cat` non dà un file lungo tutto intero, così un'istanza grande o un encoding lungo non riempiono la conversazione di token. Un blocco ha al massimo 80 righe e 3.000 caratteri; un file che sta in un blocco arriva intero. Altrimenti il blocco finisce con dove si trova e come chiedere il successivo (`... lines 1-80 of 200; the next block: cat with path ... and start 81`); l'agente legge il blocco dopo solo se gli serve.
 
 **Il ragionamento è un tool.** L'agente risponde senza thinking e decide lui quando ragionare: chiama `think` con una domanda (per esempio "perché l'encoding 8 lascia una bottiglia mezza piena?").
 
