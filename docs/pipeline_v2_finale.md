@@ -109,7 +109,7 @@ Attempts done: 2. List of failures:
 
 **Files in blocks.** `cat` gives a file in blocks, not whole, so that a long file (a large instance, a long encoding) does not fill the conversation with tokens. A block is at most 80 lines and 3,000 characters. A file that fits in one block comes whole. Otherwise `cat` gives the first block, which ends with `... (more of this file: call next_block)`, and the `next_block` tool, with no arguments, gives the next block of the same file, up to `... (the end of the file)`. No line numbers to handle: the agent calls `next_block` only if it needs more.
 
-**Templates without their wrapping.** The framework wraps the rules of a subtask into a template (`__template__`, `__doc__`, `__end__`), so the agent never writes that wrapping. `cat` shows a template of `templates/` without it. On ball_sort (2026-12-06), when the agent implemented S5 again, it read `templates/S5.lp` and copied the wrapping. Wrapped twice, the template was refused by dumbo-asp in 7 of the 22 encodings.
+**Templates without their wrapping.** The framework wraps the rules of a subtask into a template (`__template__`, `__doc__`, `__end__`), so the agent never writes that wrapping. `cat` and `grep` show a template of `templates/` without it. On ball_sort (2026-12-06), when the agent implemented S5 again, it read `templates/S5.lp` and copied the wrapping. Wrapped twice, the template was refused by dumbo-asp in 7 of the 22 encodings.
 
 **Reasoning as a tool (`think`).** The agent answers **without thinking**: it turns reasoning on itself, when needed, by calling the `think` tool with a question (for example which strategy to use, or why an encoding fails).
 

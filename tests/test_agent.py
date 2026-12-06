@@ -173,6 +173,8 @@ def test_the_tools_read_and_write_only_the_folder_and_run_the_templates(folder):
     folder.save_template(s1, template_text(s1), {})
     shown = tools("cat", {"path": "templates/S1.lp"})
     assert "__template__" not in shown and "__doc__" not in shown and "__end__" not in shown and "__step(X,Y) :- link(X,Y)." in shown
+    found = tools("grep", {"pattern": "__", "path": "templates"})
+    assert "__step" in found and "__template__" not in found and "__doc__" not in found and "__end__" not in found
     found = tools("clingo", {"code": FINAL + "\n" + "#show reach/1.", "instance": "i1"})
     assert "status: SAT" in found and "reach(c)" in found
     assert tools("time", {"path": "problem.md", "instance": "i1"}).startswith("ERROR")

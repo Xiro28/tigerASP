@@ -5,7 +5,7 @@ the text of a file, keywords) and the framework does the rest, so there is no co
     cat               read a file; a long one in blocks (BLOCK_LINES lines, BLOCK_CHARS characters at most); a template
                       of templates/ without its wrapping (__template__, __doc__, __end__), which the framework adds
     next_block        the next block of the file read with cat
-    grep              search the files for a regular expression
+    grep              search the files for a regular expression (a template without its wrapping, as cat shows it)
     echo              write a file (never problem.md or instances/)
     time              measure a run of an encoding file on an instance: seconds of grounding and solving, ground rules
     clingo            run ASP code (or a file) on an instance, with its templates expanded by dumbo-asp
@@ -102,14 +102,18 @@ class Tools:
         lines = self.folder.listing().splitlines()
         return "\n".join(line for line in lines if line.startswith(path.strip("./"))) or f"nothing in {path}"
 
+    def shown(self, file) -> str:
+        """The text of a file as cat and grep show it: a template of templates/ without its wrapping (the agent sees
+        only the rules of a subtask, the framework wraps them)."""
+        text = file.read_text(encoding="utf-8", errors="replace")
+        in_templates = file.relative_to(self.folder.path).parts[0] == "templates" and file.suffix == ".lp"
+        return unwrapped(text) if in_templates else text
+
     def cat(self, path: str) -> str:
         file = self.folder.inside(path)
         if not file.is_file() or not self.folder.visible(file):
             return f"there is no file {path} (see ls)"
-        text = file.read_text(encoding="utf-8", errors="replace")
-        relative = file.relative_to(self.folder.path)
-        if relative.parts[0] == "templates" and file.suffix == ".lp":
-            text = unwrapped(text)  # the agent sees only the rules of a subtask, never the template's wrapping
+        text = self.shown(file)
         lines = text.splitlines()
         if len(lines) <= BLOCK_LINES and len(text) <= BLOCK_CHARS:
             self.reading = None
@@ -130,7 +134,7 @@ class Tools:
         root = self.folder.inside(path or ".")
         files = [root] if root.is_file() else sorted(f for f in root.rglob("*") if f.is_file() and self.folder.visible(f))
         for f in files:
-            for n, line in enumerate(f.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+            for n, line in enumerate(self.shown(f).splitlines(), 1):
                 found += [f"{f.relative_to(self.folder.path)}:{n}: {line}"] if regex.search(line) else []
         return "\n".join(found) or "no match"
 
