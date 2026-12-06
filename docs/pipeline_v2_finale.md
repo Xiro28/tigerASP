@@ -56,11 +56,17 @@ Attempts done: 2. List of failures:
 
 - **What counts as an attempt:** only an encoding that **runs but gives wrong results** on the instances.
 - **clingo errors** (syntax, grounding) do not count as an attempt and do not enter the list: they are just fixed.
+- **An answer without code** is not fixed like a clingo error: the step gets its own task again, with another seed. The fix prompt only says that the encoding has no code, so the task was lost: on sudoku the final step from the templates answered empty twice, and the fix rewrote from scratch the direct encoding that had already failed.
 - **While working on the whole program**, a failure concerns the whole encoding. The agent looks for the problematic part with clingo's statistics: grounding times and counts.
 - **The AST is used without a decomposition too.** It gives every rule of the encoding with its line. The ground rules, counted by predicate, are tied back to the rules that make them. The report of every run lists, per instance, the rules of the encoding that make the most ground rules, so the agent sees which rule to change. On the direct encoding 17 of ball_sort, instance c1:
   ```
   the encoding's rules with most ground rules: content (lines 18, 32, 34, 36: content(0,B,P,X) :- ball(B,P,X).): 402531;
   constraints on top (line 51: #false :- mv(K,F,T); cnt((K-1),T,C); ...): 134536; top (lines 20, 42, 44, 46: ...): 90134; ...
+  ```
+- **Why a program is UNSAT.** When the program is UNSAT on an instance that must have an answer set, its constraints are removed one at a time (from the AST of the program with its templates expanded) on the smallest such instance. The report says without which constraints it has an answer set, with their line in the encoding or the template they come from. On sudoku:
+  ```
+  On example, its constraints removed one at a time (3 of 3): without one of these it has an answer set: line 39:
+  #false :- 1 != #count { (R,C): assign(R,C,V), block_of(R,C,B) }; value(V); subgrid(K).
   ```
 - **After the decomposition**, a failure must be attributed to a subtask:
   - with the AST it is known which subtask or template every rule of the encoding comes from, so the statistics can be split by subtask;

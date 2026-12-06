@@ -268,3 +268,34 @@ def test_cat_gives_a_long_file_in_blocks(folder):
     last = tools("next_block", {})
     assert last.startswith(f"p({2 * BLOCK_LINES + 1}).") and last.endswith("p(200).\n... (the end of the file)")
     assert tools("next_block", {}).startswith("no file is being read")
+
+
+class SilentOnceLLM(FakeLLM):
+    """The first direct encoding comes without code; then the right one."""
+
+    seeds: list
+
+    def chat(self, messages, tools, think=None, schema=None):
+        self.seeds = getattr(self, "seeds", []) + [self.seed]
+        last = messages[-1]
+        if last["role"] == "tool" and not getattr(self, "silent", False):
+            self.silent = True
+            return {"role": "assistant", "content": "The encoding is ready."}
+        return super().chat(messages, tools, think, schema)
+
+
+def test_an_answer_without_code_gets_the_same_task_again(folder):
+    llm = SilentOnceLLM()
+    assert Agent(folder, llm).solve() == 2
+    assert folder.run(1)["error"] == "your answer has no ```asp block with the code" and folder.run(2)["status"] == "correct"
+    assert folder.encoding_info(2)["step"] == "code" and not folder.failures()  # the task of the step, not the fix of an error
+    assert not any("does not run" in a for a in llm.asked) and 100 in llm.seeds and llm.seed == 0
+
+
+def test_an_unsat_run_names_the_constraint_without_which_it_has_answer_sets(folder):
+    from core import runner
+    k = folder.add_encoding(RIGHT + "\n:- reach(c).\n:- reach(X), not reach(X).", {"step": "code", "phase": "direct"})
+    result = runner.run_encoding(folder, k)
+    assert result["unsat"]["instance"] == "i1" and result["unsat"]["of"] == 2
+    assert [(c["line"], c["rule"]) for c in result["unsat"]["found"]] == [(3, "#false :- reach(c).")]
+    assert "line 3: #false :- reach(c)." in runner.report(result)

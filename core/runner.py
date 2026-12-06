@@ -9,6 +9,9 @@ seconds of grounding and solving, ground rules, and the ground rules counted by 
 encoding's own rules tied to the rules that make them, with their line, through the AST (own_rules): also without a
 decomposition the agent sees which of its rules make the grounding.
 
+When the program is UNSAT on an instance that must have an answer set, its constraints are removed one at a time
+(unsat_causes) on the smallest such instance: the run says without which ones it has an answer set, with their line.
+
 The outcome of the run: error (clingo or dumbo-asp cannot run it: it does not count as an attempt), wrong (it runs, but
 on some instance it is wrong, too large or too slow: an attempt), correct.
 """
@@ -38,6 +41,8 @@ def run_encoding(folder: Folder, k: int) -> dict:
         instances = {name: on_instance(program, facts, folder.expected(name), origins, rules) for name, facts in folder.instances().items()}
         result = {"encoding": k, "status": outcome(instances), "error": first_error(instances), "instances": instances,
                   "by_origin": dict(sum((Counter(i["by_origin"]) for i in instances.values()), Counter()).most_common())}
+        if unsat := first_unsat(instances, folder.instances()):
+            result["unsat"] = {"instance": unsat} | unsat_causes(program, folder.instances()[unsat], origins, rules)
     folder.save_run(k, result)
     folder.event("run", f"encoding {k}: {summary(result)}", encoding=k, status=result["status"])
     return result
@@ -62,6 +67,50 @@ def on_instance(program: str, facts: str, expected, origins: dict[str, str], rul
     if errors and (result["status"] == "UNKNOWN" or (optimize and result["status"] == "SAT" and not result["answers"])):
         errors.append(f"the solving takes more than {SOLVE_EXAMPLE} s and is stopped")
     return found | {"errors": errors, "match": report["match"] if not errors else False}
+
+
+UNSAT_CONSTRAINTS = 30  # constraints removed one at a time, at most, to find why a program is UNSAT (unsat_causes)
+UNSAT_SECONDS = 10  # seconds of grounding and of solving of each of those runs
+
+
+def first_unsat(instances: dict[str, dict], facts: dict[str, str]) -> str | None:
+    """The smallest instance on which the program is UNSAT but must have an answer set (None when there is none)."""
+    unsat = [n for n, i in instances.items() if i["status"] == "UNSAT" and any("must have an answer set" in e for e in i["errors"])]
+    return min(unsat, key=lambda n: len(facts[n])) if unsat else None
+
+
+def unsat_causes(program: str, facts: str, origins: dict[str, str], rules: dict) -> dict:
+    """Why the program is UNSAT on an instance that must have an answer set: its constraints (rules with an empty head,
+    from the AST of the program with its templates expanded) removed one at a time, the program run again without each;
+    found: those without which it has an answer set, each with its text, its line in the encoding when it is one of the
+    encoding's own rules (rules: own_rules), else the template it comes from; tried: the constraints removed, of: all."""
+    statements: list = []
+    try:
+        ast.parse_string(program, statements.append)
+    except RuntimeError:
+        return {"found": [], "tried": 0, "of": 0}
+    constraints = [i for i, s in enumerate(statements) if s.ast_type == ast.ASTType.Rule and s.head.ast_type == ast.ASTType.Literal
+                   and s.head.atom.ast_type == ast.ASTType.BooleanConstant and not s.head.atom.value]
+    own = {text: line for entries in rules.values() for line, text in entries}
+    found = []
+    for i in constraints[:UNSAT_CONSTRAINTS]:
+        rest = "\n".join(str(s) for j, s in enumerate(statements) if j != i)
+        if run_limited(rest + "\n" + facts, models=1, timeout=UNSAT_SECONDS, ground_limit=UNSAT_SECONDS)["status"] == "SAT":
+            text = " ".join(str(statements[i]).split())
+            template = next((origins[p] for p in sorted(predicates(statements[i].body)) if origins.get(p, OWN) != OWN), None)
+            found.append({"rule": text, "line": own.get(text)} | ({"template": template} if text not in own and template else {}))
+    return {"found": found, "tried": min(len(constraints), UNSAT_CONSTRAINTS), "of": len(constraints)}
+
+
+def unsat_text(unsat: dict) -> str:
+    """The constraints that make a program UNSAT, as the agent reads them."""
+    def one(c: dict) -> str:
+        where = f"line {c['line']}" if c.get("line") else f"in the template {c['template']}" if c.get("template") else "the encoding"
+        return f"{where}: {c['rule'][:200]}"
+    head = f"On {unsat['instance']}, its constraints removed one at a time ({unsat['tried']} of {unsat['of']})"
+    if not unsat["found"]:
+        return f"{head}: without any one of them it is still UNSAT, so no constraint alone makes it UNSAT."
+    return f"{head}: without one of these it has an answer set: " + "; ".join(one(c) for c in unsat["found"])
 
 
 def output_of(expected) -> list[str]:
@@ -186,7 +235,7 @@ def report(result: dict) -> str:
     """A run as the agent reads it: per instance the outcome, its errors, seconds and ground rules by origin."""
     if result["status"] == "error":
         return f"The encoding does not run: {result['error']}"
-    lines = [f"Outcome: {summary(result)}"]
+    lines = [f"Outcome: {summary(result)}"] + ([unsat_text(result["unsat"])] if result.get("unsat") else [])
     for name, i in result["instances"].items():
         origins = ", ".join(f"{o} {n}" for o, n in list(i.get("by_origin", {}).items())[:8])
         lines.append(f"- {name}: {i['status']}, grounding {i['ground_s']} s, solving {i['solve_s']} s, {i['rules']} ground rules"

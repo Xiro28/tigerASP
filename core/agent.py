@@ -161,14 +161,31 @@ class Agent:
 
     def written(self, step: str, text, phase: str, llm: LLM | None = None) -> tuple[int, dict]:
         """An encoding written by a step (text(): its task) and run; its clingo errors fixed, ERROR_FIXES at most in
-        a row (they are not attempts)."""
-        k, result = self.encode(step, text(), phase)
-        for _ in range(ERROR_FIXES):
+        a row (they are not attempts). An answer without code is given the same task again, not the fix of an error:
+        the fix of an empty encoding loses the task (on sudoku the final encoding from the templates became a direct
+        one written again from scratch). It is asked with another seed (again)."""
+        task = text()
+        k, result = self.encode(step, task, phase)
+        for n in range(1, ERROR_FIXES + 1):
             if result["status"] != "error":
                 break
+            if result["error"] == NO_CODE:
+                self.folder.event("error", f"encoding {k} has no code: the same task again (not an attempt)", encoding=k)
+                k, result = self.again(step, task, phase, n)
+                continue
             self.folder.event("error", f"encoding {k} does not run: fixed (not an attempt)", encoding=k)
             k, result = self.encode(f"{step}_error", prompt("agent", "error", path=f"encodings/encoding_{k}.lp", clingo_error=result["error"]), phase)
         return k, result
+
+    def again(self, step: str, task: str, phase: str, n: int) -> tuple[int, dict]:
+        """The same task asked again with another seed (the seed + 100 n): with the same seed the same conversation can
+        give the same empty answer."""
+        seed = self.llm.seed
+        self.llm.seed = seed + 100 * n
+        try:
+            return self.encode(step, task, phase)
+        finally:
+            self.llm.seed = seed
 
     def encode(self, step: str, text: str, phase: str) -> tuple[int, dict]:
         """One step that writes an encoding: saved (encodings/), then run on the instances (runs/)."""

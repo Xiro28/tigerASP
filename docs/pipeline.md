@@ -167,7 +167,7 @@ Outcome: correct, 3/3 instances right
 
 That Graeco-Latin run took 9 LLM calls and 35,770 tokens. The agent read the problem and the instances, ran its code with `clingo` on all three instances, and answered with a correct encoding.
 
-**Clingo errors.** When the encoding does not run, the next step gets the encoding's path and clingo's error, and must answer with the fixed code. This happens at most `ERROR_FIXES` (3) times in a row. After that, the last encoding counts as a failed attempt. An answer without an `asp` block counts as an error ("your answer has no ```asp block with the code").
+**Clingo errors.** When the encoding does not run, the next step gets the encoding's path and clingo's error, and must answer with the fixed code. This happens at most `ERROR_FIXES` (3) times in a row. After that, the last encoding counts as a failed attempt. An answer without an `asp` block counts as an error ("your answer has no ```asp block with the code"), but it is not fixed like one: the step is asked its own task again, with another seed (the seed + 100 per try), since the same seed can give the same empty answer. The fix prompt only says that the encoding has no code, so the task was lost: on sudoku (gpt-oss:120b, 2026-12-06) the final step from the templates answered empty twice, and the fix rewrote from scratch the direct encoding that had already failed.
 
 **Wrong results.** A wrong result is an attempt. The code records it as a failure:
 
@@ -293,6 +293,20 @@ top (lines 20, 42, 44, 46: top(0,B,X) :- content(0,B,P,X); cnt(0,B,C); P = C.): 
 ```
 
 A choice rule with a bound is printed by clingo as `#delayed(n) <=> ...`, with no head predicate, so its ground rules are not counted under any key.
+
+**Why a program is UNSAT.** When the program is UNSAT on an instance that must have an answer set, the run takes the smallest such instance and removes the program's constraints one at a time (rules with an empty head, from the AST of the program with its templates expanded; at most 30, each run with 10 s of grounding and 10 s of solving). The report says without which constraints the program has an answer set: an own constraint with its line in the encoding, a template's constraint with the template's name. If no constraint alone does it, the report says so: the cause is in the rules or the choices, not in one constraint. On sudoku, encoding 6 counted over every block at once, because `B` occurs only inside the `#count`:
+
+```
+On example, its constraints removed one at a time (3 of 3): without one of these it has an answer set: line 39:
+#false :- 1 != #count { (R,C): assign(R,C,V), block_of(R,C,B) }; value(V); subgrid(K).
+```
+
+Encoding 7 applied the template without defining `size/1` and `value/1`; the report names the template's constraint on the clues:
+
+```
+On example, its constraints removed one at a time (4 of 4): without one of these it has an answer set: in the template Sudoku:
+#false :- __clue_s((Row,Col),Value); not assign_s((Row,Col),Value).
+```
 
 **When the final encoding is wrong**, the failure is put on one subtask:
 

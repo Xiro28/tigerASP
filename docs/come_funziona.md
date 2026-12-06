@@ -127,6 +127,15 @@ the encoding's rules with most ground rules: content (lines 18, 32, 34, 36: cont
 constraints on top (line 51: ...): 134536; top (lines 20, 42, 44, 46: ...): 90134; ...
 ```
 
+**Perché un programma è UNSAT.** Se il programma è UNSAT su un'istanza che deve avere un answer set, il run prende la più piccola di queste istanze e toglie i vincoli del programma uno alla volta (regole con la testa vuota, dall'AST del programma con i template espansi; al massimo 30, ognuno con 10 s di grounding e 10 s di solving). Il report dice senza quali vincoli il programma ha un answer set: un vincolo dell'encoding con la sua riga, un vincolo di un template con il nome del template. Se nessun vincolo da solo basta, il report lo dice: la causa è nelle regole o nelle scelte. Su sudoku, l'encoding 6 contava su tutti i blocchi insieme, perché `B` compare solo dentro il `#count`:
+
+```
+On example, its constraints removed one at a time (3 of 3): without one of these it has an answer set: line 39:
+#false :- 1 != #count { (R,C): assign(R,C,V), block_of(R,C,B) }; value(V); subgrid(K).
+```
+
+**Risposta senza codice.** Una risposta senza blocco `asp` non è corretta come un errore di clingo: lo step riceve di nuovo il suo stesso compito, con un altro seed (con lo stesso seed può tornare la stessa risposta vuota). Il prompt di correzione dice solo che l'encoding non ha codice e il compito si perdeva: su sudoku lo step finale dai template ha risposto vuoto due volte, e la correzione ha riscritto da zero l'encoding diretto già fallito.
+
 ## La pagina
 
 - **Barra in alto**: la raccolta (le esecuzioni singole o un benchmark), la run da aprire, il riepilogo del benchmark, e "Crea" per una cartella nuova da un problema del benchmark. In alto a destra, i comandi in esecuzione adesso.
