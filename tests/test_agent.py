@@ -171,6 +171,8 @@ def test_the_tools_read_and_write_only_the_folder_and_run_the_templates(folder):
     assert "outside the folder" in tools("cat", {"path": "../x"}) and "instances/i1.lp:1:" in tools("grep", {"pattern": "edge\\(d"})
     s1 = Subtask("S1", "reach", "", ["link/2", "origin/1"], ["reached/1"], code=S1)
     folder.save_template(s1, template_text(s1), {})
+    shown = tools("cat", {"path": "templates/S1.lp"})
+    assert "__template__" not in shown and "__doc__" not in shown and "__end__" not in shown and "__step(X,Y) :- link(X,Y)." in shown
     found = tools("clingo", {"code": FINAL + "\n" + "#show reach/1.", "instance": "i1"})
     assert "status: SAT" in found and "reach(c)" in found
     assert tools("time", {"path": "problem.md", "instance": "i1"}).startswith("ERROR")

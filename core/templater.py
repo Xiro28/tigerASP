@@ -41,6 +41,15 @@ def template_text(subtask) -> str:
     return f'__template__("tiger/{subtask.id}").\n__doc__("{doc}").\n{body.strip()}\n__end__.\n'
 
 
+WRAPPER = re.compile(r'^(__template__\(".*"\)|__doc__\(".*"\)|__end__)\.[ \t]*\n?', re.M)  # the lines template_text adds
+
+
+def unwrapped(text: str) -> str:
+    """A template of the folder without the lines template_text adds (__template__, __doc__, __end__): what cat shows
+    the agent, which writes only the rules of a subtask (the wrapping is the framework's)."""
+    return WRAPPER.sub("", text)
+
+
 def local_helpers(code: str, interface: list[str]) -> str:
     """The code with its helper predicates made local (__name): those its rules define and the new names of the
     renamings in its __apply_template__ calls, but the interface (in and visible)."""

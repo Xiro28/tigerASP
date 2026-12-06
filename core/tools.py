@@ -2,7 +2,8 @@
 the text of a file, keywords) and the framework does the rest, so there is no command to get wrong.
 
     ls                list the files of the folder (or of a folder in it)
-    cat               read a file; a long one in blocks (BLOCK_LINES lines, BLOCK_CHARS characters at most)
+    cat               read a file; a long one in blocks (BLOCK_LINES lines, BLOCK_CHARS characters at most); a template
+                      of templates/ without its wrapping (__template__, __doc__, __end__), which the framework adds
     next_block        the next block of the file read with cat
     grep              search the files for a regular expression
     echo              write a file (never problem.md or instances/)
@@ -18,7 +19,7 @@ import re
 
 from core.asp import run_limited, shorten
 from core.folder import FRAMEWORK, INPUTS, Folder
-from core.templater import expand
+from core.templater import expand, unwrapped
 from core.template_search import DESCRIPTION as SEARCH, Search
 
 RESULT_CHARS = 6000  # a result longer than this is cut
@@ -106,6 +107,9 @@ class Tools:
         if not file.is_file() or not self.folder.visible(file):
             return f"there is no file {path} (see ls)"
         text = file.read_text(encoding="utf-8", errors="replace")
+        relative = file.relative_to(self.folder.path)
+        if relative.parts[0] == "templates" and file.suffix == ".lp":
+            text = unwrapped(text)  # the agent sees only the rules of a subtask, never the template's wrapping
         lines = text.splitlines()
         if len(lines) <= BLOCK_LINES and len(text) <= BLOCK_CHARS:
             self.reading = None

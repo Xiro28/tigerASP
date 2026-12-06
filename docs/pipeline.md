@@ -114,6 +114,8 @@ p(200).
 
 `next_block` is the one tool a repeated identical call does not stop: each call gives another block.
 
+**Templates without their wrapping.** `cat` gives a template of `templates/` without the lines the framework adds around the subtask's rules: `__template__("tiger/S1").`, `__doc__("...").` and `__end__.`. The wrapping is deterministic, so the agent writes only the rules. On ball_sort (2026-12-06), when S5 was implemented again, the agent read `templates/S5.lp` and copied the wrapping into its answer. The framework wrapped it again, and dumbo-asp refused every application of the nested template (`Error validating [no nesting=False]`): 7 of the 22 encodings.
+
 Before running, `clingo` and `time` expand every `__apply_template__` call with dumbo-asp: the templates of the folder's subtasks (`tiger/S1`, ...) and those of the library (`@dumbo/<name>`). A tool run stops after 30 s of grounding and 30 s of solving.
 
 **Structured answers.** A step that decides ends with one more call, with no tools and a JSON schema as the response format (Ollama `format`, OpenAI `response_format: json_schema`). For example, the analysis:
