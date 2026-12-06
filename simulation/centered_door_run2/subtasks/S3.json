@@ -1,0 +1,62 @@
+{
+  "id": "S3",
+  "goal": "Pick the candidate node whose distance is within a budget, or -1 when no candidate is within it.",
+  "description": "candidate(X): X is a candidate node (a non-negative integer). dist(X,D): node X has distance D (0 <= D <= 10^9), one fact per node (also for nodes that are not candidates). budget(B): one fact, B >= 0. pick(X) for the candidate X with D <= B (the budget is at least as large as its distance); pick(-1) when no candidate has D <= B. At most one candidate has D <= B, so there is always exactly one pick/1 atom.",
+  "inputs": [
+    "candidate/1",
+    "dist/2",
+    "budget/1"
+  ],
+  "outputs": [
+    "pick/1"
+  ],
+  "templates": [],
+  "source": "agent",
+  "how": "within(X): a candidate whose distance is at most the budget. pick(X) for it; found holds when there is one, and\npick(-1) when there is none. Since at most one candidate is within the budget, there is exactly one pick/1 atom.",
+  "code": "__within_4330ac11_0eb3_4428_94dd_27938a6ee877(X) :- candidate(X); dist(X,D); budget(B); D <= B.\n__found_4330ac11_0eb3_4428_94dd_27938a6ee877 :- __within_4330ac11_0eb3_4428_94dd_27938a6ee877(X).\npick(X) :- __within_4330ac11_0eb3_4428_94dd_27938a6ee877(X).\npick(-1) :- not __found_4330ac11_0eb3_4428_94dd_27938a6ee877.",
+  "applied": "within(X) :- candidate(X), dist(X,D), budget(B), D <= B.\nfound :- within(X).\npick(X) :- within(X).\npick(-1) :- not found.",
+  "made": "__template__(\"tiger/S3\").\n__doc__(\"Pick the candidate node whose distance is within a budget, or -1 when no candidate is within it.\").\n__within(X) :- candidate(X); dist(X,D); budget(B); D <= B.\n__found :- __within(X).\npick(X) :- __within(X).\npick(-1) :- not __found.\n__end__.\n",
+  "tests": [
+    {
+      "case": "the budget equals the distance of a candidate: it is picked; the other candidate is too far",
+      "facts": "candidate(1). candidate(2). dist(0,5). dist(1,10). dist(2,3). budget(3).",
+      "answers": [
+        [
+          "pick(2)"
+        ]
+      ]
+    },
+    {
+      "case": "only a non-candidate is within the budget: -1",
+      "facts": "candidate(1). dist(0,0). dist(1,8). budget(7).",
+      "answers": [
+        [
+          "pick(-1)"
+        ]
+      ]
+    },
+    {
+      "case": "distance 0 and budget 0",
+      "facts": "candidate(0). dist(0,0). dist(1,4). budget(0).",
+      "answers": [
+        [
+          "pick(0)"
+        ]
+      ]
+    }
+  ],
+  "test_result": "passed",
+  "rename": {
+    "candidate": "exit_central",
+    "dist": "distance",
+    "budget": "cable",
+    "pick": "opens"
+  },
+  "adapters": "",
+  "reuse": "",
+  "attempts": 1,
+  "errors": [],
+  "exchanges": [],
+  "specific": "",
+  "too_big": 0
+}

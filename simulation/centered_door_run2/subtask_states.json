@@ -1,0 +1,20 @@
+{
+ "S1": {
+  "state": "passed",
+  "tests_run": 3,
+  "tests_skipped": [],
+  "specific": false
+ },
+ "S2": {
+  "state": "passed",
+  "tests_run": 3,
+  "tests_skipped": [],
+  "specific": false
+ },
+ "S3": {
+  "state": "passed",
+  "tests_run": 3,
+  "tests_skipped": [],
+  "specific": false
+ }
+}

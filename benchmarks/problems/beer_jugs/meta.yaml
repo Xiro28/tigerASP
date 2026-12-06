@@ -1,0 +1,2 @@
+output: [action/2]
+score: checker  # optimization, optimum not required: any valid sequence is accepted by the contest's checker.py (bench.py, checked)

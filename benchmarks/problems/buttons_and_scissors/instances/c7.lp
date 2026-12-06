@@ -1,0 +1,3 @@
+size(7).
+colors(6).
+button(1,1,1). button(1,2,2). button(1,3,3). button(1,4,3). button(1,5,2). button(1,6,2). button(1,7,1). button(2,1,2). button(2,2,4). button(2,3,5). button(2,4,3). button(2,5,2). button(2,6,1). button(2,7,3). button(3,1,6). button(3,2,4). button(3,3,2). button(3,4,5). button(3,5,4). button(3,6,4). button(3,7,4). button(4,1,2). button(4,2,6). button(4,3,4). button(4,4,1). button(4,5,6). button(4,6,2). button(4,7,6). button(5,1,2). button(5,2,2). button(5,3,5). button(5,4,2). button(5,5,6). button(5,6,5). button(5,7,2). button(6,1,2). button(6,2,4). button(6,3,3). button(6,4,6). button(6,5,4). button(6,6,2). button(6,7,2). button(7,1,5). button(7,2,5). button(7,3,5). button(7,4,3). button(7,5,1). button(7,6,1). button(7,7,6).

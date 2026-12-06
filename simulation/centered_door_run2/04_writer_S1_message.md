@@ -1,0 +1,4 @@
+Subtask: Find the central nodes of a tree: a node is central when removing it (with its edges) leaves pieces of at most ceil(N/2) nodes each.
+Description: nodes(N): the tree has the nodes 0..N-1 (2 <= N <= 100000). edge(A,B): an undirected edge between nodes A and B, one fact per edge, in one direction only (edge(A,B) also joins B to A); the edges form a tree (N-1 edges, connected). central(X) for every node X such that, when X and its edges are removed, every connected piece that is left has at most ceil(N/2) nodes (ceil(N/2) = (N+1)/2 with integer division). A tree has at least one central node and may have more than one; derive them all. The tree can have up to 100000 nodes and be a long path: the code must stay small to ground at that size.
+In: nodes/1, edge/2
+Visible: central/1

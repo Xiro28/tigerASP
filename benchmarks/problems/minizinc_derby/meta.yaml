@@ -1,0 +1,2 @@
+output: [position/2]
+score: derby  # many optimal orders: scored on the entertainment of the order (bench.py, derby)

@@ -1,0 +1,209 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1500 1780" width="1500" height="1780" font-family="system-ui, -apple-system, Segoe UI, sans-serif">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#5d6762"/></marker>
+    <marker id="r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#c2453a"/></marker>
+    <marker id="t" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#2f7d55"/></marker>
+    <style>
+      .llm { fill: #e8f0f7; stroke: #2c5f8a; stroke-width: 1.8; }
+      .chk { fill: #e7f2ec; stroke: #2f7d55; stroke-width: 1.8; }
+      .tpl { fill: #f8f0e1; stroke: #b9862f; stroke-width: 1.8; }
+      .dat { fill: #ffffff; stroke: #c3c9c4; stroke-width: 1.5; }
+      .code { fill: #ffffff; stroke: #d3d8d4; stroke-width: 1; }
+      .tcode { fill: #fbf1df; stroke: #d9b979; stroke-width: 1.2; }
+      .pan { fill: #fbfbf9; stroke: #9aa39c; stroke-width: 1.6; }
+      .tl { fill: #1d2421; font-size: 16px; font-weight: 700; }
+      .sl { fill: #48524d; font-size: 12.5px; }
+      .b { fill: #1d2421; font-size: 12.5px; font-weight: 700; }
+      .io { fill: #7a847f; font-size: 10.5px; font-weight: 700; letter-spacing: 0.8px; }
+      .mc { fill: #3b3524; font-size: 11.5px; font-family: ui-monospace, Menlo, Consolas, monospace; }
+      .stage { fill: #1d2421; font-size: 18px; font-weight: 700; }
+      .num { fill: #ffffff; font-size: 14px; font-weight: 700; }
+      .e { fill: none; stroke: #5d6762; stroke-width: 1.6; }
+      .fb { fill: none; stroke: #c2453a; stroke-width: 1.6; stroke-dasharray: 5 4; }
+      .tool { fill: none; stroke: #2f7d55; stroke-width: 1.8; }
+      .lab { fill: #5d6762; font-size: 12px; }
+      .labr { fill: #c2453a; font-size: 12px; }
+    </style>
+  </defs>
+  <rect width="1500" height="1780" fill="#f4f5f2"/>
+  <text x="40" y="44" fill="#1d2421" font-size="25" font-weight="700">tigerASP: architecture (v53)</text>
+  <text x="40" y="68" class="sl" style="text-anchor:start" xml:space="preserve">From a problem in plain English to an ASP program made only of dumbo-asp templates. Every block shows what it gets and what it gives, on a toy problem.</text>
+  <g transform="translate(40,88)"><rect x="0" y="0" width="18" height="13" rx="3" class="llm"/><text x="25" y="11" class="sl">LLM call</text><rect x="104" y="0" width="18" height="13" rx="3" class="chk"/><text x="129" y="11" class="sl">clingo / code, no LLM</text><rect x="294" y="0" width="18" height="13" rx="3" class="tpl"/><text x="319" y="11" class="sl">dumbo-asp template</text><rect x="464" y="0" width="18" height="13" rx="3" class="dat"/><text x="489" y="11" class="sl">data, files</text><path d="M587 7 H613" class="fb" marker-end="url(#r)"/><text x="620" y="11" class="sl">feedback loop</text><path d="M730 7 H756" class="tool" marker-end="url(#t)"/><text x="763" y="11" class="sl">tool call (the LLM asks, code answers)</text></g>
+  <rect x="40" y="150" width="1420" height="470" rx="14" class="pan"/>
+  <circle cx="54" cy="133" r="13" fill="#2d3532"/>
+  <text x="54" y="138" class="num" style="text-anchor:middle" xml:space="preserve">1</text>
+  <text x="76" y="140" class="stage" style="text-anchor:start" xml:space="preserve">Plan: split the problem into neutral subtasks; the decomposer searches the library of templates with a tool</text>
+  <rect x="60" y="192" width="230" height="200" rx="10" class="dat"/>
+  <text x="62" y="182" class="tl" style="text-anchor:start" xml:space="preserve">Problem</text>
+  <text x="74" y="216" class="io" style="text-anchor:start" xml:space="preserve">PLAIN ENGLISH, NO FACTS</text>
+  <rect x="72" y="222" width="206" height="100" rx="5" class="code"/>
+  <text x="81" y="237" class="mc" style="text-anchor:start" xml:space="preserve">Wires wire(X,Y) link</text>
+  <text x="81" y="252" class="mc" style="text-anchor:start" xml:space="preserve">nodes; current flows</text>
+  <text x="81" y="267" class="mc" style="text-anchor:start" xml:space="preserve">from node 1. Switch on</text>
+  <text x="81" y="282" class="mc" style="text-anchor:start" xml:space="preserve">at most K wires so that</text>
+  <text x="81" y="297" class="mc" style="text-anchor:start" xml:space="preserve">every lamp(X) is lit.</text>
+  <text x="81" y="312" class="mc" style="text-anchor:start" xml:space="preserve">Output: on(X,Y).</text>
+  <path d="M290 290 H318" class="e" marker-end="url(#a)"/>
+  <rect x="320" y="192" width="540" height="200" rx="10" class="llm"/>
+  <text x="322" y="182" class="tl" style="text-anchor:start" xml:space="preserve">Decomposer</text>
+  <text x="334" y="214" class="sl" style="text-anchor:start" xml:space="preserve">Splits the problem into independent, neutral subtasks: each one a generic</text>
+  <text x="334" y="230" class="sl" style="text-anchor:start" xml:space="preserve">pattern with its own in / visible predicates (edge/2 -&gt; reach/1, never road/2),</text>
+  <text x="334" y="246" class="sl" style="text-anchor:start" xml:space="preserve">renamed onto the problem's predicates by the assembler; adapters reshape an</text>
+  <text x="334" y="262" class="sl" style="text-anchor:start" xml:space="preserve">input of another form. Never says how to write a subtask, writes no tests.</text>
+  <text x="334" y="278" class="b" style="text-anchor:start" xml:space="preserve">It never sees the whole library: it calls search_templates with</text>
+  <text x="334" y="294" class="sl" style="text-anchor:start" xml:space="preserve">keywords of each piece, reads the answer and names one or more</text>
+  <text x="334" y="310" class="sl" style="text-anchor:start" xml:space="preserve">templates for a subtask ("templates": [...]), or none.</text>
+  <text x="334" y="326" class="sl" style="text-anchor:start" xml:space="preserve">Output: the subtasks, the output predicates, the example of the text.</text>
+  <rect x="980" y="192" width="220" height="200" rx="10" class="chk"/>
+  <text x="982" y="182" class="tl" style="text-anchor:start" xml:space="preserve">search_templates (RAG)</text>
+  <text x="994" y="214" class="sl" style="text-anchor:start" xml:space="preserve">keywords -&gt; embedding</text>
+  <text x="994" y="230" class="sl" style="text-anchor:start" xml:space="preserve">(qwen3-embedding:8b)</text>
+  <text x="994" y="246" class="sl" style="text-anchor:start" xml:space="preserve">cosine with each template</text>
+  <text x="994" y="262" class="sl" style="text-anchor:start" xml:space="preserve">-&gt; the k closest, as</text>
+  <text x="994" y="278" class="sl" style="text-anchor:start" xml:space="preserve">catalogue lines:</text>
+  <text x="994" y="294" class="sl" style="text-anchor:start" xml:space="preserve">name, description, the</text>
+  <text x="994" y="310" class="sl" style="text-anchor:start" xml:space="preserve">predicates in their form</text>
+  <path d="M860 255 H978" class="tool" marker-end="url(#t)"/>
+  <text x="919" y="248" class="lab" style="text-anchor:middle" xml:space="preserve">keywords</text>
+  <text x="919" y="275" class="mc" style="text-anchor:middle" xml:space="preserve">"graph, reach"</text>
+  <path d="M980 325 H862" class="tool" marker-end="url(#t)"/>
+  <text x="921" y="318" class="lab" style="text-anchor:middle" xml:space="preserve">k closest</text>
+  <text x="921" y="345" class="lab" style="text-anchor:middle" xml:space="preserve">templates</text>
+  <rect x="1230" y="192" width="210" height="200" rx="10" class="dat"/>
+  <text x="1232" y="182" class="tl" style="text-anchor:start" xml:space="preserve">Library</text>
+  <text x="1244" y="214" class="sl" style="text-anchor:start" xml:space="preserve">dumbo-asp templates:</text>
+  <text x="1244" y="230" class="sl" style="text-anchor:start" xml:space="preserve">name, description, code,</text>
+  <text x="1244" y="246" class="sl" style="text-anchor:start" xml:space="preserve">in and out predicates,</text>
+  <text x="1244" y="262" class="sl" style="text-anchor:start" xml:space="preserve">and their tests.</text>
+  <text x="1244" y="278" class="sl" style="text-anchor:start" xml:space="preserve">Each one embedded</text>
+  <text x="1244" y="294" class="sl" style="text-anchor:start" xml:space="preserve">once.</text>
+  <path d="M1230 290 H1202" class="e" marker-end="url(#a)"/>
+  <rect x="320" y="440" width="540" height="160" rx="10" class="llm"/>
+  <text x="322" y="430" class="tl" style="text-anchor:start" xml:space="preserve">Checker of the decomposition</text>
+  <text x="334" y="462" class="sl" style="text-anchor:start" xml:space="preserve">1. each subtask alone, with the problem only: OK or its issues</text>
+  <text x="334" y="478" class="sl" style="text-anchor:start" xml:space="preserve">2. the whole, with the history of those evaluations: coverage, interface,</text>
+  <text x="334" y="494" class="sl" style="text-anchor:start" xml:space="preserve">    independence; OK, or the whole decomposition corrected (it has</text>
+  <text x="334" y="510" class="sl" style="text-anchor:start" xml:space="preserve">    search_templates too), checked again, for a few rounds</text>
+  <text x="334" y="526" class="sl" style="text-anchor:start" xml:space="preserve">An example made up by the LLM is dropped (only facts copied from the text).</text>
+  <text x="334" y="542" class="sl" style="text-anchor:start" xml:space="preserve">Answers that cannot be read are asked again with the reason.</text>
+  <path d="M590 392 V438" class="e" marker-end="url(#a)"/>
+  <rect x="900" y="440" width="540" height="160" rx="10" class="dat"/>
+  <text x="902" y="430" class="tl" style="text-anchor:start" xml:space="preserve">Decomposition</text>
+  <text x="914" y="464" class="io" style="text-anchor:start" xml:space="preserve">SUBTASKS, NEUTRAL NAMES</text>
+  <rect x="912" y="470" width="516" height="85" rx="5" class="code"/>
+  <text x="921" y="485" class="mc" style="text-anchor:start" xml:space="preserve">S1 "choose at most K wires"  in: edge/2, max/1  visible: on/2</text>
+  <text x="921" y="500" class="mc" style="text-anchor:start" xml:space="preserve">   rename: edge-&gt;wire, max-&gt;k</text>
+  <text x="921" y="515" class="mc" style="text-anchor:start" xml:space="preserve">S2 "nodes reached from the start"  in: on/2, start/1</text>
+  <text x="921" y="530" class="mc" style="text-anchor:start" xml:space="preserve">   visible: reach/1   templates: ["reachable nodes"]</text>
+  <text x="921" y="545" class="mc" style="text-anchor:start" xml:space="preserve">S3 "every lamp is reached"  in: reach/1, lamp/1  visible: -</text>
+  <path d="M860 520 H898" class="e" marker-end="url(#a)"/>
+  <rect x="40" y="680" width="1420" height="160" rx="14" class="pan"/>
+  <circle cx="54" cy="663" r="13" fill="#2d3532"/>
+  <text x="54" y="668" class="num" style="text-anchor:middle" xml:space="preserve">2</text>
+  <text x="76" y="670" class="stage" style="text-anchor:start" xml:space="preserve">Tests: every subtask gets its tests before it is written</text>
+  <rect x="60" y="710" width="640" height="110" rx="10" class="chk"/>
+  <text x="74" y="732" class="b" style="text-anchor:start" xml:space="preserve">A subtask that applies ONE library template:</text>
+  <text x="74" y="748" class="sl" style="text-anchor:start" xml:space="preserve">the template's tests, renamed as its writer applies it;</text>
+  <text x="74" y="764" class="sl" style="text-anchor:start" xml:space="preserve">a test that does not reach the subtask's interface is not run.</text>
+  <text x="74" y="780" class="sl" style="text-anchor:start" xml:space="preserve">No LLM.</text>
+  <rect x="730" y="710" width="710" height="110" rx="10" class="llm"/>
+  <text x="744" y="732" class="b" style="text-anchor:start" xml:space="preserve">Template designer, for a subtask written from nothing or combining several templates:</text>
+  <text x="744" y="748" class="sl" style="text-anchor:start" xml:space="preserve">a few tiny made-up cases on its in, each with ALL the answer sets its code must have,</text>
+  <text x="744" y="764" class="sl" style="text-anchor:start" xml:space="preserve">on its visible predicates:</text>
+  <text x="744" y="780" class="sl" style="text-anchor:start" xml:space="preserve">S3: facts reach(1). lamp(1). lamp(2).  answers: []   (lamp 2 not reached: no answer set)</text>
+  <text x="744" y="796" class="sl" style="text-anchor:start" xml:space="preserve">Checked by code: only in predicates as facts, only visible predicates expected.</text>
+  <rect x="40" y="880" width="1420" height="330" rx="14" class="pan"/>
+  <circle cx="54" cy="863" r="13" fill="#2d3532"/>
+  <text x="54" y="868" class="num" style="text-anchor:middle" xml:space="preserve">3</text>
+  <text x="76" y="870" class="stage" style="text-anchor:start" xml:space="preserve">Write: one writer per subtask, two at a time, each in its own conversation; it decides how</text>
+  <rect x="60" y="910" width="520" height="280" rx="10" class="llm"/>
+  <text x="74" y="932" class="b" style="text-anchor:start" xml:space="preserve">Writer: sees only its subtask, never the problem</text>
+  <text x="74" y="950" class="sl" style="text-anchor:start" xml:space="preserve">Writes it from nothing (plain helper names), or applies the</text>
+  <text x="74" y="968" class="sl" style="text-anchor:start" xml:space="preserve">library templates named: __apply_template__("@dumbo/...",</text>
+  <text x="74" y="986" class="sl" style="text-anchor:start" xml:space="preserve">(old, new)...), one call each, local __adapters between them.</text>
+  <text x="74" y="1004" class="sl" style="text-anchor:start" xml:space="preserve">Runs its code with the tool run_code before answering</text>
+  <text x="74" y="1022" class="sl" style="text-anchor:start" xml:space="preserve">(optionally also with the tools of an MCP solver).</text>
+  <text x="74" y="1040" class="sl" style="text-anchor:start" xml:space="preserve">Answers &lt;how&gt;how its code works&lt;/how&gt; and its code:</text>
+  <text x="74" y="1058" class="sl" style="text-anchor:start" xml:space="preserve">the how is kept for debugging only.</text>
+  <text x="74" y="1076" class="b" style="text-anchor:start" xml:space="preserve">Attempts: each failure goes back to it with the reason:</text>
+  <text x="74" y="1094" class="sl" style="text-anchor:start" xml:space="preserve">syntax, interface (defines its visible, reads only its in),</text>
+  <text x="74" y="1112" class="sl" style="text-anchor:start" xml:space="preserve">its tests, and the grounding on the largest seen instance</text>
+  <text x="74" y="1130" class="sl" style="text-anchor:start" xml:space="preserve">(its ground rules counted by clingo when it is too big).</text>
+  <path d="M580 1000 H668" class="tool" marker-end="url(#t)"/>
+  <text x="624" y="993" class="lab" style="text-anchor:middle" xml:space="preserve">run_code</text>
+  <rect x="670" y="910" width="360" height="160" rx="10" class="chk"/>
+  <text x="672" y="900" class="tl" style="text-anchor:start" xml:space="preserve">run_code / checks</text>
+  <text x="684" y="932" class="sl" style="text-anchor:start" xml:space="preserve">parse with clingo, check the interface,</text>
+  <text x="684" y="948" class="sl" style="text-anchor:start" xml:space="preserve">expand the templates with dumbo-asp,</text>
+  <text x="684" y="964" class="sl" style="text-anchor:start" xml:space="preserve">run the tests (all answer sets),</text>
+  <text x="684" y="980" class="sl" style="text-anchor:start" xml:space="preserve">ground on the largest seen instance</text>
+  <text x="684" y="996" class="sl" style="text-anchor:start" xml:space="preserve">-&gt; what failed, or OK</text>
+  <path d="M670 1050 H582" class="fb" marker-end="url(#r)"/>
+  <text x="626" y="1067" class="labr" style="text-anchor:middle" xml:space="preserve">fix it</text>
+  <rect x="1060" y="910" width="380" height="160" rx="10" class="dat"/>
+  <text x="1062" y="900" class="tl" style="text-anchor:start" xml:space="preserve">Code of S2 (applies a template)</text>
+  <text x="1074" y="934" class="io" style="text-anchor:start" xml:space="preserve">WRITER'S ANSWER</text>
+  <rect x="1072" y="940" width="356" height="70" rx="5" class="tcode"/>
+  <text x="1081" y="955" class="mc" style="text-anchor:start" xml:space="preserve">&lt;how&gt;reachable nodes over on/2&lt;/how&gt;</text>
+  <text x="1081" y="970" class="mc" style="text-anchor:start" xml:space="preserve">__apply_template__("@dumbo/reachable</text>
+  <text x="1081" y="985" class="mc" style="text-anchor:start" xml:space="preserve">  nodes", (link, on), (start, start),</text>
+  <text x="1081" y="1000" class="mc" style="text-anchor:start" xml:space="preserve">  (reach, reach)).</text>
+  <rect x="670" y="1110" width="770" height="80" rx="10" class="dat"/>
+  <text x="684" y="1132" class="b" style="text-anchor:start" xml:space="preserve">Reuse: a subtask with the same pattern as another one applies its template again with its own renaming (no writer).</text>
+  <text x="684" y="1148" class="b" style="text-anchor:start" xml:space="preserve">Specific rewrite: a subtask whose code grounds too much is written again for this problem only</text>
+  <text x="684" y="1164" class="sl" style="text-anchor:start" xml:space="preserve">(it gets the problem text and the problem's own predicate names).</text>
+  <text x="684" y="1182" class="sl" style="text-anchor:start" xml:space="preserve"><tspan font-weight="700">Two tries at the size:</tspan> measured too big twice, its code is kept and the decomposer rethinks the subtask.</text>
+  <rect x="40" y="1270" width="1420" height="130" rx="14" class="pan"/>
+  <circle cx="54" cy="1253" r="13" fill="#2d3532"/>
+  <text x="54" y="1258" class="num" style="text-anchor:middle" xml:space="preserve">4</text>
+  <text x="76" y="1260" class="stage" style="text-anchor:start" xml:space="preserve">Template: the code of each subtask becomes a stateless dumbo-asp template (no LLM)</text>
+  <rect x="60" y="1300" width="560" height="80" rx="10" class="chk"/>
+  <text x="74" y="1322" class="sl" style="text-anchor:start" xml:space="preserve">Helper predicates become local (__name: dumbo-asp gives them a new UUID</text>
+  <text x="74" y="1338" class="sl" style="text-anchor:start" xml:space="preserve">at every application); in and visible keep their names.</text>
+  <text x="74" y="1354" class="sl" style="text-anchor:start" xml:space="preserve">Saved with its tests, for later reuse.</text>
+  <rect x="650" y="1300" width="790" height="80" rx="10" class="tpl"/>
+  <rect x="662" y="1322" width="766" height="55" rx="5" class="tcode"/>
+  <text x="671" y="1337" class="mc" style="text-anchor:start" xml:space="preserve">__template__("tiger/S3").  __doc__("every lamp is reached").</text>
+  <text x="671" y="1352" class="mc" style="text-anchor:start" xml:space="preserve">:- lamp(X), not reach(X).</text>
+  <text x="671" y="1367" class="mc" style="text-anchor:start" xml:space="preserve">__end__.</text>
+  <rect x="40" y="1460" width="1420" height="300" rx="14" class="pan"/>
+  <circle cx="54" cy="1443" r="13" fill="#2d3532"/>
+  <text x="54" y="1448" class="num" style="text-anchor:middle" xml:space="preserve">5</text>
+  <text x="76" y="1450" class="stage" style="text-anchor:start" xml:space="preserve">Compose: assemble, run on the example and the seen instances, validate, send the problems back</text>
+  <rect x="60" y="1490" width="420" height="160" rx="10" class="chk"/>
+  <text x="62" y="1480" class="tl" style="text-anchor:start" xml:space="preserve">Assembler</text>
+  <text x="74" y="1512" class="sl" style="text-anchor:start" xml:space="preserve">Each template applied with its renaming</text>
+  <text x="74" y="1528" class="sl" style="text-anchor:start" xml:space="preserve">onto the problem's predicates, then its</text>
+  <text x="74" y="1544" class="sl" style="text-anchor:start" xml:space="preserve">adapters; #show the output:</text>
+  <rect x="72" y="1560" width="396" height="40" rx="5" class="tcode"/>
+  <text x="81" y="1575" class="mc" style="text-anchor:start" xml:space="preserve">__apply_template__("tiger/S2", (reach, lit)).</text>
+  <text x="81" y="1590" class="mc" style="text-anchor:start" xml:space="preserve">#show on/2.</text>
+  <path d="M480 1570 H508" class="e" marker-end="url(#a)"/>
+  <rect x="510" y="1490" width="330" height="160" rx="10" class="chk"/>
+  <text x="512" y="1480" class="tl" style="text-anchor:start" xml:space="preserve">clingo</text>
+  <text x="524" y="1512" class="sl" style="text-anchor:start" xml:space="preserve">on the example of the text and on</text>
+  <text x="524" y="1528" class="sl" style="text-anchor:start" xml:space="preserve">a few instances it may see (the</text>
+  <text x="524" y="1544" class="sl" style="text-anchor:start" xml:space="preserve">others are hidden, only scored):</text>
+  <text x="524" y="1560" class="sl" style="text-anchor:start" xml:space="preserve">answer sets, timeouts, ground</text>
+  <text x="524" y="1576" class="sl" style="text-anchor:start" xml:space="preserve">rules by subtask, the expected</text>
+  <text x="524" y="1592" class="sl" style="text-anchor:start" xml:space="preserve">output forced</text>
+  <path d="M840 1570 H868" class="e" marker-end="url(#a)"/>
+  <rect x="870" y="1490" width="570" height="160" rx="10" class="llm"/>
+  <text x="872" y="1480" class="tl" style="text-anchor:start" xml:space="preserve">Composer (its LLM: one agent)</text>
+  <text x="884" y="1512" class="sl" style="text-anchor:start" xml:space="preserve">Judges the program against the problem, with clingo as tools</text>
+  <text x="884" y="1528" class="sl" style="text-anchor:start" xml:space="preserve">(run_clingo, run_program: it shows each problem on facts it chooses);</text>
+  <text x="884" y="1544" class="sl" style="text-anchor:start" xml:space="preserve">each problem as an instruction for one subtask's writer.</text>
+  <text x="884" y="1560" class="sl" style="text-anchor:start" xml:space="preserve">Keeps its conversation across the rounds.</text>
+  <text x="884" y="1576" class="sl" style="text-anchor:start" xml:space="preserve">Fixes the wiring itself with its tool rewire (below); the problems</text>
+  <text x="884" y="1592" class="sl" style="text-anchor:start" xml:space="preserve">in the code of a subtask go to its writer.</text>
+  <rect x="60" y="1682" width="640" height="60" rx="10" class="llm"/>
+  <text x="74" y="1704" class="b" style="text-anchor:start" xml:space="preserve">Writers: the problems of their subtask, fixed in their own conversation</text>
+  <text x="74" y="1720" class="sl" style="text-anchor:start" xml:space="preserve">(the subtask passes its checks again).</text>
+  <rect x="730" y="1682" width="710" height="60" rx="10" class="llm"/>
+  <text x="744" y="1704" class="b" style="text-anchor:start" xml:space="preserve">The composer's rewire (since v53 no other LLM): the wiring,</text>
+  <text x="744" y="1720" class="sl" style="text-anchor:start" xml:space="preserve">renamings and adapters only; assembled and run again at once.</text>
+  <path d="M1100 1650 V1680" class="fb" marker-end="url(#r)"/>
+  <path d="M1000 1650 C1000 1668 380 1660 380 1680" class="fb" marker-end="url(#r)"/>
+  <path d="M60 1712 H22 V162 H840 V190" class="fb" marker-end="url(#r)"/>
+  <text x="0" y="0" class="labr" style="text-anchor:middle" transform="translate(16,937) rotate(-90)">still failing: only the failing subtasks are decomposed again, each as a problem of its own, up to 3 rounds</text>
+</svg>

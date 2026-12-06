@@ -1,0 +1,2 @@
+size(7).
+island(1,2,1). island(1,7,1). island(2,2,3). island(2,3,1). island(2,4,1). island(2,6,2). island(3,2,2). island(3,4,1). island(3,6,3). island(3,7,1). island(3,8,1). island(4,3,1). island(4,6,2). island(4,7,1). island(5,4,2). island(6,1,1). island(6,3,1). island(6,4,1). island(6,6,2). island(6,7,1). island(7,1,1). island(7,3,2). island(7,4,2). island(7,5,2). island(7,6,3). island(8,2,1). island(8,6,1). island(8,7,1).

@@ -1,0 +1,95 @@
+{
+ "total": {
+  "all": "5/5",
+  "hidden": "3/3",
+  "seen": [
+   "c1",
+   "c5"
+  ],
+  "criterion": "official"
+ },
+ "instances": {
+  "c1": {
+   "correct": true,
+   "expected": "SAT",
+   "got": "SAT",
+   "seen": true,
+   "note": ""
+  },
+  "c2": {
+   "correct": true,
+   "expected": "SAT",
+   "got": "SAT",
+   "seen": false,
+   "note": ""
+  },
+  "c3": {
+   "correct": true,
+   "expected": "SAT",
+   "got": "SAT",
+   "seen": false,
+   "note": ""
+  },
+  "c4": {
+   "correct": true,
+   "expected": "SAT",
+   "got": "SAT",
+   "seen": false,
+   "note": ""
+  },
+  "c5": {
+   "correct": true,
+   "expected": "SAT",
+   "got": "SAT",
+   "seen": true,
+   "note": ""
+  }
+ },
+ "raw": {
+  "c1": {
+   "expected": "SAT",
+   "got": "SAT",
+   "correct": true,
+   "note": "",
+   "answer": [
+    "opens(2)"
+   ]
+  },
+  "c2": {
+   "expected": "SAT",
+   "got": "SAT",
+   "correct": true,
+   "note": "",
+   "answer": [
+    "opens(-1)"
+   ]
+  },
+  "c3": {
+   "expected": "SAT",
+   "got": "SAT",
+   "correct": true,
+   "note": "",
+   "answer": [
+    "opens(0)"
+   ]
+  },
+  "c4": {
+   "expected": "SAT",
+   "got": "SAT",
+   "correct": true,
+   "note": "",
+   "answer": [
+    "opens(2)"
+   ]
+  },
+  "c5": {
+   "expected": "SAT",
+   "got": "SAT",
+   "correct": true,
+   "note": "",
+   "answer": [
+    "opens(1)"
+   ]
+  }
+ }
+}

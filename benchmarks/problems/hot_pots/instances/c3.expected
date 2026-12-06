@@ -1,0 +1,14 @@
+move(1,d,6).
+move(2,l,1).
+move(3,d,5).
+move(4,r,3).
+move(5,r,1).
+move(6,r,2).
+move(7,d,2).
+move(8,u,2).
+move(9,l,2).
+move(10,l,1).
+move(11,r,1).
+move(12,r,1).
+move(13,r,1).
+move(14,l,2).

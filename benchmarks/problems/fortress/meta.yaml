@@ -1,0 +1,2 @@
+output: [wall/2]
+score: checker  # optimization, optimum not required: any valid walls are accepted by the contest's checker.py (bench.py, checked)

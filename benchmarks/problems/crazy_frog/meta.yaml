@@ -1,0 +1,2 @@
+output: [jump/3]
+score: checker  # many solutions: scored by the contest's checker.py (bench.py, checked)

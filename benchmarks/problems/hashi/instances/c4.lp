@@ -1,0 +1,2 @@
+grid_size(15,15).
+island(1,2,1). island(1,6,2). island(1,10,4). island(1,12,4). island(1,15,4). island(3,1,2). island(3,10,5). island(3,15,5). island(4,11,1). island(4,14,3). island(5,2,2). island(5,10,4). island(5,12,2). island(8,2,5). island(8,7,2). island(8,12,1). island(9,4,4). island(9,8,2). island(10,11,3). island(10,14,3). island(11,2,4). island(11,4,6). island(11,10,3). island(13,1,5). island(13,11,5). island(13,14,1). island(14,6,2). island(14,15,3). island(15,1,3). island(15,10,1).

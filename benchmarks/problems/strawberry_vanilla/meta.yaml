@@ -1,0 +1,2 @@
+output: [flavor/3]
+score: checker  # many solutions: scored by the contest's check.py (bench.py, checked)

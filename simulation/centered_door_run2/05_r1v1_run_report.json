@@ -1,0 +1,15 @@
+{
+ "errors": [],
+ "report": {
+  "status": "SAT",
+  "answers": [
+   [
+    "opens(2)"
+   ]
+  ],
+  "match": true,
+  "slow": ""
+ },
+ "too_big": {},
+ "slow": ""
+}

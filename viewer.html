@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>File della run</title>
+<!-- a file of a run (debugger.py /view/<path>): JSON as a tree that opens and closes, ASP code highlighted, long texts
+     as blocks; a live.json is read again every few seconds while the run goes on. The file as it is: /files/<path>. -->
+<style>
+:root {
+  --bg: #f4f5f2; --panel: #ffffff; --fg: #1d2421; --muted: #66706b; --line: #dde1dc; --soft: #eef0ec; --accent: #2c5f8a;
+  --ok: #2f7d55; --bad: #c2453a; --mono: ui-monospace, "JetBrains Mono", Menlo, monospace;
+  --j-key: #7a3f8f; --j-str: #2f7d55; --j-num: #2c5f8a; --j-lit: #a3532a;
+  --k-com: #8a948f; --k-str: #2f7d55; --k-dir: #a3532a; --k-var: #2c5f8a; --k-pred: #7a3f8f; --k-loc: #b9862f; --k-op: #c2453a;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #131816; --panel: #1b2220; --fg: #e3e8e4; --muted: #95a19b; --line: #2e3833; --soft: #222a27; --accent: #6fa4d4;
+          --ok: #4fb07f; --bad: #e0695d; --j-key: #c59ad6; --j-str: #6cc496; --j-num: #8ab8e0; --j-lit: #e0956b;
+          --k-com: #75817c; --k-str: #6cc496; --k-dir: #e0956b; --k-var: #8ab8e0; --k-pred: #c59ad6; --k-loc: #d9a952; --k-op: #e0695d;
+          color-scheme: dark; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.5 system-ui, sans-serif; }
+a { color: var(--accent); }
+button, input { font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; }
+button { cursor: pointer; } button:hover { border-color: var(--accent); }
+header { position: sticky; top: 0; z-index: 2; background: var(--panel); border-bottom: 1px solid var(--line); padding: 10px 16px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+header .path { font-family: var(--mono); font-size: 13px; color: var(--muted); min-width: 0; overflow-wrap: anywhere; flex: 1 1 320px; }
+header .path b { color: var(--fg); }
+header .live { font-size: 12px; color: var(--ok); } header .live::before { content: "● "; }
+header .live.off { color: var(--muted); }
+main { padding: 16px; max-width: 1400px; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 16px; }
+.muted { color: var(--muted); } .small { font-size: 12px; }
+/* the JSON tree */
+.tree { font-family: var(--mono); font-size: 13px; line-height: 1.6; }
+.tree details { margin-left: 18px; } .tree > details { margin-left: 0; }
+.tree summary { cursor: pointer; list-style: none; border-radius: 4px; padding: 0 4px; margin-left: -4px; }
+.tree summary::-webkit-details-marker { display: none; }
+.tree summary::before { content: "▸"; display: inline-block; width: 14px; color: var(--muted); transition: transform .1s; }
+.tree details[open] > summary::before { transform: rotate(90deg); }
+.tree summary:hover { background: var(--soft); }
+.tree .row { margin-left: 18px; padding-left: 14px; }
+.tree .key { color: var(--j-key); } .tree .str { color: var(--j-str); } .tree .num { color: var(--j-num); } .tree .lit { color: var(--j-lit); }
+.tree .count { color: var(--muted); font-size: 12px; } .tree .hint { color: var(--muted); font-family: system-ui, sans-serif; font-size: 12.5px; }
+.tree .str.long { white-space: pre-wrap; overflow-wrap: anywhere; }
+.tree .ok { color: var(--ok); font-weight: 600; } .tree .bad { color: var(--bad); font-weight: 600; }
+pre.block { margin: 4px 0 8px 32px; padding: 8px 12px; background: var(--soft); border: 1px solid var(--line); border-radius: 6px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 420px; overflow: auto; font-size: 12.5px; line-height: 1.5; }
+pre.block.asp { white-space: pre; overflow-x: auto; }
+.tree mark, pre mark { background: #f3d36b; color: inherit; border-radius: 2px; }
+/* text files */
+pre.text { margin: 0; font-family: var(--mono); font-size: 12.5px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; counter-reset: line; }
+pre.text .l { display: block; padding-left: 52px; position: relative; } pre.text .l::before { counter-increment: line; content: counter(line); position: absolute; left: 0; width: 40px; text-align: right; color: var(--muted); opacity: .6; }
+.k-com { color: var(--k-com); font-style: italic; } .k-str { color: var(--k-str); } .k-dir { color: var(--k-dir); font-weight: 600; }
+.k-var { color: var(--k-var); } .k-pred { color: var(--k-pred); } .k-loc { color: var(--k-loc); } .k-op { color: var(--k-op); font-weight: 600; }
+.err { color: var(--bad); }
+@media (max-width: 700px) { main { padding: 10px; } .tree details, .tree .row { margin-left: 10px; } pre.block { margin-left: 12px; } }
+</style>
+</head>
+<body>
+<header>
+  <div class="path" id="path"></div>
+  <span class="live off" id="live" hidden></span>
+  <input id="find" type="search" placeholder="Cerca…" size="16">
+  <button id="open">Apri tutto</button><button id="close">Chiudi tutto</button>
+  <a id="raw" href="#" target="_blank">grezzo</a>
+</header>
+<main><div class="card" id="body"><span class="muted">Carico…</span></div></main>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const path = decodeURIComponent(location.pathname.replace(/^\/view\//, ""));
+const raw = "/files/" + path.split("/").map(encodeURIComponent).join("/");
+const name = path.split("/").pop(), ext = name.includes(".") ? name.split(".").pop() : "";
+document.title = name + " · tigerASP";
+$("raw").href = raw;
+const parts = path.split("/");
+$("path").innerHTML = esc(parts.slice(0, -1).join("/") + "/") + `<b>${esc(name)}</b>`;
+
+// ASP highlighting, as in debugger.html
+const TOKENS = /(%[^\n]*)|("(?:\\.|[^"\\])*")|(#[a-z_]+)|(:-|:~|\bnot\b)|(\b[A-Z][A-Za-z0-9_']*|\b_\b)|(\b__[a-z][\w']*)(?=\()|(\b[a-z][\w']*)(?=\()/g;
+function asp(code) {
+  let out = "", last = 0;
+  for (const m of String(code).matchAll(TOKENS)) {
+    out += esc(code.slice(last, m.index));
+    const cls = m[1] ? "com" : m[2] ? "str" : m[3] ? "dir" : m[4] ? "op" : m[5] ? "var" : m[6] ? "loc" : "pred";
+    out += `<span class="k-${cls}">${esc(m[0])}</span>`; last = m.index + m[0].length;
+  }
+  return out + esc(String(code).slice(last));
+}
+const ASP_KEYS = /^(code|program|adapters|written|expanded|facts|template|code_before|rules|lp)$/i;
+const looksAsp = (key, s) => ASP_KEYS.test(key) || (/:-/.test(s) && /\.\s*$/m.test(s) && !/\b(the|and|is)\b/.test(s.slice(0, 200)));
+
+// a short label for an element of a list: its id, goal, kind, text
+function label(v) {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return "";
+  const bits = [v.id, v.node, v.kind, v.status, v.role, v.name].filter(x => typeof x === "string" || typeof x === "number");
+  const text = [v.goal, v.text, v.label, v.title].find(x => typeof x === "string");
+  const ok = v.ok === true ? '<span class="ok">✓</span>' : v.ok === false ? '<span class="bad">✗</span>' : "";
+  return `${ok} ${esc(bits.join(" · "))}${text ? ` <span class="hint">${esc(text.length > 110 ? text.slice(0, 110) + "…" : text)}</span>` : ""}`;
+}
+function scalar(key, v) {
+  if (v === null) return '<span class="lit">null</span>';
+  if (typeof v === "boolean") return `<span class="lit ${v ? "ok" : "bad"}">${v}</span>`;
+  if (typeof v === "number") return `<span class="num">${v}</span>`;
+  return null;
+}
+// one node: a key and its value, at a place (for keeping what is open across a reload)
+function node(key, v, place, depth) {
+  const k = key === null ? "" : `<span class="key">${esc(key)}</span>: `;
+  const s = scalar(key, v);
+  if (s !== null) return `<div class="row">${k}${s}</div>`;
+  if (typeof v === "string") {
+    if (!v.includes("\n") && v.length <= 700 && !looksAsp(String(key), v)) return `<div class="row">${k}<span class="str${v.length > 160 ? " long" : ""}">"${esc(v)}"</span></div>`;
+    const lines = v.split("\n").length, isAsp = looksAsp(String(key), v);
+    return `<details data-p="${esc(place)}"${(OPEN.has(place) ? OPEN.get(place) : depth < 2) ? " open" : ""}><summary>${k}<span class="count">${isAsp ? "codice ASP" : "testo"} · ${lines} ${lines === 1 ? "riga" : "righe"} · ${v.length} car.</span></summary><pre class="block${isAsp ? " asp" : ""}">${isAsp ? asp(v) : esc(v)}</pre></details>`;
+  }
+  const list = Array.isArray(v), entries = list ? v.map((x, i) => [i, x]) : Object.entries(v);
+  if (!entries.length) return `<div class="row">${k}<span class="count">${list ? "[ ]" : "{ }"}</span></div>`;
+  const open = OPEN.has(place) ? OPEN.get(place) : depth < 2;
+  const head = `${k}<span class="count">${list ? `[${entries.length}]` : `{${entries.length}}`}</span> ${typeof key === "number" ? label(v) : ""}`;
+  return `<details data-p="${esc(place)}"${open ? " open" : ""}><summary>${head}</summary>${open ? children(entries, place, depth) : ""}</details>`;
+}
+const children = (entries, place, depth) => entries.map(([k, x]) => node(k, x, place + "/" + k, depth + 1)).join("");
+let DATA = null, OPEN = new Map();  // place -> open, kept across a reload of a live.json
+function render(data) {
+  DATA = data;
+  const top = Array.isArray(data) ? data.map((x, i) => [i, x]) : typeof data === "object" && data ? Object.entries(data) : null;
+  $("body").innerHTML = `<div class="tree">${top ? children(top, "", -1) : node(null, data, "", 0)}</div>`;
+  mark();
+}
+// a closed node is drawn when opened (big files stay fast)
+document.addEventListener("toggle", e => {
+  const d = e.target; if (!(d instanceof HTMLDetailsElement) || d.dataset.p === undefined) return;
+  OPEN.set(d.dataset.p, d.open);
+  if (d.open && !d.querySelector(":scope > :not(summary)")) {
+    const v = d.dataset.p.split("/").slice(1).reduce((x, k) => x[Array.isArray(x) ? +k : k], DATA);
+    const entries = Array.isArray(v) ? v.map((x, i) => [i, x]) : Object.entries(v);
+    d.insertAdjacentHTML("beforeend", children(entries, d.dataset.p, d.dataset.p.split("/").length - 2));
+    mark(d);
+  }
+}, true);
+function all(open) {
+  if (open && DATA) {  // open everything: draw every node
+    const walk = (v, p) => { if (v && typeof v === "object") { OPEN.set(p, true); (Array.isArray(v) ? v.map((x, i) => [i, x]) : Object.entries(v)).forEach(([k, x]) => walk(x, p + "/" + k)); } else if (typeof v === "string" && (v.includes("\n") || v.length > 160)) OPEN.set(p, true); };
+    walk(DATA, ""); render(DATA); return;
+  }
+  OPEN = new Map(); document.querySelectorAll(".tree details").forEach(d => { d.open = false; OPEN.set(d.dataset.p, false); });
+}
+$("open").onclick = () => all(true); $("close").onclick = () => all(false);
+// search: highlight the matches in what is drawn, open the nodes that hold them
+function mark(scope = document) {
+  const q = $("find").value.trim().toLowerCase(); if (!q) return;
+  const walker = document.createTreeWalker(scope.querySelector?.(".tree") || scope, NodeFilter.SHOW_TEXT), hits = [];
+  while (walker.nextNode()) if (walker.currentNode.nodeValue.toLowerCase().includes(q)) hits.push(walker.currentNode);
+  for (const t of hits) {
+    const i = t.nodeValue.toLowerCase().indexOf(q), m = document.createElement("mark");
+    const rest = t.splitText(i); rest.splitText(q.length); m.textContent = rest.nodeValue; rest.replaceWith(m);
+    for (let d = m.closest("details"); d; d = d.parentElement.closest("details")) d.open = true;
+  }
+}
+$("find").addEventListener("input", () => {
+  clearTimeout(window.findT);
+  window.findT = setTimeout(() => {
+    if (DATA && $("find").value.trim()) { const q = $("find").value.trim().toLowerCase();  // open the places whose text holds it
+      const walk = (v, p) => { const hit = JSON.stringify(v).toLowerCase().includes(q); if (hit) OPEN.set(p, true); if (hit && v && typeof v === "object") (Array.isArray(v) ? v.map((x, i) => [i, x]) : Object.entries(v)).forEach(([k, x]) => walk(x, p + "/" + k)); };
+      walk(DATA, ""); }
+    DATA ? render(DATA) : show(TEXT);
+  }, 250);
+});
+
+// text files: ASP highlighted (.lp), lines numbered
+let TEXT = "";
+function show(text) {
+  TEXT = text;
+  const lines = text.replace(/\n$/, "").split("\n");
+  const one = ext === "lp" ? asp : esc;
+  $("body").innerHTML = `<pre class="text">${lines.map(l => `<span class="l">${one(l) || " "}</span>`).join("")}</pre>`;
+  mark();
+}
+async function load() {
+  const r = await fetch(raw, { cache: "no-store" });
+  if (!r.ok) { $("body").innerHTML = `<span class="err">${r.status === 404 ? "File non trovato (la run può averlo sostituito con result.json)." : "Errore " + r.status}</span>`; return false; }
+  const text = await r.text();
+  if (ext === "json") { try { render(JSON.parse(text)); } catch (e) { show(text); } }
+  else if (ext === "jsonl") { const rows = text.split("\n").filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return l; } }); render(rows); }
+  else { $("open").hidden = $("close").hidden = true; show(text); }
+  return true;
+}
+(async () => {
+  const ok = await load();
+  if (name !== "live.json" || !ok) return;
+  const live = $("live"); live.hidden = false;  // a run going on: read it again, keeping what is open
+  const tick = async () => {
+    const at = new Date().toLocaleTimeString("it-IT");
+    const ok = await load().catch(() => false);
+    live.textContent = ok ? `in diretta · aggiornato alle ${at}` : "run finita: apri result.json";
+    live.classList.toggle("off", !ok);
+    if (ok) setTimeout(tick, 5000);
+  };
+  live.textContent = "in diretta"; live.classList.remove("off"); setTimeout(tick, 5000);
+})();
+</script>
+</body>
+</html>

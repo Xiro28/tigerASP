@@ -1,0 +1,1703 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tigerASP debugger</title>
+<style>
+:root {
+  --bg: #f4f5f2; --panel: #ffffff; --fg: #1d2421; --muted: #66706b; --line: #dde1dc; --soft: #eef0ec;
+  --ok: #2f7d55; --bad: #c2453a; --part: #b9862f; --accent: #2c5f8a; --reuse: #7a5aa6; --tpl: #2c7f8a;
+  --grid: #e4e7e2; --edge: #9aa5a0; --edge-on: #2c5f8a; --shadow: 0 1px 3px #0002, 0 4px 14px #0001;
+  --mono: ui-monospace, "JetBrains Mono", Menlo, monospace;
+  --k-com: #8a948f; --k-str: #2f7d55; --k-dir: #a3532a; --k-var: #2c5f8a; --k-pred: #7a3f8f; --k-loc: #b9862f; --k-op: #c2453a;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #131816; --panel: #1b2220; --fg: #e3e8e4; --muted: #95a19b; --line: #2e3833; --soft: #222a27;
+          --ok: #4fb07f; --bad: #e0695d; --part: #d9a952; --accent: #6fa4d4; --reuse: #a98ad6; --tpl: #5bb3bd;
+          --grid: #1e2624; --edge: #5f6b66; --edge-on: #6fa4d4; --shadow: 0 1px 3px #0006, 0 4px 14px #0004;
+          --k-com: #75817c; --k-str: #6cc496; --k-dir: #e0956b; --k-var: #8ab8e0; --k-pred: #c59ad6; --k-loc: #d9a952; --k-op: #e0695d;
+          color-scheme: dark; }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { height: 100%; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.5 system-ui, sans-serif; display: flex; flex-direction: column; overflow: hidden; }
+a { color: var(--accent); }
+button, select, input, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; border: 1px solid var(--line); background: var(--panel); border-radius: 6px; padding: 5px 11px; }
+button:hover { border-color: var(--accent); }
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+button.danger { color: var(--bad); }
+button:disabled { opacity: .5; cursor: default; }
+select, input, textarea { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; }
+textarea { font-family: var(--mono); font-size: 12.5px; width: 100%; resize: vertical; }
+code, pre, .mono { font-family: var(--mono); font-size: 12.5px; }
+pre { margin: 0; white-space: pre-wrap; word-break: break-word; }
+
+/* top bar */
+.top { display: flex; align-items: center; gap: 18px; padding: 0 16px; height: 50px; background: var(--panel); border-bottom: 1px solid var(--line); flex: none; }
+.brand { font-weight: 700; font-size: 15px; white-space: nowrap; }
+.brand small { font-weight: 400; color: var(--muted); margin-left: 4px; }
+.tabs { display: flex; gap: 2px; }
+.tabs a { color: var(--muted); text-decoration: none; padding: 14px 11px 12px; border-bottom: 2px solid transparent; }
+.tabs a.on { color: var(--fg); border-color: var(--accent); font-weight: 600; }
+.top .right { margin-left: auto; display: flex; gap: 12px; align-items: center; color: var(--muted); font-size: 13px; min-width: 0; }
+.top .right #benchState { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tabs a { white-space: nowrap; } .tabs { flex: none; }
+.dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; background: var(--muted); margin-right: 5px; }
+.dot.on { background: var(--part); animation: pulse 1.4s infinite; }
+@keyframes pulse { 50% { opacity: .3; } }
+
+.view { flex: 1; min-height: 0; display: flex; }
+
+/* the graph view: runs | canvas | details */
+.side { width: 270px; flex: none; border-right: 1px solid var(--line); background: var(--panel); display: flex; flex-direction: column; min-height: 0; }
+.side .head { padding: 10px; border-bottom: 1px solid var(--line); display: grid; gap: 6px; }
+.side .list { overflow: auto; flex: 1; }
+.run { padding: 7px 10px; border-bottom: 1px solid var(--line); cursor: pointer; }
+.run:hover { background: var(--soft); }
+.run.on { background: var(--soft); box-shadow: inset 3px 0 var(--accent); }
+.run b { font-weight: 600; }
+.run .meta { color: var(--muted); font-size: 12px; display: flex; justify-content: space-between; }
+.score { font-family: var(--mono); font-size: 12px; padding: 0 6px; border-radius: 9px; background: var(--soft); }
+.score.full { color: var(--ok); } .score.none { color: var(--bad); } .score.part { color: var(--part); }
+.group { padding: 6px 10px; font-size: 11.5px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; background: var(--bg); position: sticky; top: 0; z-index: 1; }
+
+.canvas { flex: 1; position: relative; min-width: 0; overflow: hidden; cursor: grab;
+          background-color: var(--bg); background-image: linear-gradient(var(--grid) 1px, transparent 1px), linear-gradient(90deg, var(--grid) 1px, transparent 1px); background-size: 24px 24px; }
+.canvas.dragging { cursor: grabbing; }
+.canvas svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.empty { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); text-align: center; padding: 20px; pointer-events: none; }
+.hud { position: absolute; left: 12px; top: 12px; right: 12px; display: flex; gap: 8px; align-items: flex-start; flex-wrap: wrap; pointer-events: none; }
+.hud > * { pointer-events: auto; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow); }
+.hud .card { padding: 7px 11px; }
+.title { font-weight: 650; }
+.chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.chip { font-family: var(--mono); font-size: 11.5px; padding: 1px 7px; border-radius: 9px; background: var(--soft); border: 1px solid var(--line); cursor: default; }
+.chip.ok { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 40%, var(--line)); }
+.chip.bad { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 40%, var(--line)); }
+.zoom { position: absolute; right: 12px; bottom: 12px; display: flex; gap: 4px; }
+.zoom button { width: 32px; padding: 4px 0; }
+.legend { position: absolute; left: 12px; bottom: 12px; font-size: 12px; color: var(--muted); padding: 6px 10px; display: flex; gap: 12px; flex-wrap: wrap; }
+.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 4px; vertical-align: -1px; }
+
+/* graph nodes (svg) */
+.node rect.box { fill: var(--panel); stroke: var(--line); stroke-width: 1.2; }
+.node:hover rect.box { stroke: var(--accent); }
+.node.sel rect.box { stroke: var(--accent); stroke-width: 2.4; }
+.node .bar { stroke: none; }
+.node text { fill: var(--fg); font-size: 12.5px; }
+.node text.id { font-weight: 700; font-size: 13.5px; }
+.node text.muted { fill: var(--muted); font-size: 11.5px; }
+.node text.mono { font-family: var(--mono); font-size: 11.5px; }
+.node.io rect.box { fill: var(--soft); }
+.node.dim { opacity: .35; }
+.node.old { opacity: .6; } .node.old:hover, .node.old.sel { opacity: 1; } .edge.old { opacity: .45; }
+.node.old.gone rect.box { stroke: var(--bad); stroke-dasharray: 5 4; }
+.node.frame rect.box { fill: color-mix(in srgb, var(--soft) 55%, transparent); stroke: var(--edge); stroke-dasharray: 7 6; }
+.node.frame text.ftitle { font-size: 22px; font-weight: 700; fill: var(--muted); } .node.frame text.fsub { font-size: 14px; }
+.node.frame.sel rect.box { stroke: var(--accent); stroke-dasharray: none; }
+.node .heat { fill: var(--bad); }
+.edge path { fill: none; stroke: var(--edge); stroke-width: 1.4; }
+.edge.adapter path { stroke-dasharray: 5 4; }
+.edge.flow path { stroke-dasharray: 2 4; opacity: .8; }
+.node.role rect.box { fill: var(--soft); }
+.edge.on path { stroke: var(--edge-on); stroke-width: 2.2; }
+.edge.dim { opacity: .2; }
+.edge text { font-family: var(--mono); font-size: 10.5px; fill: var(--muted); paint-order: stroke; stroke: var(--bg); stroke-width: 4px; }
+.edge.on text { fill: var(--edge-on); }
+
+/* the details panel */
+.details { width: 520px; flex: none; border-left: 1px solid var(--line); background: var(--panel); display: flex; flex-direction: column; min-height: 0; }
+.details .head { padding: 12px 14px 0; border-bottom: 1px solid var(--line); }
+.details .head .title { font-size: 15px; }
+.details .sub { color: var(--muted); font-size: 12.5px; margin: 2px 0 8px; }
+.ptabs { display: flex; gap: 0; flex-wrap: wrap; }
+.ptabs a { padding: 6px 10px; color: var(--muted); text-decoration: none; border-bottom: 2px solid transparent; font-size: 13px; cursor: pointer; }
+.ptabs a.on { color: var(--fg); border-color: var(--accent); }
+.details .body { overflow: auto; flex: 1; padding: 12px 14px 30px; }
+.details .close { float: right; border: none; background: none; font-size: 18px; padding: 0 4px; color: var(--muted); }
+.kv { display: grid; grid-template-columns: 110px 1fr; gap: 4px 10px; font-size: 13px; margin-bottom: 10px; }
+.kv > div:nth-child(odd) { color: var(--muted); }
+table.iface { width: 100%; border-collapse: collapse; font-size: 13px; margin: 4px 0; }
+table.iface td, table.iface th { border-bottom: 1px solid var(--line); padding: 4px 6px; text-align: left; vertical-align: top; }
+table.iface th { font-size: 11px; color: var(--muted); font-weight: 600; }
+.badge.tin { color: var(--accent); } .badge.tout { color: var(--ok); }
+.mdtext { font-size: 13.5px; line-height: 1.5; } .mdtext pre, .mdtext code { font-size: 12.5px; }
+.code { background: var(--soft); border: 1px solid var(--line); border-radius: 6px; padding: 9px 11px; overflow: auto; max-height: 520px; }
+.code.tall { max-height: none; }
+.k-com { color: var(--k-com); font-style: italic; } .k-str { color: var(--k-str); } .k-dir { color: var(--k-dir); font-weight: 600; }
+.k-var { color: var(--k-var); } .k-pred { color: var(--k-pred); } .k-loc { color: var(--k-loc); } .k-op { color: var(--k-op); font-weight: 600; }
+h3 { font-size: 13.5px; margin: 14px 0 6px; font-weight: 650; }
+h3:first-child { margin-top: 0; }
+.muted { color: var(--muted); }
+.small { font-size: 12.5px; }
+.row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.tcard { border: 1px solid var(--line); border-left-width: 4px; border-radius: 8px; padding: 8px 10px; margin: 8px 0; background: var(--panel); }
+.tcard.pass { border-left-color: var(--ok); } .tcard.fail { border-left-color: var(--bad); }
+.tlabel { font-size: 10.5px; color: var(--muted); text-transform: uppercase; letter-spacing: .5px; margin: 8px 0 3px; }
+.atoms { display: flex; flex-wrap: wrap; gap: 4px; }
+.atom { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 11.5px; padding: 1px 6px; border-radius: 5px; background: var(--soft); border: 1px solid var(--line); }
+.aset { display: flex; gap: 8px; align-items: flex-start; border: 1px dashed var(--line); border-radius: 6px; padding: 5px 7px; margin: 3px 0; }
+.aset .n { font-size: 11px; color: var(--muted); padding-top: 2px; min-width: 20px; }
+table.hist, table.times { width: 100%; border-collapse: collapse; margin: 6px 0; }
+table.hist td, table.times td, table.times th { border-bottom: 1px solid var(--line); padding: 4px 6px; vertical-align: top; text-align: left; }
+table.times th { font-size: 11px; color: var(--muted); font-weight: 600; }
+table.hist tr.k-attempt td, table.hist tr.k-component td { background: var(--soft); }
+table.hist tr.k-result td:nth-child(n+3) { color: var(--muted); }
+.nowrap { white-space: nowrap; }
+.hbar { height: 4px; background: var(--soft); border-radius: 2px; margin-top: 3px; } .hbar span { display: block; height: 4px; background: var(--part); border-radius: 2px; }
+.part { color: var(--part); }
+.badge { font-size: 11.5px; padding: 1px 7px; border-radius: 9px; border: 1px solid var(--line); white-space: nowrap; }
+.badge.ok { color: var(--ok); } .badge.bad { color: var(--bad); } .badge.part { color: var(--part); } .badge.run { color: var(--part); }
+.msg { border-left: 3px solid var(--line); padding: 2px 0 2px 10px; margin: 6px 0 12px; }
+.msg.answer { border-color: var(--accent); }
+.msg.result { border-color: var(--part); }
+details.exch { border: 1px solid var(--line); border-radius: 6px; margin-bottom: 8px; }
+details.exch > summary { padding: 7px 10px; cursor: pointer; }
+details.exch > div { padding: 0 10px 10px; }
+.err { color: var(--bad); }
+
+/* stats */
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; margin-bottom: 10px; }
+.tile { border: 1px solid var(--line); border-radius: 7px; padding: 7px 9px; }
+.tile .v { font-size: 17px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.tile .l { font-size: 11.5px; color: var(--muted); }
+.tile[title] { cursor: help; }
+.bars { display: grid; gap: 5px; }
+.bars .b { display: grid; grid-template-columns: 120px 1fr 80px; gap: 8px; align-items: center; font-size: 12.5px; }
+.bars .track { height: 10px; background: var(--soft); border-radius: 5px; overflow: hidden; }
+.bars .fill { height: 100%; background: var(--accent); border-radius: 5px; }
+.bars .n { text-align: right; font-family: var(--mono); font-size: 12px; }
+.hint { background: color-mix(in srgb, var(--part) 12%, var(--panel)); border: 1px solid color-mix(in srgb, var(--part) 40%, var(--line)); border-radius: 7px; padding: 8px 11px; margin: 8px 0; font-size: 13px; }
+table { border-collapse: collapse; width: 100%; font-size: 12.5px; }
+th, td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { color: var(--muted); font-weight: 600; }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+.gloss dt { font-weight: 600; margin-top: 6px; } .gloss dd { margin: 0 0 0 0; color: var(--muted); font-size: 12.5px; }
+
+/* diff */
+.diff { font-family: var(--mono); font-size: 12px; border: 1px solid var(--line); border-radius: 6px; overflow: auto; max-height: 520px; }
+.diff div { white-space: pre-wrap; padding: 0 8px; }
+.diff .add { background: color-mix(in srgb, var(--ok) 16%, transparent); }
+.diff .del { background: color-mix(in srgb, var(--bad) 16%, transparent); }
+
+/* context menu, dialogs, toast */
+.menu { position: fixed; z-index: 50; min-width: 270px; padding: 5px; }
+.menu .item { padding: 6px 10px; border-radius: 5px; cursor: pointer; display: flex; justify-content: space-between; gap: 14px; }
+.menu .item:hover { background: var(--soft); }
+.menu .item small { color: var(--muted); }
+.menu .sep { height: 1px; background: var(--line); margin: 4px 2px; }
+.menu .label { padding: 4px 10px 2px; font-size: 11.5px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.modal { position: fixed; inset: 0; background: #0006; z-index: 40; display: grid; place-items: center; padding: 16px; }
+.modal .card { width: min(820px, 100%); max-height: calc(100vh - 32px); display: flex; flex-direction: column; }
+.modal .mhead { padding: 12px 16px; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; gap: 10px; }
+.modal .mbody { padding: 14px 16px; overflow: auto; }
+.modal .mfoot { padding: 10px 16px; border-top: 1px solid var(--line); display: flex; justify-content: flex-end; gap: 8px; align-items: center; }
+.form { display: grid; grid-template-columns: 130px 1fr; gap: 8px 12px; align-items: start; }
+.form label { color: var(--muted); font-size: 13px; padding-top: 5px; }
+.form .full { grid-column: 1 / -1; }
+.form input[type=text], .form input[type=number], .form select { width: 100%; }
+.params { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; }
+.params label { display: grid; gap: 2px; font-size: 12px; color: var(--muted); padding: 0; }
+.toggle { display: flex; gap: 8px; align-items: center; padding: 8px 10px; border: 1px solid var(--line); border-radius: 7px; }
+.toast { position: fixed; right: 16px; bottom: 16px; z-index: 60; max-width: 460px; padding: 10px 14px; }
+.toast.err { border-color: var(--bad); }
+
+/* job and bench views */
+.page { flex: 1; overflow: auto; padding: 16px; }
+.cols { display: grid; grid-template-columns: 380px 1fr; gap: 16px; align-items: start; }
+.panel { padding: 12px 14px; }
+.joblist .j { padding: 8px 10px; border-bottom: 1px solid var(--line); cursor: pointer; }
+.joblist .j:hover, .joblist .j.on { background: var(--soft); }
+.joblist .j .meta { color: var(--muted); font-size: 12px; }
+.log { background: var(--soft); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; max-height: 340px; overflow: auto; font-family: var(--mono); font-size: 12px; white-space: pre-wrap; }
+.probs .p { padding: 7px 10px; border-bottom: 1px solid var(--line); display: flex; gap: 8px; align-items: center; cursor: pointer; }
+.probs .p:hover, .probs .p.on { background: var(--soft); }
+.probs .p .name { flex: 1; }
+.md h1 { font-size: 18px; margin: 0 0 8px; } .md h2 { font-size: 15px; margin: 14px 0 6px; } .md p { margin: 6px 0; } .md ul { margin: 6px 0; padding-left: 20px; }
+.md code { background: var(--soft); padding: 0 4px; border-radius: 4px; }
+#studyText, #howText { max-width: 1100px; min-width: 0; } #howText > .md > h2:first-child { font-size: 20px; }
+pre.prompt { background: var(--soft); border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; font-size: 12.5px; line-height: 1.5; }
+pre.prompt .ph { color: var(--accent); }
+img.arch { width: 100%; height: auto; display: block; background: #f4f5f2; border: 1px solid var(--line); border-radius: 6px; }
+#benchCompare .ok { color: var(--ok); font-weight: 600; } #benchCompare .bad { color: var(--bad); font-weight: 600; }
+/* a markdown file shown as a document (Come funziona, Studi): article, roles in boxes, index on the side */
+.doc { display: grid; grid-template-columns: minmax(0, 860px) 190px; gap: 36px; align-items: start; padding: 6px 8px 40px; }
+.doc article { font-size: 15px; line-height: 1.65; min-width: 0; }
+.doc article h2 { font-size: 27px; line-height: 1.25; margin: 6px 0 12px; letter-spacing: -.01em; }
+.doc article h3 { font-size: 19px; margin: 38px 0 12px; padding-bottom: 7px; border-bottom: 1px solid var(--line); scroll-margin-top: 12px; }
+.doc article h4 { font-size: 15.5px; margin: 24px 0 6px; scroll-margin-top: 12px; }
+.doc article p { margin: 10px 0; }
+.doc article ul, .doc article ol { margin: 8px 0 12px; padding-left: 22px; }
+.doc article li { margin: 5px 0; } .doc article li::marker { color: var(--muted); }
+.doc article code { font-size: .87em; background: var(--soft); padding: 1px 5px; border-radius: 4px; }
+.doc article a code { color: var(--accent); }
+.doc article .lead { font-size: 13.5px; color: var(--muted); background: var(--soft); border-left: 3px solid var(--accent); padding: 9px 14px; border-radius: 0 7px 7px 0; margin: 0 0 18px; }
+.doc article .lead i { font-style: normal; }
+.doc article .role { border: 1px solid var(--line); border-left: 3px solid var(--tpl); border-radius: 0 8px 8px 0; padding: 2px 16px; margin: 14px 0; }
+.doc article .role > p:first-child > b:first-child { color: var(--tpl); font-size: 15.5px; }
+.doc article pre.code { font-size: 12.5px; line-height: 1.45; padding: 14px 16px; overflow-x: auto; border-radius: 8px; }
+.doc article table { font-size: 13.5px; margin: 14px 0; border: 1px solid var(--line); border-radius: 8px; border-collapse: separate; border-spacing: 0; overflow: hidden; }
+.doc article th { background: var(--soft); font-weight: 600; padding: 8px 12px; border-bottom: 1px solid var(--line); }
+.doc article td { padding: 7px 12px; border-bottom: none; border-top: 1px solid var(--line); }
+.doc article tr:nth-child(2) td, .doc article tr.cont td { border-top: none; }
+.doc article tr.cont td:first-child { color: transparent; }
+.doc article td:first-child { font-weight: 600; white-space: nowrap; }
+.doc nav { position: sticky; top: 0; font-size: 13px; border-left: 1px solid var(--line); padding: 4px 0 4px 14px; }
+.doc nav .t { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin-bottom: 6px; }
+.doc nav a { display: block; color: var(--muted); text-decoration: none; padding: 3px 0; line-height: 1.35; }
+.doc nav a.sub { padding-left: 12px; font-size: 12.5px; }
+.doc nav a:hover { color: var(--accent); }
+@media (max-width: 1250px) { .doc { grid-template-columns: minmax(0, 1fr); } .doc nav { display: none; } }
+#benchCompare td.best .score { outline: 2px solid color-mix(in srgb, var(--ok) 55%, transparent); } #studyText > h2:first-child { font-size: 20px; } #studyText h3 { margin: 18px 0 6px; }
+
+/* live activity: one lane per run */
+.phase { display: inline-block; font-size: 12px; font-weight: 600; color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); border-radius: 10px; padding: 0 8px; margin: 0 2px; }
+.lane { border: 1px solid var(--line); border-radius: 8px; padding: 9px 11px; margin-bottom: 10px; }
+.lane.done { opacity: .75; }
+.lane .who { font-weight: 650; }
+.steps { display: flex; flex-wrap: wrap; gap: 4px; margin: 7px 0; }
+.step { font-size: 12px; padding: 2px 8px; border-radius: 10px; border: 1px solid var(--line); background: var(--soft); color: var(--muted); max-width: 230px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fwhead { display: flex; justify-content: space-between; align-items: baseline; padding: 10px 4px 4px; border-bottom: 1px solid var(--line); margin-bottom: 4px; }
+.step.running { color: var(--part); border-color: var(--part); background: color-mix(in srgb, var(--part) 14%, var(--panel)); animation: pulse 1.4s infinite; font-weight: 600; }
+.step.passed { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 45%, var(--line)); }
+.step.failed { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 45%, var(--line)); }
+.nowline { font-size: 13px; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.nowline .spin { display: inline-block; width: 10px; height: 10px; border: 2px solid var(--part); border-right-color: transparent; border-radius: 50%; animation: spin .9s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.events { list-style: none; margin: 8px 0 0; padding: 6px 8px; max-height: 240px; overflow: auto; background: var(--soft); border-radius: 6px; font-size: 12px; }
+.events li { display: grid; grid-template-columns: 58px 74px 1fr; gap: 6px; padding: 1px 0; }
+.events .t { color: var(--muted); font-family: var(--mono); font-size: 11px; }
+.kind { font-size: 10.5px; text-transform: uppercase; letter-spacing: .03em; color: var(--muted); }
+.kind.llm { color: var(--accent); } .kind.tool { color: var(--k-pred); } .kind.result { color: var(--part); } .kind.score { color: var(--ok); }
+.kind.component { color: var(--fg); font-weight: 600; } .kind.bad { color: var(--bad); }
+.node.live rect.box { stroke: var(--part); stroke-width: 2.6; animation: pulse 1.4s infinite; }
+.node.queued rect.box { stroke-dasharray: 5 4; stroke: var(--part); }
+.node text.live { fill: var(--part); font-size: 11.5px; font-weight: 600; }
+.top .live { max-width: 520px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+@media (max-width: 1100px) { .details { width: 420px; } .side { width: 220px; } }
+@media (max-width: 800px) {
+  body { overflow: auto; } .view { flex-direction: column; } .side, .details { width: 100%; max-height: 50vh; } .canvas { min-height: 60vh; }
+  .cols { grid-template-columns: 1fr; } .tabs a { padding: 14px 7px 12px; }
+}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand">tigerASP <small>debugger</small></div>
+  <nav class="tabs">
+    <a href="#graph" data-tab="graph">Grafo</a>
+    <a href="#jobs" data-tab="jobs">Job</a>
+    <a href="#bench" data-tab="bench">Benchmark</a>
+    <a href="#studies" data-tab="studies">Studi</a>
+    <a href="#how" data-tab="how">Come funziona</a>
+  </nav>
+  <div class="right"><span id="benchState"></span><a href="/logout">esci</a></div>
+</header>
+
+<!-- GRAPH -->
+<section class="view" id="graphView">
+  <aside class="side">
+    <div class="head">
+      <input id="runFilter" type="text" placeholder="Filtra i problemi…">
+      <div class="small muted">Per framework: gli ultimi due gruppi di run (una versione con un contesto), ognuno con tutti i problemi che ha eseguito, anche da più cartelle; i più vecchi sono nella scheda Benchmark. Le run in corso sono in cima, "in corso": il loro grafo si aggiorna mentre girano.</div>
+      <div class="small muted">Tasto destro su un nodo per le azioni. Tasto destro sullo sfondo per il programma intero.</div>
+    </div>
+    <div class="list" id="runList"></div>
+  </aside>
+  <div class="canvas" id="canvas">
+    <svg id="svg"><g id="viewport"></g></svg>
+    <div class="empty" id="emptyMsg">Scegli una run a sinistra.</div>
+    <div class="hud" id="hud"></div>
+    <div class="legend card" id="legend" hidden>
+      <span><i style="background:var(--ok)"></i>ok</span><span><i style="background:var(--bad)"></i>fallito</span>
+      <span><i style="background:var(--tpl)"></i>da template</span><span><i style="background:var(--reuse)"></i>riuso</span>
+      <span><i style="background:var(--part)"></i>riscritto (debug)</span><span>– – adapter</span>
+    </div>
+    <div class="zoom"><button id="zIn" title="Zoom in">+</button><button id="zOut" title="Zoom out">−</button><button id="zFit" title="Adatta">⤢</button></div>
+  </div>
+  <aside class="details" id="details" hidden>
+    <div class="head">
+      <button class="close" id="closeDetails" title="Chiudi">×</button>
+      <div class="title" id="dTitle"></div>
+      <div class="sub" id="dSub"></div>
+      <nav class="ptabs" id="dTabs"></nav>
+    </div>
+    <div class="body" id="dBody"></div>
+  </aside>
+</section>
+
+<!-- JOBS -->
+<section class="view" id="jobsView" hidden>
+  <div class="page">
+    <div class="cols">
+      <div class="card">
+        <div class="panel row" style="justify-content:space-between"><b>Job</b><span class="small muted" id="jobCount"></span></div>
+        <div class="joblist" id="jobList"></div>
+      </div>
+      <div class="card panel" id="jobDetail"><div class="muted">Scegli un job. Un job riscrive uno o più subtask su una copia della run e valuta il nuovo programma su tutte le istanze: la run originale non cambia.</div></div>
+    </div>
+  </div>
+</section>
+
+<!-- BENCH -->
+<section class="view" id="benchView" hidden>
+  <div class="page">
+    <div class="cols">
+      <div class="card">
+        <div class="panel"><b>Problemi</b> <span class="small muted">(benchmarks/problems; ultimi punteggi: template · baseline + clingo.md)</span></div>
+        <div class="probs" id="probList"></div>
+      </div>
+      <div style="display:grid; gap:16px; min-width:0">
+        <div class="card panel" id="benchCompare"></div>
+        <div class="card panel" id="benchLaunch"></div>
+        <div class="card panel" id="benchLive"></div>
+        <div class="card panel" id="probDetail" hidden></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- STUDIES -->
+<section class="view" id="studiesView" hidden>
+  <div class="page">
+    <div class="cols">
+      <div class="card">
+        <div class="panel"><b>Studi</b> <span class="small muted">(i file .md di studies/)</span></div>
+        <div class="probs" id="studyList"></div>
+      </div>
+      <div class="card panel md" id="studyText"><div class="muted">Scegli uno studio.</div></div>
+    </div>
+  </div>
+</section>
+
+<!-- HOW IT WORKS -->
+<section class="view" id="howView" hidden>
+  <div class="page">
+    <div class="cols">
+      <div class="card">
+        <div class="panel"><b>Come funziona</b> <span class="small muted">(letto dal disco: sempre la versione attuale)</span></div>
+        <div class="probs" id="howList"></div>
+      </div>
+      <div class="card panel" id="howText"><div class="muted">Scegli una voce.</div></div>
+    </div>
+  </div>
+</section>
+
+<div class="menu card" id="menu" hidden></div>
+<div class="modal" id="modal" hidden><div class="card"><div class="mhead"><b id="mTitle"></b><button class="close" onclick="closeModal()" style="border:none;background:none;font-size:18px">×</button></div><div class="mbody" id="mBody"></div><div class="mfoot" id="mFoot"></div></div></div>
+<div class="toast card" id="toast" hidden></div>
+
+<script>
+"use strict";
+// ------------------------------------------------------------ state and helpers
+const S = { runs: [], key: null, graph: null, settings: null, sel: null, tab: "over", view: { x: 40, y: 40, k: 1 },
+            pos: {}, heat: null, jobs: [], job: null, problems: [], timers: {} };
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const qs = o => new URLSearchParams(o).toString();
+const fmt = n => n == null ? "–" : typeof n === "number" ? (Math.abs(n) >= 1000 ? n.toLocaleString("it-IT") : String(Math.round(n * 1000) / 1000)) : String(n);
+
+async function api(name, params = {}, body = null) {
+  const url = `/api/debug/${name}` + (body ? "" : "?" + qs(params));
+  const r = await fetch(url, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {});
+  if (r.status === 401) { location.href = "/login"; throw new Error("login"); }
+  const data = await r.json().catch(() => ({ error: `HTTP ${r.status}` }));
+  if (!r.ok) throw new Error(data.error || `HTTP ${r.status}`);
+  return data;
+}
+function toast(text, bad = false) {
+  const t = $("toast"); t.textContent = text; t.className = "toast card" + (bad ? " err" : ""); t.hidden = false;
+  clearTimeout(S.timers.toast); S.timers.toast = setTimeout(() => t.hidden = true, bad ? 7000 : 3500);
+}
+const fail = e => toast(e.message || String(e), true);
+function scoreClass(c, t) { return t == null ? "" : c === t ? "full" : c ? "part" : "none"; }
+
+// ASP highlighting: comments, strings, directives, :- , variables, predicates (local __ ones apart)
+const TOKENS = /(%[^\n]*)|("(?:\\.|[^"\\])*")|(#[a-z_]+)|(:-|:~|\bnot\b)|(\b[A-Z][A-Za-z0-9_']*|\b_\b)|(\b__[a-z][\w']*)(?=\()|(\b[a-z][\w']*)(?=\()/g;
+function asp(code) {
+  let out = "", last = 0;
+  for (const m of String(code || "").matchAll(TOKENS)) {
+    out += esc(code.slice(last, m.index));
+    const cls = m[1] ? "com" : m[2] ? "str" : m[3] ? "dir" : m[4] ? "op" : m[5] ? "var" : m[6] ? "loc" : "pred";
+    out += `<span class="k-${cls}">${esc(m[0])}</span>`; last = m.index + m[0].length;
+  }
+  return out + esc(String(code || "").slice(last));
+}
+const codeBox = (code, tall = false) => `<pre class="code${tall ? " tall" : ""}">${asp(code) || '<span class="muted">(vuoto)</span>'}</pre>`;
+
+function md(text) {  // a small markdown: headings, lists, tables, code, bold, italic, paragraphs (consecutive lines are one paragraph)
+  const inline = s => esc(s).replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>").replace(/(^|[\s(])\*(\S[^*]*\S|\S)\*(?=$|[\s.,;:)])/g, "$1<i>$2</i>");  // *italic*, never a product like (b-1)*K
+  const cells = row => row.trim().replace(/^\||\|$/g, "").split("|").map(c => inline(c.trim()));
+  const table = ([head, , ...body]) => `<table><tr>${cells(head).map(c => `<th>${c}</th>`).join("")}</tr>${body.map(r => `<tr>${cells(r).map(c => `<td>${c}</td>`).join("")}</tr>`).join("")}</table>`;
+  let html = "", list = "", code = false, para = [], rows = [];
+  const flush = () => { if (para.length) html += `<p>${inline(para.join(" "))}</p>`; if (rows.length) html += table(rows); para = []; rows = []; };
+  for (const line of String(text).split("\n")) {
+    if (line.startsWith("```")) { flush(); html += code ? "</pre>" : '<pre class="code">'; code = !code; continue; }
+    if (code) { html += esc(line) + "\n"; continue; }
+    const item = line.match(/^\s*([-*]|\d+\.) (.*)/), head = line.match(/^(#{1,4}) (.*)/), row = line.trim().startsWith("|");
+    if (item || head || row !== rows.length > 0 || !line.trim()) flush();
+    if (list && !item && (head || row || !line.trim() || !line.startsWith(" "))) { html += `</${list}>`; list = ""; }
+    if (row) rows.push(line);
+    else if (item) { html += (list ? "" : `<${list = /\d/.test(item[1]) ? "ol" : "ul"}>`) + `<li>${inline(item[2])}</li>`; }
+    else if (head) html += `<h${head[1].length + 1}>${inline(head[2])}</h${head[1].length + 1}>`;
+    else if (list && line.trim()) html = html.replace(/<\/li>$/, " " + inline(line.trim()) + "</li>");
+    else if (line.trim()) para.push(line.trim());
+  }
+  flush();
+  return html + (list ? `</${list}>` : "") + (code ? "</pre>" : "");
+}
+
+function lineDiff(a, b) {  // LCS diff of two texts, by line
+  const x = String(a || "").split("\n"), y = String(b || "").split("\n");
+  if (x.length * y.length > 400000) return `<div class="del">${esc(a)}</div><div class="add">${esc(b)}</div>`;
+  const L = Array.from({ length: x.length + 1 }, () => new Int32Array(y.length + 1));
+  for (let i = x.length - 1; i >= 0; i--) for (let j = y.length - 1; j >= 0; j--)
+    L[i][j] = x[i] === y[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+  let i = 0, j = 0, out = "";
+  while (i < x.length || j < y.length) {
+    if (i < x.length && j < y.length && x[i] === y[j]) { out += `<div>  ${esc(x[i])}</div>`; i++; j++; }
+    else if (j < y.length && (i === x.length || L[i][j + 1] >= L[i + 1][j])) { out += `<div class="add">+ ${esc(y[j++])}</div>`; }
+    else { out += `<div class="del">- ${esc(x[i++])}</div>`; }
+  }
+  return out;
+}
+
+// ------------------------------------------------------------ live activity (core/progress.py events, as lanes)
+S.offset = 0;  // server time - browser time, in seconds
+const nowS = () => Date.now() / 1000 + S.offset;
+function dur(sec) { sec = Math.max(0, Math.round(sec)); return sec < 60 ? `${sec}s` : sec < 3600 ? `${Math.floor(sec / 60)}m${String(sec % 60).padStart(2, "0")}s` : `${Math.floor(sec / 3600)}h${String(Math.floor(sec % 3600 / 60)).padStart(2, "0")}m`; }
+const since = t => `<span data-since="${t}">${dur(nowS() - t)}</span>`;
+setInterval(() => document.querySelectorAll("[data-since]").forEach(e => { e.textContent = dur(nowS() - +e.dataset.since); }), 1000);
+const KIND = { component: "componente", round: "giro", activity: "attività", attempt: "tentativo", llm: "LLM", tool: "tool", result: "esito", score: "istanza", end: "fine" };
+const STATUS = { pending: "in coda", running: "in corso", passed: "ok", failed: "fallito" };
+function clock(t) { return new Date((t - S.offset) * 1000).toLocaleTimeString("it-IT"); }
+const PHASES = [  // the activities of core/progress.py, in Italian
+  [/^(?:Validate, )?round (\d+) of (\d+)$/, "giro $1 di $2"],  // "Validate, round": runs until v53, when the composer's LLM was called Validate
+  [/^program assembled and run on the examples$/, "programma assemblato e provato sugli esempi"],
+  [/^back to the writers: (.*)$/, "di nuovo ai writer: $1"],
+  [/^shallow fixer: the wirings$/, "shallow fixer: renaming e adapter"],
+  [/^(.*) measured too big (\d+) times: back to the decomposer$/, "$1 troppo grandi $2 volte: di nuovo al decomposer"],
+  [/^decomposer: asking for the subtasks again, avoiding the errors of the last program$/, "decomposer: di nuovo tutto il problema, con gli errori del programma"],
+  [/^decomposer: asking for the subtasks$/, "decomposer: chiede i subtask"],
+  [/^decomposer: (S\d+) again, as a problem of its own \((.*)\)$/, "decomposer: $1 di nuovo, come problema a sé ($2)"],
+  [/^checker: (S\d+) alone \((.*)\)$/, "checker: $1 da solo ($2)"],
+  [/^checker: the whole decomposition \((\d+) subtasks\)$/, "checker: la decomposizione intera ($1 subtask)"],
+  [/^template designer: the tests of (S\d+) \((.*)\)$/, "template designer: i test di $1 ($2)"]];
+const phaseIt = t => PHASES.reduce((s, [re, it]) => s === t && re.test(t) ? t.replace(re, it) : s, t || "");
+function nowText(lane) {  // what the lane is doing now: the component running and its last event
+  const comp = lane.components.find(c => c.node === lane.now), last = lane.events[lane.events.length - 1] || {};
+  const st = lane.streaming;
+  const doing = lane.waiting ? `in attesa dell'LLM da ${since(lane.waiting)} <span class="muted">(nessun token ancora: il server è in coda o legge il prompt)</span>`
+    : st ? `LLM ${st.phase === "answer" ? "scrive la risposta" : "ragiona"} da ${since(lane.call)} · ${fmt(st.tokens)} token <span class="muted">«${esc(trunc(st.text.split("…").slice(1).join("…").trim(), 170))}»</span>`
+    : `${esc(trunc(last.text, 160))} <span class="muted">(${since(last.time)} fa)</span>`;
+  const phase = lane.phase ? ` <span class="phase">${esc(trunc(phaseIt(lane.phase), 90))}</span>` : "";
+  return { comp, html: `${comp ? `<b>${esc(["decomposer", "designer", "composer", "score"].includes(comp.node) ? comp.label : comp.node)}</b>` : ""}${phase} ${doing}` };
+}
+function laneHtml(lane, opts = {}) {
+  const run = lane.components.find(c => c.node === "run"), steps = lane.components.filter(c => c.node !== "run");
+  const head = `<div class="row" style="justify-content:space-between"><span class="who">${opts.titleHtml || esc(opts.title || lane.who)}</span>
+    <span class="small muted">${lane.done ? `finita · ${run ? esc(run.label) : ""}` : `da ${since(lane.start)}`}${lane.tokens ? ` · ${fmt(lane.tokens)} token` : ""}</span></div>`;
+  const chips = steps.map(c => `<span class="step ${c.status}" title="${esc(`${c.label} — ${STATUS[c.status] || c.status}`)}">${c.status === "running" ? "⟳ " : c.status === "passed" ? "✓ " : c.status === "failed" ? "✗ " : ""}${esc(c.node === "decomposer" ? "Decomposer" : c.node === "designer" ? "Template designer" : c.node === "composer" ? "Composer" : c.node === "score" ? "Punteggio" : c.node)}${c.status === "running" && c.node === lane.now && lane.phase ? ` · ${esc(trunc(phaseIt(lane.phase), 48))}` : ""}</span>`).join("");
+  const now = lane.done ? "" : `<div class="nowline"><span class="spin"></span>${nowText(lane).html}</div>`;
+  const events = opts.events === false ? "" : `<ol class="events">${lane.events.slice(-(opts.events || 40)).map(e => {
+    const bad = (e.kind === "component" && e.status === "failed") || (e.kind === "score" && e.correct === false) || (e.kind === "result" && e.ok === false);
+    return `<li><span class="t">${clock(e.time)}</span><span class="kind ${e.kind}${bad ? " bad" : ""}">${esc(KIND[e.kind] || e.kind)}${e.status && e.kind !== "llm" ? " · " + esc(STATUS[e.status] || e.status) : ""}</span><span>${esc(e.text)}${e.seconds != null ? ` <span class="muted">(${e.seconds} s${e.tokens ? `, ${fmt(e.tokens)} token` : ""})</span>` : ""}</span></li>`;
+  }).join("")}</ol>`;
+  return `<div class="lane${lane.done ? " done" : ""}">${head}${chips ? `<div class="steps">${chips}</div>` : ""}${now}${events}</div>`;
+}
+function scrollEvents(box) { box.querySelectorAll(".events").forEach(e => { e.scrollTop = e.scrollHeight; }); }
+
+// ------------------------------------------------------------ tabs and routing
+function showTab(name) {
+  for (const t of ["graph", "jobs", "bench", "studies", "how"]) { $(t + "View").hidden = t !== name; }
+  document.querySelectorAll(".tabs a").forEach(a => a.classList.toggle("on", a.dataset.tab === name));
+  if (name === "jobs") loadJobs();
+  if (name === "bench") loadBench();
+  if (name === "studies") loadStudies();
+  if (name === "how") loadHow();
+  hideMenu();
+}
+function route() {
+  const [tab, ...rest] = location.hash.slice(1).split("/");
+  if (tab === "jobs") { showTab("jobs"); if (rest[0]) openJob(rest[0]); return; }
+  if (tab === "bench") { showTab("bench"); if (rest[0]) openProblem(rest[0]); return; }
+  if (tab === "studies") { showTab("studies"); if (rest[0]) openStudy(rest[0]); return; }
+  if (tab === "how") { showTab("how"); openHow(decodeURIComponent(rest.join("/")) || "doc:how"); return; }
+  showTab("graph");
+  if (rest[0] === "live") { const r = (S.runs || []).find(x => x.running); if (r) location.hash = runHash(r); return; }  // old links
+  if (rest.length === 4) {
+    const key = { folder: rest[0], problem: rest[1], run: rest[2], config: rest[3] };
+    if (!S.key || Object.keys(key).some(k => key[k] !== S.key[k])) loadGraph(key);
+  }
+}
+window.addEventListener("hashchange", route);
+const runHash = k => `#graph/${k.folder}/${k.problem}/${k.run}/${k.config}`;
+
+// ------------------------------------------------------------ runs (left)
+async function loadRuns() {
+  S.runs = await api("runs");
+  renderRuns();
+}
+const FRAMEWORK = { template: "tigerASP · template", scratch: "tigerASP · da zero", baseline_clingo: "baseline + clingo.md", baseline: "baseline" };
+function renderRuns() {  // by framework: one line per problem, the runs of its last benchmark with that framework
+  const f = $("runFilter").value.toLowerCase().trim();
+  const shown = S.runs.filter(r => !f || `${r.problem} ${r.folder} ${r.config} ${FRAMEWORK[r.config] || ""} v${r.version} ${r.model}`.toLowerCase().includes(f));
+  const date = d => `${d.slice(6, 8)}/${d.slice(4, 6)}/${d.slice(0, 4)} ${d.slice(9, 11)}:${d.slice(11, 13)}`;
+  const line = r => {
+    if (!r.folder) return `<div class="run" data-hash="#bench/${esc(r.problem)}"><div class="row" style="justify-content:space-between"><span class="muted">${esc(r.problem)}</span>
+      <span class="score">–</span></div><div class="meta"><span>non rieseguito in questa versione: vale la precedente</span></div></div>`;
+    const on = S.key && r.folder === S.key.folder && r.problem === S.key.problem && r.run === S.key.run && r.config === S.key.config;
+    const extra = S.runs.filter(x => x.problem === r.problem && x.config === r.config && x.group === r.group && x.folder).length > 1 ? ` · run ${esc(r.run)}` : "";
+    const hidden = r.hidden_total ? ` <span class="small muted" title="solo istanze nascoste">(${r.hidden_correct}/${r.hidden_total})</span>` : "";
+    const score = r.interrupted ? '<span class="badge bad" title="il suo benchmark è stato fermato prima della fine">interrotta</span>'
+      : r.running ? '<span class="badge run" title="la run è in corso: si aggiorna da sola">in corso</span>'
+      : r.total == null ? (r.recorded === false ? '<span class="badge run" title="la run non è ancora in runs.jsonl">in valutazione</span>' : "–") : `${r.correct}/${r.total}`;
+    return `<div class="run${on ? " on" : ""}" data-hash="${esc(runHash(r))}"><div class="row" style="justify-content:space-between"><b>${esc(r.problem)}</b>
+      <span><span class="score ${scoreClass(r.correct, r.total)}">${score}</span>${hidden}</span></div>
+      <div class="meta"><span>${esc(date(r.folder))}${extra}</span><span>${esc(r.model || "")}</span></div></div>`;
+  };
+  const groups = [...new Set(shown.map(r => `${r.config}#${r.group}`))];
+  const ctx = r => r.num_ctx ? ` · contesto ${Math.round(r.num_ctx / 1024)}k${r.default_ctx === false ? "" : r.num_ctx >= 262144 ? " (default del server)" : ""}` : "";
+  $("runList").innerHTML = groups.map(g => {
+    const rs = shown.filter(r => `${r.config}#${r.group}` === g), c = rs[0].config, v = rs[0].version, done = rs.filter(r => r.total != null);
+    const perfect = done.filter(r => r.correct === r.total).length;
+    const hidden = done.reduce((n, r) => n + (r.hidden_correct || 0), 0), of = done.reduce((n, r) => n + (r.hidden_total || 0), 0);
+    return `<div class="fwhead"><b>${esc(FRAMEWORK[c] || c)} · ${v === "running" ? `in corso (benchmark del ${esc([...new Set(rs.map(r => date(r.folder)))].join(", "))})` : "v" + esc(v) + esc(ctx(rs.find(r => r.folder) || rs[0])) + (rs[0].label ? " · " + esc(rs[0].label) : "")}</b><span class="small muted" title="run con tutte le istanze corrette; istanze nascoste corrette">${perfect}/${done.length} perfetti${of ? ` · nascoste ${hidden}/${of}` : ""}</span></div>${rs.map(line).join("")}`;
+  }).join("") || '<div class="panel muted">Nessuna run.</div>';
+}
+$("runFilter").addEventListener("input", renderRuns);
+$("runList").addEventListener("click", e => { const r = e.target.closest(".run"); if (r) location.hash = r.dataset.hash; });
+
+// ------------------------------------------------------------ the graph
+async function loadGraph(key) {
+  S.mode = "run"; S.key = key; S.sel = null; S.heat = null; S.live = null; S.liveJobs = []; $("details").hidden = true;
+  renderRuns();
+  try {
+    S.graph = await api("graph", key);
+  } catch (e) { S.graph = null; drawGraph(); return fail(e); }
+  layout(); drawGraph(); fit(); renderHud(); loadRunJobs();
+  followRun();
+}
+// a run going on (live.json, outcome RUNNING): the graph and the open subtask are read again every REFRESH ms
+const REFRESH = 8000;
+function followRun() {  // the run of the graph, or of the subtask open on the board
+  clearTimeout(S.follow);
+  const mode = S.mode, open = () => S.mode === "run" || !$("details").hidden;
+  if (!S.graph || S.graph.outcome !== "RUNNING" || !open()) return;
+  const key = S.key;
+  S.follow = setTimeout(async () => {
+    if (S.mode !== mode || S.key !== key || !open()) return;
+    let g; try { g = await api("graph", key); } catch { return followRun(); }
+    if (S.mode !== mode || S.key !== key || !open()) return;
+    const sign = x => JSON.stringify((x.subtasks || []).map(t => [t.id, t.attempts, t.ok, t.test_result, (t.code || "").length, t.calls, (t.tests || []).length]));
+    const changed = sign(g) !== sign(S.graph) || g.outcome !== S.graph.outcome || (g.earlier || []).length !== (S.graph.earlier || []).length, grown = g.subtasks.length !== S.graph.subtasks.length || (g.earlier || []).length !== (S.graph.earlier || []).length;
+    S.graph = g;
+    if (changed) {
+      if (mode === "run") { if (grown) layout(); else S.nodes = nodesOf(g); drawGraph(); renderHud(); } else S.nodes = nodesOf(g);
+      const typing = document.activeElement && ["TEXTAREA", "INPUT"].includes(document.activeElement.tagName);
+      if (S.sel && !S.sel.includes(":") && !$("details").hidden && !typing && ["over", "code", "llm", "dec", "tests"].includes(S.tab)) renderDetails();
+    }
+    if (!$("details").hidden && (S.sel === "history" || S.tab === "history") && S.sel && !S.sel.includes(":")) renderDetails();
+    if (g.outcome !== "RUNNING") { toast("La run è finita."); loadRuns(); if (mode === "run") followRun(); } else followRun();
+  }, REFRESH);
+}
+
+// the graph of a run: above, the pipeline (the problem, the decomposer, the template designer); below, the data: the
+// inputs of the instance, the subtasks, the outputs of the problem
+const ROLES = [["problem", "Problema", "il testo, input del decomposer"], ["decomposer", "Decomposer", ""], ["designer", "Template designer", ""],
+               ["composer", "Composer", ""], ["score", "Esito", ""]];
+function nodesOf(g) {
+  const nodes = ROLES.map(([id, title, label]) => ({ id, kind: "role", title, label }))
+    .concat(g.inputs.map(p => ({ id: "in:" + p, kind: "in", label: p })))
+    .concat(g.subtasks.map(s => ({ id: s.id, kind: "sub", s })))
+    .concat(g.output.map(p => ({ id: "out:" + p, kind: "out", label: p })));
+  // predicates read but defined by no one and not instance inputs: show them as inputs too
+  for (const e of g.edges) for (const end of [e.from, e.to]) if (!nodes.some(n => n.id === end) && end.startsWith("in:")) nodes.push({ id: end, kind: "in", label: end.slice(3) });
+  return nodes.concat(oldNodes(g));
+}
+// the failed rounds of a run (g.earlier): their decompositions drawn above the current one, greyed, the newest nearest;
+// their nodes are "r<k>·<id>", a frame "r<k>·head" holds each
+const OLD = /^r(\d+)·/;
+function oldNodes(g) {
+  return (g.earlier || []).flatMap(r => { const p = `r${r.round}·`;
+    return [{ id: p + "head", kind: "oldhead", r, old: r.round }]
+      .concat(r.inputs.map(x => ({ id: p + "in:" + x, kind: "in", label: x, old: r.round })))
+      .concat(r.subtasks.map(s => ({ id: p + s.id, kind: "sub", s, old: r.round })))
+      .concat(r.output.map(x => ({ id: p + "out:" + x, kind: "out", label: x, old: r.round }))); });
+}
+const oldEdges = g => (g.earlier || []).flatMap(r => r.edges.map(e => ({ ...e, from: `r${r.round}·${e.from}`, to: `r${r.round}·${e.to}`, old: r.round })));
+const SIZE = { sub: [250, 96], in: [170, 34], out: [170, 34], role: [250, 70] };
+function flowEdges(g) {  // problem -> decomposer -> template designer -> each subtask -> composer -> final state
+  return [{ from: "problem", to: "decomposer", flow: true }, { from: "decomposer", to: "designer", flow: true }]
+    .concat(g.subtasks.filter(s => !s.reuse).map(s => ({ from: "designer", to: s.id, flow: true, down: true })))
+    .concat(g.subtasks.map(s => ({ from: s.id, to: "composer", flow: true, up: true })))
+    .concat([{ from: "composer", to: "score", flow: true }]);
+}
+const scored = g => g.record && g.record.total != null;
+const allEdges = g => g.edges.concat(flowEdges(g), oldEdges(g));
+// the state of a pipeline node: from the events of a run going on (a node not begun yet is queued), "" when finished
+const roleState = n => n.id === "problem" || !S.graph || S.graph.outcome !== "RUNNING" ? "" : (S.graph.states && S.graph.states[n.id]) || "pending";
+function roleLabel(n) {  // what the decomposer gave, what the template designer did, in one line
+  const g = S.graph, st = roleState(n);
+  if (n.id === "decomposer") {
+    if (st === "running" || st === "pending") return STATUS[st];
+    const r = (g.decomposer && g.decomposer.reviews) || [];
+    return `${g.subtasks.length} subtask · ${g.inputs.length} input · ${g.output.length} output${r.length ? " · revisione: " + r.map(x => x.startsWith("OK") ? "OK" : x.startsWith("corrected") ? "corretta" : "correzione scartata").join(" → ") : ""}`;
+  }
+  const phase = st === "running" && g.states.phase_of === n.id && g.states.phase ? `${STATUS[st]} · ${phaseIt(g.states.phase)}` : "";
+  if (phase) return phase;
+  if (n.id === "composer") {
+    if (st === "running" || st === "pending") return STATUS[st];
+    return `${g.outcome || "–"}${g.errors.length ? ` · ${g.errors.length} errori lasciati` : " · nessun errore"}${g.record.rounds > 1 ? ` · ${g.record.rounds} giri` : ""}`;
+  }
+  if (n.id === "score") {
+    if (!scored(g)) return st === "running" ? "valutazione sulle istanze in corso" : "in attesa del programma";
+    const r = g.record;
+    return `${r.correct}/${r.total} istanze${r.hidden_total ? ` (nascoste ${r.hidden_correct}/${r.hidden_total})` : ""} · ${r.outcome || g.outcome}`;
+  }
+  if (n.id === "designer") {
+    if (st === "running" || st === "pending") return STATUS[st];
+    const own = g.subtasks.filter(s => !s.reuse), lib = own.filter(s => (s.tests_from || "").startsWith("dumbo")).length;
+    return `test: ${lib} di libreria, ${own.filter(s => s.tests_from === "template designer").length} scritti da lui`;
+  }
+  return n.label;
+}
+function roleColor(n) {
+  const st = roleState(n), g = S.graph;
+  if (n.id === "score" && scored(g)) return g.record.correct === g.record.total ? "var(--ok)" : g.record.correct ? "var(--part)" : "var(--bad)";
+  if (n.id === "score" && !st) return "var(--muted)";
+  if (n.id === "composer" && !st) return g.outcome === "FAILED" || g.errors.length ? "var(--bad)" : "var(--ok)";
+  return st === "running" ? "var(--part)" : st === "pending" ? "var(--muted)" : st === "failed" ? "var(--bad)" : n.id === "problem" ? "var(--accent)" : "var(--ok)";
+}
+
+const COL_GAP = 330;
+function placeData(nodes, edges, pos) {  // layers: longest path from the inputs; inside a layer, in the order of the subtasks; y centered on 0
+  const layer = {};
+  for (const n of nodes) layer[n.id] = n.kind === "in" ? 0 : 1;
+  for (let pass = 0; pass < nodes.length + 2; pass++)
+    for (const e of edges) if (!e.to.includes("out:") && layer[e.to] <= layer[e.from]) layer[e.to] = layer[e.from] + 1;
+  const last = Math.max(1, ...nodes.filter(n => n.kind === "sub").map(n => layer[n.id])) + 1;
+  for (const n of nodes) if (n.kind === "out") layer[n.id] = last;
+  const cols = {};
+  for (const n of nodes) (cols[layer[n.id]] ||= []).push(n);
+  for (const [l, list] of Object.entries(cols)) {
+    const heights = list.map(n => SIZE[n.kind][1]), gap = list[0].kind === "sub" ? 36 : 22;
+    const total = heights.reduce((a, b) => a + b, 0) + gap * (list.length - 1);
+    let y = -total / 2;
+    list.forEach((n, i) => { pos[n.id] = { x: l * COL_GAP + (n.kind === "sub" ? 0 : 40), y, w: SIZE[n.kind][0], h: heights[i] }; y += heights[i] + gap; });
+  }
+  return last;
+}
+function layout() {
+  const g = S.graph, all = nodesOf(g);
+  S.pos = {}; S.nodes = all;
+  const last = placeData(all.filter(n => n.kind !== "role" && !n.old), g.edges, S.pos);
+  const top = Math.min(0, ...Object.values(S.pos).map(p => p.y)) - 170;  // the pipeline, in a row above the data
+  const end = Math.max(3, last - 1);  // the composer above the last subtasks, the final state above the outputs
+  ROLES.forEach(([id], i) => { S.pos[id] = { x: (i < 3 ? i : end + i - 3) * COL_GAP, y: top, w: SIZE.role[0], h: SIZE.role[1] }; });
+  let ceiling = top - 90;  // the failed rounds above the pipeline, each in its frame, the newest nearest
+  for (const r of [...(g.earlier || [])].reverse()) {
+    const pos = {}, mine = all.filter(n => n.old === r.round && n.kind !== "oldhead");
+    placeData(mine, oldEdges(g).filter(e => e.old === r.round), pos);
+    const boxes = Object.values(pos), low = Math.max(...boxes.map(b => b.y + b.h)), high = Math.min(...boxes.map(b => b.y));
+    const shift = ceiling - 30 - low;
+    for (const [id, b] of Object.entries(pos)) S.pos[id] = { ...b, y: b.y + shift };
+    const frameTop = high + shift - 78, right = Math.max(...boxes.map(b => b.x + b.w));
+    S.pos[`r${r.round}·head`] = { x: -30, y: frameTop, w: right + 60, h: ceiling - frameTop };
+    ceiling = frameTop - 50;
+  }
+  const moved = movedNodes();
+  for (const [id, o] of Object.entries(moved)) if (S.pos[id]) { S.pos[id].x += o.dx; S.pos[id].y += o.dy; }
+}
+// the nodes of a run's graph can be dragged; where they were put is kept in this browser, per run
+const MOVED_KEY = "tiger_graph_moved";
+function movedAll() { try { return JSON.parse(localStorage.getItem(MOVED_KEY)) || {}; } catch { return {}; } }
+const runId = () => S.key ? `${S.key.folder}|${S.key.problem}|${S.key.run}|${S.key.config}` : "";
+function movedNodes() { return movedAll()[runId()] || {}; }
+function saveMoved(id, dx, dy) {
+  const all = movedAll(), mine = all[runId()] ||= {}, o = mine[id] || { dx: 0, dy: 0 };
+  mine[id] = { dx: o.dx + dx, dy: o.dy + dy };
+  try { localStorage.setItem(MOVED_KEY, JSON.stringify(all)); } catch { /* private window */ }
+}
+function resetMoved() {
+  const all = movedAll(); delete all[runId()];
+  try { localStorage.setItem(MOVED_KEY, JSON.stringify(all)); } catch { /* private window */ }
+  layout(); drawGraph(); fit();
+}
+let nodeDrag = null;
+$("svg").addEventListener("mousedown", e => {
+  const n = S.mode === "run" && e.button === 0 && e.target.closest(".node"); if (!n) return;
+  e.preventDefault();
+  const p = S.pos[n.dataset.id]; nodeDrag = { id: n.dataset.id, x: e.clientX, y: e.clientY, px: p.x, py: p.y, moved: false };
+});
+window.addEventListener("mousemove", e => {
+  if (!nodeDrag) return;
+  const dx = (e.clientX - nodeDrag.x) / S.view.k, dy = (e.clientY - nodeDrag.y) / S.view.k;
+  if (Math.abs(dx) + Math.abs(dy) > 3) nodeDrag.moved = true;
+  if (!nodeDrag.moved) return;
+  S.pos[nodeDrag.id].x = nodeDrag.px + dx; S.pos[nodeDrag.id].y = nodeDrag.py + dy; drawGraph();
+});
+window.addEventListener("mouseup", () => {
+  if (!nodeDrag) return;
+  const d = nodeDrag; nodeDrag = null;
+  if (d.moved) { const p = S.pos[d.id]; saveMoved(d.id, p.x - d.px, p.y - d.py); S.dragged = true; setTimeout(() => { S.dragged = false; }, 0); }
+});
+
+function liveState(s) {  // pending / running of a subtask of a run going on ("" when finished or not running)
+  const st = S.graph && S.graph.states && S.graph.states[s.id];
+  return st === "pending" || st === "running" ? st : "";
+}
+function subColor(s) {
+  const live = liveState(s);
+  if (live) return live === "running" ? "var(--part)" : "var(--muted)";
+  if (String(s.source).startsWith("debug") || s.source === "manual") return "var(--part)";
+  if (!s.ok) return "var(--bad)";
+  if (s.reuse) return "var(--reuse)";
+  if (s.source === "template") return "var(--tpl)";
+  return "var(--ok)";
+}
+function trunc(text, n) { text = String(text || ""); return text.length > n ? text.slice(0, n - 1) + "…" : text; }
+function wrapLines(text, width, lines) {
+  const words = String(text || "").split(/\s+/), out = [""];
+  for (const w of words) {
+    if ((out[out.length - 1] + " " + w).trim().length > width) { if (out.length === lines) { out[lines - 1] = trunc(out[lines - 1] + " " + w, width); break; } out.push(w); }
+    else out[out.length - 1] = (out[out.length - 1] + " " + w).trim();
+  }
+  return out;
+}
+
+function drawGraph() {
+  const vp = $("viewport");
+  $("emptyMsg").textContent = "Scegli una run a sinistra."; $("emptyMsg").hidden = !!S.graph; $("legend").hidden = !S.graph;
+  if (!S.graph) { vp.innerHTML = ""; $("hud").innerHTML = ""; return; }
+  const g = S.graph, P = S.pos, near = connected(S.sel);
+  let edges = "", nodes = "";
+  allEdges(g).forEach((e, i) => {
+    const a = P[e.from], b = P[e.to]; if (!a || !b) return;
+    const on = S.sel && (e.from === S.sel || e.to === S.sel), dim = S.sel && !on;
+    if (e.up) {  // a subtask, below, goes into the program of the composer, above
+      const x1 = a.x + a.w / 2, y1 = a.y, x2 = b.x + b.w / 2, y2 = b.y + b.h, dy = Math.max(40, (y1 - y2) / 2);
+      edges += `<g class="edge flow${on ? " on" : ""}${dim ? " dim" : ""}"><path d="M${x1},${y1} C${x1},${y1 - dy} ${x2},${y2 + dy} ${x2},${y2}"/></g>`;
+      return;
+    }
+    if (e.down) {  // the template designer, above, gives its tests to a subtask below
+      const x1 = a.x + a.w / 2, y1 = a.y + a.h, x2 = b.x + b.w / 2, y2 = b.y, dy = Math.max(40, (y2 - y1) / 2);
+      edges += `<g class="edge flow${on ? " on" : ""}${dim ? " dim" : ""}"><path d="M${x1},${y1} C${x1},${y1 + dy} ${x2},${y2 - dy} ${x2},${y2}"/></g>`;
+      return;
+    }
+    const x1 = a.x + a.w, y1 = a.y + a.h / 2, x2 = b.x, y2 = b.y + b.h / 2, dx = Math.max(40, (x2 - x1) / 2);
+    if (e.flow) { edges += `<g class="edge flow${on ? " on" : ""}${dim ? " dim" : ""}"><path d="M${x1},${y1} C${x1 + dx},${y1} ${x2 - dx},${y2} ${x2},${y2}"/></g>`; return; }
+    const same = (e.old ? oldEdges(g) : g.edges).filter(f => f.from === e.from && f.to === e.to), k = Math.max(0, same.findIndex(f => f.label === e.label)), off = (k - (same.length - 1) / 2) * 14;
+    edges += `<g class="edge${e.adapter ? " adapter" : ""}${e.old ? " old" : ""}${on ? " on" : ""}${dim ? " dim" : ""}">
+      <path d="M${x1},${y1} C${x1 + dx},${y1} ${x2 - dx},${y2} ${x2},${y2}"/>
+      <text x="${(x1 + x2) / 2}" y="${(y1 + y2) / 2 - 4 + off}" text-anchor="middle">${esc(e.label)}</text></g>`;
+  });
+  let frames = "";
+  for (const n of S.nodes) {
+    const p = P[n.id], dim = S.sel && !near.has(n.id) ? " dim" : "", sel = S.sel === n.id ? " sel" : "", old = n.old ? " old" : "";
+    if (!p) continue;
+    if (n.kind === "oldhead") {
+      const r = n.r, why = (r.errors || [])[0] || "";
+      frames += `<g class="node frame${sel}" data-id="${esc(n.id)}" transform="translate(${p.x},${p.y})">
+        <rect class="box" width="${p.w}" height="${p.h}" rx="14"/>
+        <text class="ftitle" x="22" y="36">Giro ${r.round} · decomposizione precedente, fallita</text>
+        <text class="muted fsub" x="22" y="60">${esc(r.failing.length ? `riscomposti nel giro dopo: ${r.failing.join(", ")}` : "riscomposta tutta nel giro dopo")} · ${esc(trunc(why, 110))}</text></g>`;
+      continue;
+    }
+    if (n.kind === "role") {
+      const rs = roleState(n), rcls = rs === "running" ? " live" : rs === "pending" ? " queued" : "";
+      nodes += `<g class="node role${sel}${dim}${rcls}" data-id="${esc(n.id)}" transform="translate(${p.x},${p.y})">
+        <rect class="box" width="${p.w}" height="${p.h}" rx="9"/><rect class="bar" width="5" height="${p.h}" rx="2" fill="${roleColor(n)}"/>
+        <text class="id" x="16" y="24">${esc(n.title)}</text>
+        ${wrapLines(roleLabel(n), 40, 2).map((l, i) => `<text class="muted" x="16" y="${44 + i * 15}">${esc(l)}</text>`).join("")}</g>`;
+      continue;
+    }
+    if (n.kind !== "sub") {
+      nodes += `<g class="node io${sel}${dim}${old}" data-id="${esc(n.id)}" transform="translate(${p.x},${p.y})">
+        <rect class="box" width="${p.w}" height="${p.h}" rx="17"/>
+        <text class="mono" x="14" y="21">${n.kind === "in" ? "▸ " : "◂ "}${esc(trunc(n.label, 22))}</text></g>`;
+      continue;
+    }
+    const s = n.s, lines = wrapLines(s.goal, 38, 2), heat = !n.old && S.heat && S.heat[s.id], live = !n.old && S.live && S.live[s.id];
+    const ls = n.old ? "" : liveState(s), gone = n.old && n.s && (S.graph.earlier.find(r => r.round === n.old) || {}).failing?.includes(s.id) ? " gone" : "";
+    const state = ls ? STATUS[ls] + (s.attempts ? ` · ${s.attempts} tent.` : "") : s.reuse ? `riuso di ${s.reuse}` : `${s.source || "?"} · ${s.attempts} tent.`;
+    const test = ls === "pending" ? "" : s.test_result === "passed" ? "test ✓" : s.test_result ? "test ✗" : "";
+    const liveCls = live ? (live.status === "running" ? " live" : live.status === "pending" ? " queued" : "") : ls === "running" ? " live" : ls === "pending" ? " queued" : "";
+    nodes += `<g class="node${sel}${dim}${liveCls}${old}${gone}" data-id="${esc(n.id)}" transform="translate(${p.x},${p.y})">
+      <rect class="box" width="${p.w}" height="${p.h}" rx="9"/>
+      ${live ? `<text class="live" x="4" y="${p.h + 16}">${esc(live.label)}</text>${live.since ? `<text class="live" x="${p.w - 4}" y="${p.h + 16}" text-anchor="end" data-since="${live.since}">${dur(nowS() - live.since)}</text>` : ""}` : ""}
+      <rect class="bar" width="5" height="${p.h}" rx="2" fill="${subColor(s)}"/>
+      <text class="id" x="16" y="21">${esc(s.id)}</text>
+      <text class="muted" x="${p.w - 12}" y="20" text-anchor="end">${esc(state)}</text>
+      ${lines.map((l, i) => `<text x="16" y="${41 + i * 16}">${esc(l)}</text>`).join("")}
+      <text class="muted" x="16" y="${p.h - 10}">${esc(test)}${s.errors && s.errors.length ? " · " + s.errors.length + " errori" : ""}</text>
+      ${heat ? `<rect class="heat" x="${p.w - 12 - 70 * heat.share}" y="${p.h - 20}" width="${70 * heat.share}" height="6" rx="3"/>
+               <text class="muted" x="${p.w - 12}" y="${p.h - 24}" text-anchor="end">${fmt(heat.n)} regole</text>` : ""}
+    </g>`;
+  }
+  vp.innerHTML = frames + edges + nodes;
+  applyView();
+}
+function connected(id) {
+  const set = new Set(id ? [id] : []);
+  if (id && S.graph) for (const e of allEdges(S.graph)) { if (e.from === id) set.add(e.to); if (e.to === id) set.add(e.from); }
+  return set;
+}
+function renderHud() {
+  const g = S.graph; if (!g) return;
+  const r = g.record || {}, k = g.key;
+  const chips = Object.entries(g.scores || {}).map(([name, s]) =>
+    `<span class="chip ${s.correct ? "ok" : "bad"}" title="${esc(`${s.got} / atteso ${s.expected}${s.note ? "\n" + s.note : ""}`)}">${esc(name)} ${s.correct ? "✓" : "✗"}</span>`).join("");
+  $("hud").innerHTML = `<div class="card"><div class="title">${esc(k.problem)} <span class="muted small">run ${esc(k.run)} · ${esc(k.config)} · ${esc(k.folder)}</span></div>
+    <div class="small muted">${esc(r.model || "")}${r.version ? " · v" + esc(r.version) : ""} · esito composer: ${esc(g.outcome)}${r.correct != null ? ` · <b>${r.correct}/${r.total}</b> istanze` : ""}</div>
+    <div class="chips">${chips}</div></div>
+    <div class="card row"><button onclick="openProblemText()">Problema</button><button onclick="openProgram()">Programma</button><button onclick="resetMoved()" title="rimette i nodi trascinati al loro posto">Riordina</button><button onclick="statsDialog()">Statistiche clingo</button>${(g.earlier || []).length ? `<button onclick="fit(true)" title="le decomposizioni dei giri falliti, sopra quella attuale">Giri precedenti (${g.earlier.length})</button>` : ""}<button onclick="rewriteDialog(null, 'specific_all')">Tutti specifici…</button></div>`;
+  renderLiveHud();
+}
+
+// pan and zoom
+function applyView() { const v = S.view; $("viewport").setAttribute("transform", `translate(${v.x},${v.y}) scale(${v.k})`); }
+function fit(all = false) {  // the current decomposition; all: with the failed rounds above it
+  if (!S.graph) return;
+  const box = Object.entries(S.pos).filter(([id]) => all || !OLD.test(id)).map(([, b]) => b), r = $("canvas").getBoundingClientRect();
+  const x0 = Math.min(...box.map(b => b.x)), x1 = Math.max(...box.map(b => b.x + b.w)), y0 = Math.min(...box.map(b => b.y)), y1 = Math.max(...box.map(b => b.y + b.h));
+  const k = Math.min(1.4, (r.width - 80) / (x1 - x0 || 1), (r.height - 200) / (y1 - y0 || 1));
+  S.view = { k, x: (r.width - (x1 - x0) * k) / 2 - x0 * k, y: 60 + (r.height - 60 - (y1 - y0) * k) / 2 - y0 * k };
+  applyView();
+}
+function zoom(f, cx, cy) {
+  const r = $("canvas").getBoundingClientRect(); cx ??= r.width / 2; cy ??= r.height / 2;
+  const v = S.view, k = Math.max(.2, Math.min(3, v.k * f));
+  S.view = { k, x: cx - (cx - v.x) * k / v.k, y: cy - (cy - v.y) * k / v.k }; applyView();
+}
+$("zIn").onclick = () => zoom(1.2); $("zOut").onclick = () => zoom(1 / 1.2); $("zFit").onclick = () => fit();
+$("canvas").addEventListener("wheel", e => { e.preventDefault(); const r = $("canvas").getBoundingClientRect(); zoom(e.deltaY < 0 ? 1.1 : 1 / 1.1, e.clientX - r.left, e.clientY - r.top); }, { passive: false });
+let drag = null;
+$("canvas").addEventListener("mousedown", e => {
+  if (e.button !== 0 || e.target.closest(".node, .hud, .zoom, .legend, [data-drag]")) return;
+  drag = { x: e.clientX, y: e.clientY, vx: S.view.x, vy: S.view.y, moved: false }; $("canvas").classList.add("dragging");
+});
+window.addEventListener("mousemove", e => { if (!drag) return; drag.moved = true; S.view.x = drag.vx + e.clientX - drag.x; S.view.y = drag.vy + e.clientY - drag.y; applyView(); });
+window.addEventListener("mouseup", () => { if (drag && !drag.moved && S.sel) { S.sel = null; drawGraph(); showDetails(false); } drag = null; $("canvas").classList.remove("dragging"); });
+$("svg").addEventListener("click", e => { const n = e.target.closest(".node"); if (S.dragged) { S.dragged = false; return; } if (n) select(n.dataset.id); });
+$("canvas").addEventListener("contextmenu", e => {
+  if (!S.graph || e.target.closest(".hud, .zoom, .legend")) return;
+  e.preventDefault();
+  const n = e.target.closest(".node");
+  if (n) { select(n.dataset.id); showMenu(e.clientX, e.clientY, n.dataset.id); } else showMenu(e.clientX, e.clientY, null);
+});
+
+
+// ------------------------------------------------------------ context menu
+const MENU = {
+  sub: id => [
+    ["label", `Subtask ${id}`],
+    ["Riscrivi specifico per il problema…", "nessuna generalizzazione", () => rewriteDialog(id, "specific")],
+    ["Riscrivi con parametri custom…", "campi e LLM", () => rewriteDialog(id, "custom")],
+    ["Modifica il codice a mano…", "senza LLM", () => manualDialog(id)],
+    ["sep"],
+    ["Esegui il test del subtask", "", () => { select(id, "test"); }],
+    ["Ispeziona l'output su un'istanza…", "#show del suo out", () => inspectDialog(id)],
+    ["Statistiche clingo…", "programma intero", () => statsDialog()],
+    ["sep"],
+    ["Conversazione LLM", "", () => select(id, "llm")],
+    ["Job su questo subtask", "", () => select(id, "jobs")],
+    ["Copia il template", "", () => copy(sub(id).made)],
+  ],
+  io: id => [
+    ["label", id.startsWith("in:") ? "Input dell'istanza" : "Output del problema"],
+    ["Ispeziona su un'istanza…", "", () => inspectDialog(null, [id.slice(id.indexOf(":") + 1)])],
+  ],
+  bg: () => [
+    ["label", "Programma"],
+    ["Mostra il programma", "", openProgram],
+    ["Esegui su un'istanza…", "output del problema", () => inspectDialog(null)],
+    ["Statistiche clingo…", "e regole ground per subtask", () => statsDialog()],
+    ["sep"],
+    ["Riscrivi TUTTI i subtask specifici…", "un job, in sequenza", () => rewriteDialog(null, "specific_all")],
+    ["Storia della run", "tempi e operazioni, in ordine", openRunHistory],
+    ["Job di questa run", "", () => { location.hash = "#jobs"; }],
+    ["Adatta la vista", "", () => fit()],
+  ],
+};
+function showMenu(x, y, id) {
+  const items = id ? (id.includes(":") ? MENU.io(id) : MENU.sub(id)) : MENU.bg();
+  const m = $("menu");
+  m.innerHTML = items.map((it, i) => it[0] === "sep" ? '<div class="sep"></div>' : it[0] === "label" ? `<div class="label">${esc(it[1])}</div>`
+    : `<div class="item" data-i="${i}"><span>${esc(it[0])}</span><small>${esc(it[1])}</small></div>`).join("");
+  m.onclick = e => { const it = e.target.closest(".item"); if (it) { hideMenu(); items[it.dataset.i][2](); } };
+  m.hidden = false;
+  const r = m.getBoundingClientRect();
+  m.style.left = Math.min(x, innerWidth - r.width - 8) + "px"; m.style.top = Math.min(y, innerHeight - r.height - 8) + "px";
+}
+function hideMenu() { $("menu").hidden = true; }
+window.addEventListener("click", e => { if (!e.target.closest("#menu")) hideMenu(); });
+window.addEventListener("keydown", e => { if (e.key === "Escape") { hideMenu(); closeModal(); } });
+function copy(text) { navigator.clipboard.writeText(text || "").then(() => toast("Copiato."), fail); }
+const sub = id => S.graph.subtasks.find(s => s.id === id);
+
+// ------------------------------------------------------------ details panel
+// a subtask: what it is (Panoramica), its code, its tests, its LLM conversation, its history, its jobs; the problem text
+const DTABS = [["over", "Panoramica"], ["code", "Codice"], ["test", "Test"], ["llm", "LLM"], ["history", "Storia"], ["jobs", "Job"], ["problem", "Problema"], ["result", "Risultato"]];
+const IO_TABS = [["over", "Predicato"], ["problem", "Problema"]];
+function select(id, tab) {
+  S.sel = id; drawGraph();
+  if (OLD.test(id)) { oldPanel(id); return reveal(id); }
+  S.tab = tab || (S.tab === "result" ? "over" : S.tab);
+  if (id.includes(":")) openIo(id); else renderDetails();
+  reveal(id);
+}
+function problemHtml() {
+  return `<p class="small muted">Il testo del problema, come lo ricevono il decomposer e i ruoli che lo leggono.</p><div class="mdtext">${md(S.graph.problem || "")}</div>`;
+}
+function openIo(id) {
+  const name = id.slice(id.indexOf(":") + 1), g = S.graph, input = id.startsWith("in:");
+  if (!IO_TABS.some(([k]) => k === S.tab)) S.tab = "over";
+  const users = g.edges.filter(e => e.from === id || e.to === id).map(e => e.from === id ? e.to : e.from);
+  const named = users.map(u => sub(u)).filter(Boolean).map(s => {
+    const own = Object.entries(s.rename || {}).filter(([, b]) => b === name.split("/")[0]).map(([a]) => a);
+    return `<span class="chip">${esc(s.id)}${own.length && own[0] !== name.split("/")[0] ? ` come ${esc(own.join(", "))}` : ""}</span>`; }).join(" ");
+  panel(`<span class="mono">${esc(name)}</span>`, `<span class="badge">${input ? "input del problema (dall'istanza)" : "output del problema"}</span>`, IO_TABS,
+    S.tab === "problem" ? problemHtml() :
+    `<div class="kv"><div>predicato</div><div class="mono">${esc(name)}</div><div>${input ? "letto da" : "definito da"}</div><div>${named || "–"}</div></div>
+     <button onclick="inspectDialog(null, ['${esc(name)}'])">Ispeziona su un'istanza…</button>`);
+}
+// the clicked node is moved into the part of the canvas the panel does not cover
+function reveal(id) {
+  const p = S.pos && S.pos[id], c = $("canvas"); if (!p) return;
+  const r = c.getBoundingClientRect(), d = $("details"), cover = d.hidden ? 0 : d.getBoundingClientRect().width;
+  const right = Math.max(200, r.width - (d.parentElement === c ? cover : 0)), v = S.view, top = 170, margin = 30;
+  const x0 = v.x + p.x * v.k, x1 = v.x + (p.x + p.w) * v.k, y0 = v.y + p.y * v.k, y1 = v.y + (p.y + p.h) * v.k;
+  if (x0 >= margin && x1 <= right - margin && y0 >= top && y1 <= r.height - margin) return;
+  const tx = right / 2 - (p.x + p.w / 2) * v.k, ty = (top + r.height) / 2 - (p.y + p.h / 2) * v.k;
+  const fx = v.x, fy = v.y, t0 = performance.now();
+  const step = now => { const a = Math.min(1, (now - t0) / 300), e = a * (2 - a);
+    S.view.x = fx + (tx - fx) * e; S.view.y = fy + (ty - fy) * e; applyView(); if (a < 1) requestAnimationFrame(step); };
+  requestAnimationFrame(step);
+}
+// the panel narrows the canvas: the graph moves by half of it, so that it stays centered in what is left
+function showDetails(show) {
+  if ($("details").hidden === !show) return;
+  const before = $("canvas").getBoundingClientRect().width;
+  $("details").hidden = !show;
+  const after = $("canvas").getBoundingClientRect().width;
+  if (S.graph) { S.view.x += (after - before) / 2; applyView(); }
+}
+function panel(title, subtitle, tabs, body) {
+  showDetails(true); $("dTitle").innerHTML = title; $("dSub").innerHTML = subtitle;
+  $("dTabs").innerHTML = tabs.map(([k, l]) => `<a data-k="${k}" class="${k === S.tab ? "on" : ""}">${esc(l)}</a>`).join("");
+  $("dBody").innerHTML = body;
+}
+$("dTabs").addEventListener("click", e => {
+  const a = e.target.closest("a"); if (!a) return;
+  S.tab = a.dataset.k;
+  if (S.sel && S.sel.includes(":")) openIo(S.sel); else if (S.sel) renderDetails(); else renderResultTab();
+});
+$("closeDetails").onclick = () => { showDetails(false); S.sel = null; drawGraph(); };
+
+function renderDetails() {
+  if (OLD.test(S.sel || "")) return oldPanel(S.sel);
+  if (S.sel === "history") return runHistory();
+  if (S.sel === "composer") return composerPanel();
+  if (S.sel === "score") return scorePanel();
+  if (S.sel === "problem") return panel(`Problema <span class="muted" style="font-weight:400">${esc(S.graph.key.problem)}</span>`, "il testo dato al decomposer: l'input della run", [], problemHtml());
+  if (ROLE_TABS[S.sel]) return renderRole(S.sel);
+  const s = sub(S.sel); if (!s) return;
+  if (!DTABS.some(([k]) => k === S.tab)) S.tab = "over";
+  const tabs = DTABS.filter(([k]) => k !== "result" || S.result);
+  const live = liveState(s), origin = s.reuse ? "riuso di " + esc(s.reuse) : esc(s.source || "");
+  const sub2 = (origin ? `<span class="badge" style="color:${subColor(s)}">${origin}</span> ` : "")
+    + (live ? `<span class="badge run">${STATUS[live]}</span>` : `<span class="badge ${s.ok ? "ok" : "bad"}">${s.ok ? "ok" : "fallito"}</span>`)
+    + (s.attempts ? ` <span class="badge">${s.attempts} tentativi</span>` : "") + (s.calls ? ` <span class="badge">${s.calls} scambi LLM</span>` : "");
+  panel(`${esc(s.id)} <span class="muted" style="font-weight:400" title="${esc(s.goal)}">${esc(trunc(s.goal, 80))}</span>`, sub2, tabs, "");
+  ({ over: tabOverview, code: tabCode, test: tabTest, llm: tabLlm, history: tabHistory, jobs: tabJobs, problem: () => { $("dBody").innerHTML = problemHtml(); }, result: renderResultTab })[S.tab](s);
+}
+// a node of a failed round (OLD): the round itself (why it failed, its program), or one of its subtasks as it was then
+function oldPanel(id) {
+  const m = id.match(OLD), r = (S.graph.earlier || []).find(x => x.round === +m[1]); if (!r) return;
+  const rest = id.slice(m[0].length);
+  if (rest === "head") return panel(`Giro ${r.round} <span class="muted" style="font-weight:400">decomposizione precedente</span>`,
+    `<span class="badge bad">fallito</span> <span class="badge">${r.subtasks.length} subtask</span>`, [],
+    `<h3>Perché è fallito</h3><ul class="small">${r.errors.map(e => `<li style="white-space:pre-wrap">${esc(e)}</li>`).join("")}</ul>
+     <h3>Nel giro dopo</h3><p class="small">${r.failing.length ? `Riscomposti come problemi a sé: <b>${esc(r.failing.join(", "))}</b>; gli altri subtask sono stati tenuti con il loro codice.` : "Riscomposto tutto il problema."}</p>
+     <h3>Programma composto</h3>${codeBox(r.program, true)}`);
+  if (rest.includes(":")) return panel(`<span class="mono">${esc(rest.slice(rest.indexOf(":") + 1))}</span>`, `<span class="badge">giro ${r.round}</span>`, [],
+    `<p class="small muted">${rest.startsWith("in:") ? "Input" : "Output"} del problema nella decomposizione del giro ${r.round}.</p>`);
+  const s = r.subtasks.find(x => x.id === rest); if (!s) return;
+  const list = xs => (xs || []).length ? (xs || []).map(x => `<span class="chip mono">${esc(x)}</span>`).join(" ") : "–";
+  panel(`${esc(s.id)} <span class="muted" style="font-weight:400" title="${esc(s.goal)}">${esc(trunc(s.goal, 80))}</span>`,
+    `<span class="badge">giro ${r.round}</span> <span class="badge ${s.ok ? "ok" : "bad"}">${s.ok ? "ok" : "fallito"}</span>`
+    + (r.failing.includes(s.id) ? ` <span class="badge bad">riscomposto nel giro dopo</span>` : ` <span class="badge">tenuto nel giro dopo</span>`)
+    + (s.attempts ? ` <span class="badge">${s.attempts} tentativi</span>` : ""), [],
+    `<div class="kv"><div>obiettivo</div><div>${esc(s.goal)}</div><div>descrizione</div><div style="white-space:pre-wrap">${esc(s.description || "–")}</div>
+      <div>in</div><div>${list(s.inputs)}</div><div>out</div><div>${list(s.outputs)}</div>
+      <div>legge</div><div>${list(s.reads)}</div><div>definisce</div><div>${list(s.defines)}</div>
+      <div>template</div><div>${list(s.templates)}</div><div>test</div><div>${esc(s.test_result || "–")}${s.tests_from ? ` <span class="muted">(${esc(s.tests_from)})</span>` : ""}</div></div>
+     ${(s.errors || []).length ? `<h3>Errori</h3><ul class="small">${s.errors.map(e => `<li style="white-space:pre-wrap">${esc(e)}</li>`).join("")}</ul>` : ""}
+     ${s.how ? `<h3>Come (dal writer)</h3><p class="small" style="white-space:pre-wrap">${esc(s.how)}</p>` : ""}
+     <h3>Codice</h3>${codeBox(s.code, true)}
+     ${s.adapters ? `<h3>Adapter</h3>${codeBox(s.adapters)}` : ""}
+     ${(s.tests_text || []).length ? `<h3>Test</h3>${s.tests_text.map(t => `<pre class="code small">${esc(t)}</pre>`).join("")}` : ""}`);
+}
+// the decomposer and the template designer of a run (nodes of the board): their panel, as a subtask's
+const ROLE_TABS = { decomposer: [["dec", "Decomposizione"], ["llm", "Conversazione LLM"], ["history", "Storia"], ["problem", "Problema"]],
+                    designer: [["tests", "Test dei subtask"], ["llm", "Conversazione LLM"], ["history", "Storia"], ["problem", "Problema"]] };
+function renderRole(id) {
+  const tabs = ROLE_TABS[id], g = S.graph, d = g.decomposer || {}, written = g.subtasks.filter(s => !s.reuse);
+  if (!tabs.some(([k]) => k === S.tab)) S.tab = tabs[0][0];
+  const st = roleState({ id });
+  const subtitle = st ? `<span class="badge run">${STATUS[st]}</span>` : id === "decomposer"
+    ? `<span class="badge">${g.subtasks.length} subtask</span> <span class="badge">${d.calls || 0} scambi LLM</span>${(d.reviews || []).length ? ` <span class="badge">revisione: ${esc(d.reviews.join(" → "))}</span>` : ""}`
+    : `<span class="badge">${written.filter(s => (s.tests_text || []).length).length} di ${written.length} subtask con test</span>`;
+  panel(id === "decomposer" ? "Decomposer" : "Template designer", subtitle, tabs, "");
+  if (S.tab === "llm") return tabLlm({ id });
+  if (S.tab === "history") return tabHistory({ id });
+  $("dBody").innerHTML = S.tab === "problem" ? problemHtml() : S.tab === "dec" ? decompositionHtml(g) : testsHtml(written);
+}
+function decompositionHtml(g) {
+  const d = g.decomposer || {}, rename = s => Object.entries(s.rename || {}).map(([a, b]) => `${a} → ${b}`).join(", ");
+  const one = s => `<h3>${esc(s.id)} <span class="muted" style="font-weight:400">${s.reuse ? "riuso di " + esc(s.reuse) : esc(s.goal)}</span></h3><div class="kv">
+    ${s.reuse ? "" : `<div>descrizione</div><div>${esc(s.description) || "–"}</div>`}
+    <div>in</div><div class="mono">${esc(s.inputs.join(", ")) || "–"}</div><div>visible</div><div class="mono">${esc(s.outputs.join(", ")) || "–"}</div>
+    <div>renaming</div><div class="mono">${esc(rename(s)) || "–"}</div><div>adapter</div><div class="mono">${esc(s.adapters) || "–"}</div>
+    <div>template lib.</div><div>${esc((s.templates || []).join(", ")) || "–"}</div></div>`;
+  return `<p class="small muted">Cosa ha scritto il decomposer, dopo la revisione del suo checker (nessun test: li dà il passo dopo).</p>
+    <div class="kv"><div>output</div><div class="mono">${esc(g.output.join(", ")) || "–"}</div><div>input dell'istanza</div><div class="mono">${esc(g.inputs.join(", ")) || "–"}</div>
+    <div>esempio</div><div class="mono">${esc(d.facts) || "–"}</div><div>atteso</div><div class="mono">${esc(d.expected) || "–"}</div>
+    <div>revisione</div><div>${esc((d.reviews || []).join(" → ")) || "–"}</div></div>` + g.subtasks.map(one).join("");
+}
+function testsHtml(subs) {
+  return `<p class="small muted">I test di ogni subtask: quelli del suo template di libreria (dumbo-asp, o scritti per tigerASP), altrimenti quelli del template designer, che elenca tutti gli answer set attesi. Si eseguono sul codice del writer (scheda Test del subtask).</p>` +
+    subs.map(s => `<h3>${esc(s.id)} <span class="muted" style="font-weight:400">${esc(s.goal)}</span></h3>
+      <div class="row"><span class="badge">${esc(s.tests_from || "nessun test (ancora)")}</span>${s.test_result ? `<span class="badge ${s.test_result === "passed" ? "ok" : s.test_result === "no test" ? "" : "bad"}">ultimo esito: ${esc(trunc(s.test_result, 60))}</span>` : ""}</div>
+      ${testCards(s.tests)}`).join("");
+}
+// the history of a run (debugger.py history: its events in progress.jsonl): for a node its tab "Storia", for the run
+// a panel with the time of every node and all its operations in order
+const HKIND = { component: "stato", round: "giro", activity: "attività", attempt: "tentativo", llm: "risposta LLM", tool: "tool", result: "esito", score: "istanza" };
+const NODE_NAME = { run: "Run", decomposer: "Decomposer", designer: "Template designer", composer: "Composer", score: "Punteggio" };
+const nodeName = n => NODE_NAME[n] || n;
+function took(e) {
+  if (e.kind === "llm") return e.cached ? '<span class="badge">dalla cache</span>'
+    : `<span class="badge${(e.seconds || 0) >= 120 ? " part" : ""}">${dur(e.seconds || 0)}${e.tokens ? ` · ${fmt(e.tokens)} tok` : ""}</span>`;
+  return e.seconds != null ? `<span class="badge${e.seconds >= 60 ? " part" : ""}">${dur(e.seconds)}</span>` : "";
+}
+function historyRows(h, node) {
+  const shown = h.events.filter(e => !node || e.node === node), w = h.waiting && (!node || h.waiting.node === node) ? h.waiting : null;
+  if (!shown.length && !w) return '<p class="muted">Nessuna operazione registrata.</p>';
+  return `<table class="hist">${shown.map(e => `<tr class="k-${e.kind}">
+      <td class="mono small muted" title="${esc(clock(e.time))}">+${dur(e.t)}</td>${node ? "" : `<td><span class="badge">${esc(nodeName(e.node))}</span></td>`}
+      <td class="small"><b>${esc(HKIND[e.kind] || e.kind)}</b>${e.status && e.kind === "component" ? ` <span class="muted">${esc(STATUS[e.status] || e.status)}</span>` : ""}</td>
+      <td class="small">${esc(e.text)}</td><td class="nowrap">${took(e)}</td></tr>`).join("")}
+    ${w ? `<tr class="k-wait"><td class="mono small muted">+${dur(w.t)}</td>${node ? "" : `<td><span class="badge">${esc(nodeName(w.node))}</span></td>`}
+      <td class="small"><b>LLM</b></td><td class="small part">in attesa della risposta (${esc(w.text)})</td><td><span class="badge run" data-since="${w.time}">${dur(nowS() - w.time)}</span></td></tr>` : ""}</table>`;
+}
+function nodeTimes(n, total) {
+  const bar = total ? Math.round(100 * n.llm / total) : 0;
+  return `<tr><td><b>${esc(nodeName(n.node))}</b></td><td class="nowrap">${dur(n.span)}</td>
+    <td>${n.calls ? `${dur(n.llm)} <span class="muted small">· ${n.calls} chiamate · ${fmt(n.tokens)} tok</span>` : "–"}${n.cached ? ` <span class="muted small">· ${n.cached} dalla cache</span>` : ""}
+      <div class="hbar"><span style="width:${bar}%"></span></div></td>
+    <td class="nowrap">${n.tools ? `${dur(n.tool)} <span class="muted small">· ${n.tools}</span>` : "–"}</td><td>${n.attempts || "–"}</td></tr>`;
+}
+function timesTable(nodes, total) {
+  total = total ?? nodes.reduce((a, n) => a + n.llm, 0);
+  return `<table class="times"><tr><th>nodo</th><th>durata</th><th>LLM (barra: parte del tempo LLM della run)</th><th>run_code</th><th>tentativi</th></tr>${nodes.filter(n => n.node !== "run").map(n => nodeTimes(n, total)).join("")}</table>`;
+}
+async function tabHistory(s) {
+  $("dBody").innerHTML = '<span class="muted">carico…</span>';
+  try {
+    const h = await api("history", S.key), n = h.nodes.find(x => x.node === s.id), total = h.nodes.reduce((a, x) => a + x.llm, 0);
+    $("dBody").innerHTML = `<p class="small muted">Le operazioni di ${esc(nodeName(s.id))} in questa run, in ordine: tempo dall'inizio della run (passa sopra per l'ora) e quanto è durata ognuna.</p>
+      ${n ? timesTable([n], total) : ""}${historyRows(h, s.id)}`;
+  } catch (e) { $("dBody").innerHTML = `<p class="err">${esc(e.message)}</p>`; }
+}
+function openRunHistory() { if (!S.key) return; S.sel = "history"; renderDetails(); }
+async function runHistory() {
+  const key = S.key; if (!key) return;
+  let h; try { h = await api("history", key); } catch (e) { return fail(e); }
+  if (S.sel !== "history" || S.key !== key) return;
+  const filter = S.histNode || "", end = Math.max(h.events.length ? h.events[h.events.length - 1].t : 0, h.waiting ? h.waiting.t : 0);
+  const llm = h.nodes.reduce((a, n) => a + n.llm, 0), tool = h.nodes.reduce((a, n) => a + n.tool, 0);
+  panel(`Storia della run <span class="muted" style="font-weight:400">${esc(key.problem)} #${esc(key.run)} · ${esc(key.config)}</span>`,
+    `<span class="badge">${dur(end)}</span> <span class="badge">LLM ${dur(llm)}</span> <span class="badge">run_code ${dur(tool)}</span> <span class="badge">${h.events.length} operazioni</span>`, [],
+    `<h3>Tempo per nodo</h3>${timesTable(h.nodes)}
+     <div class="row" style="justify-content:space-between;margin-top:12px"><h3 style="margin:0">Operazioni</h3>
+       <select id="hNode"><option value="">tutti i nodi</option>${h.nodes.filter(n => n.node !== "run").map(n => `<option value="${esc(n.node)}"${n.node === filter ? " selected" : ""}>${esc(nodeName(n.node))}</option>`).join("")}</select></div>
+     <div id="hRows">${historyRows(h, filter)}</div>`);
+  $("hNode").onchange = () => { S.histNode = $("hNode").value; $("hRows").innerHTML = historyRows(h, S.histNode); };
+}
+function tabCode(s) {
+  $("dBody").innerHTML = `<div class="row" style="justify-content:space-between"><h3>Template (templates/${esc(s.reuse || s.id)}.lp)</h3><button onclick="copy(sub('${s.id}').made)">Copia</button></div>
+    ${codeBox(s.made)}
+    <h3>Codice del writer (prima di dumbo-asp)</h3>${codeBox(s.applied)}
+    <h3>Codice espanso (con i locali __ rinominati)</h3>${codeBox(s.code)}
+    ${s.errors && s.errors.length ? `<h3 class="err">Errori</h3><ul>${s.errors.map(e => `<li class="err small">${esc(e)}</li>`).join("")}</ul>` : ""}`;
+}
+// every in/visible predicate of a subtask: its name in the subtask, the problem's predicate it is renamed onto, and
+// where that comes from or goes to (an input of the problem, an output of the problem, other subtasks)
+function ifaceRows(s) {
+  const g = S.graph, inputs = new Set(g.inputs), outputs = new Set(g.output);
+  const others = (pred, side) => g.subtasks.filter(t => t.id !== s.id && (side === "in" ? t.defines : t.reads).includes(pred)).map(t => t.id);
+  const row = (role, own, pred) => {
+    const tags = [];
+    if (role === "in" && inputs.has(pred)) tags.push('<span class="badge tin">input del problema</span>');
+    if (role === "visible" && outputs.has(pred)) tags.push('<span class="badge tout">output del problema</span>');
+    const linked = others(pred, role);
+    if (linked.length) tags.push(`<span class="small muted">${role === "in" ? "da" : "a"} ${esc(linked.join(", "))}</span>`);
+    if (role === "in" && !inputs.has(pred) && !linked.length) tags.push('<span class="small muted">da un adapter</span>');
+    return `<tr><td class="small muted">${role}</td><td class="mono">${esc(own)}</td><td class="mono">${own === pred ? '<span class="muted">=</span>' : "→ " + esc(pred)}</td><td>${tags.join(" ")}</td></tr>`;
+  };
+  return s.inputs.map((p, i) => row("in", p, s.reads[i])).join("") + s.outputs.map((p, i) => row("visible", p, s.defines[i])).join("");
+}
+function tabOverview(s) {
+  const g = S.graph;
+  $("dBody").innerHTML = `<div class="kv">
+    <div>obiettivo</div><div>${esc(s.goal)}</div>
+    <div>descrizione</div><div>${esc(s.description) || "–"}</div>
+    <div>come (dal writer)</div><div style="white-space:pre-wrap">${esc(s.how) || "–"}</div>
+    <div>template lib.</div><div>${esc((s.templates || []).join(", ")) || "–"}</div></div>
+    <h3>Interfaccia</h3>
+    <table class="iface"><tr><th></th><th>nel subtask</th><th>nel problema</th><th></th></tr>${ifaceRows(s)}</table>
+    <div class="kv small" style="margin-top:8px"><div>input del problema</div><div class="mono">${esc(g.inputs.join(", ")) || "–"}</div>
+      <div>output del problema</div><div class="mono">${esc(g.output.join(", ")) || "–"}</div></div>
+    ${s.adapters ? `<h3>Adapter</h3>${codeBox(s.adapters)}` : ""}
+    <div class="row" style="margin-top:12px"><button onclick="rewriteDialog('${s.id}','specific')">Riscrivi specifico…</button><button onclick="rewriteDialog('${s.id}','custom')">Riscrivi custom…</button><button onclick="manualDialog('${s.id}')">Modifica a mano…</button></div>`;
+}
+function tabTest(s) {
+  const own = s.tests_from ? ` (${esc(s.tests_from)})` : "";
+  $("dBody").innerHTML = `<p class="small muted">I test del subtask${own}, sul suo codice da solo, come li esegue il writer: quelli di un template di libreria sono rinominati come il writer applica il template.</p>
+    <div class="row" style="margin:6px 0 10px"><button class="primary" id="tRun"${s.code ? "" : " disabled"}>Esegui i test</button>
+      <span class="small muted">${s.code ? `ultimo esito nella run: ${esc(trunc(s.test_result || "–", 90))}` : "il writer non ha ancora scritto codice"}</span></div>
+    <div id="tOut">${testCards(s.tests)}</div>
+    <details class="mini"><summary class="small muted">modifica i test (json), poi "Esegui i test"</summary>
+      <textarea id="tTests" rows="8" class="mono" style="width:100%">${esc(testsJson(s))}</textarea></details>`;
+  $("tRun").onclick = async () => {
+    $("tRun").disabled = true;
+    try {
+      const r = await api("test", {}, { ...S.key, subtask: s.id, tests: $("tTests").value });
+      $("tOut").innerHTML = `<div class="row" style="margin-bottom:4px"><span class="badge ${r.passed ? "ok" : "bad"}">${r.passed ? "tutti i test passati" : "test falliti"}</span></div>
+        ${(r.notes || []).map(n => `<p class="small muted">${esc(n)}</p>`).join("")}${r.runs.map((x, i) => testCard(x.spec, i, x)).join("") || '<p class="muted">Nessun test da eseguire.</p>'}`;
+    } catch (e) { $("tOut").insertAdjacentHTML("afterbegin", `<p class="err">${esc(e.message)}</p>`); }
+    $("tRun").disabled = false;
+  };
+  if (s.code) $("tRun").click();
+}
+// a test drawn: its case, its facts and what it expects as atoms, every expected answer set in a box; after a run, its
+// outcome and what the code gives
+const factList = text => (text || "").split(/\.(?=\s|$)/).map(f => f.trim()).filter(Boolean);
+const chips = atoms => `<div class="atoms">${atoms.map(a => `<code class="atom">${esc(a)}</code>`).join("")}</div>`;
+const aset = (atoms, k) => `<div class="aset"><span class="n">${k}</span>${atoms.length ? chips(atoms) : '<span class="small muted">nessun atomo di out</span>'}</div>`;
+function testCards(tests) { return (tests || []).map((t, i) => testCard(t, i)).join("") || '<p class="muted">Nessun test.</p>'; }
+function expectHtml(t) {
+  const none = '<div class="tlabel">atteso</div><span class="badge bad">nessun answer set</span>';
+  const parts = [];
+  if ("answers" in t) parts.push(t.answers.length ? `<div class="tlabel">${t.answers.length === 1 ? "uno e un solo answer set" : `tutti e soli questi ${t.answers.length} answer set`}</div>` + t.answers.map((a, i) => aset(a, "#" + (i + 1))).join("") : none);
+  if (t.unsat) parts.push(none);
+  if ((t.exactly || []).length) parts.push(`<div class="tlabel">in ogni answer set, esattamente questi atomi di ${esc([...new Set(t.exactly.map(a => a.split("(")[0]))].join(", "))}</div>${chips(t.exactly)}`);
+  if ((t.contains || []).length) parts.push(`<div class="tlabel">ogni answer set contiene</div>${chips(t.contains)}`);
+  for (const [p, n] of Object.entries(t.count || {})) parts.push(`<div class="tlabel">in ogni answer set</div><span class="badge">${n} atomi di ${esc(p)}</span>`);
+  return parts.join("") || '<div class="tlabel">atteso</div><span class="badge ok">almeno un answer set</span>';
+}
+function testCard(t, i, run) {
+  const facts = factList(t.facts), state = run ? (run.failure ? " fail" : " pass") : "";
+  const got = run ? `${run.failure ? `<p class="err small">${esc(run.failure)}</p>` : ""}${run.error ? `<p class="err small">${esc(run.error)}</p>` : ""}
+    <details class="mini"${run.failure ? " open" : ""}><summary class="small muted">cosa dà il codice: ${esc(run.status)}, ${run.answers.length} answer set${run.answers.length >= 5 ? " (i primi 5)" : ""}</summary>
+      ${run.answers.map((a, k) => aset(a, "#" + (k + 1))).join("") || '<span class="small muted">nessuno</span>'}</details>` : "";
+  return `<div class="tcard${state}"><div class="row" style="justify-content:space-between"><b>Test ${i + 1}${t.case ? ` <span class="muted" style="font-weight:400">· ${esc(t.case)}</span>` : ""}</b>
+      ${run ? `<span class="badge ${run.failure ? "bad" : "ok"}">${run.failure ? "fallito" : "passato"}</span>` : ""}</div>
+    ${t.template ? `<div class="small muted">sui predicati del template "${esc(t.template)}"</div>` : ""}
+    <div class="tlabel">fatti</div>${facts.length ? chips(facts) : '<span class="small muted">nessun fatto</span>'}
+    ${expectHtml(t)}${got}</div>`;
+}
+function testsJson(s) {
+  return JSON.stringify(s.tests || [], null, 1);
+}
+function answersHtml(answers) {
+  if (!answers || !answers.length) return '<p class="muted small">nessuno</p>';
+  return answers.map((a, i) => `<details class="exch"${i === 0 ? " open" : ""}><summary>answer set ${i + 1} <span class="muted small">(${a.length} atomi)</span></summary><div><pre class="code">${esc(a.join(" "))}</pre></div></details>`).join("");
+}
+async function tabLlm(s) {
+  $("dBody").innerHTML = '<span class="muted">carico…</span>';
+  try {
+    const list = await api("exchanges", { ...S.key, subtask: s.id });
+    if (!list.length) { $("dBody").innerHTML = `<p class="muted">Nessuno scambio con l'LLM${s.reuse ? ": è un riuso, il writer è quello di " + esc(s.reuse) : ""}.</p>`; return; }
+    $("dBody").innerHTML = `<p class="small muted">${list.length} scambi, in ordine. Per ogni tentativo: il messaggio, la risposta (con le chiamate a run_code) e cosa hanno trovato i controlli.</p>` +
+      list.map((e, i) => `<details class="exch"${i === list.length - 1 ? " open" : ""}><summary><b>${e.subtask ? esc(e.subtask) + " · " : ""}${s.id === "decomposer" ? "Chiamata" : "Tentativo"} ${i + 1}</b> <span class="small ${String(e.result).includes("validate: ok") ? "muted" : "err"}">${esc(trunc((e.result || []).join("; "), 90))}</span></summary><div>
+        <details><summary class="small muted">system prompt</summary><pre class="small">${esc(e.system)}</pre></details>
+        <h3>Messaggio</h3><div class="msg"><pre class="small">${esc(e.sent)}</pre></div>
+        <h3>Risposta</h3><div class="msg answer"><pre class="small">${esc(e.answer)}</pre></div>
+        <h3>Controlli</h3><div class="msg result"><pre class="small">${esc((e.result || []).join("\n"))}</pre></div></div></details>`).join("");
+  } catch (e) { $("dBody").innerHTML = `<p class="err">${esc(e.message)}</p>`; }
+}
+function tabJobs(s) {
+  const mine = S.runJobs.filter(j => j.subtask === s.id || j.kind === "specific_all");
+  $("dBody").innerHTML = `<div class="row" style="margin-bottom:8px"><button onclick="rewriteDialog('${s.id}','specific')">Nuovo: specifico…</button><button onclick="rewriteDialog('${s.id}','custom')">Nuovo: custom…</button></div>` +
+    (mine.length ? `<table><tr><th>job</th><th>tipo</th><th class="num">prima</th><th class="num">dopo</th></tr>${mine.map(j => `<tr><td><a href="#jobs/${esc(j.id)}">${esc(j.id.slice(9, 15))}</a> ${j.note ? `<span class="muted small">${esc(j.note)}</span>` : ""}</td>
+      <td>${esc(j.kind)}${j.running ? ' <span class="badge run">in corso</span>' : ""}${j.stopped ? ' <span class="badge bad">interrotto</span>' : ""}${j.error ? ' <span class="badge bad">errore</span>' : ""}</td><td class="num">${fmt(j.before)}</td><td class="num">${j.total ? `${j.correct}/${j.total}` : "–"}</td></tr>`).join("")}</table>`
+      : '<p class="muted">Nessun job su questo subtask.</p>');
+}
+
+function openProgram() { select("composer"); }  // the program: the composer's node, in the panel
+function composerPanel() {
+  const g = S.graph, st = roleState({ id: "composer" });
+  panel("Composer", st ? `<span class="badge run">${STATUS[st]}</span>` : `${esc(g.outcome)} · ${g.errors.length ? `<span class="err">${g.errors.length} errori lasciati</span>` : "nessun errore lasciato"}`, [], `
+    <p class="small muted">Assembla i template dei subtask con il loro renaming, esegue il programma con clingo sull'esempio e sulle istanze viste, poi il suo LLM lo analizza, corregge da sé renaming e adapter (rewire) e rimanda i problemi nel codice ai writer.</p>
+    ${g.errors.length ? `<h3 class="err">Errori lasciati dal composer</h3><ul>${g.errors.map(e => `<li class="small err">${esc(e)}</li>`).join("")}</ul>` : ""}
+    <h3>program.lp (template + chiamate)</h3>${codeBox(g.program)}
+    <h3>program_expanded.lp (quello che esegue clingo)</h3>${codeBox(g.expanded)}
+    <h3>composer.txt</h3><pre class="code">${esc(g.composer)}</pre>
+    <h3>File della run</h3><div class="small">${g.files.map(f => `<a href="/view/${esc(g.key.folder)}/${esc(g.key.problem)}/run${esc(g.key.run)}/${esc(g.key.config)}/${esc(f)}" target="_blank">${esc(f)}</a>`).join(" · ")}</div>`);
+}
+function scorePanel() {  // the final state: the score on every instance
+  const g = S.graph, r = g.record || {}, rows = Object.entries(g.scores || {});
+  const sub = scored(g) ? `<span class="badge ${scoreClass(r.correct, r.total)}">${r.correct}/${r.total} istanze</span>${r.hidden_total ? ` <span class="badge">nascoste ${r.hidden_correct}/${r.hidden_total}</span>` : ""} <span class="badge">${esc(r.outcome || g.outcome)}</span>`
+    : `<span class="badge run">${roleState({ id: "score" }) === "running" ? "valutazione in corso" : "in attesa del programma"}</span>`;
+  panel("Esito", sub, [], scored(g) ? `
+    <div class="kv"><div>esito del composer</div><div>${esc(g.outcome)}</div>
+      <div>tempo</div><div>${r.seconds != null ? dur(r.seconds) : "–"}</div><div>chiamate LLM</div><div>${r.llm_calls ?? "–"}</div>
+      <div>token</div><div>${r.tokens != null ? fmt(r.tokens) : "–"}</div><div>giri</div><div>${r.rounds ?? "–"}</div></div>
+    <table class="iface"><tr><th>istanza</th><th></th><th>ottenuto</th><th>atteso</th></tr>${rows.map(([name, x]) => `<tr><td class="mono">${esc(name)}</td>
+      <td>${x.correct ? '<span class="badge ok">✓</span>' : '<span class="badge bad">✗</span>'}</td><td class="small">${esc(trunc(x.got, 90))}${x.note ? `<div class="muted">${esc(trunc(x.note, 120))}</div>` : ""}</td><td class="small">${esc(trunc(x.expected, 90))}</td></tr>`).join("")}</table>`
+    : '<p class="muted">La run non è ancora stata valutata: il programma viene eseguito su ogni istanza (viste e nascoste) quando il composer ha finito.</p>');
+}
+function openProblemText() { select("problem"); }  // the problem of the run: its node, in the panel
+
+// ------------------------------------------------------------ dialogs
+function openModal(title, body, foot) { $("mTitle").textContent = title; $("mBody").innerHTML = body; $("mFoot").innerHTML = ""; foot.forEach(b => $("mFoot").append(b)); $("modal").hidden = false; }
+function closeModal() { $("modal").hidden = true; }
+function button(label, cls, fn) { const b = document.createElement("button"); b.textContent = label; if (cls) b.className = cls; b.onclick = fn; return b; }
+function instanceSelect(id, withFacts = true) {
+  const names = S.graph.instances;
+  return `<select id="${id}">${names.map(n => `<option value="${esc(n)}">${esc(n)}${S.graph.scores[n] ? (S.graph.scores[n].correct ? " ✓" : " ✗") : ""}</option>`).join("")}${withFacts ? '<option value="">fatti scritti qui…</option>' : ""}</select>`;
+}
+function paramsForm(p) {
+  const st = S.settings;
+  return `<div class="params">
+    <label>server<select id="pEndpoint">${st.endpoints.map(e => `<option${e === p.endpoint ? " selected" : ""}>${esc(e)}</option>`).join("")}</select></label>
+    <label>modello<input id="pModel" type="text" value="${esc(p.model)}"></label>
+    <label>reasoning (think)<select id="pThink">${["true", "false", "low", "medium", "high"].map(t => `<option${String(p.think) === t ? " selected" : ""}>${t}</option>`).join("")}</select></label>
+    <label>temperature<input id="pTemp" type="number" step="0.1" min="0" max="2" value="${esc(p.temperature)}"></label>
+    <label>seed<input id="pSeed" type="number" value="${esc(p.seed)}"></label>
+    <label>num_ctx<input id="pCtx" type="number" step="1024" value="${esc(p.num_ctx)}"></label>
+    <label>tentativi<input id="pAttempts" type="number" min="1" max="10" value="${esc(p.attempts)}"></label>
+    <label title="dopo il test, il codice viene messo a terra sull'istanza più grande; se è troppo grande il writer riceve i conteggi delle regole"><span>controllo grounding</span><select id="pSized"><option value="1"${p.sized ? " selected" : ""}>sì</option><option value="0"${p.sized ? "" : " selected"}>no</option></select></label>
+    <label title="con la cache, la stessa chiamata riottiene la stessa risposta"><span>cache LLM</span><select id="pCache"><option value="0"${p.cache ? "" : " selected"}>no (risposte nuove)</option><option value="1"${p.cache ? " selected" : ""}>sì</option></select></label>
+  </div>`;
+}
+function readParams() {
+  return { endpoint: $("pEndpoint").value, model: $("pModel").value.trim(), think: $("pThink").value, temperature: +$("pTemp").value,
+           seed: +$("pSeed").value, num_ctx: +$("pCtx").value, attempts: +$("pAttempts").value, sized: $("pSized").value === "1", cache: $("pCache").value === "1" };
+}
+
+function rewriteDialog(id, kind) {
+  const all = kind === "specific_all", s = id ? sub(id) : null, p = S.graph.settings;
+  const intro = all ? "Ogni subtask viene riscritto, uno dopo l'altro, come <b>specifico per il problema</b>: il writer riceve il testo del problema e i nomi dei suoi predicati, e gli si dice di non generalizzare. I riusi diventano subtask a sé. Poi il programma viene valutato su tutte le istanze, da confrontare con la run."
+    : kind === "specific" ? "Il writer riceve il <b>testo del problema</b> e il subtask con i <b>predicati del problema</b> (il renaming applicato a in, out e test), e gli si dice di non scrivere un pezzo riusabile ma codice adatto a questo problema (core/prompts/writer/specific.md). Così si vede se la generalizzazione costa."
+    : "Cambia i campi del subtask e/o i parametri dell'LLM, poi il writer lo riscrive da zero (senza template della libreria). Puoi anche renderlo specifico.";
+  const fieldsHtml = s ? `<h3>Campi del subtask</h3><div class="form">
+    <label>obiettivo</label><textarea id="fGoal" rows="2">${esc(s.goal)}</textarea>
+    <label>descrizione</label><textarea id="fDesc" rows="4">${esc(s.description)}</textarea>
+    <label>in</label><input id="fIn" type="text" value="${esc(s.inputs.join(", "))}">
+    <label>visible</label><input id="fOut" type="text" value="${esc(s.outputs.join(", "))}">
+    <label>renaming</label><input id="fRename" type="text" value="${esc(Object.entries(s.rename || {}).map(([a, b]) => a + "=" + b).join(", "))}" placeholder="neutro=problema, …">
+    <label>test (json)</label><textarea id="fTests" rows="5" class="mono">${esc(testsJson(s))}</textarea>
+    <label>adapter</label><textarea id="fAdapters" rows="2">${esc(s.adapters)}</textarea></div>` : "";
+  openModal(all ? "Riscrivi tutti i subtask, specifici per il problema" : `${kind === "specific" ? "Riscrivi specifico" : "Riscrivi custom"}: ${id}`, `
+    <p class="small">${intro}</p>
+    ${kind === "custom" ? `<label class="toggle"><input type="checkbox" id="fSpecific"> specifico per il problema (testo del problema e nomi del problema, nessuna generalizzazione)</label>` : ""}
+    ${kind === "custom" ? fieldsHtml : s ? `<details><summary class="small muted">cambia anche i campi del subtask</summary>${fieldsHtml}</details>` : ""}
+    <h3>LLM</h3>${paramsForm(p)}
+    <div class="form" style="margin-top:10px"><label>nota</label><input id="fNote" type="text" placeholder="per ritrovare il job (opzionale)"></div>
+    <p class="small muted">Il job gira in background (anche chiudendo la pagina) e non modifica la run: il risultato è nella scheda Job. Un job su laia-1 occupa il server: evita di lanciarlo mentre gira un benchmark sullo stesso server.</p>`,
+    [button("Annulla", "", closeModal), button("Avvia il job", "primary", async () => {
+      const body = { ...S.key, kind, subtask: id || "", params: readParams(), note: $("fNote").value };
+      if (s && $("fGoal")) body.fields = changedFields(s);
+      if ($("fSpecific")) body.specific = $("fSpecific").checked;
+      try { const r = await api("rewrite", {}, body); closeModal(); toast(`Job avviato: ${r.id}`); loadRunJobs(); }
+      catch (e) { fail(e); }
+    })]);
+}
+function changedFields(s) {
+  const now = { goal: $("fGoal").value, description: $("fDesc").value, inputs: $("fIn").value, outputs: $("fOut").value,
+                rename: $("fRename").value, tests: $("fTests").value, adapters: $("fAdapters").value };
+  const was = { goal: s.goal, description: s.description, inputs: s.inputs.join(", "), outputs: s.outputs.join(", "),
+                rename: Object.entries(s.rename || {}).map(([a, b]) => a + "=" + b).join(", "), tests: testsJson(s), adapters: s.adapters };
+  return Object.fromEntries(Object.entries(now).filter(([k, v]) => v !== was[k]));
+}
+function manualDialog(id) {
+  const s = sub(id);
+  openModal(`Modifica a mano: ${id}`, `<p class="small">Il codice passa per gli stessi controlli del writer (sintassi, interfaccia, test, template), poi il programma viene valutato su tutte le istanze. Usa i nomi del codice del writer (in/visible neutri, helper senza __).</p>
+    <textarea id="mCode" rows="18">${esc(s.applied || s.code)}</textarea>
+    <div class="form" style="margin-top:10px"><label>nota</label><input id="fNote" type="text" placeholder="opzionale"></div>`,
+    [button("Annulla", "", closeModal), button("Valuta", "primary", async () => {
+      try { const r = await api("rewrite", {}, { ...S.key, kind: "manual", subtask: id, code: $("mCode").value, note: $("fNote").value }); closeModal(); toast(`Job avviato: ${r.id}`); loadRunJobs(); }
+      catch (e) { fail(e); }
+    })]);
+}
+function inspectDialog(id, preds) {
+  const what = id ? `l'out di ${id} (${sub(id).defines.join(", ")})` : preds ? preds.join(", ") : "l'output del problema";
+  openModal(`Ispeziona: ${what}`, `<p class="small">Il programma intero sull'istanza, con #show solo su ${esc(what)}: cosa produce davvero quel pezzo dentro il programma.</p>
+    <div class="form"><label>istanza</label>${instanceSelect("iInst")}
+    <label class="iFacts" hidden>fatti</label><textarea id="iFacts" class="iFacts" rows="5" hidden></textarea>
+    <label>secondi</label><input id="iSec" type="number" value="30" min="1" max="600">
+    <label>answer set</label><input id="iModels" type="number" value="1" min="1" max="20"></div>`,
+    [button("Annulla", "", closeModal), button("Esegui", "primary", () => runInspect(id, preds))]);
+  $("iInst").onchange = () => document.querySelectorAll(".iFacts").forEach(e => e.hidden = !!$("iInst").value);
+}
+async function runInspect(id, preds) {
+  const body = { ...S.key, subtask: id || "", instance: $("iInst").value, facts: $("iFacts").value, seconds: +$("iSec").value, models: +$("iModels").value };
+  closeModal(); showResult("Ispeziona", '<span class="muted">clingo…</span>');
+  try {
+    const r = await api("inspect", {}, preds ? { ...body, show: preds } : body);
+    showResult(`Ispeziona ${id || (preds || []).join(", ") || "output"} · ${body.instance || "fatti"}`, `
+      <div class="row"><span class="badge">${esc(r.status)}</span><span class="small muted">${r.seconds} s · show: ${esc(r.shown.join(", "))}</span></div>
+      ${r.error ? `<p class="err small">${esc(r.error)}</p>` : ""}${r.messages.length ? `<pre class="small muted">${esc(r.messages.join("\n"))}</pre>` : ""}
+      ${r.stats ? `<p class="small muted">${esc(r.stats)}</p>` : ""}<h3>Answer set</h3>${answersHtml(r.answers)}`);
+  } catch (e) { showResult("Ispeziona", `<p class="err">${esc(e.message)}</p>`); }
+}
+function statsDialog() {
+  openModal("Statistiche clingo", `<p class="small">Il programma intero su un'istanza, con <code>clingo --stats=2</code>, e le regole ground che ogni subtask produce nei primi 10 s di grounding (per capire chi fa esplodere il grounding).</p>
+    <div class="form"><label>istanza</label>${instanceSelect("sInst", false)}<label>limite (s)</label><input id="sSec" type="number" value="60" min="1" max="600"></div>`,
+    [button("Annulla", "", closeModal), button("Esegui", "primary", runStats)]);
+}
+async function runStats(job) {
+  const body = { ...S.key, instance: $("sInst").value, seconds: +$("sSec").value, ...(typeof job === "string" ? { job } : {}) };
+  closeModal(); showResult("Statistiche clingo", '<span class="muted">clingo… (fino a ' + (2 * body.seconds + 15) + " s)</span>");
+  try {
+    const r = await api("stats", {}, body);
+    S.heat = heatOf(r.subtasks); drawGraph();
+    showResult(`Statistiche · ${body.instance}`, statsHtml(r, body));
+  } catch (e) { showResult("Statistiche clingo", `<p class="err">${esc(e.message)}</p>`); }
+}
+function heatOf(by) {
+  if (!by || !by.totals) return null;
+  const max = Math.max(1, ...Object.entries(by.totals).filter(([k]) => k !== "other").map(([, v]) => v));
+  return Object.fromEntries(Object.entries(by.totals).map(([k, v]) => [k, { n: v, share: v / max }]));
+}
+function showResult(title, html) {
+  S.result = { title, html }; S.tab = "result";
+  if (S.sel && !S.sel.includes(":")) renderDetails(); else panel(esc(title), "", [], html);
+  renderResultTab();
+}
+function renderResultTab() { if (S.result) { $("dBody").innerHTML = `<h3>${esc(S.result.title)}</h3>` + S.result.html; } }
+
+// ------------------------------------------------------------ clingo statistics, explained
+const GLOSS = [
+  ["Regole (originali → finali)", "Regole del programma ground prodotte dal grounder; 'finali' sono quelle dopo il preprocessing di clasp. Tante regole = grounding grande: di solito la causa è una regola con molte variabili libere (N² o N³ combinazioni)."],
+  ["Atomi", "Atomi ground distinti. Un numero molto più grande della dimensione dell'istanza indica predicati con argomenti calcolati (numeri, coppie) che si moltiplicano."],
+  ["Corpi", "Corpi di regola distinti; i 'Count' sono aggregati (#count, #sum) rimasti dopo il grounding."],
+  ["Tight", "'no' = il programma ha ricorsione positiva (raggiungibilità, cammini): il solver deve controllare gli unfounded set, più costoso. 'yes' = nessun ciclo positivo."],
+  ["Variabili / vincoli", "La dimensione del problema SAT che risolve clasp dopo il preprocessing; i vincoli binari e ternari sono i più economici."],
+  ["Scelte (choices)", "Decisioni prese dal solver. Poche scelte e pochi conflitti: il problema si risolve quasi per propagazione."],
+  ["Conflitti", "Volte in cui una scelta porta a una contraddizione e il solver impara una clausola. Tanti conflitti rispetto alle scelte = ricerca difficile: mancano vincoli che propaghino presto (es. vincoli ridondanti, simmetrie)."],
+  ["Restart", "Ripartenze della ricerca; molte con tanti conflitti indicano una ricerca che non converge."],
+  ["Tempo totale / solve", "Total è tutto (grounding, preprocessing, ricerca); Solve solo la ricerca. Total − Solve ≈ grounding + preprocessing. Interrotto con Solve ≈ 0: si è fermato nel grounding."],
+  ["Lemmi (conflict / loop)", "Clausole imparate dai conflitti e dai loop (unfounded set). Molti lemmi di loop: la ricorsione costa."],
+];
+function statsHtml(r, body) {
+  const st = r.stats || {}, lp = st.LP || {}, pr = st.Problem || {}, core = st.Core || {}, t = r.time || {}, lemma = (st.More || {}).Lemma || {};
+  const rules = lp.Rules || {}, bodies = lp.Bodies || {}, cons = pr.Constraints || {};
+  const tile = (v, l, tip) => `<div class="tile" title="${esc(tip || "")}"><div class="v">${fmt(v)}</div><div class="l">${esc(l)}</div></div>`;
+  const hints = diagnose(r);
+  const by = r.subtasks || {}, totals = Object.entries(by.totals || {}).sort((a, b) => b[1] - a[1]), max = Math.max(1, ...totals.map(x => x[1]));
+  const loopLemmas = (lemma.Type || []).find(x => x.Type === "Loop");
+  return `<div class="row" style="margin-bottom:8px"><span class="badge ${r.result === "SATISFIABLE" ? "ok" : r.result === "UNSATISFIABLE" ? "bad" : "part"}">${esc(r.result)}</span>
+      <span class="small muted">tempo reale ${fmt(r.wall)} s · limite ${body.seconds} s</span></div>
+    ${hints.map(h => `<div class="hint">${h}</div>`).join("")}
+    <h3>Tempi</h3><div class="tiles">${tile(t.Total, "totale (s)", GLOSS[8][1])}${tile(t.Solve, "ricerca (s)", GLOSS[8][1])}${tile(t.Total != null && t.Solve != null ? Math.max(0, t.Total - t.Solve) : null, "grounding + prep. (s)", GLOSS[8][1])}${tile(t.Model, "primo modello (s)")}</div>
+    <h3>Programma ground</h3><div class="tiles">${tile(rules.Original, "regole", GLOSS[0][1])}${tile(rules.Final, "regole dopo prep.", GLOSS[0][1])}${tile((rules.Choice || {}).Original, "regole di scelta")}${tile(lp.Atoms, "atomi", GLOSS[1][1])}${tile(bodies.Original, "corpi", GLOSS[2][1])}${tile((bodies.Count || {}).Original, "aggregati", GLOSS[2][1])}${tile(lp.Tight, "tight", GLOSS[3][1])}</div>
+    <h3>Problema del solver</h3><div class="tiles">${tile(pr.Variables, "variabili", GLOSS[4][1])}${tile(cons.Sum, "vincoli", GLOSS[4][1])}${tile(cons.Binary, "binari")}${tile(cons.Ternary, "ternari")}</div>
+    <h3>Ricerca</h3><div class="tiles">${tile(core.Choices, "scelte", GLOSS[5][1])}${tile(core.Conflicts, "conflitti", GLOSS[6][1])}${tile(core.Restarts, "restart", GLOSS[7][1])}${tile(lemma.Sum, "lemmi", GLOSS[9][1])}${tile(loopLemmas ? loopLemmas.Sum : null, "lemmi di loop", GLOSS[9][1])}</div>
+    <h3>Regole ground per subtask <span class="muted small">(nei primi ${by.seconds || 10} s di grounding, ${fmt(by.all)} in tutto)</span></h3>
+    <div class="bars">${totals.map(([k, v]) => `<div class="b"><span>${k === "other" ? '<span class="muted">istanza / adapter</span>' : `<a href="#" onclick="select('${esc(k)}');return false">${esc(k)}</a>`}</span><div class="track"><div class="fill" style="width:${100 * v / max}%"></div></div><span class="n">${fmt(v)}</span></div>`).join("")}</div>
+    <details style="margin-top:8px"><summary class="small">per predicato</summary><table><tr><th>subtask</th><th>predicato (testa)</th><th class="num">regole</th></tr>
+      ${Object.entries(by.by || {}).flatMap(([k, list]) => list.map(([p, n]) => `<tr><td>${esc(k)}</td><td class="mono">${esc(p)}</td><td class="num">${fmt(n)}</td></tr>`)).join("")}</table></details>
+    ${r.note ? `<h3>Messaggi di clingo</h3><pre class="small muted">${esc(r.note)}</pre>` : ""}
+    <details style="margin-top:10px"><summary class="small">Cosa vogliono dire</summary><dl class="gloss">${GLOSS.map(([a, b]) => `<dt>${esc(a)}</dt><dd>${esc(b)}</dd>`).join("")}</dl></details>
+    <details><summary class="small">JSON completo</summary><pre class="code small">${esc(JSON.stringify(r.stats, null, 1))}</pre></details>`;
+}
+function diagnose(r) {
+  const h = [], t = r.time || {}, core = (r.stats || {}).Core || {}, lp = (r.stats || {}).LP || {};
+  const by = (r.subtasks || {}).totals || {}, top = Object.entries(by).filter(([k]) => k !== "other").sort((a, b) => b[1] - a[1])[0];
+  if (r.result === "STOPPED" || (r.result === "UNKNOWN" && (t.Solve || 0) < 0.01))
+    h.push(`<b>Si ferma nel grounding.</b> ${top ? `Il subtask che produce più regole è <b>${esc(top[0])}</b> (${fmt(top[1])} in 10 s): guarda i suoi predicati qui sotto.` : ""}`);
+  else if (r.result === "UNKNOWN")
+    h.push(`<b>Il grounding finisce, la ricerca no.</b> ${core.Conflicts > (core.Choices || 0) / 2 ? "Molti conflitti: mancano vincoli che propaghino presto." : ""}`);
+  if (lp.Tight === "no") h.push("Il programma <b>non è tight</b> (ricorsione positiva): il controllo degli unfounded set rallenta il solver.");
+  if (core.Choices > 0 && core.Conflicts / core.Choices > 0.5) h.push(`Rapporto conflitti/scelte alto (${fmt(core.Conflicts / core.Choices)}): ricerca difficile.`);
+  return h;
+}
+
+// ------------------------------------------------------------ jobs
+async function loadRunJobs() {
+  if (!S.key) return;
+  const key = S.key;
+  try { S.runJobs = await api("jobs", key); } catch (e) { S.runJobs = []; }
+  const running = S.runJobs.filter(j => j.running);
+  const lanes = (await Promise.all(running.map(j => api("job", { id: j.id }).then(d => ({ job: j, d })).catch(() => null)))).filter(Boolean);
+  if (key !== S.key) return;  // another run was opened meanwhile
+  S.live = liveNodes(lanes); S.liveJobs = lanes;
+  drawGraph(); renderLiveHud();
+  clearTimeout(S.timers.runJobs);
+  if (running.length) S.timers.runJobs = setTimeout(loadRunJobs, 3000);
+  if (S.sel && S.tab === "jobs") renderDetails();
+}
+function liveNodes(lanes) {  // node -> what a running job does on it: state, the line under the node, since when
+  const live = {};
+  for (const { d } of lanes) {
+    if (d.lanes.length) S.offset = d.now - Date.now() / 1000;
+    for (const lane of d.lanes) for (const c of lane.components) {
+      if (!/^S\d+$/.test(c.node)) continue;
+      const last = lane.events[lane.events.length - 1] || {};
+      live[c.node] = c.status === "running"
+        ? { status: "running", label: "⟳ " + (lane.waiting ? "in attesa dell'LLM" : lane.streaming ? `LLM ${lane.streaming.phase === "answer" ? "scrive" : "ragiona"} · ${lane.streaming.tokens} token` : trunc(last.text, 34)), since: lane.call || last.time }
+        : c.status === "pending" ? { status: "pending", label: "in coda (job)" } : { status: c.status, label: c.status === "passed" ? "✓ riscritto dal job" : "✗ job fallito" };
+    }
+  }
+  return live;
+}
+function renderLiveHud() {  // a card on the graph for every job running on this run
+  let box = $("liveHud");
+  if (!box) { box = document.createElement("div"); box.id = "liveHud"; box.style.cssText = "flex-basis:100%;display:grid;gap:8px;max-width:640px"; $("hud").append(box); }
+  box.innerHTML = (S.liveJobs || []).map(({ job, d }) => d.lanes.map(l => `<div class="card" style="padding:8px 11px">${laneHtml(l, { titleHtml: `Job ${esc(job.kind)} · ${esc(job.subtask || "tutti")} — <a href="#jobs/${esc(job.id)}">dettagli</a>`, events: false }).replace(/^<div class="lane[^"]*">/, "<div>")}</div>`).join("")).join("");
+}
+S.runJobs = [];
+async function loadJobs() {
+  try { S.jobs = await api("jobs"); } catch (e) { return fail(e); }
+  $("jobCount").textContent = `${S.jobs.length} job`;
+  $("jobList").innerHTML = S.jobs.map(j => `<div class="j${S.job === j.id ? " on" : ""}" data-id="${esc(j.id)}">
+    <div class="row" style="justify-content:space-between"><b>${esc(j.run.problem)} · ${esc(j.subtask || "tutti")}</b>
+    ${j.running ? '<span class="badge run">in corso</span>' : j.stopped ? '<span class="badge bad">interrotto</span>' : j.error ? '<span class="badge bad">errore</span>' : `<span class="score ${scoreClass(j.correct, j.total)}">${j.before ?? "–"} → ${j.correct}/${j.total}</span>`}</div>
+    <div class="meta">${esc(j.kind)}${j.specific && j.kind === "custom" ? " (specifico)" : ""} · ${esc(j.id.slice(0, 15))}${j.note ? " · " + esc(j.note) : ""}</div></div>`).join("") || '<div class="panel muted">Nessun job: tasto destro su un subtask nel grafo.</div>';
+  clearTimeout(S.timers.jobs);
+  if (S.jobs.some(j => j.running) && !$("jobsView").hidden) S.timers.jobs = setTimeout(() => { loadJobs(); if (S.job) openJob(S.job, true); }, 3000);
+}
+$("jobList").addEventListener("click", e => { const j = e.target.closest(".j"); if (j) location.hash = "#jobs/" + j.dataset.id; });
+async function openJob(id, quiet) {
+  S.job = id;
+  document.querySelectorAll("#jobList .j").forEach(e => e.classList.toggle("on", e.dataset.id === id));
+  let j;
+  try { j = await api("job", { id }); } catch (e) { return quiet ? null : fail(e); }
+  if (quiet && S.job !== id) return;
+  S.offset = j.now - Date.now() / 1000;
+  const r = j.result || {}, spec = j.spec || {}, k = spec.run || {};
+  const before = r.before_scores || {}, after = r.scores || {}, names = [...new Set([...Object.keys(before), ...Object.keys(after)])];
+  const rows = names.map(n => `<tr><td>${esc(n)}</td><td>${before[n] ? (before[n].correct ? '<span class="badge ok">✓</span>' : '<span class="badge bad">✗</span>') + " " + esc(before[n].got) : "–"}</td>
+    <td>${after[n] ? (after[n].correct ? '<span class="badge ok">✓</span>' : '<span class="badge bad">✗</span>') + " " + esc(after[n].got) : "–"}${after[n] && after[n].note ? `<div class="small muted">${esc(trunc(after[n].note, 200))}</div>` : ""}</td></tr>`).join("");
+  const subs = (r.decomposition && r.decomposition.subtasks || []).filter(s => (r.rewritten || []).includes(s.id));
+  let original = {}, instances = [];
+  try { const g = await api("graph", k); original = Object.fromEntries(g.subtasks.map(s => [s.id, s])); instances = g.instances; } catch (e) { /* the run may be gone */ }
+  $("jobDetail").innerHTML = `<div class="row" style="justify-content:space-between"><div><div class="title">${esc(spec.kind)} · ${esc(spec.subtask || "tutti i subtask")}${spec.specific ? ' <span class="badge part">specifico</span>' : ""}</div>
+      <div class="small muted"><a href="${esc(runHash(k))}">${esc(k.problem)} · run ${esc(k.run)} · ${esc(k.config)} · ${esc(k.folder)}</a>${spec.note ? " · " + esc(spec.note) : ""}</div></div>
+      <div class="row">${j.running ? `<span class="badge run">in corso</span><button class="danger" onclick="stopJob('${esc(id)}')">Ferma</button>` : j.stopped ? '<span class="badge bad">interrotto prima della fine</span>' : `<span class="badge">exit ${esc(j.exit)}</span>`}</div></div>
+    ${j.error ? `<p class="err">${esc(j.error)}</p>` : ""}${r.error ? `<p class="err">${esc(r.error)}</p>` : ""}
+    ${(j.lanes || []).length ? `<h3>${j.running ? "Cosa sta facendo" : "Cosa ha fatto"}</h3>${j.lanes.map(l => laneHtml(l, { title: j.running ? "job in corso" : "job", events: 60 })).join("")}` : ""}
+    ${r.total ? `<h3>Istanze: ${r.before ?? "–"} → <b>${r.correct}/${r.total}</b></h3><table><tr><th>istanza</th><th>run</th><th>job</th></tr>${rows}</table>` : ""}
+    ${r.llm && r.llm.calls != null ? `<p class="small muted">${r.llm.calls} chiamate LLM, ${fmt(r.llm.tokens)} token</p>` : ""}
+    ${subs.map(s => `<h3>${esc(s.id)}: ${s.code && !(s.errors || []).length ? '<span class="badge ok">ok</span>' : '<span class="badge bad">fallito</span>'} <span class="small muted">test: ${esc(s.test_result || "–")} · ${s.attempts} tentativi</span></h3>
+      ${(s.errors || []).length ? `<ul>${s.errors.map(e => `<li class="small err">${esc(e)}</li>`).join("")}</ul>` : ""}
+      <div class="small muted">differenze col codice della run (codice del writer)</div><div class="diff">${lineDiff(original[s.id] ? original[s.id].applied || original[s.id].code : "", s.applied || s.code)}</div>
+      ${(s.exchanges || []).length ? `<details class="exch" style="margin-top:8px"><summary>Conversazione LLM (${s.exchanges.length} scambi)</summary><div>${s.exchanges.map((e, i) => `<h3>Tentativo ${i + 1}</h3><div class="msg"><pre class="small">${esc(e.sent)}</pre></div><div class="msg answer"><pre class="small">${esc(e.answer)}</pre></div><div class="msg result"><pre class="small">${esc((e.result || []).join("\n"))}</pre></div>`).join("")}</div></details>` : ""}`).join("")}
+    ${r.program_templates ? `<details style="margin-top:10px"><summary>Programma del job</summary>${codeBox(r.program_templates)}</details>` : ""}
+    ${r.decomposition && instances.length ? `<h3>Statistiche clingo: run e job a confronto</h3><div class="row"><select id="jInst">${instances.map(n => `<option>${esc(n)}</option>`).join("")}</select>
+      <input id="jSec" type="number" value="60" min="1" max="600" style="width:80px"> s <button onclick="jobStats('${esc(id)}')">Confronta</button></div><div id="jStats"></div>` : ""}
+    <h3>Log</h3><div class="log">${esc(j.log || j.output || "…")}</div>
+    <details><summary class="small">Richiesta</summary><pre class="code small">${esc(JSON.stringify(spec, null, 1))}</pre></details>`;
+  scrollEvents($("jobDetail"));
+  if (!quiet) loadJobs();
+}
+async function jobStats(id) {  // the program of the run and that of the job on one instance, side by side
+  const spec = (await api("job", { id })).spec, body = { ...spec.run, instance: $("jInst").value, seconds: +$("jSec").value };
+  $("jStats").innerHTML = '<span class="muted">clingo, due volte…</span>';
+  try {
+    const [before, after] = await Promise.all([api("stats", {}, body), api("stats", {}, { ...body, job: id })]);
+    const row = (label, f) => `<tr><td>${label}</td><td class="num">${fmt(f(before))}</td><td class="num">${fmt(f(after))}</td></tr>`;
+    const st = r => r.stats || {}, lp = r => st(r).LP || {}, core = r => st(r).Core || {};
+    $("jStats").innerHTML = `<table style="margin-top:8px"><tr><th></th><th class="num">run</th><th class="num">job</th></tr>
+      ${row("esito", r => r.result)}${row("tempo totale (s)", r => (r.time || {}).Total)}${row("ricerca (s)", r => (r.time || {}).Solve)}
+      ${row("regole ground", r => (lp(r).Rules || {}).Original)}${row("atomi", r => lp(r).Atoms)}${row("tight", r => lp(r).Tight)}
+      ${row("variabili", r => (st(r).Problem || {}).Variables)}${row("scelte", r => core(r).Choices)}${row("conflitti", r => core(r).Conflicts)}
+      ${row("regole ground in 10 s", r => (r.subtasks || {}).all)}</table>
+      <div class="small muted" style="margin-top:6px">regole ground in 10 s per subtask, run → job: ${[...new Set([...Object.keys((before.subtasks || {}).totals || {}), ...Object.keys((after.subtasks || {}).totals || {})])].map(k => `${esc(k)} ${fmt(((before.subtasks || {}).totals || {})[k])} → ${fmt(((after.subtasks || {}).totals || {})[k])}`).join(" · ")}</div>`;
+  } catch (e) { $("jStats").innerHTML = `<p class="err">${esc(e.message)}</p>`; }
+}
+async function stopJob(id) { try { await api("stop", {}, { id }); toast("Job fermato."); loadJobs(); openJob(id, true); } catch (e) { fail(e); } }
+
+// ------------------------------------------------------------ benchmark
+async function loadBench() {
+  try { [S.problems] = await Promise.all([api("problems")]); } catch (e) { return fail(e); }
+  $("probList").innerHTML = S.problems.map(p => {
+    const last = c => p.history.find(h => h.config === c);
+    const scores = ["template", "baseline_clingo"].map(c => { const h = last(c);
+      return h ? `<span class="score ${scoreClass(h.correct, h.total)}" title="ultima run ${esc(FRAMEWORK[c])} (v${esc(h.version)}, ${esc(h.folder)})">${h.correct}/${h.total}</span>` : `<span class="score" title="${esc(FRAMEWORK[c])}: mai eseguito">–</span>`; }).join(" ");
+    return `<div class="p" data-name="${esc(p.name)}"><input type="checkbox" class="pick" value="${esc(p.name)}" title="nel prossimo benchmark">
+      <span class="name">${esc(p.name)}</span><span class="small muted">${p.instances.length} ist. · ${esc(p.score)}</span>
+      <span title="template · baseline + clingo.md">${scores}</span></div>`;
+  }).join("");
+  renderLaunch(); loadBenchLive(); loadCompare();
+}
+async function loadCompare(cols = "") {  // groups of runs side by side (by framework, version and context; reruns joined)
+  let c; try { c = await api("compare", { cols }); } catch (e) { return fail(e); }
+  const by = Object.fromEntries(c.options.map(o => [o.id, o]));
+  const ctx = o => o.default_ctx ? `contesto ${Math.round(o.num_ctx / 1024)}k (default del server)` : `contesto ${Math.round(o.num_ctx / 1024)}k`;
+  const name = o => `${FRAMEWORK[o.config] || o.config} · ${o.version === "latest" ? "ultima versione" : "v" + o.version}${o.name ? " · " + o.name : ""}`;
+  const choose = c.options.map(o => `<label class="row small" style="gap:6px" title="${esc(o.folders.join(", "))}"><input type="checkbox" class="cmpCol" value="${esc(o.id)}"${c.cols.includes(o.id) ? " checked" : ""}>
+    <span><b>${esc(name(o))}</b> · ${esc(ctx(o))} · ${o.problems} problemi · ${o.correct}/${o.total}${o.label ? ` <span class="muted">(${esc(o.label)})</span>` : ""}
+    <span class="muted">· ${esc(o.folders.join(" + "))}</span></span></label>`).join("");
+  const common = c.rows.filter(r => r.sides.every(Boolean));
+  const sum = (rows, i, k) => rows.reduce((n, r) => n + (r.sides[i]?.[k] || 0), 0);
+  const cell = (x, k, t) => x ? `<span class="score ${scoreClass(x[k], x[t])}">${x[k]}/${x[t]}</span>` : '<span class="muted">–</span>';
+  const link = (x, r, i) => { const o = by[c.cols[i]];
+    return x && ["template", "scratch"].includes(o.config) ? `<a href="${esc(runHash({ folder: x.folder, problem: r.problem, run: String(x.run), config: o.config }))}" title="grafo della run">${cell(x, "hidden_correct", "hidden_total")}</a>` : cell(x, "hidden_correct", "hidden_total"); };
+  const tip = (x, r, i) => x ? esc(`tutte le istanze: ${x.correct}/${x.total} · ${x.outcome} · ${(x.seconds / 3600).toFixed(1)} h · ${(x.tokens / 1e6).toFixed(2)}M token · cartella ${x.folder}`
+    + (c.versions[c.cols[i]]?.[r.problem] ? ` · v${c.versions[c.cols[i]][r.problem]}` : "") + (x.error ? " · " + x.error : "")) : "";
+  const best = r => Math.max(...r.sides.map(x => x ? x.hidden_correct : -1));
+  const head = c.cols.map(id => `<th class="num" title="${esc(by[id].folders.join(" + "))}">${esc(name(by[id]))}<div class="small muted" style="font-weight:400">${esc(ctx(by[id]))}</div></th>`).join("");
+  const totals = (rows, label, k, t) => `<tr><th>${label}</th>${c.cols.map((_, i) => `<th class="num">${sum(rows, i, k)}/${sum(rows, i, t)}</th>`).join("")}</tr>`;
+  $("benchCompare").innerHTML = `<div class="row" style="justify-content:space-between"><b>Confronto</b><span class="small muted">istanze nascoste: quelle che nessuna delle colonne scelte ha visto</span></div>
+    <details style="margin:8px 0" ${cols ? "open" : ""}><summary class="small">colonne (${c.cols.length} di ${c.options.length})</summary><div style="display:grid; gap:4px; margin-top:6px">${choose}</div></details>
+    <div style="overflow-x:auto"><table><tr><th>problema</th>${head}</tr>
+    ${c.rows.map(r => `<tr><td>${esc(r.problem)}</td>${r.sides.map((x, i) => `<td class="num${x && x.hidden_correct === best(r) && r.sides.filter(Boolean).length > 1 ? " best" : ""}" title="${tip(x, r, i)}">${link(x, r, i)}</td>`).join("")}</tr>`).join("")}
+    ${totals(common, `nascoste, ${common.length} problemi in comune`, "hidden_correct", "hidden_total")}
+    ${totals(common, "tutte le istanze, problemi in comune", "correct", "total")}
+    <tr><td class="small muted">token · ore (problemi in comune)</td>${c.cols.map((_, i) => `<td class="num small muted">${(sum(common, i, "tokens") / 1e6).toFixed(1)}M · ${(sum(common, i, "seconds") / 3600).toFixed(1)} h</td>`).join("")}</tr></table></div>
+    <p class="small muted">Ogni colonna raccoglie le run di un framework, di una versione e di un contesto, anche da più cartelle (un rilancio di alcuni problemi si unisce alla sua versione; per ogni problema vale la cartella più recente). "Ultima versione" prende per ogni problema la versione più nuova che l'ha eseguito. Contesto "default del server": la richiesta non lo fissa e Ollama 0.40.11 usa il massimo del modello, 256k (misurato su laia-1 e laia-3). Passa sul punteggio per i dettagli; in evidenza il migliore di ogni riga. Sono risultati di sviluppo: le istanze nascoste lo sono per il framework, non per chi lo sviluppa.</p>`;
+  document.querySelectorAll(".cmpCol").forEach(e => e.onchange = () => loadCompare([...document.querySelectorAll(".cmpCol:checked")].map(x => x.value).join(",")));
+}
+$("probList").addEventListener("click", e => { if (e.target.classList.contains("pick")) return; const p = e.target.closest(".p"); if (p) location.hash = "#bench/" + p.dataset.name; });
+function renderLaunch() {
+  const st = S.settings, p = st.defaults;
+  $("benchLaunch").innerHTML = `<div class="row" style="justify-content:space-between"><b>Lancia un benchmark</b><span class="small muted">spunta i problemi nella lista</span></div>
+    <div class="form" style="margin-top:10px"><label>configurazioni</label><div class="row">${st.configs.map(c => `<label class="row small"><input type="checkbox" class="cfg" value="${c}"${c === "template" ? " checked" : ""}>${c}</label>`).join("")}</div>
+    <label>run per problema</label><input id="bRuns" type="number" value="1" min="1" max="10" style="width:90px"></div>
+    <h3>LLM</h3>${paramsForm(p)}
+    <div class="row" style="margin-top:10px"><button class="primary" id="bGo">Avvia bench.py</button><span class="small muted">gira in background; rifiutato se un altro benchmark usa già lo stesso server Ollama</span></div>`;
+  $("bGo").onclick = async () => {
+    const problems = [...document.querySelectorAll(".pick:checked")].map(e => e.value), configs = [...document.querySelectorAll(".cfg:checked")].map(e => e.value);
+    if (!problems.length) return toast("Spunta almeno un problema nella lista.", true);
+    try { const r = await api("bench", {}, { problems, configs, runs: +$("bRuns").value, params: readParams() }); toast("Avviato: " + r.command); loadBenchLive(); }
+    catch (e) { fail(e); }
+  };
+}
+async function loadBenchLive() {  // every benchmark running now (else the newest), each with its lanes, runs and log
+  let b; try { b = await api("bench"); } catch (e) { return; }
+  S.offset = b.now - Date.now() / 1000;
+  const wasRunning = S.bench?.running; S.bench = b;
+  // the runs going on are in the list (in corso): read it again when a benchmark starts or ends, and while one runs
+  if (wasRunning !== b.running || (b.running && Date.now() - (S.runsAt || 0) > 15000)) { S.runsAt = Date.now(); loadRuns(); }
+  const active = b.running ? b.benches.flatMap(x => x.lanes.filter(l => !l.done).map(l => ({ ...l, bench: x }))) : [];
+  const top = active.sort((x, y) => y.last - x.last)[0];
+  $("benchState").innerHTML = `<span class="dot${b.running ? " on" : ""}"></span>` + (top
+    ? `<a href="#bench" class="live" style="color:inherit;text-decoration:none" title="${esc(top.who)}">${b.benches.length > 1 ? `${b.benches.length} benchmark · ` : ""}${esc(top.who)} · ${nowText(top).html}</a>`
+    : b.running ? "benchmark in corso" : "nessun benchmark in corso");
+  clearTimeout(S.timers.bench);
+  S.timers.bench = setTimeout(loadBenchLive, b.running ? 3000 : 30000);
+  if ($("benchView").hidden) return;
+  const runRow = (x, r) => `<tr><td>${["template", "scratch"].includes(r.config) ? `<a href="${esc(runHash({ folder: x.folder, ...r, run: String(r.run) }))}">${esc(r.problem)}</a>` : esc(r.problem)}</td><td>${esc(r.run)}</td><td>${esc(FRAMEWORK[r.config] || r.config)}</td><td class="num">${r.correct}/${r.total}${r.hidden_total ? ` <span class="small muted">(${r.hidden_correct}/${r.hidden_total})</span>` : ""}</td><td>${esc(r.outcome)}</td><td class="num">${fmt(r.seconds)}</td></tr>`;
+  const one = x => {
+    const lanes = [...x.lanes].sort((p, q) => (p.done - q.done) || (q.last - p.last));
+    const where = [x.configs.map(c => FRAMEWORK[c] || c).join(", "), x.endpoints.join(", "), x.problems.length ? `${x.problems.length} problemi (-p)` : ""].filter(Boolean).join(" · ");
+    return `<div class="card panel" style="margin-bottom:12px"><div class="row" style="justify-content:space-between"><b>${esc(x.folder)}</b>
+      <span>${x.running ? '<span class="badge run">in corso</span>' : '<span class="badge">fermo</span>'}${x.running && x.pid && x.pid === b.launched ? ' <button class="danger" onclick="stopBench()">Ferma (lanciato da qui)</button>' : ""}</span></div>
+      <div class="small muted">${esc(where)}${x.pid ? ` · pid ${x.pid}` : ""}</div>
+      ${lanes.length ? `<h3>${x.running ? "Cosa sta facendo" : "Cosa ha fatto"} <span class="small muted">(una riga per run)</span></h3>${lanes.map(l => laneHtml(l, { events: l.done ? false : 40 })).join("")}`
+        : '<p class="small muted">Nessun evento ancora.</p>'}
+      ${x.runs.length ? `<table style="margin-top:8px"><tr><th>problema</th><th>run</th><th>framework</th><th class="num">corrette (nascoste)</th><th>esito</th><th class="num">s</th></tr>${x.runs.map(r => runRow(x, r)).join("")}</table>` : '<p class="muted small">nessuna run finita</p>'}
+      <details><summary class="small">bench.log</summary><div class="log">${esc(x.log || "–")}</div></details></div>`;
+  };
+  $("benchLive").innerHTML = `<div class="row" style="justify-content:space-between"><b>${b.running ? `Benchmark in corso: ${b.benches.length}` : "Ultimo benchmark"}</b>
+</div>
+    ${b.benches.map(one).join("")}
+    ${b.started ? `<details><summary class="small">output dell'ultimo bench.py lanciato da qui (${esc(b.started)})</summary><div class="log">${esc(b.started_log)}</div></details>` : ""}`;
+  scrollEvents($("benchLive"));
+}
+async function stopBench() { if (!confirm("Fermare il benchmark lanciato da questa pagina?")) return; try { const r = await api("stop", {}, { bench: true }); toast(r.stopped ? "Fermato." : r.error, !r.stopped); loadBenchLive(); } catch (e) { fail(e); } }
+async function openProblem(name) {
+  document.querySelectorAll("#probList .p").forEach(e => e.classList.toggle("on", e.dataset.name === name));
+  let p; try { p = await api("problem", { name }); } catch (e) { return fail(e); }
+  const box = $("probDetail"); box.hidden = false;
+  const tiger = h => ["template", "scratch"].includes(h.config);
+  box.innerHTML = `<div class="row" style="justify-content:space-between"><b>${esc(name)}</b><span class="small muted">score: ${esc(p.meta.score || "reference")} · output: ${esc((p.meta.output || []).join(", "))}</span></div>
+    <h3>Risultati in tutti i benchmark</h3>${p.history.length ? `<table><tr><th>benchmark</th><th>v</th><th>run</th><th>config</th><th>modello</th><th class="num">corrette</th></tr>${p.history.map(h => `<tr><td>${tiger(h) ? `<a href="${esc(runHash({ folder: h.folder, problem: name, run: String(h.run), config: h.config }))}">${esc(h.folder)}</a>` : esc(h.folder)}</td><td>${esc(h.version)}</td><td>${esc(h.run)}</td><td>${esc(h.config)}</td><td class="small">${esc(h.model)}</td><td class="num"><span class="score ${scoreClass(h.correct, h.total)}">${h.correct}/${h.total}</span></td></tr>`).join("")}</table>` : '<p class="muted small">mai eseguito</p>'}
+    <h3>Testo (problem.md)</h3><div class="md">${md(p.text)}</div>
+    <h3>Istanze</h3>${Object.entries(p.instances).map(([n, f]) => `<details class="exch"><summary class="mono">${esc(n)}.lp <span class="muted small">${f.length >= 4000 ? "(tagliata)" : ""}</span></summary><div><pre class="code small">${esc(f)}</pre></div></details>`).join("")}`;
+}
+
+// ------------------------------------------------------------ studies
+async function loadStudies() {
+  let list; try { list = await api("studies"); } catch (e) { return fail(e); }
+  const on = location.hash.split("/")[1];
+  $("studyList").innerHTML = list.map(x => `<div class="p${x.name === on ? " on" : ""}" data-name="${esc(x.name)}"><span class="name">${esc(x.title)}</span><span class="small muted">${esc(x.date)}</span></div>`).join("")
+    || '<div class="panel muted small">Nessuno studio.</div>';
+  if (!on && list.length) location.hash = "#studies/" + list[0].name;
+}
+$("studyList").addEventListener("click", e => { const x = e.target.closest(".p"); if (x) location.hash = "#studies/" + x.dataset.name; });
+async function openStudy(name) {
+  document.querySelectorAll("#studyList .p").forEach(e => e.classList.toggle("on", e.dataset.name === name));
+  try { $("studyText").innerHTML = doc((await api("study", { name })).text); } catch (e) { fail(e); }
+}
+
+function doc(text) {  // a markdown file as a document: an index of its sections, the opening italic as a lead, each "**Role** ..." paragraph with what follows it in a box, prompt names linked
+  const a = document.createElement("article");
+  a.innerHTML = md(text);
+  const lead = a.querySelector(":scope > h2 + p");
+  if (lead && lead.firstElementChild?.tagName === "I" && lead.textContent.trim().startsWith(lead.firstElementChild.textContent.trim().slice(0, 20))) lead.classList.add("lead");
+  let box = null;
+  for (const el of [...a.children]) {
+    const starts = el.tagName === "P" && el.firstChild?.nodeName === "B";
+    if (/^H\d$/.test(el.tagName) || el.tagName === "PRE" || el.tagName === "TABLE" || (el.tagName === "P" && !starts && !box)) { box = null; continue; }
+    if (starts) { box = document.createElement("div"); box.className = "role"; el.before(box); }
+    if (box) box.append(el);
+  }
+  a.querySelectorAll("tr").forEach(r => { if (r.cells[0]?.tagName === "TD" && !r.cells[0].textContent.trim()) r.classList.add("cont"); });
+  const ids = new Set((S.how || []).map(x => x.id));
+  a.querySelectorAll("code").forEach(c => {
+    const name = c.textContent.replace(/^core\/prompts\//, "");
+    const id = ids.has("prompt:" + name) ? "prompt:" + name : ids.has("baseline:" + name) ? "baseline:" + name : "";
+    if (id && !c.closest("a")) { const l = document.createElement("a"); l.href = "#how/" + encodeURIComponent(id); c.replaceWith(l); l.append(c); }
+  });
+  const heads = [...a.querySelectorAll("h3, h4")];
+  heads.forEach((h, i) => h.id = "sec" + i);
+  const nav = heads.length > 2 ? `<nav><div class="t">In questa pagina</div>${heads.map(h => `<a href="#" data-sec="${h.id}"${h.tagName === "H4" ? ' class="sub"' : ""}>${esc(h.textContent)}</a>`).join("")}</nav>` : "";
+  return `<div class="doc">${a.outerHTML}${nav}</div>`;
+}
+document.addEventListener("click", e => {  // index links scroll without touching the hash (the hash is the route)
+  const l = e.target.closest(".doc nav a"); if (!l) return;
+  e.preventDefault(); l.closest(".doc").querySelector("#" + l.dataset.sec)?.scrollIntoView({ behavior: "smooth", block: "start" });
+});
+
+// ------------------------------------------------------------ how it works
+async function loadHow() {
+  let items; try { items = await api("how"); } catch (e) { return fail(e); }
+  S.how = items;
+  let group = "";
+  $("howList").innerHTML = items.map(x => (x.group !== group ? `<div class="group">${esc(group = x.group)}</div>` : "") +
+    `<div class="p" data-id="${esc(x.id)}"><span class="name${x.kind === "prompt" ? " mono" : ""}">${esc(x.title)}</span>${x.chars ? `<span class="small muted">${fmt(x.chars)} car.</span>` : ""}</div>`).join("");
+  markHow();
+}
+$("howList").addEventListener("click", e => { const x = e.target.closest(".p"); if (x) location.hash = "#how/" + encodeURIComponent(x.dataset.id); });
+function markHow() { const on = decodeURIComponent(location.hash.split("/").slice(1).join("/")) || "doc:how"; document.querySelectorAll("#howList .p").forEach(e => e.classList.toggle("on", e.dataset.id === on)); }
+async function openHow(id) {
+  let f; try { f = await api("how_file", { id }); S.how ||= await api("how"); } catch (e) { return fail(e); }  // the list links the prompt names
+  markHow();
+  const prompt = !id.startsWith("doc:");
+  const filled = s => esc(s).replace(/\{(\w+)\}/g, '<b class="ph" title="sostituito quando il prompt viene inviato">{$1}</b>');
+  $("howText").innerHTML = `<div class="small muted" style="margin-bottom:8px"><span class="mono">${esc(f.path)}</span> · modificato ${esc(f.modified)}${prompt ? " · inviato così com'è; in grassetto i segnaposto {…}" : ""}</div>` +
+    (id === "doc:architecture" ? `<a href="/architecture.svg" target="_blank" title="apri a grandezza piena"><img class="arch" src="/architecture.svg?${encodeURIComponent(f.modified)}" alt="architettura di tigerASP"></a>`
+      : prompt ? `<pre class="code prompt">${filled(f.text)}</pre>` : doc(f.text));
+}
+
+// ------------------------------------------------------------ start
+(async function start() {
+  try { S.settings = await api("settings"); await loadRuns(); } catch (e) { return fail(e); }
+  route(); loadBenchLive();
+  window.addEventListener("resize", () => { if (S.graph) applyView(); });
+})();
+</script>
+</body>
+</html>
