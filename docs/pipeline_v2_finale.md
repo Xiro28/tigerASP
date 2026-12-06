@@ -1,52 +1,52 @@
-# tigerASP v2: un solo agente
+# tigerASP v2: a single agent
 
-## In breve
+## In short
 
-La v2 sostituisce la pipeline a moduli fissi (decomposer → test → writer → composer) con **un solo agente**. L'agente lavora nella cartella di un problema: la legge, decide cosa fare, usa dei tool e salva tutto su file. Le scelte che prima erano fisse nella pipeline ora le prende l'agente:
+v2 replaces the fixed-module pipeline (decomposer → tests → writer → composer) with **a single agent**. The agent works in the folder of a problem: it reads it, decides what to do, uses tools and saves everything to files. The choices that used to be fixed in the pipeline are now made by the agent:
 
-- scrivere l'encoding direttamente o decomporre il problema;
-- continuare a correggere un encoding o passare alla decomposizione;
-- quali subtask implementare;
-- quali template usare nell'encoding finale.
-
----
-
-## 1. La cartella del problema
-
-- **Stato solo su file.** L'agente non ha una memoria propria tra un passo e l'altro: a ogni passo rilegge la cartella e vede cosa è già stato fatto.
-- **All'inizio la cartella contiene:**
-  - `problem.md`, il testo del problema;
-  - le istanze `*.lp`.
-- **Ogni artefatto viene salvato su file**, senza eccezioni:
-  - subtask e template;
-  - encoding;
-  - esiti dei run;
-  - voti delle decisioni;
-  - conversazioni.
+- write the encoding directly or decompose the problem;
+- keep fixing an encoding or move on to the decomposition;
+- which subtasks to implement;
+- which templates to use in the final encoding.
 
 ---
 
-## 2. Il flusso dell'agente
+## 1. The problem folder
 
-### 2.1 Analisi iniziale
+- **State only in files.** The agent has no memory of its own from one step to the next: at every step it reads the folder again and sees what has already been done.
+- **At the start the folder contains:**
+  - `problem.md`, the text of the problem;
+  - the instances, `*.lp`.
+- **Every artifact is saved to a file**, without exception:
+  - subtasks and templates;
+  - encodings;
+  - outcomes of the runs;
+  - votes of the decisions;
+  - conversations.
 
-L'agente legge `problem.md`, guarda le istanze e sceglie se:
+---
 
-- **A. scrivere l'encoding direttamente** (sezione 2.2);
-- **B. decomporre il problema in subtask** (sezione 2.4).
+## 2. The agent's flow
 
-### 2.2 Ramo A: encoding diretto
+### 2.1 Initial analysis
 
-1. Con il tool di ricerca dei template, l'agente recupera i **k template** che gli servono.
-2. Scrive il codice che manca.
-3. L'encoding viene eseguito sulle istanze della cartella.
-4. Se il risultato è sbagliato, l'agente decide con una **decisione a voti** (sezione 4) tra:
-   - **continuare a correggere**, se servono solo piccole modifiche: si torna al punto 2 con un nuovo tentativo;
-   - **decomporre**: si passa al ramo B.
+The agent reads `problem.md`, looks at the instances and chooses whether to:
 
-### 2.3 Tentativi e lista dei fallimenti
+- **A. write the encoding directly** (section 2.2);
+- **B. decompose the problem into subtasks** (section 2.4).
 
-A ogni nuovo tentativo il prompt contiene il numero dei tentativi fatti e le strategie già fallite:
+### 2.2 Branch A: direct encoding
+
+1. With the template search tool, the agent retrieves the **k templates** it needs.
+2. It writes the missing code.
+3. The encoding is run on the instances of the folder.
+4. If the result is wrong, the agent chooses with a **vote** (section 4) between:
+   - **keep fixing**, if only small changes are needed: back to step 2 with a new attempt;
+   - **decompose**: move on to branch B.
+
+### 2.3 Attempts and the list of failures
+
+At every new attempt the prompt contains the number of attempts done and the strategies that already failed:
 
 ```
 Attempts done: 2. List of failures:
@@ -54,70 +54,70 @@ Attempts done: 2. List of failures:
 - F2: ...
 ```
 
-- **Cosa conta come tentativo:** solo un encoding che **gira ma dà risultati sbagliati** sulle istanze.
-- **Gli errori di clingo** (sintassi, grounding) non contano come tentativo e non entrano nella lista: si correggono e basta.
-- **Mentre si lavora sul programma intero**, un fallimento riguarda tutto l'encoding. L'agente cerca la parte problematica con le statistiche di clingo: tempi e conteggi del grounding.
-- **Dopo la decomposizione**, un fallimento va attribuito a un subtask:
-  - con l'AST si sa da quale subtask o template viene ogni regola dell'encoding, quindi le statistiche si possono dividere per subtask;
-  - se questo non basta, decide l'agente quale subtask è fallimentare.
+- **What counts as an attempt:** only an encoding that **runs but gives wrong results** on the instances.
+- **clingo errors** (syntax, grounding) do not count as an attempt and do not enter the list: they are just fixed.
+- **While working on the whole program**, a failure concerns the whole encoding. The agent looks for the problematic part with clingo's statistics: grounding times and counts.
+- **After the decomposition**, a failure must be attributed to a subtask:
+  - with the AST it is known which subtask or template every rule of the encoding comes from, so the statistics can be split by subtask;
+  - if that is not enough, the agent decides which subtask is failing.
 
-### 2.4 Ramo B: decomposizione
+### 2.4 Branch B: decomposition
 
-1. Il problema viene diviso in sotto-problemi, come nel decomposer di tigerASP v1, e la decomposizione viene salvata in `subtasks/`.
-2. Si torna all'agente, che rilegge la cartella e decide **quali subtask vale la pena implementare**.
-3. Ogni subtask implementato produce il suo codice ASP, che **diventa un template**.
-4. **Ogni template va sempre testato** con il modulo che genera i test. In v1 si chiama `template_designer`: in v2 va rinominato, ad esempio `template_test_generator`.
-5. Mentre implementa, l'agente cerca di **minimizzare** il tempo e i conteggi del grounding.
+1. The problem is split into sub-problems, as in the decomposer of tigerASP v1, and the decomposition is saved in `subtasks/`.
+2. Back to the agent, which reads the folder again and decides **which subtasks are worth implementing**.
+3. Every implemented subtask produces its ASP code, which **becomes a template**.
+4. **Every template is always tested** with the module that generates the tests. In v1 it is called `template_designer`: in v2 it is renamed, for example `template_test_generator`.
+5. While implementing, the agent tries to **minimize** the time and the grounding counts.
 
-### 2.5 Encoding finale
+### 2.5 Final encoding
 
-- **Il composer non c'è più:** i template generati tornano all'agente.
-- **Quali template usare lo decide l'agente**, anche alla luce dell'encoding sbagliato del ramo A, se c'è stato. Può:
-  - usarli tutti;
-  - usarne solo una parte e aggiungere regole o vincoli specifici fuori dai template.
-- **Niente adapter.** Il codice di un template sta tutto nel template; se serve adattarlo, è l'agente a farlo nell'encoding.
+- **There is no composer any more:** the generated templates go back to the agent.
+- **The agent decides which templates to use**, also in the light of the wrong encoding of branch A, if there was one. It can:
+  - use all of them;
+  - use only some of them and add specific rules or constraints outside the templates.
+- **No adapters.** The code of a template lives entirely in the template; if it needs adapting, the agent does it in the encoding.
 
 ---
 
-## 3. Tool
+## 3. Tools
 
-| tool | uso |
+| tool | use |
 |---|---|
-| `ls` | elenca i file della cartella |
-| `cat` | legge un file |
-| `grep` | cerca nei file |
-| `echo` | crea o scrive un file |
-| `time` | misura i run, per confrontare le versioni |
-| clingo + dumbo-asp (da Python) | esegue un encoding sulle istanze ed espande i template |
-| ricerca template | recupera i k template più adatti dalla libreria |
-| `think` | ragiona su una domanda e restituisce le conclusioni (vedi sotto) |
+| `ls` | lists the files of the folder |
+| `cat` | reads a file |
+| `grep` | searches the files |
+| `echo` | creates or writes a file |
+| `time` | measures the runs, to compare versions |
+| clingo + dumbo-asp (from Python) | runs an encoding on the instances and expands the templates |
+| template search | retrieves the k most suitable templates from the library |
+| `think` | reasons on a question and returns the conclusions (see below) |
 
-**Tool deterministici:** dove possibile il modello fornisce solo il contenuto (un percorso, il testo di un file) e il framework costruisce il comando. Così si evitano errori di sintassi nei comandi.
+**Deterministic tools:** wherever possible the model provides only the content (a path, the text of a file) and the framework builds the command. This avoids syntax errors in the commands.
 
-**Ragionamento come tool (`think`).** L'agente risponde **senza thinking**: il ragionamento lo attiva lui, quando serve, chiamando il tool `think` con una domanda (per esempio quale strategia usare, o perché un encoding fallisce).
+**Reasoning as a tool (`think`).** The agent answers **without thinking**: it turns reasoning on itself, when needed, by calling the `think` tool with a question (for example which strategy to use, or why an encoding fails).
 
-- Il tool fa una chiamata con thinking attivo. Riceve la conversazione fino a quel punto più la domanda, e non ha tool.
-- Restituisce come risultato le **conclusioni** del ragionamento. Il ragionamento stesso non resta nella conversazione. Se la risposta è vuota, restituisce la fine del ragionamento.
-- Il ragionamento si salva nella conversazione del passo, sul risultato del tool, così si può leggere nella UI. Al LLM non viene più rimandato.
-- Motivo: con il thinking sempre attivo, nel benchmark del 2026-12-06 quasi tutti i passi di ball_sort finivano con una risposta vuota. Il modello ragionava per 5–10 minuti e non scriveva nulla. Ogni risposta vuota diventava un encoding che non gira, e alcune contavano come tentativi.
-- Le altre chiamate restano come dice `THINK`: decomposer, checker, template_test_generator e voti.
+- The tool makes one call with thinking on. It gets the conversation up to that point plus the question, and has no tools.
+- It returns the **conclusions** of the reasoning as its result. The reasoning itself does not stay in the conversation. If the answer is empty, it returns the end of the reasoning.
+- The reasoning is saved in the step's conversation, on the tool's result, so it can be read in the UI. It is never sent to the LLM again.
+- Why: with thinking always on, in the benchmark of 2026-12-06 almost every step of ball_sort ended with an empty answer. The model reasoned for 5–10 minutes and wrote nothing. Every empty answer became an encoding that does not run, and some counted as attempts.
+- The other calls stay as `THINK` says: decomposer, checker, template_test_generator and votes.
 
 ---
 
-## 4. Decisione a voti (jev-like)
+## 4. Decision by vote (jev-like)
 
-- **Domanda con risposta strutturata:** la decisione si chiede con un JSON schema che contiene un solo booleano:
+- **Question with a structured answer:** the decision is asked with a JSON schema that holds a single boolean:
   ```json
   {"continue_fixing": true}
   ```
-- **Probabilità:** la domanda viene ripetuta **N** volte e la probabilità di "continuare" è la frazione di risposte `true`.
-- **N** è una variabile globale, impostabile dalla CLI. Default: **3**.
+- **Probability:** the question is asked **N** times, and the probability of "continue" is the fraction of `true` answers.
+- **N** is a global variable, settable from the CLI. Default: **3**.
 
 ---
 
-## 5. Configurazione dei worker (GPU)
+## 5. Worker configuration (GPUs)
 
-Un file JSON dice quali endpoint usare e come distribuire il lavoro:
+A JSON file says which endpoints to use and how to spread the work:
 
 ```json
 {
@@ -131,58 +131,58 @@ Un file JSON dice quali endpoint usare e come distribuire il lavoro:
 }
 ```
 
-`strategy` ha due valori possibili:
+`strategy` has two possible values:
 
-- **`multi-problem`**: risolve più problemi contemporaneamente, tanti quanti sono i worker;
-- **`subtasks`**: conta solo quando un problema viene decomposto, e distribuisce sui worker la generazione dei template dei subtask.
+- **`multi-problem`**: solves several problems at the same time, as many as there are workers;
+- **`subtasks`**: matters only when a problem is decomposed, and spreads the generation of the subtasks' templates over the workers.
 
 ---
 
 ## 6. UI
 
-- **Resta la vista attuale del grafo.**
-- **Mi permette d visualizzare attraverso un optionbar i benchmar e grafi dei run precedenti **
-- Visualizzare in live quale problema sta eseguendo e mi fa vedere anceh la history dei comandi e azioni svolti
-- **Sotto il grafo c'è un terminale** con questi comandi:
+- **The current graph view stays.**
+- **An option bar shows the benchmarks and the graphs of previous runs.**
+- It shows live which problem is running, and the history of the commands and actions done.
+- **Under the graph there is a terminal** with these commands:
 
-| comando | cosa fa |
+| command | what it does |
 |---|---|
-| `solve` | un giro completo dell'agente, fino a un encoding finale (anche sbagliato) |
-| `decompose` | solo la decomposizione del problema descritto in `problem.md` |
-| `code` | genera l'encoding finale, partendo dalla decomposizione se esiste, altrimenti da `problem.md` |
-| `run --encoding-n=K` | esegue le istanze sull'encoding numero K (1..n); di default l'ultimo |
-| `add-test` *(in futuro)* | aggiunge test a un encoding o a un subtask |
+| `solve` | a full round of the agent, up to a final encoding (possibly wrong) |
+| `decompose` | only the decomposition of the problem described in `problem.md` |
+| `code` | generates the final encoding, from the decomposition if there is one, otherwise from `problem.md` |
+| `run --encoding-n=K` | runs the instances on encoding number K (1..n); the last one by default |
+| `add-test` *(future)* | adds tests to an encoding or to a subtask |
 
 ---
 
-## 7. Cosa cambia rispetto a v1
+## 7. What changes from v1
 
 | v1 | v2 |
 |---|---|
-| moduli separati (decomposer, writer, composer, validate) | un solo agente con tool |
-| si decompone sempre | l'agente sceglie: encoding diretto o decomposizione |
-| il composer assembla i template | l'agente sceglie quali template usare e scrive il resto |
-| adapter tra template | nessun adapter: gli adattamenti li fa l'agente |
-| `template_designer` | lo stesso modulo, rinominato (es. `template_test_generator`) |
+| separate modules (decomposer, writer, composer, validate) | a single agent with tools |
+| always decomposes | the agent chooses: direct encoding or decomposition |
+| the composer assembles the templates | the agent chooses which templates to use and writes the rest |
+| adapters between templates | no adapters: the agent does the adapting |
+| `template_designer` | the same module, renamed (e.g. `template_test_generator`) |
 
 ---
 
-## 8. Punti ancora aperti
+## 8. Open points
 
-Questi punti non sono decisi nel testo originale. Accanto a ciascuno c'è la proposta, che si applica se non si decide altro.
+These points are not decided in the original text. Next to each one is the proposal, which applies unless something else is decided.
 
-1. **Tetto agli errori di clingo.** Non contano come tentativi, ma senza un limite l'agente può girare all'infinito. *Proposta:* al massimo 3 correzioni di sintassi di fila.
-2. **Soglia della decisione a voti.** *Proposta:* si continua a correggere se la maggioranza vota `true` (≥ 2 su 3).
-3. **Numero massimo di tentativi di correzione.** *Proposta:* dopo 5 tentativi si passa comunque a decomporre.
-4. **Come si minimizzano tempo e grounding.** *Proposta:* l'agente vede i numeri misurati per ogni subtask e per il programma, e li usa per ottimizzare. Non si generano più versioni dello stesso subtask.
-5. **Istanze visibili all'agente.** Nei benchmark le istanze stanno in `instances/` e le verifica `checker.py`. Da decidere: l'agente le vede tutte o solo un'istanza di test, come in v1?
-6. **URL dei worker.** Per laia-1 si usa l'API nativa di Ollama. Per `laia-3:0/1/2` servono host e porta reali di ogni GPU.
+1. **Cap on clingo errors.** They do not count as attempts, but without a limit the agent can loop forever. *Proposal:* at most 3 syntax fixes in a row.
+2. **Threshold of the vote.** *Proposal:* keep fixing if the majority votes `true` (≥ 2 out of 3).
+3. **Maximum number of fixing attempts.** *Proposal:* after 5 attempts, move on to decomposing anyway.
+4. **How time and grounding are minimized.** *Proposal:* the agent sees the numbers measured for every subtask and for the program, and uses them to optimize. Multiple versions of the same subtask are no longer generated.
+5. **Instances visible to the agent.** In the benchmarks the instances are in `instances/` and `checker.py` checks them. To be decided: does the agent see all of them, or only one test instance, as in v1?
+6. **Worker URLs.** For laia-1 the native Ollama API is used. For `laia-3:0/1/2` the real host and port of each GPU are needed.
 
 ---
 
-## 9. Organizzazione del lavoro
+## 9. Work organization
 
-- Creare un repo git per tigerASP.
-- Salvare lo stato attuale (v1) nel branch `ap1`.
-- Sviluppare la v2 su `main`, partendo da `ap1`.
-- Seguire questa specifica senza aggiungere altro. Le considerazioni in più vanno riportate a fine implementazione, o subito se qualcosa non torna.
+- Create a git repo for tigerASP.
+- Save the current state (v1) in the branch `ap1`.
+- Develop v2 on `main`, starting from `ap1`.
+- Follow this specification without adding anything else. Extra considerations are to be reported at the end of the implementation, or immediately if something does not add up.
