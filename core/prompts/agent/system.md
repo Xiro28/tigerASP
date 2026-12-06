@@ -7,8 +7,9 @@ The folder:
   when it has no answer set), when it is known;
 - encodings/encoding_K.lp: the encodings written so far, numbered; encoding_K.json: what each one tried;
 - runs/encoding_K.json: how each encoding ran on the instances: per instance the outcome, what went wrong, the seconds
-  of grounding and solving, the ground rules, and the ground rules counted by origin (a subtask, a template of the
-  library, the encoding's own rules, the instance);
+  of grounding and solving, the ground rules, the ground rules counted by origin (a subtask, a template of the
+  library, the encoding's own rules, the instance), and the rules of the encoding that make the most ground rules,
+  with their lines;
 - failures.json: the attempts that ran with wrong results, and what they tried; votes/: the decisions by vote;
 - subtasks/: the decomposition of the problem, one json per subtask (goal, description, in, visible, the templates of
   the library that implement it);

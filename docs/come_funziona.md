@@ -106,6 +106,13 @@ Graeco-Latin su `qwen3.8:27b` (6 dicembre): l'analisi sceglie l'encoding diretto
 
 In tutto 9 chiamate al LLM e 35.770 token.
 
+**Regole ground per regola dell'encoding.** Anche senza decomposizione, con l'AST si sa quale regola dell'encoding fa le regole ground. Ogni regola ha la sua riga nel file e le regole ground contate per predicato si attribuiscono alle regole che le producono. Il report di ogni run elenca per istanza le 5 regole più pesanti. Per esempio, sull'encoding diretto 17 di ball_sort (istanza c1, 747.895 regole ground in tutto):
+
+```
+the encoding's rules with most ground rules: content (lines 18, 32, 34, 36: content(0,B,P,X) :- ball(B,P,X).): 402531;
+constraints on top (line 51: ...): 134536; top (lines 20, 42, 44, 46: ...): 90134; ...
+```
+
 ## La pagina
 
 - **Barra in alto**: la raccolta (le esecuzioni singole o un benchmark), la run da aprire, il riepilogo del benchmark, e "Crea" per una cartella nuova da un problema del benchmark. In alto a destra, i comandi in esecuzione adesso.

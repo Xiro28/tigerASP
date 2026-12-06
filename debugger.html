@@ -771,6 +771,7 @@ function runView(run) {
   for (const [name, i] of Object.entries(run.instances || {})) {
     html += `<details${right(i) ? "" : " open"}><summary><b>${esc(name)}</b> ${right(i) ? "giusto" : "sbagliato"} · ${esc(i.status)}</summary>`;
     if (i.by_origin && Object.keys(i.by_origin).length) html += `<div class="small muted">regole ground per origine:</div>${kv(Object.entries(i.by_origin).map(([o, c]) => [o, fmt(c)]))}`;
+    if (i.heaviest && i.heaviest.length) html += `<div class="small muted">regole dell'encoding più pesanti:</div>${kv(i.heaviest.map(h => [`${h.key.startsWith(":-") ? "vincoli su " + h.key.slice(2) : h.key} · righe ${h.lines.join(", ")}`, fmt(h.ground)]))}`;
     if (i.errors && i.errors.length) html += `<div class="small muted">errori:</div>${pre([].concat(i.errors).join("\n"))}`;
     html += `<div class="small muted">answer set:</div>${pre(i.answer || "")}</details>`;
   }

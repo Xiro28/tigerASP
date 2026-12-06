@@ -124,7 +124,7 @@ enforce that A is Latin (once per row/column), B is Latin (once per row/column),
 1. It saves the code as the next encoding, with its strategy and the templates it applies.
 2. It expands the templates and runs the encoding on every instance of the folder: 30 s of grounding and 120 s of solving. A program that optimizes enumerates its optimal answer sets; any other enumerates up to 3.
 3. It compares each answer with the expected output: `UNSAT`, the expected atoms projected on the output predicates, or the contest's checker on the first answer set.
-4. It counts the ground rules by origin (§8) and saves the run.
+4. It counts the ground rules by origin (§8), ties the counts of the encoding's own rules to those rules (below), and saves the run.
 
 The report the agent reads later is the same text the run prints:
 
@@ -247,6 +247,22 @@ reach -> S1, __step_<uuid> -> S1, ok -> encoding, (facts) -> instance
 ```
 
 **Ground rules by origin.** The program is grounded with clingo's text output for at most 10 s. Each ground statement is attributed to the predicate of its head, or for a constraint to its first local predicate, and then to that predicate's origin. The run therefore reports, per instance, how many ground rules each subtask, each library template, the encoding and the instance's facts make. Times cannot be split by origin: only the counts can.
+
+**Ground rules by rule of the encoding.** The counts are also tied to the encoding's own rules, with or without a decomposition. The encoding file is parsed with clingo's AST:
+
+- each rule is keyed like the ground counts: the predicates of its head, or `:-p` for a constraint on each predicate `p` of its body;
+- the `__apply_template__` calls are left out;
+- each rule keeps its line in the file.
+
+The report then lists, per instance, the 5 keys with the most ground rules, with their lines and the first rule. Without a decomposition every rule has the same origin, so this is what shows the agent where the grounding goes. Encoding 17 of ball_sort on instance c1 (747,895 ground rules in all):
+
+```
+the encoding's rules with most ground rules: content (lines 18, 32, 34, 36: content(0,B,P,X) :- ball(B,P,X).): 402531;
+constraints on top (line 51: #false :- mv(K,F,T); cnt((K-1),T,C); C > 0; top((K-1),T,YT); top((K-1),F,XF); YT != XF.): 134536;
+top (lines 20, 42, 44, 46: top(0,B,X) :- content(0,B,P,X); cnt(0,B,C); P = C.): 90134; cnt (lines 19, 24, 26, 28: ...): 78966; ...
+```
+
+A choice rule with a bound is printed by clingo as `#delayed(n) <=> ...`, with no head predicate, so its ground rules are not counted under any key.
 
 **When the final encoding is wrong**, the failure is put on one subtask:
 

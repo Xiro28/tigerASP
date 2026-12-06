@@ -5,7 +5,9 @@ then run by clingo on every instance of the folder: grounding up to EXAMPLE_GROU
 SOLVE_EXAMPLE. What it gives is compared with what the instance must give (core/validate.py, as the composer of v1 did:
 UNSAT, the atoms of the solution with the same cost when optimizing, or the checker of the contest), and measured:
 seconds of grounding and solving, ground rules, and the ground rules counted by predicate in GROUND_COUNT seconds
-(clingo --text), summed by origin (a subtask, a library template, the encoding's own rules, the instance).
+(clingo --text), summed by origin (a subtask, a library template, the encoding's own rules, the instance), and for the
+encoding's own rules tied to the rules that make them, with their line, through the AST (own_rules): also without a
+decomposition the agent sees which of its rules make the grounding.
 
 The outcome of the run: error (clingo or dumbo-asp cannot run it: it does not count as an attempt), wrong (it runs, but
 on some instance it is wrong, too large or too slow: an attempt), correct.
@@ -13,6 +15,8 @@ on some instance it is wrong, too large or too slow: an attempt), correct.
 
 import re
 from collections import Counter
+
+from clingo import ast
 
 from core.asp import EXAMPLE_GROUND, GROUND_COUNT, SOLVE_EXAMPLE, ground_counts, run_limited
 from core.folder import Folder
@@ -30,7 +34,8 @@ def run_encoding(folder: Folder, k: int) -> dict:
     if error:
         result = {"encoding": k, "status": "error", "error": error, "instances": {}, "by_origin": {}}
     else:
-        instances = {name: on_instance(program, facts, folder.expected(name), origins) for name, facts in folder.instances().items()}
+        rules = own_rules(folder.encoding(k))
+        instances = {name: on_instance(program, facts, folder.expected(name), origins, rules) for name, facts in folder.instances().items()}
         result = {"encoding": k, "status": outcome(instances), "error": first_error(instances), "instances": instances,
                   "by_origin": dict(sum((Counter(i["by_origin"]) for i in instances.values()), Counter()).most_common())}
     folder.save_run(k, result)
@@ -38,15 +43,18 @@ def run_encoding(folder: Folder, k: int) -> dict:
     return result
 
 
-def on_instance(program: str, facts: str, expected, origins: dict[str, str]) -> dict:
-    """The run of the program on one instance: its outcome against what it must give, and its measurements."""
+def on_instance(program: str, facts: str, expected, origins: dict[str, str], rules: dict | None = None) -> dict:
+    """The run of the program on one instance: its outcome against what it must give, and its measurements. rules: the
+    encoding's own rules by the predicate of their ground rules (own_rules), for the heaviest of them."""
     optimize = "#minimize" in program or "#maximize" in program or ":~" in program
     result = run_limited(program + "\n" + facts, models=0 if optimize else 3, timeout=SOLVE_EXAMPLE, ground_limit=EXAMPLE_GROUND)
     found = {"status": result["status"], "answer": (result["answers"] or [[]])[-1][:60], "ground_s": result.get("times", {}).get("ground"),
              "solve_s": result.get("times", {}).get("solve"), "rules": result.get("rules", 0), "stats": result.get("stats", "")}
     if result["error"]:
         return found | {"status": "ERROR", "error": result["error"], "errors": [f"clingo error: {result['error']}"], "match": False, "by_origin": {}}
-    found["by_origin"] = by_origin(ground_counts(program + "\n" + facts, GROUND_COUNT), origins, facts)
+    counts = ground_counts(program + "\n" + facts, GROUND_COUNT)
+    found["by_origin"] = by_origin(counts, origins, facts)
+    found["heaviest"] = heaviest_rules(counts, rules or {})
     if result["status"] == "UNKNOWN" and any("grounding over" in m for m in result["messages"]):
         return found | {"errors": [f"the grounding takes more than {EXAMPLE_GROUND} s: the program grounds too many atoms"], "match": False}
     report = {"match": None}
@@ -85,6 +93,74 @@ def by_origin(counts: Counter, origins: dict[str, str], facts: str) -> dict[str,
     return dict(found.most_common())
 
 
+def own_rules(code: str) -> dict[str, list[tuple[int, str]]]:
+    """The encoding's own rules (not its __apply_template__ calls), from its AST, by the key its ground rules are counted
+    with (core/asp.py ground_counts): the predicates of the head, ":-p" for a constraint on each predicate p of its body.
+    Each rule as (line in the file, text). {} when the code does not parse."""
+    found: dict[str, list[tuple[int, str]]] = {}
+
+    def add(statement) -> None:
+        if statement.ast_type != ast.ASTType.Rule:
+            return
+        heads = head_predicates(statement.head)
+        if "__apply_template__" in heads:
+            return
+        keys = heads or {":-" + p for p in predicates(statement.body)}
+        for key in keys:
+            found.setdefault(key, []).append((statement.location.begin.line, " ".join(str(statement).split())))
+    try:
+        ast.parse_string(code, add)
+    except RuntimeError:
+        return {}
+    return found
+
+
+def head_predicates(head) -> set[str]:
+    """The predicates a rule's head defines (empty for a constraint)."""
+    if head.ast_type == ast.ASTType.Literal:
+        return predicates([head]) if head.atom.ast_type == ast.ASTType.SymbolicAtom else set()
+    if head.ast_type in (ast.ASTType.Aggregate, ast.ASTType.Disjunction):
+        return predicates([e.literal for e in head.elements])
+    if head.ast_type == ast.ASTType.HeadAggregate:
+        return predicates([e.condition.literal for e in head.elements])
+    return set()
+
+
+def predicates(nodes) -> set[str]:
+    """The predicates of the atoms in some AST nodes (a classically negated one with its "-")."""
+    found: set[str] = set()
+
+    class Atoms(ast.Transformer):
+        def visit_SymbolicAtom(self, atom):
+            symbol = atom.symbol
+            negated = symbol.ast_type == ast.ASTType.UnaryOperation
+            symbol = symbol.argument if negated else symbol
+            if symbol.ast_type == ast.ASTType.Function:
+                found.add(("-" if negated else "") + symbol.name)
+            return atom
+    for node in nodes:
+        Atoms()(node)
+    return found
+
+
+HEAVIEST = 5  # rules of the encoding shown with their ground rules
+
+
+def heaviest_rules(counts: Counter, rules: dict[str, list[tuple[int, str]]]) -> list[dict]:
+    """The encoding's own rules that make most ground rules: [{"key", "ground", "lines", "rules"}], the heaviest first."""
+    return [{"key": key, "ground": n, "lines": [line for line, _ in rules[key]], "rules": [text for _, text in rules[key]]}
+            for key, n in counts.most_common() if key in rules][:HEAVIEST]
+
+
+def heaviest_text(heaviest: list[dict]) -> str:
+    """The heaviest rules of an instance, as the agent reads them."""
+    def one(h: dict) -> str:
+        what = f"constraints on {h['key'][2:]}" if h["key"].startswith(":-") else h["key"]
+        lines = ", ".join(str(line) for line in h["lines"][:4])
+        return f"{what} (line{'s' if len(h['lines']) > 1 else ''} {lines}: {h['rules'][0][:90]}): {h['ground']}"
+    return "; ".join(one(h) for h in heaviest)
+
+
 def outcome(instances: dict[str, dict]) -> str:
     """error (clingo cannot run it), wrong (an instance with errors), correct."""
     if any(i["status"] == "ERROR" for i in instances.values()):
@@ -115,5 +191,7 @@ def report(result: dict) -> str:
         origins = ", ".join(f"{o} {n}" for o, n in list(i.get("by_origin", {}).items())[:8])
         lines.append(f"- {name}: {i['status']}, grounding {i['ground_s']} s, solving {i['solve_s']} s, {i['rules']} ground rules"
                      + (f" (counted by origin: {origins})" if origins else ""))
+        if i.get("heaviest"):
+            lines.append(f"    the encoding's rules with most ground rules: {heaviest_text(i['heaviest'])}")
         lines += [f"    {' '.join(e.split())[:600]}" for e in i["errors"]]
     return "\n".join(lines)

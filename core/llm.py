@@ -352,6 +352,10 @@ class LLM:
         if reason == "length":
             limit = f"MAX_TOKENS={self.max_tokens}" if self.max_tokens else "the server limit or a full context (NUM_CTX)"
             log.warning("the LLM answer was cut by %s, reasoning included", limit)
+        if not (message.get("content") or "").strip() and not message.get("tool_calls"):
+            log.warning("empty LLM answer: done_reason %s, %s tokens generated, %s of prompt, %d characters of reasoning, "
+                        "stream ended %s", reason, data.get("eval_count"), data.get("prompt_eval_count"),
+                        len(message.get("thinking") or message.get("reasoning_content") or ""), "with done" if data.get("done") else "without done")
         return message
 
     def _url(self, ollama_path: str, openai_path: str) -> str:

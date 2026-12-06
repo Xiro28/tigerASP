@@ -217,3 +217,13 @@ def test_the_agent_reasons_only_with_the_think_tool(folder):
     assert reply["thinking"] == "long reasoning"  # saved for the page
     sent = [m for _, m in llm.sent if m.get("tool_name") == "think"]
     assert sent and all("thinking" not in m for m in sent)  # never sent again
+
+
+def test_a_run_ties_the_ground_rules_to_the_rules_of_the_encoding(folder):
+    from core.runner import own_rules
+    code = '__apply_template__("@dumbo/x", (a, b)).\n{ move(K) : step(K) } 1.\nbig(X,Y) :- step(X), step(Y).\n:- big(X,X), move(X).\n'
+    rules = own_rules(code)
+    assert sorted(rules) == [":-big", ":-move", "big", "move"] and rules["big"][0][0] == 3
+    assert Agent(folder, FakeLLM()).solve() == 1
+    heaviest = folder.run(1)["instances"]["i1"]["heaviest"]
+    assert heaviest and all(h["lines"] for h in heaviest)
