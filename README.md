@@ -79,6 +79,8 @@ MODEL_NAME=gpt-oss:120b TEMPERATURE=1.0 TOP_P=1.0 TOP_K=0 python bench.py -c age
   -p ball_sort,buttons_and_scissors,centered_door,crazy_frog,slant,strawberry_vanilla,hot_pots,minizinc_derby,water_sort
 ```
 
+`bench_models.sh` runs the 9 problems with one model after the other, unattended (`screen -dmS bench_models ./bench_models.sh`): now gpt-oss:20b, then qwen3.5:35b without reasoning (its advised sampling 0.7 / 0.8 / 20). `results/bench/bench_models.log` says when each starts and ends.
+
 `workers.example.json` shows the workers file. A token written `"$LAIA_API_KEY"` is read from the environment. Results go to `results/bench/<time>-<label>/`: `summary.md`, `runs.jsonl`, and the folder of every run, which the page opens like any other. Never run two benchmarks on the same server: they slow each other down and the times are no longer comparable.
 
 ## Web page
