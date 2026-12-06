@@ -1,35 +1,23 @@
-"""Templater: makes a dumbo-asp template of the code of every subtask, by code (no LLM), and applies it.
+"""Templater: the code of a subtask made a dumbo-asp template, by code (no LLM), and an encoding expanded by dumbo-asp
+with the origin of each of its rules.
 
-Every subtask that passes its checks becomes a template, saved by the pipeline in templates/<id>.lp:
+The template of subtask S1, saved in templates/S1.lp of the problem folder:
 
     __template__("tiger/S1").
     __doc__("goal of the subtask").
     the rules of the subtask
     __end__.
 
-The template is stateless: it is never registered in dumbo-asp (Template.expand_program with
-register_templates=False; True would keep it in the registry of the process, like the @dumbo/ templates); it is
-defined and applied in the same program, and lives only in its file. Its helper predicates (plain names in the
-writer's code) become local (__name), which dumbo-asp renames with a new UUID at every application; no __static_
-predicate (one UUID shared by every application). The "in" and "visible" predicates keep their names.
+It is stateless: never registered in dumbo-asp (expand_program with register_templates=False), defined and applied in
+the same program. Its helper predicates (every predicate it defines but its "in" and "visible", also the new names of
+the renamings of the library templates it applies) become local (__name), which dumbo-asp renames with a new UUID at
+every application. The cost tuples of its weak constraints and #minimize/#maximize get its id (tagged), so that two
+templates penalizing the same tuple both pay.
 
-- Code written by the writer: the template holds its rules, helpers made local.
-- Code that applies templates of the library: the template holds the writer's __apply_template__("@dumbo/...")
-  calls and its adapters, their helpers made local the same way (the new names of the calls' renamings and the
-  predicates the adapters define, but the in and visible ones); dumbo-asp expands the calls inside it.
-The writer is never told about __: it names its helpers as it likes, and they become local here.
-In both cases the code of the subtask becomes the expansion of __apply_template__("tiger/<id>"): every local
-predicate gets its UUID from dumbo-asp, so the composer never renames them.
-In the program the template of a subtask is applied with its neutral in/visible renamed onto the problem's predicates
-(calls(): __apply_template__("tiger/S2", (edge, link), (reach, visited))): the renaming, written by the
-decomposer, is the whole connection, done by dumbo-asp; an adapter rule reshapes an input of the instance only where
-its form differs (entrance_edge(A,B) :- entrance_wire(A,B,_).).
-Costs: the tuple of every weak constraint and #minimize/#maximize element of a subtask gets the id of its template
-(tagged: [1@1,X] becomes [1@1,X,s3]): clingo counts equal tuples once, so two subtasks penalizing the same X would
-otherwise pay once in all; inside one subtask nothing changes (the same tag on all its tuples). A reuse applies the
-same template, with the same tag.
-Everything goes through dumbo-asp, directives included (core/dumbo.py makes its parser accept every statement
-clingo accepts): what it cannot expand is an error that goes back to the writer, never a second way.
+An encoding applies templates with __apply_template__("tiger/S1", (in_name, problem_predicate), ...) or
+__apply_template__("@dumbo/<library template>", ...): expand() expands each call with dumbo-asp and says where each
+predicate of the expanded program comes from: the template whose application defines it (S1, or the name of a library
+template) or the encoding's own rules; the run statistics are split by subtask with it.
 """
 
 import re
@@ -38,25 +26,38 @@ import clingo
 from clingo import ast
 
 from core.asp import analyze, names, rename
-from core.decomposer import Subtask
 from core.dumbo import SymbolicProgram, Template as DumboTemplate
 
+CALL = re.compile(r"__apply_template__\(\s*\"([^\"]+)\".*?\)\s*\.", re.S)  # a call of a template, and its name
+PAIR = re.compile(r",\s*\(\s*[\w']+\s*,\s*([a-z][\w']*)\s*\)")  # the new name of a renaming (template_predicate, new_name)
+OWN = "encoding"  # the origin of the encoding's own rules
 
-def make(subtask: Subtask) -> list[str]:
-    """Make the template of a subtask (subtask.made) and use its expansion as the code; the errors (none when it
-    works)."""
-    written = library_call(subtask) if subtask.source == "template" else local_helpers(subtask)
-    subtask.made = template_text(subtask, tagged(written, (subtask.reuse or subtask.id).lower()))
-    code, error = applied(subtask)
-    if error:
-        return [error]
-    subtask.code = code
-    return []
+
+def template_text(subtask) -> str:
+    """The template of a subtask: its name, its goal as documentation, its rules with the helpers local and the costs
+    tagged with its id."""
+    body = tagged(local_helpers(subtask.applied or subtask.code, subtask.inputs + subtask.outputs), subtask.id.lower())
+    doc = " ".join(subtask.goal.split()).replace("\\", " ").replace('"', "'")  # one line: a string cannot hold a newline
+    return f'__template__("tiger/{subtask.id}").\n__doc__("{doc}").\n{body.strip()}\n__end__.\n'
+
+
+def local_helpers(code: str, interface: list[str]) -> str:
+    """The code with its helper predicates made local (__name): those its rules define and the new names of the
+    renamings in its __apply_template__ calls, but the interface (in and visible)."""
+    calls = CALL.findall(code) and [m.group(0) for m in CALL.finditer(code)]
+    rules = CALL.sub("", code)
+    named = {new for call in calls or [] for new in PAIR.findall(call)} | names(analyze(rules).heads if rules.strip() else set())
+    helpers = {h for h in named if not h.startswith("__")} - names(interface)
+    if not helpers:
+        return code
+    renamed = rename(code, {h: f"__{h}" for h in helpers})
+    pair = re.compile(r",(\s*)(" + "|".join(map(re.escape, sorted(helpers))) + r")(\s*)\)")
+    return CALL.sub(lambda m: pair.sub(r",\1__\2\3)", m.group(0)), renamed)
 
 
 def tagged(code: str, tag: str) -> str:
-    """The code with tag added to the tuple of every weak constraint and #minimize/#maximize element (the code as it
-    is when it has none, or does not parse: its checks say why)."""
+    """The code with tag added to the tuple of every weak constraint and #minimize/#maximize element (as it is when it
+    has none, or does not parse)."""
     statements: list = []
     try:
         ast.parse_string(code, statements.append)
@@ -70,60 +71,45 @@ def tagged(code: str, tag: str) -> str:
     return "\n".join(str(s) for s in statements if s.ast_type != ast.ASTType.Program)
 
 
-def name_of(subtask: Subtask) -> str:
-    """The name of the template of a subtask (a reuse applies the template of the subtask it reuses)."""
-    return f"tiger/{subtask.reuse or subtask.id}"
+def applied_templates(code: str) -> list[str]:
+    """The names of the templates an encoding applies, in order (tiger/S1, @dumbo/...)."""
+    return list(dict.fromkeys(CALL.findall(code)))
 
 
-def template_text(subtask: Subtask, body: str) -> str:
-    """The template: its name, the goal as documentation, the rules."""
-    doc = " ".join(subtask.goal.split()).replace("\\", " ").replace('"', "'")  # one line: a string cannot hold a newline
-    return f'__template__("{name_of(subtask)}").\n__doc__("{doc}").\n{body.strip()}\n__end__.\n'
+def expand(code: str, templates: dict[str, str]) -> tuple[str, str, dict[str, str]]:
+    """The encoding with its templates applied, expanded by dumbo-asp (without its __debug__ rules), why dumbo-asp
+    cannot expand it ("" when it can), and where each predicate of the expansion comes from (origins: name -> the
+    template whose application defines it, S1 for tiger/S1 or the library template's name, else OWN for the encoding's
+    own rules). templates: the folder's templates by name (tiger/S1 -> its text). Each call is expanded alone, with the
+    templates it applies before it (dumbo-asp gives its local predicates new names at every application, so this is
+    the program dumbo-asp would make of the whole), then the encoding's own rules follow."""
+    calls = [m.group(0) for m in CALL.finditer(code)]
+    if not calls:
+        return code, "", {name: OWN for name in names(analyze(code).heads)}
+    parts, found = [], {}
+    for call in calls:
+        text, error = expanded_call(call, templates)
+        if error:
+            return "", error, {}
+        parts.append(text)
+        found |= {name: origin_of(call) for name in names(analyze(text).heads)}
+    own = CALL.sub("", code).strip()
+    found |= {name: OWN for name in names(analyze(own).heads)} if own else {}
+    return "\n".join(parts + [own]), "", found
 
 
-def library_call(subtask: Subtask) -> str:
-    """The writer's code that applies templates of the library, with their full names (@dumbo/<name>) and its helper
-    predicates made local: __name in its rules and as the new name of a renaming in its calls."""
-    code = subtask.applied
-    for name in subtask.templates:
-        code = code.replace(f'"{name}"', f'"@dumbo/{name}"')
-    calls = CALL.findall(code)
-    adapters = CALL.sub("", code)
-    named = {new for call in calls for new in PAIR.findall(call)} | names(analyze(adapters).heads if adapters.strip() else set())
-    helpers = {h for h in named if not h.startswith("__")} - names(subtask.inputs + subtask.outputs)
-    if not helpers:
-        return code
-    code = rename(code, {h: f"__{h}" for h in helpers})
-    pair = re.compile(r",\s*(" + "|".join(map(re.escape, sorted(helpers))) + r")\s*\)")  # (template_predicate, helper)
-    return CALL.sub(lambda m: pair.sub(r", __\1)", m.group(0)), code)
-
-
-CALL = re.compile(r"__apply_template__\(.*?\)\s*\.", re.S)  # a call of a template, in the writer's code
-PAIR = re.compile(r",\s*([a-z]\w*)\s*\)")  # the new name of a renaming (template_predicate, new_name)
-
-
-def local_helpers(subtask: Subtask) -> str:
-    """The writer's code with its helper predicates (defined, not "in" or "visible") made local: __name."""
-    helpers = names(analyze(subtask.code).heads) - names(subtask.inputs + subtask.outputs)
-    return rename(subtask.code, {h: f"__{h}" for h in helpers}) if helpers else subtask.code
-
-
-def applied(subtask: Subtask) -> tuple[str, str]:
-    """The template applied once and expanded by dumbo-asp (without its __debug__ rules), and why dumbo-asp cannot
-    ("" when it can)."""
-    program = f'{subtask.made}__apply_template__("{name_of(subtask)}").\n'
+def expanded_call(call: str, templates: dict[str, str]) -> tuple[str, str]:
+    """One __apply_template__ call expanded by dumbo-asp, and why it cannot be ("" when it can)."""
+    name = CALL.match(call).group(1)
+    if not name.startswith("@dumbo/") and name not in templates:
+        return "", f"there is no template {name} (the templates of the folder: {', '.join(templates) or 'none'})"
     try:
-        expanded = DumboTemplate.expand_program(SymbolicProgram.parse(program), register_templates=False)
-    except Exception as e:
-        return "", f"dumbo-asp cannot parse it ({str(e).splitlines()[0][:200]})"
-    return "\n".join(str(r) for r in expanded if not str(r).startswith("__debug__(")), ""
+        rules = DumboTemplate.expand_program(SymbolicProgram.parse(templates.get(name, "") + call), register_templates=False)
+    except Exception as e:  # noqa: BLE001 - what dumbo-asp says is an error of the encoding
+        return "", f"dumbo-asp cannot expand {call.strip()} ({str(e).splitlines()[0][:300] if str(e) else type(e).__name__})"
+    return "\n".join(str(r) for r in rules if not str(r).startswith("__debug__(")), ""
 
 
-
-def calls(subtask: Subtask) -> str:
-    """The call that puts a subtask in the program: its template applied with its in/visible renamed onto the problem's
-    predicates (dumbo-asp renames them); its adapters after it. Without renaming its names stay as they are."""
-    renaming = "".join(f", ({n}, {subtask.rename[n]})" for n in sorted(names(subtask.inputs + subtask.outputs))
-                       if subtask.rename.get(n, n) != n)
-    call = f'__apply_template__("{name_of(subtask)}"{renaming}).'
-    return f"{call}\n{subtask.adapters.strip()}" if subtask.adapters.strip() else call
+def origin_of(call: str) -> str:
+    """The origin of the rules of a call: S1 for tiger/S1, the library template's name for @dumbo/<name>."""
+    return CALL.match(call).group(1).removeprefix("tiger/").removeprefix("@dumbo/")

@@ -1,6 +1,7 @@
-"""Template designer: writes the tests of a subtask whose template has none (no template of the library, or one that
-dumbo-asp does not test), before its writer (core/prompts/template_designer/system.md). The code of every subtask becomes a
-template, and its tests are kept with it, as dumbo-asp keeps the tests made with its templates: a few made-up facts of
+"""Template test generator (template_designer in tigerASP v1): writes the tests of a subtask whose template has none
+(no template of the library, or several), before the agent implements it (core/prompts/template_test_generator/system.md).
+The code of every subtask becomes a template, and its tests are kept with it, as dumbo-asp keeps the tests made with
+its templates: a few made-up facts of
 its in and ALL the answer sets its code must have on them, shown on its out (answers: [] for none; the optimal ones
 when it optimizes): the code's answer sets are enumerated and compared with them.
 
@@ -16,21 +17,19 @@ from core.conversation import converse
 from core.validate import expected_atoms, read_test
 
 RETRIES = 1
-DESIGNER = "template designer"  # the role of its exchanges, kept with those of the writer in subtask.exchanges
 
 
-def design(ask, subtask: Subtask, llm=None) -> list[dict]:
-    """The tests of a subtask written by the LLM (only the usable ones); its exchanges go to subtask.exchanges. An
-    answer that cannot be used is asked again in the same conversation (as messages with llm: converse)."""
+def generate(ask, subtask: Subtask, llm=None) -> tuple[list[dict], list[dict]]:
+    """The tests of a subtask written by the LLM (only the usable ones) and its conversation (messages). An answer that
+    cannot be used is asked again in the same conversation (as messages with llm: converse)."""
     history, text, tests = [], task(subtask), []
     for _ in range(RETRIES + 1):
-        answer, exchange = converse(ask, llm, prompt("template_designer"), history, text)
+        answer, exchange = converse(ask, llm, prompt("template_test_generator"), history, text)
         tests, issues = read_answer(answer, subtask)
-        subtask.exchanges.append(exchange | {"role": DESIGNER, "result": issues or [f"template designer: {len(tests)} tests"]})
         if not issues:
             break
         text = f"Your previous answer could not be used:\n{bullets(issues)}\n\nAnswer again in the required format."
-    return tests
+    return tests, history
 
 
 def task(subtask: Subtask) -> str:

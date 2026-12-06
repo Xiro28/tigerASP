@@ -45,13 +45,15 @@ def bind() -> None:
 
 
 class _Writer(logging.Handler):
-    """Appends the events to a jsonl file."""
+    """Appends the events to a jsonl file (those of one lane only, when given)."""
 
-    def __init__(self, file: Path):
+    def __init__(self, file: Path, lane: str = ""):
         super().__init__()
-        self.file, self.guard = file, threading.Lock()
+        self.file, self.guard, self.lane = file, threading.Lock(), lane
 
     def emit(self, record: logging.LogRecord) -> None:
+        if self.lane and getattr(record, "lane", "") != self.lane:
+            return
         try:
             event = {"time": round(record.created, 2), "who": getattr(record, "lane", record.threadName), "text": record.getMessage()} | getattr(record, "step", {})
             with self.guard, self.file.open("a", encoding="utf-8") as f:
@@ -60,9 +62,17 @@ class _Writer(logging.Handler):
             pass
 
 
-def to_file(file: Path) -> None:
-    """Write every event from now on to file (progress.jsonl)."""
-    log.addHandler(_Writer(file))
+def to_file(file: Path, lane: str = "") -> logging.Handler:
+    """Write every event from now on to file (progress.jsonl; with lane, only the events of that run: the live.jsonl of a
+    problem folder); the handler, to stop with stop()."""
+    handler = _Writer(file, lane)
+    log.addHandler(handler)
+    return handler
+
+
+def stop(handler: logging.Handler) -> None:
+    """Stop writing the events of a handler of to_file()."""
+    log.removeHandler(handler)
 
 
 def since(start: float) -> float:

@@ -13,15 +13,13 @@ it), or may be confirmed; a subtask you found right may still clash with the oth
 shows:
 - Coverage: every condition of the problem (each rule, the goal, the output format) is implemented by some subtask,
   once, with its exact scope.
-- Independence: every subtask is neutral and stands alone; it connects to the others only by renaming: the "visible"
-  of one and the "in" of another renamed onto the same predicate (same arity, argument order and meaning). Every
-  other "in" is renamed onto an input of the instance (or given by an adapter from one); the instance inputs listed
-  above are only predicates the input format gives; every output of the problem is the renamed "visible" of exactly
-  one subtask.
+- Independence: every subtask is neutral and stands alone; where two subtasks meet, the "visible" of one and the
+  "in" of the other have the same form (arity, argument order and meaning), so that the encoding applies them on the
+  same predicate. Every output of the problem is given by a subtask.
 - Size: reduce the subtasks further where you can, both ways: split a subtask that does more than one thing into
   smaller ones; merge pieces that mean nothing alone.
-- Reuse: two subtasks with the same pattern (the same goal but for the names) are written once: the second one
-  becomes {"reuse": "S1", "rename": ..., "adapters": ...}, the template of the first applied with its own renaming.
+- Reuse: two subtasks with the same pattern (the same goal but for the names) are written once: the encoding applies
+  its template twice.
 
 What clingo can do, to judge whether each subtask can be written well:
 {clingo}

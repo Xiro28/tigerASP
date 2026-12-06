@@ -153,19 +153,20 @@ class LLM:
         """Settings from the environment (ENV: field -> variable, default)."""
         return cls(**{name: type(getattr(cls, name))(env(var, default)) for name, (var, default) in ENV.items()})
 
-    def ask(self, system: str, user: str, think: str | None = None) -> str:
+    def ask(self, system: str, user: str, think: str | None = None, schema: dict | None = None) -> str:
         """The answer text, without reasoning; "" when the LLM does not answer within the timeout.
         think overrides THINK for this call (the decomposer asked again answers without reasoning).
-        From the cache when the same call (model, temperature, seed, think, prompt) was already answered."""
+        schema: a JSON schema the answer must follow (structured output: the answer is that JSON).
+        From the cache when the same call (model, temperature, seed, think, prompt, schema) was already answered."""
         think = self.think if think is None else think
-        key = self._key({"think": think, "system": system, "user": user})
+        key = self._key({"think": think, "system": system, "user": user} | ({"schema": schema} if schema else {}))
         saved = self._load(key, "answer")
         if saved is not None:
             progress.step("llm", "answer from the cache", status="answered", cached=True)
             return saved
         tokens, start = self.tokens, time.time()
         progress.step("llm", "waiting for the LLM", status="waiting")
-        answer = self._ask(system, user, think)
+        answer = self._ask(system, user, think, schema)
         progress.step("llm", f"answered{'' if answer else ' (empty)'}", status="answered", tokens=self.tokens - tokens,
                       seconds=progress.since(start))
         if key and answer:
@@ -208,28 +209,29 @@ class LLM:
             db.execute("insert or replace into calls values (?, ?, ?, ?, ?, datetime('now'), ?)",
                        (key, self.model, kind, call.get("tokens"), call.get("seconds"), json.dumps(record)))
 
-    def _ask(self, system: str, user: str, think: str) -> str:
-        """The answer of the LLM."""
+    def _ask(self, system: str, user: str, think: str, schema: dict | None = None) -> str:
+        """The answer of the LLM (in the form of schema, when given)."""
         messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
-        data = self._send(self._url("/api/chat", "/chat/completions"), self._body(messages, think))
+        data = self._send(self._url("/api/chat", "/chat/completions"), self._body(messages, think) | self._format(schema))
         if data is None:
             return ""
         return strip_think(self._message(data)["content"] or "")
 
-    def chat(self, messages: list[dict], tools: list[dict], think: str | None = None) -> dict:
+    def chat(self, messages: list[dict], tools: list[dict], think: str | None = None, schema: dict | None = None) -> dict:
         """One turn of a conversation with tools (core/conversation.py): the assistant message, in the format of the
         provider, with its tool calls if any; empty when the LLM does not answer within the timeout. think overrides
-        THINK for this turn (an empty final answer is asked again without reasoning).
-        From the cache when the same turn (model, temperature, seed, think, messages, tools) was already answered."""
+        THINK for this turn (an empty final answer is asked again without reasoning); schema: a JSON schema the answer
+        must follow (a turn without tools).
+        From the cache when the same turn (model, temperature, seed, think, messages, tools, schema) was already answered."""
         think = self.think if think is None else think
         messages = without_old_reasoning(messages)
-        call = {"think": think, "messages": messages, "tools": tools}
+        call = {"think": think, "messages": messages, "tools": tools} | ({"schema": schema} if schema else {})
         key = self._key(call)
         saved = self._load(key, "message")
         if saved is not None:
             return saved
         tokens, start = self.tokens, time.time()
-        data = self._send(self._url("/api/chat", "/chat/completions"), self._body(messages, think) | ({"tools": tools} if tools else {}))
+        data = self._send(self._url("/api/chat", "/chat/completions"), self._body(messages, think) | ({"tools": tools} if tools else {}) | self._format(schema))
         message = self._message(data) if data else {"role": "assistant", "content": ""}
         if key and (message.get("content") or message.get("tool_calls")):
             self._save(key, "message", call | {"message": message} | spent(self.tokens - tokens, start))
@@ -244,6 +246,14 @@ class LLM:
         """The message that gives the LLM the result of one of its tool calls."""
         reply = {"role": "tool", "content": text}
         return reply | ({"tool_name": name} if self.provider == "ollama" else {"tool_call_id": call_id})
+
+    def _format(self, schema: dict | None) -> dict:
+        """The part of a request that asks for an answer in the form of a JSON schema (none without schema)."""
+        if not schema:
+            return {}
+        if self.provider == "ollama":
+            return {"format": schema}
+        return {"response_format": {"type": "json_schema", "json_schema": {"name": "answer", "schema": schema}}}
 
     def _body(self, messages: list[dict], think: str) -> dict:
         """The request, for the API of the provider."""

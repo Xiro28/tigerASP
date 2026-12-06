@@ -4,9 +4,8 @@ write a decomposition or code.
 
 A subtask is an independent, neutral piece of ASP with its own interface: the predicates it reads ("in") and defines
 ("visible"), named for its pattern, not for the story. Its developer sees only the subtask, never the problem nor the
-other subtasks, and decides how to write it. It becomes a template, applied with its in/visible renamed onto the
-problem's predicates ("rename"); "adapters" are rules that give an "in" from an input of the instance of another
-form.
+other subtasks, and decides how to write it. It becomes a tested template, which the final encoding applies with its in/visible renamed onto the
+problem's predicates.
 
 Read the problem again and check, for this subtask:
 - Meaning: the conditions of the problem it implements are stated with their exact scope, never stronger
@@ -15,9 +14,8 @@ Read the problem again and check, for this subtask:
   argument, value range and special case is explained.
 - Neutral: its goal, description and in/visible speak of a generic pattern (edge/2, reach/1), not of the story, so that
   it can be reused as it is in another program.
-- Rename and adapters: every in/visible is renamed onto a predicate of the problem with the same form and meaning; an
-  "in" renamed onto an input of the instance has the name, arity and argument order the input format states, else
-  an adapter gives it from that input.
+- Interface: every in/visible has a clear form (arity, argument order, meaning), so that the encoding can apply it on
+  the problem's predicates.
 - Size: it does one thing. If it does more than one, say how to split it.
 
 What clingo can do, to judge whether each subtask can be written well:

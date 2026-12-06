@@ -6,24 +6,16 @@ road/2 or lamp/1). Its developer sees only the subtask, never the problem nor th
 without waiting for any of them: it must be reusable as it is in another program. Its other predicates are its
 own, hidden from the other subtasks.
 
-Every subtask becomes a template, and the assembler applies it renaming its in/visible onto the problem's predicates:
-write that renaming in "rename". Two subtasks connect when the "visible" of one and the "in" of the other are renamed
-onto the same predicate. Example: S1 in: edge/2, start/1 visible: reach/1, S2 in: reach/1, weight/2 visible: total/1:
-    S1 "rename": {"edge": "link", "start": "home", "reach": "visited"}
-    S2 "rename": {"reach": "visited", "weight": "cost", "total": "spent"}
-Rename an "in" onto an input of the instance when it has the same form; when the form differs (more arguments,
-another order, a pair), rename it onto a new name and write in "adapters" the rules that give it from the input:
-    "adapters": "link(A,B) :- road(A,B,_). link(B,A) :- road(A,B,_)."
-Never adapt inside a subtask. Each output predicate of the problem is the renamed "visible" of exactly one subtask.
-When two subtasks would do the same thing on different predicates (the same pattern on two relations), write it
-once and reuse it: the second one is only
-    {"reuse": "S1", "rename": {"edge": "rail", "start": "home", "reach": "by_rail"}, "adapters": "..."}
-which applies the template of S1 again with its own renaming and adapters (S1 is written once).
+Every subtask becomes a tested template. The final encoding applies the templates it needs, renaming their
+in/visible onto the problem's predicates and adding the rules that connect them: you write no renaming and no
+connecting rules, only the subtasks with their interface. Two subtasks connect when the "visible" of one and the "in"
+of the other are applied on the same predicate, so give them the same form (arity, argument order, meaning) where they
+must meet. When two pieces of the problem follow the same pattern on different predicates, write the subtask once: the
+encoding can apply its template twice.
 
 The instance gives only the input predicates of the problem, in the form and with the meaning its input
 format states (a fact giving a number stays a number): never assume it gives a derived property, a set it only
-implies, or the solution. Write each predicate with the same name and arity everywhere: in, visible, description and
-rename.
+implies, or the solution. Write each predicate with the same name and arity everywhere: in, visible and description.
 
 Make the subtasks as small as possible: one pattern each. Split a subtask that does more than one thing; merge
 pieces that mean nothing alone.
@@ -37,30 +29,16 @@ decides): keep your reasoning short and answer.
 
 Write no tests and no code: only the subtasks.
 
-Also give the output predicates to show and, if the problem has an example, its facts and expected output
-(copied, never invented; UNSAT if it has no solution). If the problem gives no example, leave <example> and
-<expected> empty: never make one up.
+Also give the output predicates of the problem to show.
 
 Answer in this format only, with one <subtask> block per subtask:
 <output>name/arity</output>
-<example>
-facts of the example
-</example>
-<expected>
-expected output of the example
-</expected>
 <subtask>
 {
 "goal": "what it guarantees, in one sentence",
 "description": "meaning of every argument, value ranges, special cases",
 "in": "predicates it reads, as name/arity",
-"visible": "predicates it defines, as name/arity (nothing for a constraint)",
-"rename": {"each in/visible name": "the problem's predicate it is applied on"},
-"adapters": "rules giving an in from an input of the instance of another form (empty when none is needed)"
+"visible": "predicates it defines, as name/arity (nothing for a constraint)"
 }
-</subtask>
-or, for a subtask that reuses another one:
-<subtask>
-{"reuse": "S1", "rename": {"each in/visible name of S1": "the problem's predicate it is applied on"}, "adapters": "..."}
 </subtask>
 {templates}

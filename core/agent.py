@@ -1,370 +1,392 @@
-"""Agent (writer): writes the ASP code of one subtask; the checks and its tests decide whether it is accepted
-(those of its library template, made in dumbo-asp, else those of the template designer).
+"""The agent of tigerASP v2: one LLM with tools, working in the folder of a problem (core/folder.py), the only state it
+has: every step is a new conversation that starts from the list of the folder's files and a task
+(core/prompts/agent/), and every artifact is saved in the folder. The commands (run.py, the terminal of the debugger):
 
-The writer decides how to write the subtask (the decomposer never says): its answer gives how its code works in
-<how> (saved in subtask.how, for debugging) and the code. Its system prompt is core/prompts/writer/system.md with its pieces
-(system()):
-- own: written from nothing, with plain helper names;
-- templates: when the decomposer named templates of the library for the subtask (one or more), the writer applies
-  them with dumbo-asp: __apply_template__("@dumbo/name", (template_predicate, new_name), ...) for each, plus adapter
-  rules over helper predicates of plain names that connect in/visible and the templates to each other (the templater
-  makes them local: the writer is never told about __); dumbo-asp expands them
-  (Template.expand_program). Its errors are fixed in the renamings and the adapters;
-- run: tools(system, text, local, history) is the writer's conversation with tools (core/conversation.py), in place
-  of one call: with run_code it runs on its code what decides whether the code is accepted (the checks, the
-  subtask's tests), so it fixes its code before answering; None: one call, no tools;
-- mcp (--mcp): it also has the MCP solver and, applying templates, expand_template.
-The answer goes through the same run once more: that decides. Code that passes the checks becomes a stateless
-dumbo-asp template (core/templater.py), saved in templates/<id>.lp.
-The writer works in one conversation across its attempts (history, kept by the caller for the whole run): after
-each attempt it gets what the checks found (errors, or its tests) and analyzes it itself; it stops when the checks
-and the tests pass. fix() continues that conversation when the composer, on the assembled program, finds problems in the
-subtask, so the writer knows what it did before.
+    solve      a whole round, up to a final encoding (also wrong)
+    decompose  only the decomposition of problem.md
+    code       the final encoding, from the decomposition when there is one, else from problem.md
+    run        the instances on an encoding (core/runner.py)
+
+solve:
+1. analysis: the agent reads the problem and the instances and chooses (a JSON answer, analysis.json): the encoding
+   directly (A) or the decomposition first (B).
+2. A, direct: it finds the templates it needs (search_templates, the k closest), applies them and writes the rest; the
+   encoding runs on the instances. clingo errors (syntax, grounding) are fixed at once (ERROR_FIXES in a row at most)
+   and are not attempts. An encoding that runs with wrong results is an attempt: a failure "F<n>: strategy -> what went
+   wrong" in failures.json, which every new attempt gets with the number of attempts done. Then a decision by vote
+   (core/vote.py, VOTES times {"continue_fixing": bool}, majority): fix again, or decompose; after MAX_ATTEMPTS
+   attempts it decomposes anyway.
+3. B, decomposition: the decomposer of tigerASP v1 (core/decomposer.py, with its checker) writes subtasks/; the agent
+   reads them and chooses the subtasks worth implementing (a JSON answer, subtasks/chosen.json); each one is implemented
+   (implement): its tests first (those of its library template when it applies exactly one that has tests, else the
+   template test generator), then its code, checked, made a template (templates/S1.lp) and run on its tests, with the
+   seconds and ground rules measured; failing tests are attempts of that subtask (MAX_ATTEMPTS). With the strategy
+   subtasks of the workers, the subtasks are implemented on all the workers at the same time.
+4. Final encoding: the agent chooses which templates to apply (all, some, adding rules of its own; the direct encoding
+   that failed is in the folder) and writes it. When it runs with wrong results, the failure is put on a subtask: the
+   one whose rules make most of the grounding when the run is too large or too slow (the statistics split by subtask
+   with the AST, core/templater.py origins), else the subtask the agent names (a JSON answer); that subtask is
+   implemented again, with its failures, and the final encoding written again, up to MAX_ATTEMPTS attempts.
 """
 
+import asyncio
 import json
 import re
-from collections.abc import Callable
-from dataclasses import replace
+from dataclasses import dataclass, field
+from functools import cached_property
 
-from core import progress
-from core.asp import analyze, bullets, extract_code, names, rename, strip_think
-from core.decomposer import Subtask, tag, target
-from core.dumbo import SymbolicProgram, Template as DumboTemplate
-from core.library import Template
-from core.llm import prompt
-from core.conversation import converse
-from core.templater import make
-from core.validate import PAIR, check_subtask, renamed_test, run_test, runnable_tests, test_text
+from core import runner
+from core.asp import extract_code, run_limited, strip_think
+from core.conversation import turns
+from core.decomposer import Decomposition, Subtask, decompose, tag
+from core.folder import Folder
+from core.library import load_library
+from core.llm import LLM, ROOT, env, prompt
+from core.template_test_generator import generate
+from core.templater import applied_templates, expand, template_text
+from core.tools import Tools
+from core.validate import check_subtask, declared, run_test, runnable_tests, test_text
+from core.vote import VOTES, vote
+from core.workers import Workers
 
-TOO_BIG = ("grounds for more than", "the grounding takes more than", "the solving takes more than")  # in what the
-# checks say (pipeline size_check on the largest instance, composer too_big and too_slow on the examples): the code of
-# the subtask grounds too much, or its search is too large
-LAST_SIZE = ("This was the last measurement of its size: answer now with your best code as it is, in the required "
-             "format.")  # to a writer whose code was measured too big TOO_BIG_TRIES times (Subtask.stuck)
-HISTORY = 120_000  # characters of a writer's conversation (answers, tool calls and results) beyond which it starts again
-RUN = ("Run your code as it will be checked: the syntax and interface checks, the grounding and the test of the "
-       "subtask, then the grounding on the largest instance of the problem. Returns what they found.")
-EXPAND = "Expand your code (__apply_template__ calls and adapter rules) with dumbo-asp: the expanded code to add to the model, or the errors."
-HOW = re.compile(r"<how>.*?</how>", re.S | re.I)  # the writer's account of its code, before the code
-
-
-def solve(subtask: Subtask, templates: list[Template], ask: Callable[[str, str], str], attempts: int,
-          tools: Callable | None = None, mcp: bool = False, history: list[dict] | None = None, size: Callable | None = None,
-          specific: Callable | None = None) -> None:
-    """Fill code, how, source, attempts and errors of the subtask: with the templates the decomposer named, else from
-    nothing. size(subtask): "" when the code grounds in time on the largest instance of the problem, else why
-    (checked after its test). specific(subtask, why): when its code grounds too much or solves too slowly, the message
-    that makes it specific to the problem (go_specific), "" when it cannot be; None: it stays neutral."""
-    subtask.source = "template" if templates else "agent"
-    task = template_task(subtask, templates) if templates else message(subtask)
-    write(ask, subtask, task, attempts, templates, tools, mcp, history, size, specific)
+MAX_ATTEMPTS = 5  # attempts (runs with wrong results) of one phase before the agent moves on
+ERROR_FIXES = 3  # fixes of clingo errors in a row (they are not attempts); then the encoding counts as a failed attempt
+LIBRARY = ROOT / "core" / "library" / "templates.yaml"
+LAST = ("You reached the limit of tool calls: answer now, in the required format, with what you have.")
+EMPTY = "Your answer was empty: everything stayed in your reasoning. Answer now, in the required format."
+NO_CODE = "your answer has no ```asp block with the code"
 
 
-def system(templates: list[Template], tools: bool, mcp: bool) -> str:
-    """The writer's system prompt: core/prompts/writer/system.md with its pieces."""
-    return prompt("writer", own=not templates, templates=bool(templates), run=tools, mcp=tools and mcp)
+@dataclass
+class Agent:
+    """The agent on one folder: its LLM, the workers for the subtasks, the votes of a decision."""
+
+    folder: Folder
+    llm: LLM
+    workers: Workers = field(default_factory=Workers)
+    votes: int = VOTES
+
+    @cached_property
+    def library(self) -> list:
+        """The templates of the library (search_templates, and the tests of a library template)."""
+        return load_library(LIBRARY)
+
+    # ---------------------------------------------------------------- commands
+
+    def solve(self) -> int | None:
+        """A whole round, up to a final encoding (also wrong): its number (None when there is none)."""
+        self.folder.event("command", "solve")
+        choice = self.analyze()
+        return self.decomposed() if choice.get("decompose") else self.direct()
+
+    def decompose(self) -> Decomposition:
+        """The decomposition of problem.md, saved in subtasks/."""
+        self.folder.event("step", "decompose: the problem split into subtasks (decomposer and its checker)")
+        retries, reviews = int(env("DECOMPOSER_RETRIES", "1")), int(env("DECOMPOSER_REVIEWS", "3"))
+        found = decompose(self.llm.ask, self.folder.problem(), retries, reviews, tools=self.llm, templates=self.library)
+        self.folder.save_decomposition(found)
+        self.folder.save_conversation("decompose", found.exchanges)
+        self.folder.event("decomposition", f"{len(found.subtasks)} subtasks: " + "; ".join(f"{s.id} {s.goal}" for s in found.subtasks),
+                          reviews=found.reviews)
+        return found
+
+    def code(self) -> int | None:
+        """The final encoding, once: from the decomposition (its chosen subtasks implemented, those not yet) or, without
+        one, written directly from problem.md; clingo errors fixed."""
+        decomposition = self.folder.decomposition()
+        if decomposition is None:
+            return self.written("code", lambda: self.code_text(), "direct")[0]
+        self.implement_chosen(decomposition, only_missing=True)
+        return self.written("final", lambda: self.final_text(), "final")[0]
+
+    def run(self, k: int | None = None) -> dict:
+        """Run encoding k (default the last one) on the instances."""
+        found = self.folder.encodings()
+        if not found:
+            raise ValueError("there is no encoding yet")
+        k = k or found[-1]
+        if k not in found:
+            raise ValueError(f"there is no encoding {k} (encodings 1..{found[-1]})")
+        return runner.run_encoding(self.folder, k)
+
+    # ---------------------------------------------------------------- 1. analysis
+
+    def analyze(self) -> dict:
+        """The first choice: decompose or not (analysis.json)."""
+        schema = {"type": "object", "properties": {"decompose": {"type": "boolean"}, "why": {"type": "string"}}, "required": ["decompose", "why"]}
+        choice = self.decide("analyze", prompt("agent", "analyze"), prompt("agent", "choice"), schema) or {"decompose": False, "why": "no choice could be read"}
+        self.folder.write_json("analysis.json", choice)
+        self.folder.event("decision", f"analysis: {'decompose' if choice.get('decompose') else 'direct encoding'} ({choice.get('why', '')})")
+        return choice
+
+    # ---------------------------------------------------------------- 2. direct encoding
+
+    def direct(self) -> int | None:
+        """Branch A: encodings written directly, fixed while the vote says so, then the decomposition."""
+        while True:
+            k, result = self.written("code", lambda: self.code_text(), "direct")
+            if result["status"] == "correct":
+                return k
+            self.failed(k, result, "direct")
+            if len(self.folder.failures("direct")) >= MAX_ATTEMPTS:
+                self.folder.event("decision", f"{MAX_ATTEMPTS} attempts failed: decompose")
+                break
+            if not self.keep_fixing(k, result):
+                break
+        return self.decomposed()
+
+    def code_text(self) -> str:
+        """The task of a direct encoding: the attempts done, and the last encoding when it ran with wrong results."""
+        return prompt("agent", "code", attempts=self.folder.attempts_text("direct"), **self.last_fields("direct"))
+
+    def last_fields(self, phase: str) -> dict:
+        """The fields of last.md: the last encoding of a phase, when it ran with wrong results (else none)."""
+        mine = [k for k in self.folder.encodings() if self.folder.encoding_info(k).get("phase") == phase]
+        run = self.folder.run(mine[-1]) if mine else None
+        if not run or run["status"] != "wrong":
+            return {"last": False}
+        return {"last": True, "path": f"encodings/encoding_{mine[-1]}.lp", "run_path": f"runs/encoding_{mine[-1]}.json", "report": runner.report(run)}
+
+    def keep_fixing(self, k: int, result: dict) -> bool:
+        """The vote after a wrong direct encoding: continue fixing it (True) or decompose."""
+        question = prompt("agent", "vote", attempts=self.folder.attempts_text("direct"), path=f"encodings/encoding_{k}.lp",
+                          report=runner.report(result), source=self.folder.encoding(k))
+        found = vote(self.llm, prompt("agent"), question, "continue_fixing", self.votes)
+        n = self.folder.add_vote(found | {"encoding": k})
+        self.folder.event("vote", f"vote {n}: continue fixing with probability {found['p']} ({found['answers']}): "
+                          f"{'continue fixing' if found['decision'] else 'decompose'}", p=found["p"])
+        return found["decision"]
+
+    def written(self, step: str, text, phase: str, llm: LLM | None = None) -> tuple[int, dict]:
+        """An encoding written by a step (text(): its task) and run; its clingo errors fixed, ERROR_FIXES at most in
+        a row (they are not attempts)."""
+        k, result = self.encode(step, text(), phase)
+        for _ in range(ERROR_FIXES):
+            if result["status"] != "error":
+                break
+            self.folder.event("error", f"encoding {k} does not run: fixed (not an attempt)", encoding=k)
+            k, result = self.encode(f"{step}_error", prompt("agent", "error", path=f"encodings/encoding_{k}.lp", clingo_error=result["error"]), phase)
+        return k, result
+
+    def encode(self, step: str, text: str, phase: str) -> tuple[int, dict]:
+        """One step that writes an encoding: saved (encodings/), then run on the instances (runs/)."""
+        answer, path = self.step(step, text)
+        code = extract_code(answer) if "```" in answer else ""
+        info = {"step": step, "phase": phase, "strategy": tag(strip_think(answer), "strategy"), "conversation": path,
+                "templates": applied_templates(code)}
+        k = self.folder.add_encoding(code or f"% {NO_CODE}", info)
+        self.folder.event("encoding", f"encoding {k} ({phase}): {info['strategy'] or '-'}", encoding=k, phase=phase)
+        if code:
+            return k, runner.run_encoding(self.folder, k)
+        result = {"encoding": k, "status": "error", "error": NO_CODE, "instances": {}, "by_origin": {}}
+        self.folder.save_run(k, result)
+        return k, result
+
+    def failed(self, k: int, result: dict, phase: str, subtask: str | None = None) -> None:
+        """Record encoding k, which ran with wrong results (or never ran: clingo errors left), as a failed attempt."""
+        strategy = self.folder.encoding_info(k).get("strategy") or "-"
+        self.folder.add_failure(f"encoding {k}, {strategy} -> {runner.summary(result)}", phase, k, subtask)
+
+    # ---------------------------------------------------------------- 3. decomposition and subtasks
+
+    def decomposed(self) -> int | None:
+        """Branch B: the decomposition (made if not yet), the subtasks chosen and implemented, the final encoding."""
+        decomposition = self.folder.decomposition() or self.decompose()
+        if not decomposition.subtasks:
+            self.folder.event("error", "the decomposition has no subtask: no final encoding")
+            return None
+        self.implement_chosen(decomposition)
+        return self.final(decomposition)
+
+    def implement_chosen(self, decomposition: Decomposition, only_missing: bool = False) -> None:
+        """The agent chooses the subtasks worth implementing (subtasks/chosen.json, chosen again unless only_missing and
+        already chosen), and they are implemented (with only_missing, those without a template)."""
+        chosen = self.folder.read("subtasks/chosen.json") if only_missing else None
+        chosen = chosen if chosen is not None else self.choose(decomposition)
+        todo = [s for s in decomposition.subtasks if s.id in chosen and not (only_missing and f"tiger/{s.id}" in self.folder.templates())]
+        if self.workers.strategy == "subtasks" and len(self.workers.llms) > 1 and len(todo) > 1:
+            self.folder.event("step", f"implementing {', '.join(s.id for s in todo)} on {len(self.workers.llms)} workers")
+            self.workers.map(todo, lambda s, llm: self.implement(s, llm))
+        else:
+            for s in todo:
+                self.implement(s, self.llm)
+
+    def choose(self, decomposition: Decomposition) -> list[str]:
+        """The subtasks the agent chooses to implement as templates."""
+        ids = [s.id for s in decomposition.subtasks]
+        schema = {"type": "object", "properties": {"implement": {"type": "array", "items": {"type": "string", "enum": ids}}}, "required": ["implement"]}
+        found = self.decide("choose", prompt("agent", "choose", **self.direct_fields()), prompt("agent", "chosen"), schema)
+        chosen = [i for i in (found or {}).get("implement", ids) if i in ids] if found else ids
+        self.folder.write_json("subtasks/chosen.json", chosen)
+        self.folder.event("decision", f"subtasks to implement: {', '.join(chosen) or 'none'}")
+        return chosen
+
+    def direct_fields(self) -> dict:
+        """The fields of direct.md: the last direct encoding, when there is one that failed."""
+        mine = [k for k in self.folder.encodings() if self.folder.encoding_info(k).get("phase") == "direct"]
+        return {"direct": True, "direct_path": f"encodings/encoding_{mine[-1]}.lp", "direct_run": f"runs/encoding_{mine[-1]}.json"} if mine else {"direct": False}
+
+    def implement(self, subtask: Subtask, llm: LLM) -> bool:
+        """A subtask implemented as a template, on its tests: True when they pass. clingo errors and checks are fixed
+        (ERROR_FIXES in a row), failing tests are attempts (MAX_ATTEMPTS)."""
+        subtask.tests = self.tests_of(subtask, llm)
+        self.folder.event("subtask", f"{subtask.id}: implementing ({subtask.goal})", subtask=subtask.id, status="running")
+        last, problems, errors, attempts = "", "", 0, 0
+        while True:
+            answer, _ = self.step(f"implement_{subtask.id}", self.implement_text(subtask, last, problems), llm)
+            strategy = tag(strip_think(answer), "strategy") or "-"
+            found = self.checked(subtask, extract_code(answer) if "```" in answer else "")
+            last = subtask.applied
+            if found:  # it does not run or breaks its interface: fixed, not an attempt
+                errors += 1
+                problems = "It cannot be used:\n" + "\n".join(f"- {e}" for e in found)
+                if errors > ERROR_FIXES:
+                    self.folder.add_failure(f"{strategy} -> it cannot be used: {found[0][:300]}", "subtask", None, subtask.id)
+                    return self.done(subtask, False)
+                continue
+            errors, failure = 0, run_test(subtask)
+            self.folder.save_template(subtask, template_text(subtask), self.report(subtask, strategy, failure))
+            if not failure:
+                return self.done(subtask, True)
+            attempts += 1
+            self.folder.add_failure(f"{strategy} -> its tests fail: {failure[:600]}", "subtask", None, subtask.id)
+            if attempts >= MAX_ATTEMPTS:
+                return self.done(subtask, False)
+            problems = f"Its tests fail: {failure}"
+
+    def implement_text(self, subtask: Subtask, last: str, problems: str) -> str:
+        """The task of implementing a subtask: its interface, library templates, tests, attempts and last code."""
+        library = {"library": bool(subtask.templates), "names": ", ".join(subtask.templates)}
+        tests = "\n".join(f"- {test_text(t)}" for t in runnable_tests(subtask)[0] or subtask.tests) or "(none)"
+        return prompt("agent", "implement", id=subtask.id, goal=subtask.goal, description=subtask.description,
+                      inputs=", ".join(subtask.inputs) or "none", outputs=", ".join(subtask.outputs) or "none (a constraint)",
+                      tests=tests, attempts=self.folder.attempts_text("subtask", subtask.id),
+                      implement_last=bool(last or problems), source=last or "(no code)", problems=problems, **library)
+
+    def checked(self, subtask: Subtask, written: str) -> list[str]:
+        """The code of a subtask set (applied: as written, code: its library templates expanded) and why it cannot be
+        used: no code, dumbo-asp or clingo errors, its interface broken (core/validate.py check_subtask)."""
+        subtask.applied = written
+        if not written:
+            return [NO_CODE]
+        subtask.code, error, _ = expand(written, {})
+        return [error] if error else check_subtask(subtask)
+
+    def tests_of(self, subtask: Subtask, llm: LLM) -> list[dict]:
+        """The tests of a subtask: those saved, else those of its library template (when it applies exactly one that has
+        tests), else written by the template test generator; saved in templates/S1.tests.yaml."""
+        saved = self.folder.tests(subtask.id)
+        if saved is not None:
+            return saved
+        library = [t for t in self.library if t.name in subtask.templates]
+        if len(subtask.templates) == 1 and library and library[0].tests:
+            subtask.tests = library[0].tests
+        else:
+            self.folder.event("step", f"{subtask.id}: the template test generator writes its tests", subtask=subtask.id)
+            subtask.tests, conversation = generate(llm.ask, subtask, llm)
+            self.folder.save_conversation(f"tests_{subtask.id}", conversation)
+        self.folder.save_tests(subtask)
+        return subtask.tests
+
+    def report(self, subtask: Subtask, strategy: str, failure: str) -> dict:
+        """The results of the tests of a subtask's template and its measurements on each test (seconds, ground rules)."""
+        measured = []
+        for test in runnable_tests(subtask)[0]:
+            result = run_limited(f"{declared(subtask.inputs)}\n{subtask.code}\n{test['facts']}", models=1, timeout=10)
+            measured.append({"case": test.get("case", ""), "ground_s": result.get("times", {}).get("ground"),
+                             "solve_s": result.get("times", {}).get("solve"), "rules": result.get("rules", 0)})
+        return {"subtask": subtask.id, "strategy": strategy, "passed": not failure, "failure": failure, "tests": len(subtask.tests),
+                "measured": measured, "inputs": subtask.inputs, "outputs": subtask.outputs}
+
+    def done(self, subtask: Subtask, passed: bool) -> bool:
+        """The end of the implementation of a subtask."""
+        self.folder.event("subtask", f"{subtask.id}: {'tests pass' if passed else 'stopped, its tests do not pass'}",
+                          subtask=subtask.id, status="passed" if passed else "failed")
+        return passed
+
+    # ---------------------------------------------------------------- 4. final encoding
+
+    def final(self, decomposition: Decomposition) -> int:
+        """The final encoding from the templates; a wrong one is put on a subtask, which is implemented again, up to
+        MAX_ATTEMPTS attempts."""
+        while True:
+            k, result = self.written("final", lambda: self.final_text(), "final")
+            if result["status"] == "correct":
+                return k
+            blamed = self.blame(k, result)
+            self.failed(k, result, "final", blamed)
+            if len(self.folder.failures("final")) >= MAX_ATTEMPTS:
+                self.folder.event("decision", f"{MAX_ATTEMPTS} final encodings failed: the last one is kept")
+                return k
+            subtask = next((s for s in decomposition.subtasks if s.id == blamed), None)
+            if subtask:
+                self.implement(subtask, self.llm)
+
+    def final_text(self) -> str:
+        """The task of the final encoding: the direct encoding that failed, the attempts, the last final encoding."""
+        return prompt("agent", "final", attempts=self.folder.attempts_text("final"), **self.direct_fields(), **self.last_fields("final"))
+
+    def blame(self, k: int, result: dict) -> str | None:
+        """The subtask that makes final encoding k fail: from the statistics when the run is too large or too slow and
+        one subtask makes most of the ground rules, else the one the agent names; None for the encoding's own rules."""
+        applied = [n.removeprefix("tiger/") for n in applied_templates(self.folder.encoding(k)) if n.startswith("tiger/")]
+        if not applied:
+            return None
+        if heavy := heaviest(result, applied):
+            self.folder.event("decision", f"encoding {k}: its failure is put on {heavy}, which makes most of the ground rules")
+            return heavy
+        schema = {"type": "object", "properties": {"subtask": {"type": "string", "enum": applied + ["none"]}}, "required": ["subtask"]}
+        text = prompt("agent", "blame", path=f"encodings/encoding_{k}.lp", report=runner.report(result), source=self.folder.encoding(k),
+                      applied=", ".join(applied))
+        found = (self.decide("blame", text, 'Answer now in JSON: {"subtask": "S..."} or {"subtask": "none"}.', schema) or {}).get("subtask")
+        self.folder.event("decision", f"encoding {k}: the agent puts its failure on {found or 'none'}")
+        return found if found in applied else None
+
+    # ---------------------------------------------------------------- the conversations
+
+    def step(self, name: str, task: str, llm: LLM | None = None) -> tuple[str, str]:
+        """One step: a new conversation (the folder's files, then the task) with the tools; the final answer and the
+        path of the saved conversation."""
+        answer, messages = self.talk(name, task, llm or self.llm)
+        return answer, self.folder.save_conversation(name, messages)
+
+    def talk(self, name: str, task: str, llm: LLM) -> tuple[str, list[dict]]:
+        """The conversation of a step, until the LLM answers without tool calls."""
+        self.folder.event("step", f"{name}: started")
+        tools = Tools(self.folder, llm, self.library)
+        text = f"The files of the problem folder (your memory):\n{self.folder.listing()}\n\n{task}"
+        messages = [{"role": "system", "content": prompt("agent")}, {"role": "user", "content": text}]
+
+        async def use(tool: str, args: dict) -> str:
+            result = await asyncio.to_thread(tools, tool, args)
+            self.folder.event("tool", f"{tool} {json.dumps(args, ensure_ascii=False)[:300]}", tool=tool, result=result[:500], echo=False)
+            return result
+        answer = asyncio.run(turns(llm, use, messages, tools.specs(), LAST, EMPTY))
+        self.folder.event("step", f"{name}: answered ({len(answer)} characters)")
+        return answer, messages
+
+    def decide(self, name: str, task: str, question: str, schema: dict) -> dict | None:
+        """A step that ends with a JSON answer: the conversation with the tools, then the question answered in the form
+        of the schema (structured output); None when it cannot be read."""
+        _, messages = self.talk(name, task, self.llm)
+        messages.append({"role": "user", "content": question})
+        message = self.llm.chat(messages, [], schema=schema)
+        messages.append(message)
+        self.folder.save_conversation(name, messages)
+        try:
+            found = json.loads(strip_think(message.get("content") or "").strip().strip("`").removeprefix("json"))
+        except json.JSONDecodeError:
+            return None
+        return found if isinstance(found, dict) else None
 
 
-def template_task(subtask: Subtask, templates: list[Template]) -> str:
-    """The message for a writer that applies templates: the subtask, then each template."""
-    return message(subtask) + "".join(template_text(t, len(templates) == 1) for t in templates)
-
-
-def template_text(t: Template, tested: bool) -> str:
-    """One template for its writer: name, description, predicates, code and (tested: the subtask runs them) its tests."""
-    tests = "".join(f"\n- {test_text(test)}" for test in t.tests) if tested else ""
-    tests = (f"\nIts tests, made with it in dumbo-asp, on its own predicates: they are run on your code with its predicates "
-             f"renamed as your __apply_template__ call renames them (not a test whose predicates an adapter connects):{tests}") if tests else ""
-    return (f"\n\nTemplate to apply: \"@dumbo/{t.name}\": {t.description}\n"
-            f"Its predicates: reads {', '.join(t.inputs) or 'nothing'}; defines {', '.join(t.outputs) or 'nothing'}.\n"
-            f"Its code (inserted for you, renamed; do not copy it; its other predicates are internal: never rename or "
-            f"read them):\n{re.sub(r'(?<![\\w@])__(?=[a-z])', '', t.code.strip())}{tests}")
-
-
-def message(subtask: Subtask) -> str:
-    """The subtask as the writer gets it."""
-    lines = [f"Subtask: {subtask.goal}", f"Description: {subtask.description}"]
-    lines += [f"In: {', '.join(subtask.inputs) or 'nothing'}", f"Visible: {', '.join(subtask.outputs) or 'nothing (a constraint)'}"]
-    return "\n".join(lines)
-
-
-def write(ask, subtask: Subtask, task: str, attempts: int, templates: list[Template] | None = None,
-          tools: Callable | None = None, mcp: bool = False, history: list[dict] | None = None, size: Callable | None = None,
-          specific: Callable | None = None) -> None:
-    """The writer: one conversation across the attempts (history), with what the checks found after each one; it
-    stops when the checks and the test pass. At the last attempt, code that passed the checks is kept even if its
-    test fails. With templates the writer only renames and adapts, and dumbo-asp expands its code.
-    history: the conversation so far (kept by the caller), continued.
-    When its code grounds too much (TOO_BIG) and specific is given, the subtask stops being neutral: its template is
-    set aside and it is written again, from a new conversation, for this problem only (go_specific), with attempts
-    of its own. Once its code was measured too big TOO_BIG_TRIES times (Subtask.stuck) the writer stops: its code is
-    kept, and the decomposer rethinks the subtask when the program fails."""
-    history, templates = [] if history is None else history, templates or []
-    text, measure = task, measured(subtask, size)
-    for attempt in range(1, attempts + 1):
-        progress.step("attempt", f"{subtask.id}: attempt {attempt} of {attempts}", node=subtask.id, attempt=attempt)
-        write_once(ask, subtask, text, attempt, templates, tools, history, mcp, measure)
-        found = checks(subtask, measure)
-        progress.step("result", f"{subtask.id}, checks of attempt {attempt}: {found}", node=subtask.id,
-                      ok=not subtask.errors and subtask.test_result in ("passed", "no test"))
-        if not subtask.errors and subtask.test_result in ("passed", "no test"):
-            return
-        if not subtask.errors and grounds_too_much(subtask.test_result) and subtask.stuck:
-            progress.step("activity", f"{subtask.id}: its code was measured too big {subtask.too_big} times: kept as it is, "
-                          "for the decomposer to rethink", node=subtask.id)
-            return
-        if specific and not subtask.errors and grounds_too_much(subtask.test_result) and (again := go_specific(subtask, found, specific)):
-            history.clear()  # a new conversation: the names and the aim changed
-            return write(ask, subtask, again, attempts, [], tools, mcp, history, size)
-        if not subtask.errors:  # the test failed: say so in the record of this attempt (it said "validate: ok")
-            subtask.exchanges[-1]["result"] = [f"test: {subtask.test_result}"]
-        if not subtask.errors and attempt == attempts:
-            return
-        subtask.errors = subtask.errors or [f"test: {subtask.test_result}"]
-        text = (f"What the checks found on your code:\n{found}\n\nAnalyze what is wrong in your code (the constraints, "
-                "the test, what it gives on the example) and write the corrected code.")
-
-
-def measured(subtask: Subtask, size: Callable | None) -> Callable | None:
-    """size for the writer of the subtask: the same code is measured once (the run_code of its writer, then the
-    checks of its answer); every code measured too big counts on the subtask (subtask.too_big, Subtask.stuck)."""
-    if size is None:
-        return None
-    seen: dict[str, str] = {}
-
-    def measure(trial: Subtask) -> str:
-        if trial.code not in seen:
-            seen[trial.code] = size(trial)
-            subtask.too_big += bool(seen[trial.code])
-        return seen[trial.code]
-    return measure
-
-
-def checks(subtask: Subtask, size: Callable | None = None) -> str:
-    """What the checks found on the code of a subtask, or, when they passed, its test; when the test passed too, its
-    grounding on the largest instance (size: a failure is kept as the test's, so the code is kept at the last attempt)."""
-    if subtask.errors:
-        return "The checks failed (syntax, interface or clingo):\n" + bullets(subtask.errors)
-    text = f"The code passed the syntax and interface checks.\n{tested(subtask)}"
-    if size and subtask.test_result in ("passed", "no test") and (big := size(subtask)):
-        subtask.test_result = big
-        return f"{text}\nBut {big}"
-    return text
-
-
-def tested(subtask: Subtask) -> str:
-    """Run the subtask's tests on its code (subtask.test_result) and say how it went."""
-    tests, notes = runnable_tests(subtask)
-    skipped = "".join(f"\n{n[0].upper()}{n[1:]}." for n in notes)
-    if not tests:
-        subtask.test_result = "no test"
-        return "The subtask has no test to run." + skipped
-    subtask.test_result = run_test(subtask) or "passed"
-    cases = "\n".join(f"Test {k}: {test_text(t)}." for k, t in enumerate(tests, 1))
-    outcome = "The tests passed." if subtask.test_result == "passed" else f"{subtask.test_result[0].upper()}{subtask.test_result[1:]}."
-    return f"{cases}\n{outcome}{skipped}"
-
-
-KEPT = ("applied", "code", "how", "made", "errors", "test_result", "inputs", "outputs", "rename", "tests",
-        "source", "templates", "specific")  # what a fix that fails the checks gives back
-
-
-def fix(subtask: Subtask, problems: list[str], ask, attempts: int, templates: list[Template], tools: Callable | None,
-        mcp: bool, history: list[dict], size: Callable | None = None, specific: Callable | None = None) -> str:
-    """The writer fixes its subtask for the problems the composer found in the assembled program, continuing its
-    conversation (history); its code goes through the checks and the test again. When the new code fails the checks,
-    the subtask keeps its code. When a problem is that its code grounds too much or solves too slowly on an example (TOO_BIG) and specific
-    is given, it is written again for this problem only (go_specific). What happened."""
-    saved, attempts_before = {k: getattr(subtask, k) for k in KEPT}, subtask.attempts
-    if specific and not subtask.specific and any(grounds_too_much(p) for p in problems) and (again := go_specific(subtask, bullets(problems), specific)):
-        write(ask, subtask, again, attempts, [], tools, mcp, history.clear() or history, size)
-        return kept(subtask, saved, attempts_before, "written again for this problem only (its code grounded too much or solved too slowly)")
-    text = ("The program assembled from all the subtasks was run on the instances of the problem, and the validator of "
-            f"the whole program found these problems in your subtask:\n{bullets(problems)}\n\nYour current code:\n"
-            f"{(subtask.applied or subtask.code).strip()}\n\nFix your code for each of these problems, one by one, as it says "
-            "(change the method when it tells you to): your test passing is not enough, it does not cover these cases. "
-            "Keep your In and Visible.")
-    write(ask, subtask, text, attempts, templates, tools, mcp, history, size, specific)
-    return kept(subtask, saved, attempts_before, "fixed by its writer")
-
-
-def kept(subtask: Subtask, saved: dict, attempts_before: int, done: str) -> str:
-    """After a fix: the subtask as before when the new code fails the checks; what happened."""
-    subtask.attempts += attempts_before
-    if subtask.errors:
-        errors = subtask.errors
-        for name, value in saved.items():
-            setattr(subtask, name, value)
-        return f"{subtask.id}: its writer's fix failed the checks, the code is kept as before: {'; '.join(errors)}"
-    return f"{subtask.id}: {done} (its test: {subtask.test_result or '-'})"
-
-
-def grounds_too_much(said: str) -> bool:
-    """What the checks said means that the code grounds too much or its search is too large (TOO_BIG)."""
-    return any(marker in (said or "") for marker in TOO_BIG)
-
-
-def go_specific(subtask: Subtask, why: str, specific: Callable) -> str:
-    """Make the subtask specific to the problem (specific(subtask, why): the message for its writer, "" when it
-    cannot be); the message, "" when it stays neutral."""
-    if subtask.specific:
-        return ""
-    again = specific(subtask, why)
-    if again:
-        progress.step("activity", f"{subtask.id}: its code grounds too much or solves too slowly: template set aside, written again for this problem only",
-                      node=subtask.id)
-    return again
-
-
-def specialize(subtask: Subtask) -> dict[str, str]:
-    """The subtask on the problem's own predicates: its in, out and tests renamed by its renaming, which is then
-    empty (its template is applied as it is); the renaming (neutral name -> the problem's). The tests of a library
-    template are first renamed as its writer applied the template (those an adapter connects are dropped)."""
-    mapping = {n: subtask.rename[n] for n in names(subtask.inputs + subtask.outputs) if subtask.rename.get(n, n) != n}
-    tests = runnable_tests(subtask)[0]
-    subtask.inputs, subtask.outputs = [target(subtask, i) for i in subtask.inputs], [target(subtask, o) for o in subtask.outputs]
-    subtask.tests, subtask.rename = [renamed_test(t, mapping) for t in tests], {}
-    return mapping
-
-
-def specific_task(subtask: Subtask, problem: str, mapping: dict[str, str]) -> str:
-    """The message of a writer that writes a subtask for this problem only: core/prompts/writer/specific.md
-    with the problem text, the subtask, and the names its goal and description use for the problem's predicates."""
-    used = "".join(f"\n- {neutral} is {name}" for neutral, name in mapping.items())
-    used = f"\nIn the goal and the description, written for a reusable piece:{used}" if used else ""
-    return prompt("writer", "specific", problem=problem.strip()).rstrip() + "\n\nYour subtask:\n" + message(subtask) + used
-
-
-def made_specific(subtask: Subtask, problem: str, why: str) -> str:
-    """Make the subtask specific to the problem: its template set aside (source "specific"), its in, out and test on
-    the problem's predicates; the message for its writer: the problem, the subtask, its code so far (renamed) and why."""
-    code = subtask.code if subtask.source == "template" else (subtask.applied or subtask.code)
-    mapping = specialize(subtask)
-    code = rename(code, mapping) if mapping and code.strip() else code
-    subtask.source, subtask.templates, subtask.specific = "specific", [], " ".join(why.split())[:500]
-    return (f"{specific_task(subtask, problem, mapping)}\n\nThe code written so far, general, on the problem's predicates:\n"
-            f"{code.strip() or '(none)'}\n\nWhy it must change: {why}\nWrite it again for this problem only, so that it "
-            "grounds far fewer rules and clingo solves it fast on the instances of this problem (use what the problem text says "
-            "about them).")
-
-
-def write_once(ask, subtask: Subtask, text: str, attempt: int, templates: list[Template],
-               tools: Callable | None, history: list[dict], mcp: bool = False, size: Callable | None = None) -> None:
-    """One attempt of the writer: its how, its code (expanded, with templates) and the errors of the checks. Code that
-    passes the checks becomes a template (subtask.made), and the writer's code its expansion. With tools the writer
-    runs its code (run_code, and the MCP solver with mcp) before answering. history: the conversation so far,
-    continued by this attempt and updated with it; over HISTORY characters it starts again (shortened)."""
-    subtask.attempts = attempt
-    text = shortened(subtask, history, text)
-    prompt_ = system(templates, tools is not None, mcp)
-    local = runner(subtask, templates, size) | (expander(templates) if templates and mcp else {})
-    if tools:
-        answer, exchange = tools(prompt_, text, local, history)
-    else:  # no LLM with tools (the fake LLMs of the tests): the same turn, the earlier ones written in the message
-        answer, exchange = converse(ask, None, prompt_, history, text)
-    subtask.how = tag(strip_think(answer), "how") or subtask.how
-    take(subtask, extract_code(HOW.sub("", answer)), templates)
-    subtask.exchanges.append(exchange | {"result": subtask.errors or ["validate: ok"]})
-
-
-def shortened(subtask: Subtask, history: list[dict], text: str) -> str:
-    """When the writer's conversation is over HISTORY characters, it starts again: the history is emptied and the
-    message gets the first one of the conversation (the task), the code so far and text."""
-    if sum(len(str(m.get("content") or "")) + len(json.dumps(m.get("tool_calls") or [])) for m in history) <= HISTORY:
-        return text
-    first = next((m["content"] for m in history if m.get("role") == "user"), "")
-    history.clear()
-    progress.step("activity", f"{subtask.id}: conversation over {HISTORY} characters: started again with the task and the code", node=subtask.id)
-    return (f"{first}\n\nYour earlier conversation on this subtask was long and was dropped. Your code so far:\n"
-            f"{(subtask.applied or subtask.code).strip() or '(none)'}\n\n{text}")
-
-
-def take(subtask: Subtask, written: str, templates: list[Template]) -> None:
-    """The code the writer wrote into the subtask (expanded, with templates), the errors of the checks, and the
-    template made of it when they pass (subtask.made)."""
-    subtask.applied = written
-    subtask.code, subtask.errors = apply_template(written, templates) if templates else (written, [])
-    subtask.errors = subtask.errors or check_subtask(subtask) or make(subtask)
-
-
-def runner(subtask: Subtask, templates: list[Template], size: Callable | None = None) -> dict:
-    """The local tool run_code of every writer: on a copy of the subtask, what decides whether its code is accepted."""
-    def run_code(code: str) -> str:
-        trial = replace(subtask, exchanges=[])
-        take(trial, code, templates)
-        said = checks(trial, size)
-        return f"{said}\n{LAST_SIZE}" if subtask.stuck and grounds_too_much(trial.test_result) else said
-    return {"run_code": (RUN, run_code)}
-
-
-def expander(templates: list[Template]) -> dict:
-    """The local tool of a writer that applies templates: {name: (description, function of the code)}."""
-    def expand_template(code: str) -> str:
-        expanded, errors = apply_template(code, templates)
-        return f"errors:\n{bullets(errors)}" if errors else f"expanded code:\n{expanded}"
-    return {"expand_template": (EXPAND, expand_template)}
-
-
-def apply_template(written: str, templates: list[Template]) -> tuple[str, list[str]]:
-    """The writer's code expanded by dumbo-asp (Template.expand_program), and the errors.
-
-    The writer applies each template with __apply_template__("@dumbo/<name>", (old, new), ...) and may add adapter
-    rules, with helper predicates of plain names, to connect the subtask's in/visible to the templates' arguments and
-    the templates to each other (they may not define an in: core/validate.py interface_errors). dumbo-asp renames the
-    templates' predicates and gives their local predicates a UUID; the __debug__ rules it adds are dropped. The
-    templater then makes the helpers local and expands the subtask again, inside its own template (core/templater.py).
-    """
-    written = full_names(written, [t.name for t in templates])
-    program, error = parse_program(written)
-    if error:
-        return written, [error]
-    if errors := call_errors(program, [f"@dumbo/{t.name}" for t in templates]):
-        return written, errors
-    return expand(program, written)
-
-
-def full_names(code: str, names_: list[str]) -> str:
-    """The code with each template named by its full name (@dumbo/<name>), as dumbo-asp knows it."""
-    for name in names_:
-        code = code.replace(f'"{name}"', f'"@dumbo/{name}"')
-    return code
-
-
-def parse_program(written: str) -> tuple[SymbolicProgram | None, str]:
-    """The writer's code as a dumbo-asp program, and why it does not parse ("" when it does)."""
-    try:
-        return SymbolicProgram.parse(written), ""
-    except Exception as e:  # dumbo-asp reports a single syntax error well, several badly: clingo lists them
-        return None, f"the code does not parse: {analyze(written).error or e}"
-
-
-def call_errors(program: SymbolicProgram, given: list[str]) -> list[str]:
-    """Errors of the __apply_template__ calls: none, a template not given, or renaming predicates the template lacks."""
-    calls = template_calls(program)
-    if not calls:
-        return [f'no __apply_template__("{given[0]}", (old, new), ...) found']
-    public = {name: {p.name for p in DumboTemplate.core_template(name).predicates()} for name in given}
-    return next((errors for c in calls if (errors := call_error(c, public))), [])
-
-
-def template_calls(program: SymbolicProgram) -> list[str]:
-    """The __apply_template__ rules of a program."""
-    return [str(r) for r in program if r.is_normal_rule and r.head_atom.predicate_name == "__apply_template__"]
-
-
-def call_error(call: str, public: dict[str, set[str]]) -> list[str]:
-    """Errors of one __apply_template__ call (public: the predicates of each template given)."""
-    if (used := call.split('"')[1]) not in public:
-        return [f'unknown template "{used}": apply {" or ".join(f"{chr(34)}{n}{chr(34)}" for n in public)}']
-    unknown = sorted({old for old, _ in PAIR.findall(call)} - public[used])
-    return [f"{', '.join(unknown)}: not predicates of the template {used} (it has {', '.join(sorted(public[used]))})"] if unknown else []
-
-
-def expand(program: SymbolicProgram, written: str) -> tuple[str, list[str]]:
-    """The program expanded by dumbo-asp without its __debug__ rules, and the errors."""
-    try:
-        expanded = DumboTemplate.expand_program(program)
-    except Exception as e:
-        return written, [f"dumbo-asp could not expand the template: {e}"]
-    return "\n".join(str(r) for r in expanded if not str(r).startswith("__debug__(")), []
+def heaviest(result: dict, applied: list[str]) -> str | None:
+    """The subtask that makes at least half of the ground rules on the instances that are too large or too slow (None
+    when no instance is, or no subtask does)."""
+    slow = [i for i in result["instances"].values() if any(re.search(r"takes more than", e) for e in i["errors"])]
+    totals: dict[str, int] = {}
+    for i in slow:
+        for origin, n in i.get("by_origin", {}).items():
+            totals[origin] = totals.get(origin, 0) + n
+    best = max(applied, key=lambda s: totals.get(s, 0))
+    return best if totals and totals.get(best, 0) * 2 >= sum(totals.values()) else None

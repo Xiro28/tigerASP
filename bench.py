@@ -1,88 +1,67 @@
-"""python bench.py: compare agentic-asp-solver with tigerASP without templates and with templates.
+"""python bench.py: tigerASP v2 (the agent) against agentic-asp-solver, on the benchmark problems.
 
     python bench.py                                    all problems, all configurations, once
-    python bench.py -p sudoku -c scratch,template -n 3 some problems and configurations, 3 runs each
-    python bench.py --mcp                              the tigerASP writers also get the MCP solver
-    python bench.py -j 4 --endpoint laia               4 runs in parallel, on the LAIA server
-    python bench.py --base-url URL1 --base-url URL2    one worker per Ollama server (one run at a time each)
+    python bench.py -p sudoku -c agent -n 3            some problems and configurations, 3 runs each
+    python bench.py --workers workers.json             the LLM servers and the strategy (workers.example.json)
     python bench.py --list                             problems and configurations
 
 Configurations:
+    agent            tigerASP v2: the agent (core/agent.py) runs the command solve on the folder of the problem
     baseline         agentic-asp-solver, main branch, unchanged (core/baseline.py), with its own system prompts
     baseline_clingo  the same, with core/prompts/clingo.md of tigerASP after its solver prompt
-    The baseline is scored on the code blocks of its answer (as tigerASP's answers are, extract_code); the score of
-    its answer as it saves it (problem.lp, prose included) is in raw_correct.
-    scratch    tigerASP: decomposition, writers from nothing
-    template   tigerASP: the decomposer names a template for the subtasks it fits (core/library/templates.yaml); the other
-               subtasks are written from nothing, as in scratch
-The tigerASP writers run their code with the tool run_code before answering (--mcp: also with the MCP solver), each
-alone in one conversation kept for the whole run.
-For each problem and run the decomposer (with its review) is called once for scratch and once, with the search of the
-templates (tool search_templates), for template.
+    The baseline is scored on the code blocks of its answer (extract_code); the score of its answer as it saves it
+    (problem.lp, prose included) is in raw_correct.
 
-Problems are in benchmarks/problems/<name>/ (problem.md, reference.lp, instances/*.lp, meta.yaml). A
-program is correct on an instance when its answer sets, projected on the output predicates (at most 2
-compared), are those of the reference encoding, or, when the instance has its official solution
-(instances/<name>.expected, from benchmarks/import_lpcp.py; unique), the only answer set is that solution. The problem texts give no facts (no example): only the problem and
-the input/output format; instances/example.lp is not scored, unless meta.yaml says score_example: true.
-The framework sees only the example of the problem (instances/example.lp) and SEEN (2) instances, the smallest and the
-largest (seen_instances): the composer runs the assembled program on them (test_examples), the writers
-ground their code on the largest one (pipeline size_check); the decomposer never sees them. The other instances are
-hidden: every instance is scored, and runs.jsonl and summary.md also give the hidden ones alone (hidden_correct).
-meta.yaml score: derby (minizinc_derby, many optimal orders): an instance is correct when every answer set is an order
-with the entertainment of the official solution (derby()).
-meta.yaml score: checker (LPCP problems with many solutions and the contest's checker): an instance is correct when every
-answer set, written in the contest's output format by the convert.py of the problem, passes its checker.py on the
-contest's input (instances/<name>.in) (checked()).
+Workers (core/workers.py): with the strategy multi-problem, as many runs at the same time as there are workers, each on
+one worker; with subtasks, one run at a time, the agent on the first worker and the subtasks of a decomposed problem
+on all of them. Without --workers: one worker, the LLM of the .env.
 
-Results in results/bench/<time>/: summary.md, runs.jsonl, bench.log, and the outputs of every run
-(<problem>/run<k>/<config>/).
+The folder of a run of the agent (<problem>/run<k>/agent/) holds problem.md and the instances the agent sees: the
+example of the problem (instances/example.lp) and SEEN (2) instances, the smallest and the largest (seen_instances),
+each with what it must give (<name>.expected: the official solution, or UNSAT when the reference encoding finds none;
+.checker: the benchmark folder, when the contest's checker judges the answer sets). The other instances are hidden;
+every instance is scored on the last encoding of the agent (its templates expanded), and runs.jsonl and summary.md
+also give the hidden ones alone (hidden_correct).
+
+Problems are in benchmarks/problems/<name>/ (problem.md, reference.lp, instances/*.lp, meta.yaml). A program is correct
+on an instance by the criterion of its problem (CRITERIA): the answer sets of the reference encoding, projected on the
+output predicates; the official solution (instances/<name>.expected, from benchmarks/import_lpcp.py); meta.yaml score:
+derby (minizinc_derby: every answer set an order with the official entertainment, derby()); meta.yaml score: checker
+(the contest's checker.py on instances/<name>.in, the answer written by convert.py, checked()). The problem texts give
+no facts: only the problem and the input/output format; instances/example.lp is not scored, unless meta.yaml says
+score_example: true.
+
+Results in results/bench/<time>/: summary.md, runs.jsonl, bench.log, progress.jsonl and the folder of every run.
 """
 
 import argparse
-import copy
 import faulthandler
+import importlib.util
 import json
 import logging
-import os
-import queue
-import threading
-import importlib.util
 import re
+import shutil
 import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
 
 import yaml
-from dotenv import load_dotenv
 
 from core import baseline, progress
 from core.asp import extract_code, names, run_limited
-from core.decomposer import Decomposition, decompose, render, system_prompt
-from core.llm import LLM
-from core.pipeline import ROOT, STATES, library, save, solve
-from run import COMMON_OPTIONS, env_file, parser_with, settings, setup_logging
+from core.folder import Folder
+from core.llm import LLM, ROOT
+from core.templater import expand
+from core.workers import Workers
+from run import COMMON_OPTIONS, execute, parser_with, setup, setup_logging
 
 BENCH = ROOT / "benchmarks"
-# 2: prompts built on subtasks with an interface and local (__) predicates; templates fixed, never replaced
-# 3: templates expanded by dumbo-asp, composer limited to small changes, one run
-# 4: the configurations without how have their own decomposition, from a decomposer not asked for the how
-# 5: baseline agentic-asp-solver, templates named by the decomposer, writers with the MCP solver (--no-mcp: without)
-# 6: problems without the example, baseline with its own prompts (and with clingo.md), templates folded in program.lp
-# 7: every subtask made a stateless dumbo-asp template, a test per subtask run by the critic, writer prompt without __, LPCP instances scored on their official solutions
-# 8: LLM cache also for the conversations with tools (with tokens and seconds), --no-critic also without the critic of the composer, scoring with the grounding limited to GROUND_LIMIT seconds
-# 9: solving limited to SOLVE_LIMIT seconds (was 30), baseline program from its validator's last get_model, template without similar rules, decomposer and clingo prompts on interfaces, tests and aggregates
-# 10: the decomposition is checked (each subtask alone, then the whole, with history; DECOMPOSER_REVIEWS rounds); the composed program is always validated by an LLM and the composer fixes the subtasks' pieces, assembled again
-# 11: the writers run their code with run_code while they write (checks, test, example); the MCP solver only with --mcp; sum/count tests with equal values
-# 12: a #sum element or weak constraint whose condition has variables outside its tuple is an error of the checks (equal tuples count once)
-# 13: dumbo-asp's parser overridden (core/dumbo.py): directives and every statement go into the templates; no fallback for code dumbo-asp cannot parse, no renaming by the composer
-# 14: the composer runs the assembled program on every instance with its official solution (test_examples) and the problem's example; the writers only on their tests; a made-up example of the decomposer is dropped; the composer is a shallow fixer (Validate WRONG: the run fails; a rewrite of a piece, > SMALL rules, is rejected)
-# 15: the problems Validate places in a subtask (also WRONG) go back to its writer, who keeps its conversation for the whole run; the shallow fixer only for the others
-VERSION = 53  # 53: Validate and the shallow fixer are one agent, the composer (core/composer.py): its LLM analyzes the assembled program and its run and fixes the wiring itself, in <wiring> blocks, with its tool rewire during its turn (the program is assembled and run again at once, it sees the new run) or in its answer (applied, it checks the program again in its next round); only the problems in the code of a subtask go to the writers; the prompt folders validate and shallow_fixer are one, composer (core/prompts/composer/system.md); the role is no longer called Validate. WRITER_THINK=plan (default all): a writer reasons only at the first call of each turn (the strategy) and answers without reasoning after a tool result (core/conversation.py planned; in the cache of 2026-12-01 the calls after a run_code were 56% of the writers' time). The template designer's tests whose facts repeat an atom are refused (val(3). val(3). is one fact: a writer reasoned 90k tokens on a total of 6). 52: a writer keeps less (core/conversation.py, the renamed core/mcp_solver.py: it holds the conversations of every role; the MCP solver is only its --mcp part): inside a turn only its last run_code and the result (latest_call: the code it ran before is dropped), between turns its subtask, the last message it got and its last answer, without the tool calls (written). 51: every role keeps of its conversation only its first message (the task) and its last turn (core/conversation.py kept; CONVERSATION=all: every turn, as until 50); the checker of the decomposition gets its evaluations of the single subtasks at the head of the message of the whole (they were turns of its history). 50: the audit of 2026-11-30: a subtask has an explicit state (pipeline.state_of: passed, untested, kept: tests fail, kept: too big, rejected; a rejected one makes the run fail; runs.jsonl counts them, accepted = VERIFIED with no kept or rejected subtask) and the tests run/not run on it; the cost tuples of each subtask are tagged with its id (templater.tagged: costs of two subtasks add up); the reference criterion compares all the projected answer sets (up to SCORE_MODELS, beyond: inconclusive), each run records its criterion (CRITERIA) and summary.md gives the scores per criterion; the baseline gets NUM_CTX (core/baseline_main.py) and its revision is recorded; the template designer is told that one string is one whole answer set (the answers of centered_door's S1 were written as one atom per answer set) and a failed test says how many answer sets it wants and got, each in braces. 49: when the program fails, the next round decomposes again only the failing subtasks (core/decomposer.py redecompose; pipeline failing_of: named by Validate, measured too big by clingo, or left out), each as a problem of its own (core/prompts/decomposer/subproblem.md: its goal, description, in given as facts, visible as output, and failed.md: why its code failed), in a new conversation with the same system prompt and checker; its new subtasks take its place on its interface (placed: renamed onto what it was renamed onto, a predicate between them that the rest uses gets name_<id>); the other subtasks are kept with their code, their writers' conversations and templates, and are not written again. Until 48 the whole problem was decomposed again (the conversation continued with the errors: still so when no subtask is named). 48: the decomposer's search_templates embeds with qwen3-embedding:8b (core/template_search.py EMBED_MODEL, its instruction before the query, num_ctx 2048: 5.4 GB), on every server; until 47 the first nomic-embed-text of the server: v2-moe on laia-3, v1.5 on laia-1 (studies/embedder.md: synthetic recall@8 1.00 against 0.93, recall@1 0.67 against 0.45). 47: speed. A subtask whose code clingo measured too big (grounding or search) TOO_BIG_TRIES (2) times is no longer sent back to its writer: the writer stops with its code (core/agent.py measured: the same code is measured once, by run_code and by the checks of the answer; its last run_code says it was the last measurement), the composer stops when only such subtasks are left, and the round fails with them first for the decomposer (in v46 one subtask took 15-35 calls of ~30k tokens, 50-100 min, and was kept anyway). WRITERS (2) writers at the same time (core/pipeline.py in_parallel), each subtask once those it reads from are written (needs, upstream); its size is measured on the program made of it and its upstream only (was: the subtasks written so far). 46: every role keeps its conversation as messages (core/conversation.py converse), never a summary of the earlier turns; the decomposer's conversation is kept with the decomposition and, when its program fails, continued with what failed only (again.md: the subtasks to rethink, by Validate or measured by clingo, then the errors), not a new conversation with the problem and the decomposition again; no prompt mentions __: the templater makes the helpers local also in code that applies library templates (the adapter check on __ is gone), and a template's code is shown to its writer without the __ of its local names. 45: the checker of the decomposition gets the problems a decomposition still has after the decomposer's retries (an unsafe adapter, ...) and must correct them; a correction with fewer problems replaces it (before, a broken decomposition was kept). a subtask that applies one library template gets its tests; the template designer writes those of the subtasks written from nothing or combining several templates. the decomposer no longer gets the catalogue of the templates in its system prompt: with --templates it searches the library with the tool search_templates (core/template_search.py: its keywords embedded by the Ollama server's nomic-embed-text, the 8 closest templates by cosine, in the catalogue's format) and names those it chooses. 44: one prompt folder per role (core/prompts/decomposer, decomposer_checker, template_designer, writer, validate, shallow_fixer; with core/prompts/clingo.md), system.md its system prompt and one file per message or piece of it (core/llm.py prompt); the decomposer no longer writes how: the writer decides, and says in <how> how its code works (saved in subtask.how and agents.txt, for debugging); a subtask can apply several templates of the library ("templates": [...]; the tests of a library template are used only when it applies one). 43: every template of the library has tests: the 15 that dumbo-asp does not test got tests written for tigerASP (core/library/tests.yaml, facts and all the answer sets, worked out from the descriptions; two more, that equivalence closure and connected graph fail, are kept there but not active); the tests of every template tigerASP makes are saved with it (templates/<id>.tests.yaml, on its in/out). 42: a test of the template designer lists ALL the answer sets its code must have on its facts (answers; [] for none, [""] for one without out atoms), never SAT/UNSAT or partial checks: the code's answer sets are enumerated (projected on its out, clingo --project=show; the optimal ones with an optimization) and compared with them, missing and unexpected ones reported; the dumbo-asp tests of the library stay as they are. While a run goes on, live.json in its folder holds its decomposition so far (pipeline snapshot), so the debugger opens a running run as a finished one. 41: the decomposer writes no tests (it splits the problem and names the template of each subtask); a subtask whose library template has tests gets the tests dumbo-asp made with it (core/library/tests.yaml, copied from https://github.com/alviano/dumbo-asp/tree/main/tests/dumbo_asp/templates, 15 of the 30 templates; core/library.py reads them on the template's predicates, core/validate.py runs them renamed as the writer's __apply_template__ renames them, not when an adapter connects one of their predicates), any other subtask gets 2-3 tests from the template designer (core/template_designer.py, core/prompts/template_designer.md) before its writer; a test checks exactly, contains, count, unsat (the dumbo-asp checks) or answers (all the answer sets, the optimal ones with an optimization), on every answer set up to TEST_MODELS (50); template_designer.txt. 40: in a conversation with tools the reasoning of every assistant turn but the last is no longer sent (core/llm.py without_old_reasoning): the server put it back into the prompt, and in v39 the writer of ball_sort's S1 grew by its whole reasoning at each run_code, 7k -> 108k tokens and 28 s -> 11 min a call in 8 turns; a writer's conversation over HISTORY (120000) characters starts again with the task, its code and what to do (agent.shortened). From the benchmarks started after 08:45 of 2026-11-24 (same results): each problem is decomposed just before its run, not all at the start (decomposer_of), so that two benchmarks that split the problems (scripts/meet.py) do not decompose the same ones. 39: a writer's final answer without text (qwen with reasoning left everything in its reasoning: in v38 the 4 attempts of ball_sort's specific rewrite of S1 ended so, after 18-47k tokens, 'there is no code') is asked once more without tools and without reasoning (core/conversation.py not_empty); llm_calls.txt shows the end of the reasoning of an empty answer. 38: the composed program is solved for up to SOLVE_EXAMPLE (120) s on each example (was 30, also the forced run of the expected output); when the solving is stopped there with errors (the search is too large: in v37 ball_sort's S1 timed out on its largest seen instance, 296k ground rules, 3.3M choices), the writers of the subtasks with a choice rule (those Validate named first) get it measured, as a grounding too big (composer too_slow), and the subtask is written again for this problem only (agent TOO_BIG: "the solving takes more than"); at the last round of Validate such a line gives one more round. 37: the framework sees only the example of the problem and SEEN (2) instances, the smallest and the largest (seen_instances; until 36 the composer ran on every instance with its solution or judged by the checker): the others are hidden; every instance is still scored, and runs.jsonl (hidden_correct, hidden_total, seen) and summary.md also give the hidden ones alone. 36: when the code of a subtask grounds too much (on the largest instance, pipeline size_check, or on an example, composer too_big sent back by Validate) its template is set aside and the subtask is written again for this problem only (core/agent.py go_specific, made_specific; pipeline specific_of): the writer gets core/prompts/writer_specific.md with the problem text, the subtask on the problem's predicates (its renaming applied, then empty), its code so far and the ground counts, in a new conversation with attempts of its own; Subtask.specific says why; a subtask whose template a reuse applies again stays neutral. The Ollama answers are streamed (the same answer; core/llm.py) and every role sends progress events (core/progress.py, progress.jsonl of the benchmark) for the debugger page. 35: a writer is told its code grounds too much on the largest instance only when one of its predicates makes at least BIG (100000) ground rules in 10 s (in v34 crazy_frog's S2 was told so with 2719, its writer chased it for every attempt and the path subtask was left without code: 0/10, from 6/10); when the solving of a run on an example is stopped (UNKNOWN, or no optimum proven), the composer, Validate (run_clingo, run_program) and the decomposer's rounds get clingo's statistics of that run (asp.stats_text: rules, atoms, recursive components, variables, constraints, choices, conflicts). 34: once its test passes, a writer's code is also grounded on the largest instance, with the subtasks written before it (core/pipeline.py size_check, SIZED); when that takes more than 30 s the writer gets the ground rules of its code counted by clingo (never the instance) and must rewrite them; at the last attempt the code is kept, as when its test fails. 33: when the composer ends with errors, the decomposer is asked for a new decomposition that avoids them (core/prompts/decomposer_again.md: the failed decomposition and the errors of its program), written and composed again, up to ROUNDS (3) rounds in all (core/pipeline.py solve); the outputs of the failed rounds are kept under round<k>/. 32: the same code and prompts, on 15 LPCP problems: 11 more (2021 problems 1-5, 2022 problems 1-5, 2026 problem 2) scored by the contest's checker (meta.yaml score: checker; checked()); as the official solutions of the other problems, the checker judges the composer's runs on every instance of these (test_examples, Judge). 31: the code and prompts of v29 again (the simulation of v30 removed: its direct solution in Python shared the decomposer's reading of centered_door, 0/5, and missed the grounding of minizinc, 3/4); first run with gpt-oss:20b (THINK=low: with high, and still often with medium, it reasoned until the context was full), to see whether the pipeline works with a model other than qwen; a subtask field written as a json list is read as its lines (gpt-oss); a renaming onto an atom instead of a predicate name (gpt-oss wrote "cols": "grid_size(_,C)", and dumbo-asp made a broken program) is sent back to the decomposer as a format error. Then llama3.3:70b (no reasoning, NUM_CTX=65536: with 131072 it does not fit in the GPU of laia-1) and mistral-small3.2:24b (no reasoning, NUM_CTX=131072), to show the pipeline on other families; LLM_TIMEOUT=1500 (25 min a call: llama answered for over 20 minutes, likely repeating itself). 30: the checker of the decomposition simulates it with run_python before its verdict (core/prompts/decomposer_simulate.md): a direct solution of the problem and the chain of the subtasks (each a function from its in to its out, connected by the renaming and the adapters) on small cases it makes up, compared; up to CHECK_CALLS (30) turns with tool calls; an answer without a verdict (empty, as in v29 on centered_door) is asked once more without tools. 29: fairness: the prompts no longer hold examples shaped on the benchmark (decomposer and wiring examples about bridges, cable and the central nodes of two networks; clingo.md hints shaped on the minizinc and centered_door solutions): neutral examples (reach, items) and the same techniques in general words; no "reviewer" in the writer prompts (the critic is gone). 28: when Validate ran out of tool calls without a verdict in the format (empty, or its reasoning cut mid-way), it is asked once more, without tools, with what it did and saw with clingo, for the verdict alone (in v27 bugs it had found never reached the writers). 27: Validate has clingo as tools (run_clingo: any code alone; run_program: the composed program on facts it chooses) and reports only problems it showed with them, with the facts of the case (core/prompts/validate_tools.md). 26: clingo.md: never carry a computed number (running sum, recursive size) in an atom, count the atoms in one aggregate; never guess what can be fixed (a root). Validate gets the ground rules clingo counted, by subtask, and judges the grounding only from them. 25: Validate keeps its conversation across the rounds (told what was done for its last answer); clingo.md gets general rules on the size of the grounding, and the decomposer checkers get clingo.md; the expected output is compared only on the output predicates it lists (a total/1 the decomposer added made every forced run UNSAT). 24: every clingo run is in a child process stopped after its grounding limit (120 s; 30 s on the examples): a writer's recursion that never ended had blocked the run for hours; a forced run of the expected output that is UNKNOWN is not reported as "not an answer set"; Validate never reports as invalid a construct clingo accepts (e.g. negative weights). 23: 23: on a grounding timeout the writers get the ground rules counted by predicate of their code (clingo --text), not deduced by Validate; Validate never reports syntax errors clingo does not give. 22: the writer fixing for Validate is told to fix each problem as it says (change the method when told), its test passing is not enough. 21: Validate writes each problem of a subtask as an instruction its writer can follow alone (which rule, why, the size to handle, what to do instead). 20: an empty decomposer answer is asked again ("missing subtasks") without reasoning (qwen reasoned until it solved reversible_ledger and wrote nothing, also with think low). 19: decomposer prompt back to the v17 text (the structured one of v18 made worse decompositions, 1/18); an answer without subtasks is asked again with "missing subtasks". 18: structured decomposer prompt (how to work in 4 steps, never solve; sections), one prompt file for every setting, audit (dead params removed). 17: reuse: a subtask with the same pattern as another one applies its template again with its own renaming (no writer); the wiring lines of a WRONG go to the shallow fixer; adapters must run in clingo (unsafe variables). 16: neutral subtasks: each one has its own interface (generic names); the decomposer writes the renaming of its in/out onto the problem's predicates (and adapter rules where an input has another form); the program is made only of templates applied with that renaming by dumbo-asp; the shallow fixer fixes only renamings and adapters; the decomposer's self-check also splits and merges
+VERSION = 100  # tigerASP v2 (the versions of v1 went up to 53, see the branch v1): one agent with tools, working in the folder of the problem
 GROUND_LIMIT = 60  # seconds of grounding of a program on an instance when scoring; beyond, the instance is UNKNOWN (not correct)
 SOLVE_LIMIT = 180  # seconds of solving when scoring (an optimum must be proven in it)
 SCORE_MODELS = 1000  # answer sets enumerated (projected on the output) to compare a program with the reference encoding
@@ -91,29 +70,17 @@ CRITERIA = {  # how the instances of a problem are scored: different properties,
     "official": "exactly one answer set, equal to the official solution on the output (or no answer set when it is UNSAT)",
     "checker": "the first answer set is accepted by the contest's checker (a valid solution; others are not checked)",
     "derby": "every answer set is an order whose entertainment is the optimal one of the official solution"}
-SEEN = 2  # instances of a problem the framework sees, with its example: the smallest and the largest; the others are hidden
-CONFIGS = {"baseline": None, "baseline_clingo": None, "scratch": False, "template": True}  # with templates; None: agentic-asp-solver
-ENDPOINTS = {
-    "local": {"provider": "ollama", "base_url": "http://localhost:11434", "key": "PROVIDER_API_KEY"},
-    "laia": {"provider": "openai", "base_url": "https://laia-1.alviano.net:11444/gpu-0/v1", "key": "LAIA_API_KEY"},
-}
-LLM_OPTIONS = [
-    (("-n", "--runs"), {"type": int, "default": 1, "help": "runs of each problem (default: 1)"}),
-    (("-j", "--jobs"), {"type": int, "default": 1, "help": "runs in parallel (default: 1)"}),
-    (("--endpoint",), {"choices": list(ENDPOINTS), "help": "LLM server (default: the .env settings)"}),
-    (("--base-url",), {"action": "append", "help": "an Ollama server, repeatable: one worker per server, -j is ignored"}),
-    (("--attempts",), {"type": int, "default": 3, "help": "agent attempts per subtask (default: 3)"}),
-] + COMMON_OPTIONS
+SEEN = 2  # instances of a problem the agent sees, with its example: the smallest and the largest; the others are hidden
+CONFIGS = ("agent", "baseline", "baseline_clingo")
 OPTIONS = [
     (("-p", "--problems"), {"help": "comma-separated problems (default: all)"}),
     (("-c", "--configs"), {"help": "comma-separated configurations (default: all)"}),
+    (("-n", "--runs"), {"type": int, "default": 1, "help": "runs of each problem (default: 1)"}),
     (("--list",), {"action": "store_true", "help": "list problems and configurations and exit"}),
-    (("--label",), {"default": "", "help": "a name for this benchmark (e.g. reduced-thinking: a server setting the code does not see), "
-                                           "added to its folder and to each run; the page shows its runs apart"}),
-] + LLM_OPTIONS
+    (("--label",), {"default": "", "help": "a name for this benchmark, added to its folder and to each run"}),
+] + COMMON_OPTIONS
 LOCK = threading.Lock()
 log = logging.getLogger("tigerasp")
-_worker = threading.local()  # base_url of the Ollama server the current worker uses (--base-url)
 
 
 def chosen(args: argparse.Namespace, problems: dict) -> tuple[list[str], list[str]]:
@@ -140,69 +107,20 @@ def new_output(label: str = "") -> Path:
     return out
 
 
-def run_all(problems: dict, chosen_problems: list[str], chosen_configs: list[str], args: argparse.Namespace, out: Path) -> str:
-    """Run every configuration of every problem, each on its decomposition, made just before its first run; the summary."""
-    pairs = [(p, k) for p in chosen_problems for k in range(1, args.runs + 1)]
-    kinds = {CONFIGS[c] for c in chosen_configs if CONFIGS[c] is not None}
-    log.info("%d decompositions, then %d runs (%d configurations each; each decomposition just before its first run), on %s, output in %s",
-             len(pairs) * len(kinds), len(pairs) * len(chosen_configs), len(chosen_configs),
-             ", ".join(args.base_url) if args.base_url else f"{args.jobs} parallel workers", out)
-    decomposition = decomposer_of(problems, args, out)
+def run_all(problems: dict, chosen_problems: list[str], chosen_configs: list[str], args: argparse.Namespace,
+            workers: Workers, out: Path) -> str:
+    """Run every configuration of every problem; the summary. multi-problem: one run per worker at a time; subtasks:
+    one run at a time, its subtasks on every worker."""
+    items = [(p, k, c) for p in chosen_problems for k in range(1, args.runs + 1) for c in chosen_configs]
+    log.info("%d runs on %d workers (%s), output in %s", len(items), len(workers.llms), workers.strategy, out)
     records, report = [], lambda rs: summary(rs, chosen_configs, chosen_problems)
-    job = lambda item: keep(out, records, run_job(item, problems, decomposition, args, out), report)
-    parallel([(p, k, c) for p, k in pairs for c in chosen_configs], job, args)
+    job = lambda item, llm: keep(out, records, run_job(item, problems, llm, workers, args, out), report)
+    if workers.strategy == "multi-problem":
+        workers.map(items, job)
+    else:
+        for item in items:
+            job(item, workers.llms[0])
     return report(records)
-
-
-def decomposer_of(problems: dict, args: argparse.Namespace, out: Path):
-    """decomposition(name, k, templates): the decomposition of one problem and run, without the search of the
-    templates or with it, made the first time it is asked (its configurations share it) and its cost. Made just before
-    the run, not all at the start: two benchmarks that split the problems between them (scripts/meet.py) decompose
-    only the problems they run."""
-    found, locks, guard = {}, {}, threading.Lock()
-
-    def decomposition(name: str, k: int, templates: bool) -> tuple[Decomposition, dict]:
-        key = (name, k, templates)
-        with guard:
-            lock = locks.setdefault(key, threading.Lock())
-        with lock:
-            if key not in found:
-                found[key] = decompose_once(name, problems[name], k, templates, args, out)
-        return found[key]
-    return decomposition
-
-
-def decompose_once(name: str, problem: dict, k: int, templates: bool, args: argparse.Namespace, out: Path) -> tuple[Decomposition, dict]:
-    """The decomposition shared by the configurations of one problem and run without templates (or with them), and its cost."""
-    suffix = "_templates" if templates else ""
-    threading.current_thread().name = f"{name}#{k}/decomposer{suffix}"
-    llm, start = make_llm(args, k), time.time()
-    found = library("templates") if templates else None
-    progress.step("component", "Decomposer", node="decomposer", status="running")
-    decomposition = decompose(llm.ask, problem["text"], settings()["decomposer_retries"], system_prompt(found),
-                              settings()["decomposer_reviews"], tools=llm, templates=found)
-    (out / name / f"run{k}").mkdir(parents=True, exist_ok=True)
-    (out / name / f"run{k}" / f"decomposer{suffix}.txt").write_text(render(decomposition), encoding="utf-8")
-    log.info("%d subtasks", len(decomposition.subtasks))
-    progress.step("component", "Decomposer", node="decomposer", status="passed" if decomposition.subtasks else "failed")
-    return decomposition, {"llm_calls": llm.calls, "tokens": llm.tokens, "seconds": round(time.time() - start, 1)}
-
-
-def run_job(item: tuple[str, int, str], problems: dict, decomposed, args: argparse.Namespace, out: Path) -> dict:
-    """One configuration of one problem and run, on its decomposition (decomposed(name, k, templates), made now
-    if not yet), with the cost of the decomposer. The run says it started before its decomposition (scripts/meet.py)."""
-    name, k, config = item
-    if CONFIGS[config] is None:
-        return baseline_run(name, problems[name], k, config, args, out)
-    threading.current_thread().name = f"{name}#{k}/{config}"
-    progress.step("component", f"{name} run {k} ({config})", node="run", status="running")
-    try:
-        decomposition, cost = decomposed(name, k, CONFIGS[config])
-    except Exception as e:  # noqa: BLE001 - a decomposer that crashed is a result too: never a run left out of runs.jsonl
-        log.exception("the decomposer failed")
-        llm, (fields, scores) = make_llm(args, k), crashed(problems[name], e)
-        return finished(base_record(name, config, k, llm, args) | {"criterion": criterion_of(problems[name])} | fields, scores, llm, time.time())
-    return one_run(name, problems[name], k, config, decomposition, args, out) | {"decomposer": cost}
 
 
 def keep(out: Path, records: list[dict], record: dict, report) -> None:
@@ -214,92 +132,101 @@ def keep(out: Path, records: list[dict], record: dict, report) -> None:
         (out / "summary.md").write_text(report(records), encoding="utf-8")
 
 
-def one_run(name: str, problem: dict, k: int, config: str, decomposition: Decomposition, args: argparse.Namespace, out: Path) -> dict:
-    """Solve one problem with one configuration on the shared decomposition, and score the program."""
+def run_job(item: tuple[str, int, str], problems: dict, llm: LLM, workers: Workers, args: argparse.Namespace, out: Path) -> dict:
+    """One configuration of one problem and run, on the LLM of a worker (its seed + the run number)."""
+    name, k, config = item
     threading.current_thread().name = f"{name}#{k}/{config}"
-    llm, start = make_llm(args, k), time.time()
-    progress.step("component", f"{name} run {k} ({config})", node="run", status="running")
+    llm = with_seed(llm, k)
+    if config.startswith("baseline"):
+        return baseline_run(name, problems[name], k, config, llm, args, out)
+    start, folder = time.time(), prepare_folder(problems[name], out / name / f"run{k}" / config)
+    progress.step("component", f"{name} run {k} (agent)", node="run", status="running")
+    mine = Workers([llm] + [w for w in workers.llms if w.base_url != llm.base_url], "subtasks") if workers.strategy == "subtasks" else Workers([llm], workers.strategy)
     try:
-        fields, scores = solve_and_score(problem, config, decomposition, llm, args, out / name / f"run{k}" / config)
+        execute(folder, "solve", llm, mine, args.votes)
+        fields, scores = agent_fields(folder), score(final_program(folder), problems[name])
     except Exception as e:  # noqa: BLE001 - a crashed run is a result of the benchmark
         log.exception("run failed")
-        fields, scores = crashed(problem, e)
-    return finished(base_record(name, config, k, llm, args) | {"criterion": criterion_of(problem)} | fields, scores, llm, start)
+        fields, scores = crashed(problems[name], e)
+    record = base_record(name, config, k, llm, args) | {"criterion": criterion_of(problems[name]), "seen": problems[name]["seen"],
+                                                         "folder": str(folder.path.relative_to(out))}
+    return finished(record | fields, scores, llm, start)
+
+
+def with_seed(llm: LLM, k: int) -> LLM:
+    """The LLM of a run: the seed is SEED + the run number, so that the runs differ when the temperature is above 0
+    and each run can be repeated (and found in the cache)."""
+    from dataclasses import replace
+    return replace(llm, seed=llm.seed + k, tokens=0, calls=0, cached=0)
+
+
+def prepare_folder(problem: dict, path: Path) -> Folder:
+    """The folder of a run of the agent: problem.md, the example and the seen instances, with what each must give."""
+    path.mkdir(parents=True, exist_ok=True)
+    (path / "problem.md").write_text(problem["text"], encoding="utf-8")
+    seen = [problem["folder"] / "instances" / "example.lp"] + [problem["folder"] / "instances" / f"{n}.lp" for n in problem["seen"]]
+    for file in (f for f in seen if f.exists()):
+        shutil.copy(file, path / file.name)
+        expected = expected_of(problem["folder"], file)
+        if isinstance(expected, Judge):
+            (path / ".checker").write_text(str(Path(problem["folder"]).resolve()), encoding="utf-8")
+        elif expected:
+            (path / f"{file.stem}.expected").write_text(expected, encoding="utf-8")
+    return Folder(path)
+
+
+def final_program(folder: Folder) -> str:
+    """The last encoding of the agent with its templates expanded ("" when there is none or it cannot be expanded)."""
+    found = folder.encodings()
+    return expand(folder.encoding(found[-1]), folder.templates())[0] if found else ""
+
+
+def agent_fields(folder: Folder) -> dict:
+    """What the agent did in a run: the outcome of its last encoding on the instances it saw, the encodings, the
+    attempts, the decomposition and the subtasks implemented."""
+    found = folder.encodings()
+    run = folder.run(found[-1]) if found else None
+    decomposition = folder.decomposition()
+    return {"outcome": (run or {}).get("status", "none"), "encodings": len(found), "attempts": len(folder.failures()),
+            "decomposed": decomposition is not None, "subtasks": len(decomposition.subtasks) if decomposition else 0,
+            "templates": len(folder.templates()), "votes": len(list((folder.path / "votes").glob("vote_*.json")))}
 
 
 def base_record(name: str, config: str, k: int, llm: LLM, args: argparse.Namespace) -> dict:
     """What identifies a run: problem, configuration, run number and LLM settings."""
     return {"problem": name, "config": config, "run": k, "model": llm.model, "temperature": llm.temperature, "seed": llm.seed,
-            "think": getattr(llm, "think", ""), "num_ctx": getattr(llm, "num_ctx", 0), "version": VERSION, "stream": getattr(llm, "stream", ""),
-            "decomposer_reviews": settings()["decomposer_reviews"], "mcp": config.startswith("baseline") or getattr(args, "mcp", False),
-            "label": getattr(args, "label", "")}
+            "think": getattr(llm, "think", ""), "num_ctx": getattr(llm, "num_ctx", 0), "version": VERSION, "server": llm.base_url,
+            "votes": args.votes, "label": getattr(args, "label", "")}
 
 
-def solve_and_score(problem: dict, config: str, decomposition: Decomposition, llm: LLM, args: argparse.Namespace,
-                    folder: Path) -> tuple[dict, dict]:
-    """Run the pipeline with a configuration, save its outputs in folder, and score its program on the instances."""
-    result = solve(problem["text"], llm.ask, templates=CONFIGS[config], decomposition=copy.deepcopy(decomposition), tools=llm,
-                   mcp=getattr(args, "mcp", False), examples=problem["test_examples"], live=folder,
-                   **settings() | {"attempts": args.attempts})
-    save(result, folder)
-    return run_fields(result) | {"seen": problem["seen"]}, score(result["program"], problem)
-
-
-def states_fields(result: dict) -> dict:
-    """How many subtasks ended in each state (pipeline.STATES), the tests run and not run on them, and how many were
-    written for this problem only; accepted: the program is VERIFIED and no subtask is kept without passing."""
-    states = list((result.get("subtask_states") or {}).values())
-    counted = {f"subtasks_{state.replace('kept: ', 'kept_').replace(' ', '_')}": sum(s["state"] == state for s in states) for state in STATES}
-    return counted | {"tests_run": sum(s["tests_run"] for s in states), "tests_not_run": sum(len(s["tests_skipped"]) for s in states),
-                      "subtasks_specific": sum(s["specific"] for s in states),
-                      "accepted": result["outcome"] == "VERIFIED" and not any(s["state"].startswith(("kept", "rejected")) for s in states)}
-
-
-def run_fields(result: dict) -> dict:
-    """What the writers and the composer did in a run."""
-    subtasks = result["decomposition"]["subtasks"]
-    agents, ok = [s for s in subtasks if s["source"] != "template"], [s for s in subtasks if s["code"] and not s["errors"]]
-    return {"outcome": result["outcome"], "rounds": result.get("rounds", 1), "subtasks": len(subtasks), "subtasks_ok": len(ok), "first_try": sum(s["attempts"] <= 1 for s in ok),
-            "templates_used": sum(s["source"] == "template" for s in subtasks),
-            "attempts": round(sum(s["attempts"] for s in agents) / len(agents), 2) if agents else 0,
-            "composer_fixes": sum(not e["result"][0].startswith(("composer:", "validate:")) for e in result["composer_exchanges"] if e["result"])} | states_fields(result)
-
-
-def baseline_run(name: str, problem: dict, k: int, config: str, args: argparse.Namespace, out: Path) -> dict:
+def baseline_run(name: str, problem: dict, k: int, config: str, llm: LLM, args: argparse.Namespace, out: Path) -> dict:
     """agentic-asp-solver on one problem and run, scored on the code of its answer; files in <problem>/run<k>/<config>/."""
-    threading.current_thread().name = f"{name}#{k}/{config}"
-    llm, start = make_llm(args, k), time.time()
+    start = time.time()
     progress.step("component", f"{name} run {k} ({config}): agentic-asp-solver", node="run", status="running")
     result = baseline.solve(problem["text"], llm, out / name / f"run{k}" / config, clingo=config == "baseline_clingo")
     answer = result.get("asp_code", "")
     raw = score(answer, problem)
     stats = result.get("statistics") or {}
     llm.tokens = stats.get("total_tokens", 0)
-    fields = NO_PIECES | {"outcome": "VERIFIED" if result.get("success") else "FAILED", "attempts": result.get("iterations", 0),
-                          "tool_calls": stats.get("tool_calls", 0), "num_ctx": llm.num_ctx, "baseline_revision": baseline.revision(),
-                          "raw_correct": sum(s["correct"] for s in raw.values())}
+    fields = {"outcome": "correct" if result.get("success") else "wrong", "attempts": result.get("iterations", 0),
+              "tool_calls": stats.get("tool_calls", 0), "baseline_revision": baseline.revision(),
+              "raw_correct": sum(s["correct"] for s in raw.values())}
     return finished(base_record(name, config, k, llm, args) | {"criterion": criterion_of(problem)} | fields, score(extract_code(answer), problem), llm, start)
-
-
-NO_PIECES = {"subtasks": 0, "subtasks_ok": 0, "first_try": 0, "templates_used": 0, "attempts": 0, "composer_fixes": 0}
 
 
 def crashed(problem: dict, error: Exception) -> tuple[dict, dict]:
     """The fields and scores of a run that crashed."""
-    fields = {"outcome": "CRASH", "error": str(error)} | NO_PIECES
-    return fields, {n: {"expected": "?", "got": "CRASH", "correct": False} for n in problem["instances"]}
+    return {"outcome": "CRASH", "error": str(error)}, {n: {"expected": "?", "got": "CRASH", "correct": False} for n in problem["instances"]}
 
 
 def finished(record: dict, scores: dict, llm: LLM, start: float) -> dict:
-    """The record with its scores and cost; VERIFIED only when every test instance is correct (the example apart)."""
-    if record["outcome"] != "CRASH":
-        record |= {"example": record["outcome"], "outcome": "VERIFIED" if all(s["correct"] for s in scores.values()) else "FAILED"}
+    """The record with its scores and cost; VERIFIED when every scored instance is correct."""
     hidden = [n for n in scores if n not in record.get("seen", [])]  # the baseline sees no instance: all hidden
-    record |= {"hidden_correct": sum(scores[n]["correct"] for n in hidden), "hidden_total": len(hidden)}
-    record |= {"instances": scores, "correct": sum(s["correct"] for s in scores.values()), "total": len(scores),
+    record |= {"verified": all(s["correct"] for s in scores.values()), "hidden_correct": sum(scores[n]["correct"] for n in hidden),
+               "hidden_total": len(hidden), "instances": scores, "correct": sum(s["correct"] for s in scores.values()), "total": len(scores),
                "llm_calls": llm.calls, "cached_calls": llm.cached, "tokens": llm.tokens, "seconds": round(time.time() - start, 1)}
     progress.step("component", f"{record['correct']}/{record['total']} instances correct", node="run",
-                  status="passed" if record["outcome"] == "VERIFIED" else "failed", correct=record["correct"], total=record["total"])
+                  status="passed" if record["verified"] else "failed", correct=record["correct"], total=record["total"])
     log.info("%d/%d instances correct, %s, %d LLM calls, %.0fs", record["correct"], record["total"], record["outcome"],
              record["llm_calls"], record["seconds"])
     return record
@@ -508,73 +435,13 @@ def answers(program: str, facts: str, output: list[str], models: int = 2) -> tup
     return result["status"], {frozenset(a for a in answer if a.split("(")[0] in shown) for answer in result["answers"]}, note
 
 
-def make_llm(args: argparse.Namespace, run: int) -> LLM:
-    """LLM from the environment, with the endpoint and model of the command line; the seed is SEED + the run number,
-    so that the runs differ when the temperature is above 0 and each run can be repeated (and found in the cache)."""
-    llm = LLM.from_env()
-    llm.seed += run
-    if args.endpoint:
-        use_endpoint(llm, ENDPOINTS[args.endpoint])
-    if url := getattr(_worker, "base_url", None):  # the key of PROVIDER_API_KEY only for the server of PROVIDER_BASE_URL
-        same = url.rstrip("/") == llm.base_url.rstrip("/")
-        llm.provider, llm.base_url, llm.api_key = "ollama", url, llm.api_key if same else "ollama"
-    llm.model = args.model or llm.model
-    return llm
-
-
-def use_endpoint(llm: LLM, endpoint: dict) -> None:
-    """Point the LLM to one of ENDPOINTS."""
-    llm.provider, llm.base_url = endpoint["provider"], endpoint["base_url"]
-    llm.api_key = os.getenv(endpoint["key"], llm.api_key)
-
-
-def parallel(items: list, fn, args: argparse.Namespace) -> list:
-    """fn on every item, in order of the results: one worker per --base-url (bound to it), else --jobs workers."""
-    pending: queue.Queue = queue.Queue()
-    for pair in enumerate(items):
-        pending.put(pair)
-    results = [None] * len(items)
-    threads = [threading.Thread(target=worker, args=(url, pending, fn, results)) for url in (args.base_url or [None] * args.jobs)]
-    start_and_wait(threads)
-    return results
-
-
-def worker(url: str | None, pending: queue.Queue, fn, results: list) -> None:
-    """Take items until none is left, running fn on each (bound to the Ollama server url, when given)."""
-    _worker.base_url = url
-    while True:
-        try:
-            index, item = pending.get_nowait()
-        except queue.Empty:
-            return
-        results[index] = guarded(fn, item)
-
-
-def guarded(fn, item):
-    """fn(item), or None, with the error in the log, when it fails (the other items go on)."""
-    try:
-        return fn(item)
-    except Exception:  # noqa: BLE001 - one failed item must not stop its worker
-        log.exception("%s failed", item)
-        return None
-
-
-def start_and_wait(threads: list[threading.Thread]) -> None:
-    """Start the threads and wait for all of them."""
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join()
-
-
 def summary(records: list[dict], configs: list[str], problems: list[str]) -> str:
-    """Markdown: correct instances per configuration and problem, then what the agents did and what it cost."""
-    head = ["# tigerASP benchmark", "", f"Model: {records[0]['model'] if records else '-'}. "
-            "Cells: correct hidden instances / scored instances, summed over the runs. "
-            "The configurations of a problem and run share the same decomposition. These are development results: the "
+    """Markdown: correct instances per configuration and problem, per criterion, what the agent did, every run."""
+    head = ["# tigerASP benchmark", "", f"Model: {records[0]['model'] if records else '-'}. Version {VERSION}. "
+            "Cells: correct instances / scored instances, summed over the runs. These are development results: the "
             "framework was built looking at the scores of these instances.", ""]
-    return "\n".join(head + correct_table(records, configs, problems) + criteria_table(records, configs) + activity_table(records, configs)
-                     + states_table(records, configs) + runs_table(records, configs)) + "\n"
+    return "\n".join(head + correct_table(records, configs, problems) + criteria_table(records, configs) + agent_table(records)
+                     + runs_table(records, configs)) + "\n"
 
 
 def criteria_table(records: list[dict], configs: list[str]) -> list[str]:
@@ -591,57 +458,34 @@ def criteria_table(records: list[dict], configs: list[str]) -> list[str]:
     return lines + [""] + [f"- {c}: {CRITERIA[c]}" for c in used] + ([f"- inconclusive instances (not correct): {inconclusive}"] if inconclusive else [])
 
 
-def states_table(records: list[dict], configs: list[str]) -> list[str]:
-    """How the subtasks ended (pipeline.STATES) and the tests run on them, per configuration of tigerASP."""
-    keys = [f"subtasks_{state.replace('kept: ', 'kept_').replace(' ', '_')}" for state in STATES]
-    rows_of = {c: [r for r in records if r["config"] == c and "accepted" in r] for c in configs}
-    if not any(rows_of.values()):
-        return []
-    lines = ["", "| configuration | accepted runs | " + " | ".join(STATES) + " | tests run | tests not run | specific |", "|---" * (len(STATES) + 5) + "|"]
-    for config, rows in rows_of.items():
-        if rows:
-            total = lambda key: sum(r.get(key, 0) for r in rows)
-            lines.append(f"| {config} | {sum(r['accepted'] for r in rows)}/{len(rows)} | " + " | ".join(str(total(k)) for k in keys)
-                         + f" | {total('tests_run')} | {total('tests_not_run')} | {total('subtasks_specific')} |")
-    return lines
-
-
 def correct_table(records: list[dict], configs: list[str], problems: list[str]) -> list[str]:
-    """Correct instances per configuration and problem."""
+    """Correct instances per configuration and problem, all of them and the hidden ones only."""
     lines = ["| configuration | " + " | ".join(problems) + " | total |", "|---|" + "---|" * (len(problems) + 1)]
     for config in configs:
-        cells = [f"{c}/{t}" for c, t in (correct(records, config, p) for p in problems)]
-        c, t = correct(records, config)
-        lines.append(f"| {config} | " + " | ".join(cells) + f" | **{c}/{t}** |")
-        cells = [f"{c}/{t}" for c, t in (correct(records, config, p, hidden=True) for p in problems)]
-        c, t = correct(records, config, hidden=True)
-        lines.append(f"| {config}, hidden only | " + " | ".join(cells) + f" | **{c}/{t}** |")
+        for hidden in (False, True):
+            cells = [f"{c}/{t}" for c, t in (correct(records, config, p, hidden) for p in problems)]
+            c, t = correct(records, config, hidden=hidden)
+            lines.append(f"| {config}{', hidden only' if hidden else ''} | " + " | ".join(cells) + f" | **{c}/{t}** |")
     return lines
 
 
 def correct(records: list[dict], config: str, problem: str | None = None, hidden: bool = False) -> tuple[int, int]:
-    """Correct and scored instances of a configuration (on one problem, or all); hidden: only those the framework
-    did not see."""
+    """Correct and scored instances of a configuration (on one problem, or all); hidden: only those not seen."""
     rows = [r for r in records if r["config"] == config and (problem is None or r["problem"] == problem)]
     prefix = "hidden_" if hidden else ""
     return sum(r.get(prefix + "correct", 0) for r in rows), sum(r.get(prefix + "total", 0) for r in rows)
 
 
-def activity_table(records: list[dict], configs: list[str]) -> list[str]:
-    """What the agents did and what it cost, per configuration."""
-    lines = ["", "| configuration | runs | VERIFIED | subtasks ok | first try | templates used | "
-             "avg attempts | composer fixes | avg LLM calls | avg tokens | avg seconds |", "|---" * 11 + "|"]
-    return lines + [activity_row(config, rows) for config in configs if (rows := [r for r in records if r["config"] == config])]
-
-
-def activity_row(config: str, rows: list[dict]) -> str:
-    """One row of the activity table."""
-    total = lambda key: sum(r[key] for r in rows)
-    subtasks = total("subtasks") or 1
-    return (f"| {config} | {len(rows)} | {sum(r['outcome'] == 'VERIFIED' for r in rows)} | "
-            f"{total('subtasks_ok')}/{subtasks} | {total('first_try')}/{subtasks} | {total('templates_used')} | "
-            f"{total('attempts') / len(rows):.2f} | {total('composer_fixes')} | "
-            f"{total('llm_calls') / len(rows):.1f} | {total('tokens') / len(rows):.0f} | {total('seconds') / len(rows):.0f} |")
+def agent_table(records: list[dict]) -> list[str]:
+    """What the agent did in each run, and what it cost."""
+    rows = [r for r in records if r["config"] == "agent"]
+    if not rows:
+        return []
+    lines = ["", "| problem | run | last encoding | encodings | attempts | votes | decomposed | templates | LLM calls | tokens | seconds |",
+             "|---" * 11 + "|"]
+    return lines + [f"| {r['problem']} | {r['run']} | {r.get('outcome', '-')} | {r.get('encodings', 0)} | {r.get('attempts', 0)} | "
+                    f"{r.get('votes', 0)} | {'yes' if r.get('decomposed') else 'no'} | {r.get('templates', 0)} | {r['llm_calls']} | "
+                    f"{r['tokens']} | {r['seconds']:.0f} |" for r in rows]
 
 
 def runs_table(records: list[dict], configs: list[str]) -> list[str]:
@@ -649,7 +493,7 @@ def runs_table(records: list[dict], configs: list[str]) -> list[str]:
     lines = ["", "## Runs", "", "| problem | run | configuration | correct | outcome | per instance (got / expected) |", "|---|---|---|---|---|---|"]
     for r in sorted(records, key=lambda r: (r["problem"], r["run"], configs.index(r["config"]))):
         detail = ", ".join(f"{n}: {s['got']}/{s['expected']}{' ✔' if s['correct'] else ''}" for n, s in r["instances"].items())
-        lines.append(f"| {r['problem']} | {r['run']} | {r['config']} | {r['correct']}/{r['total']} | {r['outcome']} | {detail} |")
+        lines.append(f"| {r['problem']} | {r['run']} | {r['config']} | {r['correct']}/{r['total']} | {r.get('outcome', '-')} | {detail} |")
     return lines
 
 
@@ -657,14 +501,12 @@ def main() -> None:
     """Entry point."""
     faulthandler.register(signal.SIGUSR1, all_threads=True)  # kill -USR1 <pid>: the stack of every thread, on stderr
     args = parser_with(__doc__, OPTIONS).parse_args()
-    load_dotenv(args.env or env_file())
-    if args.no_stream:
-        os.environ["LLM_STREAM"] = "0"  # every LLM of the runs (make_llm: LLM.from_env)
+    llm, workers = setup(args)
     problems = load_problems()
     if args.list:
         return print(listing(problems))
     chosen_problems, chosen_configs = chosen(args, problems)
-    text = run_all(problems, chosen_problems, chosen_configs, args, out := new_output(args.label))
+    text = run_all(problems, chosen_problems, chosen_configs, args, workers, out := new_output(args.label))
     print(f"{text}\nOutput in {out}")
 
 

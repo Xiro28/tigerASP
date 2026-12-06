@@ -1,0 +1,9 @@
+{
+  "strategy": "multi-problem",
+  "workers": [
+    {"url": "laia-1", "token": "$LAIA_API_KEY"},
+    {"url": "laia-3:0"},
+    {"url": "laia-3:1"},
+    {"url": "laia-3:2"}
+  ]
+}

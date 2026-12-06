@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from bench import load_problems, score, summary
 
 
@@ -11,70 +13,50 @@ def test_reference_is_correct_and_a_broken_program_is_not():
     assert not any(s["correct"] for s in score("", sudoku).values())
 
 
-def test_one_run_scores_the_program_on_the_shared_decomposition(tmp_path, monkeypatch):
-    import argparse
-
-    import bench
-    from core.decomposer import parse
-
-    from .test_pipeline import CODES, DECOMPOSITION
-
-    class FakeLLM:
-        model, calls, tokens, cached, temperature, seed = "fake", 0, 0, 0, 0.0, 1
-
-        def __init__(self):
-            self.codes = list(CODES)
-
-        def ask(self, system, user):
-            self.calls += 1
-            return "OK" if system.startswith(("You review", "You validate")) else self.codes.pop(0)
-
-        def chat(self, messages, tools):  # the writers' conversation with run_code: they answer without running it
-            return {"role": "assistant", "content": self.ask(messages[0]["content"], messages[-1]["content"])}
-
-        def tool_calls(self, message):
-            return []
-
-    monkeypatch.setattr(bench, "make_llm", lambda args, run: FakeLLM())
-    problem = load_problems()["graeco_latin"]
-    args = argparse.Namespace(attempts=3, mcp=False)
-    record = bench.one_run("graeco_latin", problem, 1, "scratch", parse(DECOMPOSITION), args, tmp_path)
-    assert (record["correct"], record["total"], record["outcome"]) == (4, 4, "VERIFIED")
-    assert (record["subtasks_ok"], record["first_try"], record["llm_calls"]) == (5, 4, 7)  # 6 writer calls, 1 of the composer
-    assert (tmp_path / "graeco_latin" / "run1" / "scratch" / "program.lp").exists()
-
-
 def test_summary_table():
     run = lambda config, correct: {"problem": "sudoku", "config": config, "run": 1, "model": "m", "correct": correct, "total": 4,
-                                   "outcome": "FAILED", "llm_calls": 3, "tokens": 10, "seconds": 1.0, "instances": {},
-                                   "subtasks": 4, "subtasks_ok": 3, "first_try": 2, "templates_used": 0,
-                                   "attempts": 1.5, "composer_fixes": 0}
-    text = summary([run("scratch", 1), run("template", 4)], ["scratch", "template"], ["sudoku"])
-    assert "| scratch | 1/4 | **1/4** |" in text and "| template | 4/4 | **4/4** |" in text and "| template | 1 | 0 | 3/4 | 2/4 |" in text
+                                   "hidden_correct": correct, "hidden_total": 4, "outcome": "wrong", "llm_calls": 3, "tokens": 10,
+                                   "seconds": 1.0, "instances": {}, "encodings": 2, "attempts": 1, "votes": 3, "decomposed": True, "templates": 2}
+    text = summary([run("baseline", 1), run("agent", 4)], ["baseline", "agent"], ["sudoku"])
+    assert "| baseline | 1/4 | **1/4** |" in text and "| agent | 4/4 | **4/4** |" in text and "| agent, hidden only | 4/4 | **4/4** |" in text
+    assert "| sudoku | 1 | wrong | 2 | 1 | 3 | yes | 2 | 3 | 10 | 1 |" in text
 
 
-def test_one_worker_per_server_and_every_item_done():
-    import argparse
-    import time
-
+def test_the_folder_of_a_run_holds_the_problem_and_the_seen_instances_only(tmp_path):
     import bench
 
-    args = argparse.Namespace(base_url=["http://gpu0", "http://gpu1", "http://gpu2"], jobs=1, endpoint=None, model=None)
+    problem = load_problems()["hot_pots"]
+    folder = bench.prepare_folder(problem, tmp_path / "run")
+    names = sorted(f.name for f in folder.path.iterdir())
+    assert names == sorted(["problem.md", "example.lp"] + [f"{n}.lp" for n in problem["seen"]] + [f"{n}.expected" for n in problem["seen"]])
+    assert folder.expected(problem["seen"][0]) == problem["expected"][problem["seen"][0]]
+    checked = bench.prepare_folder(load_problems()["strawberry_vanilla"], tmp_path / "checked")
+    assert (checked.path / ".checker").exists() and str(checked.expected("example")).startswith("any answer set")
 
-    def task(item):
-        time.sleep(0.01)
-        return item, bench.make_llm(args, 1).base_url
 
-    results = bench.parallel(list(range(9)), task, args)
-    assert [r[0] for r in results] == list(range(9))
-    assert {r[1] for r in results} <= set(args.base_url) and len({r[1] for r in results}) > 1
+def test_the_workers_share_the_items_and_each_has_its_server():
+    import time
+
+    from core.llm import LLM
+    from core.workers import load
+
+    path = Path(__file__).parent / "workers.json"
+    path.write_text('{"strategy": "subtasks", "workers": [{"url": "laia-3:0"}, {"url": "http://gpu1"}, {"url": "laia-1", "token": "$NO_SUCH_KEY"}]}')
+    try:
+        workers = load(path, LLM(model="m"))
+    finally:
+        path.unlink()
+    assert workers.strategy == "subtasks" and [w.base_url for w in workers.llms][:2] == ["http://127.0.0.1:11430", "http://gpu1"]
+    assert workers.llms[2].base_url.startswith("https://laia-1") and workers.llms[2].model == "m"
+    results = workers.map(list(range(9)), lambda item, llm: (time.sleep(0.01), item, llm.base_url)[1:])
+    assert [r[0] for r in results] == list(range(9)) and len({r[1] for r in results}) > 1
 
 
 def test_llm_answers_are_cached_by_model_temperature_seed_think_and_prompt(tmp_path, monkeypatch):
     from core.llm import LLM
 
     asked = []
-    monkeypatch.setattr(LLM, "_ask", lambda self, system, user, think: asked.append(user) or f"answer {len(asked)}")
+    monkeypatch.setattr(LLM, "_ask", lambda self, system, user, think, schema=None: asked.append(user) or f"answer {len(asked)}")
     llm = LLM(model="m", cache=str(tmp_path / "llm.sqlite"))
     assert llm.ask("s", "u") == "answer 1" and llm.ask("s", "u") == "answer 1" and (llm.cached, len(asked)) == (1, 1)
     assert llm.ask("s", "other") == "answer 2"  # another prompt
@@ -113,7 +95,5 @@ def test_a_problem_with_many_solutions_is_scored_by_the_contest_checker():
     missing = score(solution.replace("flavor(1,1,1).", ""), problem | {"instances": example})["example"]
     assert not missing["correct"] and "output format" in missing["note"]
     from bench import test_examples
-    from core.validate import check_program
-    facts, judge = test_examples(problem["folder"])[0]  # the composer's runs are judged by the checker too
+    facts, judge = test_examples(problem["folder"])[0]  # the agent's runs are judged by the checker too
     assert str(judge) == "any answer set that the checker of the contest accepts"
-    assert "UNSAT" in check_program(":- 1 = 1.", facts, judge, problem["output"])[0][0]

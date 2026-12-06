@@ -1,50 +1,53 @@
-"""python run.py PROBLEM.md [--mcp] [--progress FILE]: run the pipeline on one problem (always with the templates
-of the library, found by the decomposer with search_templates).
+"""python run.py FOLDER COMMAND: run a command of the agent of tigerASP v2 on the folder of a problem (problem.md and
+the instances, *.lp; everything the agent does is saved in it, see core/folder.py).
 
-The output of every role goes to results/<problem>/ (see core/pipeline.py).
+    python run.py FOLDER solve                 a whole round of the agent, up to a final encoding (also wrong)
+    python run.py FOLDER decompose             only the decomposition of problem.md
+    python run.py FOLDER code                  the final encoding, from the decomposition if there is one, else from problem.md
+    python run.py FOLDER run [--encoding-n=K]  the instances on encoding K (1..n; default the last one)
+
+    --votes N          how many times a decision by vote is asked (default 3)
+    --workers FILE     the LLM servers and the strategy (workers.example.json); default: the LLM of the .env
+
+The debugger's terminal runs these commands (debugger.py).
 """
 
 import argparse
 import json
 import logging
-import time
 import os
+import threading
+import time
+from contextlib import contextmanager
 from pathlib import Path
 
 from dotenv import load_dotenv
 
-from core.llm import LLM
-from core.pipeline import ROOT, save, solve
+from core import progress, runner
+from core.agent import Agent
+from core.folder import Folder
+from core.llm import LLM, ROOT
+from core.vote import VOTES
+from core import workers as workers_of
 
+COMMANDS = ("solve", "decompose", "code", "run")
 COMMON_OPTIONS = [  # shared with bench.py
     (("--model",), {"help": "model name, overrides MODEL_NAME"}),
     (("--env",), {"type": Path, "help": "settings file (default: tigerASP/.env, else agentic-asp-solver/.env)"}),
-    (("--mcp",), {"action": "store_true", "help": "the writers also run their code with the MCP solver (always: with run_code)"}),
-    (("--no-stream",), {"action": "store_true", "help": "Ollama answers in one piece (no streaming, no progress events while it comes; LLM_STREAM=0)"}),
+    (("--no-stream",), {"action": "store_true", "help": "Ollama answers in one piece (no progress events while it comes; LLM_STREAM=0)"}),
+    (("--votes",), {"type": int, "default": VOTES, "help": f"how many times a decision by vote is asked (default {VOTES})"}),
+    (("--workers",), {"type": Path, "help": "JSON file of the workers (LLM servers) and of the strategy (workers.example.json)"}),
 ]
 OPTIONS = [
-    (("problem",), {"type": Path, "help": "problem text (markdown)"}),
-    (("--out",), {"type": Path, "default": ROOT / "results", "help": "results folder (default: results/)"}),
-    (("--example",), {"type": Path, "nargs": "+", "default": [], "help": "facts of instances (FILE.lp; its expected output in FILE.expected, if any) on which the code is run"}),
-    (("--progress",), {"type": Path, "help": "append every step of the pipeline (node, label, status, output) to this file, one json per line"}),
+    (("folder",), {"type": Path, "help": "the folder of the problem (problem.md and the instances *.lp)"}),
+    (("command",), {"choices": COMMANDS, "help": "what to do"}),
+    (("--encoding-n",), {"type": int, "help": "run: the number of the encoding (default: the last one)"}),
 ] + COMMON_OPTIONS
 
 
 def env_file() -> Path | None:
     """tigerASP/.env, else the .env of agentic-asp-solver (same LLM settings)."""
     return next((p for p in (ROOT / ".env", ROOT.parent / "agentic-asp-solver" / ".env") if p.exists()), None)
-
-
-def settings() -> dict:
-    """Retries, rounds of the checker of the decomposition and attempts from the environment."""
-    return {
-        "decomposer_retries": int(os.getenv("DECOMPOSER_RETRIES", "1")),
-        "decomposer_reviews": int(os.getenv("DECOMPOSER_REVIEWS", "3")),
-        "attempts": int(os.getenv("ATTEMPTS", "3")),
-        "composer_attempts": int(os.getenv("COMPOSER_ATTEMPTS", "2")),
-        "rounds": int(os.getenv("ROUNDS", "3")),
-        "sized": os.getenv("SIZED", "1") == "1",  # writers also ground their code on the largest example (pipeline size_check)  # decomposer -> writers -> composer again when the composer fails
-    }
 
 
 def parser_with(doc: str, options: list[tuple]) -> argparse.ArgumentParser:
@@ -55,53 +58,75 @@ def parser_with(doc: str, options: list[tuple]) -> argparse.ArgumentParser:
     return parser
 
 
-def setup_logging(file: Path, mode: str = "a", threads: bool = True) -> None:
-    """Log to the terminal and to file (threads: with the name of the thread, for the parallel runs)."""
+def setup_logging(file: Path | None = None, threads: bool = True) -> None:
+    """Log to the terminal (and to file, when given)."""
     where = " %(threadName)s" if threads else ""
-    logging.basicConfig(level=logging.INFO, format=f"%(asctime)s{where} %(levelname)s %(message)s", datefmt="%H:%M:%S",
-                        handlers=[logging.StreamHandler(), logging.FileHandler(file, mode=mode, encoding="utf-8")])
+    handlers = [logging.StreamHandler()] + ([logging.FileHandler(file, encoding="utf-8")] if file else [])
+    logging.basicConfig(level=logging.INFO, format=f"%(asctime)s{where} %(levelname)s %(message)s", datefmt="%H:%M:%S", handlers=handlers)
     logging.getLogger("httpx").setLevel(logging.WARNING)
 
 
-def solve_one(args: argparse.Namespace, llm: LLM, folder: Path) -> None:
-    """Run the pipeline on the problem of the command line and save its outputs in folder; exit 1 when it failed."""
-    logging.info("problem %s, model %s (%s), mcp %s", args.problem, llm.model, llm.provider, args.mcp)
-    result = solve(args.problem.read_text(encoding="utf-8"), llm.ask, report=reporter(args.progress, llm),
-                   tools=llm, mcp=args.mcp, examples=[example_of(f) for f in args.example], **settings())
-    save(result | {"llm": {"model": llm.model, "calls": llm.calls, "tokens": llm.tokens}}, folder)
-    logging.info("%s, %d LLM calls, %d tokens. Output in %s", result["outcome"], llm.calls, llm.tokens, folder)
-    raise SystemExit(1 if result["outcome"] == "FAILED" else 0)
-
-
-def example_of(file: Path) -> tuple[str, str]:
-    """(facts, expected output) of an instance file and of the .expected next to it ("" when missing)."""
-    expected = file.with_suffix(".expected")
-    return file.read_text(encoding="utf-8"), expected.read_text(encoding="utf-8") if expected.exists() else ""
-
-
-def reporter(file: Path | None, llm: LLM):
-    """report(node, label, status, output, sent) of the pipeline: one json line per step in file (None: no report),
-    with the time and the LLM calls and tokens so far."""
-    def report(node: str, label: str, status: str, output: str = "", sent: str = "") -> None:
-        step = {"time": round(time.time()), "node": node, "label": label, "status": status, "output": output[:6000],
-                "calls": llm.calls, "tokens": llm.tokens}
-        with file.open("a", encoding="utf-8") as f:
-            f.write(json.dumps(step) + "\n")
-    return report if file else None
-
-
-def main() -> None:
-    """Entry point."""
-    args = parser_with(__doc__, OPTIONS).parse_args()
+def setup(args: argparse.Namespace) -> tuple[LLM, workers_of.Workers]:
+    """The settings of the command line: the .env, the LLM and the workers (the agent uses the first one)."""
     load_dotenv(args.env or env_file())
     if args.no_stream:
         os.environ["LLM_STREAM"] = "0"
     llm = LLM.from_env()
     llm.model = args.model or llm.model
-    folder = args.out / (args.problem.parent.name if args.problem.stem == "problem" else args.problem.stem)
-    folder.mkdir(parents=True, exist_ok=True)
-    setup_logging(folder / "log.txt", mode="w", threads=False)
-    solve_one(args, llm, folder)
+    found = workers_of.load(args.workers, llm)
+    return found.llms[0], found
+
+
+@contextmanager
+def running(folder: Folder, command: str):
+    """While a command runs: running.json says so (pid, command, start), the progress events of its lane go to
+    live.jsonl, the thread is named after the folder (its lane)."""
+    threading.current_thread().name = str(folder.path)
+    folder.write_json("running.json", {"pid": os.getpid(), "command": command, "start": time.time()})
+    handler = progress.to_file(folder.path / "live.jsonl", lane=str(folder.path))
+    try:
+        yield
+    finally:
+        progress.stop(handler)
+        (folder.path / "running.json").unlink(missing_ok=True)
+
+
+def execute(folder: Folder, command: str, llm: LLM, workers: workers_of.Workers, votes: int = VOTES, k: int | None = None) -> dict:
+    """Run a command on a folder; what it gave: the final encoding and its run, the decomposition or the run."""
+    agent = Agent(folder, llm, workers, votes)
+    with running(folder, command + (f" --encoding-n={k}" if k else "")):
+        try:
+            if command == "run":
+                folder.event("command", f"run --encoding-n={k}" if k else "run")
+                result = agent.run(k)
+                return {"encoding": result["encoding"], "status": result["status"], "report": runner.report(result)}
+            if command == "decompose":
+                folder.event("command", "decompose")
+                found = agent.decompose()
+                return {"subtasks": [s.id for s in found.subtasks]}
+            if command == "code":
+                folder.event("command", "code")
+            k = agent.solve() if command == "solve" else agent.code()
+        except Exception as e:
+            folder.event("error", f"{command} stopped: {e!r}")
+            raise
+        finally:
+            folder.event("end", f"{command} ended: {llm.calls} LLM calls, {llm.tokens} tokens, {llm.cached} from the cache")
+    run = folder.run(k) if k else None
+    return {"encoding": k, "status": run["status"] if run else "none", "report": runner.report(run) if run else "no encoding"}
+
+
+def main() -> None:
+    """Entry point."""
+    args = parser_with(__doc__, OPTIONS).parse_args()
+    setup_logging(threads=False)
+    llm, workers = setup(args)
+    folder = Folder(args.folder)
+    if not (folder.path / "problem.md").exists():
+        raise SystemExit(f"{folder.path} has no problem.md")
+    logging.info("%s on %s: model %s, %d workers (%s), %d votes", args.command, folder.path, llm.model, len(workers.llms), workers.strategy, args.votes)
+    found = execute(folder, args.command, llm, workers, args.votes, args.encoding_n)
+    print(json.dumps({k: v for k, v in found.items() if k != "report"}), found.get("report", ""), sep="\n", flush=True)
 
 
 if __name__ == "__main__":

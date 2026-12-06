@@ -6,6 +6,7 @@ import re
 import subprocess
 import sys
 import threading
+import time
 from collections import Counter
 from dataclasses import dataclass, field
 
@@ -110,7 +111,8 @@ def run_limited(code: str, models: int = 1, timeout: float = 10.0, ground_limit:
     try:
         first = _receive(receive, child, ground_limit)
         if first is None:
-            return {"status": "UNKNOWN", "answers": [], "costs": [], "messages": [f"grounding over {ground_limit:.0f} s"], "error": ""}
+            return {"status": "UNKNOWN", "answers": [], "costs": [], "messages": [f"grounding over {ground_limit:.0f} s"], "error": "",
+                    "times": {"ground": ground_limit}}
         if first != "grounded":  # it ended before grounding (an error), or the child died
             return first
         return _receive(receive, child, timeout + 60) or {"status": "UNKNOWN", "answers": [], "costs": [], "messages": ["no answer"], "error": ""}
@@ -170,17 +172,23 @@ def _run_child(code: str, models: int, timeout: float, send, project: bool = Fal
 
 
 def _solve(code: str, models: int, timeout: float, result: dict, grounded, project: bool = False) -> str:
-    """Ground and solve, adding the models and clingo's messages to result; the status."""
+    """Ground and solve, adding the models, clingo's messages and the seconds of grounding and solving (times) to
+    result; the status."""
     options = [str(models), "--opt-mode=optN"] + (["--project=show"] if project else [])
     ctl = clingo.Control(options, logger=lambda _, message: result["messages"].append(message.strip()))
+    start = time.time()
     ctl.add("base", [], code)
     ctl.ground([("base", [])])
+    result["times"] = {"ground": round(time.time() - start, 3)}
     grounded()
+    start = time.time()
     with ctl.solve(on_model=lambda model: _add_model(result, model), async_=True) as handle:
         if not handle.wait(timeout):
             handle.cancel()
         outcome = handle.get()
+    result["times"]["solve"] = round(time.time() - start, 3)
     result["stats"] = stats_text(ctl.statistics)
+    result["rules"] = ground_rules(ctl.statistics)
     return "SAT" if outcome.satisfiable else "UNSAT" if outcome.unsatisfiable else "UNKNOWN"
 
 
@@ -195,6 +203,14 @@ def stats_text(stats: dict) -> str:
                 f"{solver['choices']:.0f} choices, {solver['conflicts']:.0f} conflicts, {solver['restarts']:.0f} restarts")
     except (KeyError, RuntimeError):
         return ""
+
+
+def ground_rules(stats: dict) -> int:
+    """The rules of the ground program (0 when clingo does not say)."""
+    try:
+        return int(stats["problem"]["lp"]["rules"])
+    except (KeyError, RuntimeError):
+        return 0
 
 
 def _add_model(result: dict, model: clingo.Model) -> None:

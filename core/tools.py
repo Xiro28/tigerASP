@@ -1,0 +1,141 @@
+"""The tools of the agent, on the folder of its problem. They are deterministic: the model gives only contents (a path,
+the text of a file, keywords) and the framework does the rest, so there is no command to get wrong.
+
+    ls                list the files of the folder (or of a folder in it)
+    cat               read a file
+    grep              search the files for a regular expression
+    echo              write a file (never problem.md or an instance)
+    time              measure a run of an encoding file on an instance: seconds of grounding and solving, ground rules
+    clingo            run ASP code (or a file) on an instance, with its templates expanded by dumbo-asp
+    search_templates  the k templates of the library closest to some keywords (core/template_search.py)
+"""
+
+import json
+import re
+
+from core.asp import run_limited, shorten
+from core.folder import PROTECTED, Folder
+from core.templater import expand
+from core.template_search import DESCRIPTION as SEARCH, Search
+
+RESULT_CHARS = 6000  # a result longer than this is cut
+GROUND = 30  # seconds of grounding of a run of the tools
+SOLVE = 30  # seconds of solving of a run of the tools
+MODELS = 3  # answer sets shown by clingo
+ATOMS = 80  # atoms shown of each answer set
+
+
+def spec(name: str, description: str, **params: str) -> dict:
+    """A tool in the format of the chat APIs: string parameters, those written with a trailing ? optional."""
+    properties = {p.rstrip("?"): {"type": "string", "description": d} for p, d in params.items()}
+    required = [p for p in params if not p.endswith("?")]
+    return {"type": "function", "function": {"name": name, "description": description,
+                                             "parameters": {"type": "object", "properties": properties, "required": required}}}
+
+
+class Tools:
+    """The tools of the agent on one folder."""
+
+    def __init__(self, folder: Folder, llm, templates: list):
+        self.folder, self.search = folder, Search(templates, llm)
+
+    def specs(self) -> list[dict]:
+        """The tools, as the LLM gets them."""
+        instance = "the name of an instance of the folder (e.g. c1 for c1.lp), or empty for none"
+        return [spec("ls", "List the files of the problem folder, with their size.", **{"path?": "a folder in it (default: all)"}),
+                spec("cat", "Read a file of the problem folder.", path="its path in the folder"),
+                spec("grep", "Search the files of the folder for a regular expression; the matching lines.", pattern="a Python regular expression",
+                     **{"path?": "a file or folder in it (default: all)"}),
+                spec("echo", "Write a file in the folder (created or replaced). Never problem.md or an instance.", path="its path in the folder",
+                     text="the whole content"),
+                spec("time", "Measure a run of an encoding file on an instance: seconds of grounding and of solving, ground rules.",
+                     path="the encoding file, e.g. encodings/encoding_2.lp", instance=instance),
+                spec("clingo", "Run ASP code with clingo on an instance (templates applied with __apply_template__ are expanded "
+                     "by dumbo-asp first): status, answer sets, errors, seconds, ground rules.",
+                     **{"code?": "the ASP code", "path?": "or a file of the folder with the code", "instance?": instance}),
+                spec("search_templates", SEARCH, keywords="keywords of the piece you need, comma separated")]
+
+    def __call__(self, name: str, args: dict) -> str:
+        """The text result of a tool call; errors are results too."""
+        tools = {"ls": self.ls, "cat": self.cat, "grep": self.grep, "echo": self.echo, "time": self.time,
+                 "clingo": self.clingo, "search_templates": self.search_templates}
+        if name not in tools:
+            return f"unknown tool {name}: use one of {', '.join(tools)}"
+        try:
+            text = tools[name](**{k: str(v) for k, v in args.items() if v is not None})
+        except TypeError as e:
+            return f"wrong arguments for {name}: {e}"
+        except (OSError, ValueError, re.error) as e:
+            return f"error: {e}"
+        return text if len(text) <= RESULT_CHARS else text[:RESULT_CHARS] + "\n... (cut)"
+
+    def ls(self, path: str = "") -> str:
+        lines = self.folder.listing().splitlines()
+        return "\n".join(line for line in lines if line.startswith(path.strip("./"))) or f"nothing in {path}"
+
+    def cat(self, path: str) -> str:
+        file = self.folder.inside(path)
+        if not file.is_file() or not self.folder.visible(file):
+            return f"there is no file {path} (see ls)"
+        return file.read_text(encoding="utf-8", errors="replace")
+
+    def grep(self, pattern: str, path: str = "") -> str:
+        found, regex = [], re.compile(pattern)
+        root = self.folder.inside(path or ".")
+        files = [root] if root.is_file() else sorted(f for f in root.rglob("*") if f.is_file() and self.folder.visible(f))
+        for f in files:
+            for n, line in enumerate(f.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+                found += [f"{f.relative_to(self.folder.path)}:{n}: {line}"] if regex.search(line) else []
+        return "\n".join(found) or "no match"
+
+    def echo(self, path: str, text: str) -> str:
+        relative = self.folder.inside(path).relative_to(self.folder.path)
+        if len(relative.parts) == 1 and str(relative).endswith(PROTECTED):
+            return f"{path} is an input of the problem: it cannot be written"
+        if not self.folder.visible(self.folder.inside(path)):
+            return f"{path} is a file of the framework: it cannot be written"
+        self.folder.write(str(relative), text)
+        return f"written {relative} ({len(text)} characters)"
+
+    def time(self, path: str, instance: str = "") -> str:
+        code = self.cat(path)
+        if code.startswith("there is no file"):
+            return code
+        result = self.run(code, instance)
+        if isinstance(result, str):
+            return result
+        times = result.get("times", {})
+        return (f"{result['status']}: grounding {times.get('ground', '-')} s, solving {times.get('solve', '-')} s, "
+                f"{result.get('rules', 0)} ground rules" + (f"; {result['error']}" if result["error"] else ""))
+
+    def clingo(self, code: str = "", path: str = "", instance: str = "") -> str:
+        code = code or (self.cat(path) if path else "")
+        if not code.strip():
+            return "give the code, or the path of a file with it"
+        result = self.run(code, instance)
+        if isinstance(result, str):
+            return result
+        lines = [f"status: {result['status']}", f"seconds: {json.dumps(result.get('times', {}))}, ground rules: {result.get('rules', 0)}"]
+        lines += [f"error: {result['error']}"] if result["error"] else []
+        lines += [f"clingo says: {m}" for m in result["messages"][:10]]
+        lines += [f"answer sets (at most {MODELS}, the optimal ones when it optimizes):\n{shorten(result['answers'][-MODELS:], ATOMS)}"] if result["answers"] else []
+        return "\n".join(lines)
+
+    def run(self, code: str, instance: str) -> dict | str:
+        """clingo on code with its templates expanded and the facts of an instance; a text when it cannot run."""
+        program, error, _ = expand(code, self.folder.templates())
+        if error:
+            return error
+        facts = ""
+        if instance.strip():
+            instances = self.folder.instances()
+            name = instance.strip().removesuffix(".lp")
+            if name not in instances:
+                return f"there is no instance {instance} (the instances: {', '.join(instances)})"
+            facts = instances[name]
+        optimize = "#minimize" in program or "#maximize" in program or ":~" in program
+        return run_limited(program + "\n" + facts, models=0 if optimize else MODELS, timeout=SOLVE, ground_limit=GROUND)
+
+    def search_templates(self, keywords: str) -> str:
+        found = self.search(keywords)
+        return re.sub(r'^- "', '- "@dumbo/', found, flags=re.M) if found.startswith("- ") else found
