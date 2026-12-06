@@ -16,7 +16,7 @@ The folder:
 - templates/: the template made of each implemented subtask (S1.lp), its tests (S1.tests.yaml) and their results with
   its measurements (S1.json).
 
-The tools: ls, cat and grep read the folder; echo writes a file (notes, test facts); clingo runs code or a file on an
+The tools: ls, cat and grep read the folder (cat gives a long file in blocks, next_block the next one); echo writes a file (notes, test facts); clingo runs code or a file on an
 instance and shows the answer sets; time measures an encoding file on an instance; search_templates finds templates in
 the library of tested templates; think reasons on a question and gives back your conclusions. You answer
 without reasoning: when something needs thought, call think first.

@@ -363,7 +363,7 @@ class Agent:
 
         async def use(tool: str, args: dict) -> str:
             key = f"{tool} {json.dumps(args, sort_keys=True)}"
-            if key in done:
+            if key in done and tool != "next_block":  # next_block gives another block at each call
                 result = SAME
             elif tool == "think":
                 result = await asyncio.to_thread(self.think, llm, messages, str(args.get("question") or ""))

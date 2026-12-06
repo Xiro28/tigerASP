@@ -90,6 +90,7 @@ Attempts done: 2. List of failures:
 |---|---|
 | `ls` | lists the files of the folder |
 | `cat` | reads a file, in blocks (see below) |
+| `next_block` | the next block of the file being read |
 | `grep` | searches the files |
 | `echo` | creates or writes a file |
 | `time` | measures the runs, to compare versions |
@@ -99,7 +100,7 @@ Attempts done: 2. List of failures:
 
 **Deterministic tools:** wherever possible the model provides only the content (a path, the text of a file) and the framework builds the command. This avoids syntax errors in the commands.
 
-**Files in blocks.** `cat` gives a file in blocks, not whole, so that a long file (a large instance, a long encoding) does not fill the conversation with tokens. A block is at most 80 lines and 3,000 characters. A file that fits in one block comes whole. Otherwise the result ends with where the block is and how to get the next one, for example `... lines 1-80 of 200; the next block: cat with path instances/c9.lp and start 81`. The agent reads the next block only if it needs it.
+**Files in blocks.** `cat` gives a file in blocks, not whole, so that a long file (a large instance, a long encoding) does not fill the conversation with tokens. A block is at most 80 lines and 3,000 characters. A file that fits in one block comes whole. Otherwise `cat` gives the first block, which ends with `... (more of this file: call next_block)`, and the `next_block` tool, with no arguments, gives the next block of the same file, up to `... (the end of the file)`. No line numbers to handle: the agent calls `next_block` only if it needs more.
 
 **Reasoning as a tool (`think`).** The agent answers **without thinking**: it turns reasoning on itself, when needed, by calling the `think` tool with a question (for example which strategy to use, or why an encoding fails).
 

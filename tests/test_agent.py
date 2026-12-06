@@ -263,7 +263,8 @@ def test_cat_gives_a_long_file_in_blocks(folder):
     tools("echo", {"path": "notes/long.lp", "text": "\n".join(f"p({i})." for i in range(1, 201))})
     first = tools("cat", {"path": "notes/long.lp"})
     assert first.startswith("p(1).") and f"p({BLOCK_LINES})." in first and f"p({BLOCK_LINES + 1})." not in first
-    assert f"lines 1-{BLOCK_LINES} of 200; the next block: cat with path notes/long.lp and start {BLOCK_LINES + 1}" in first
-    last = tools("cat", {"path": "notes/long.lp", "start": "161"})
-    assert last.startswith("p(161).") and "lines 161-200 of 200 (the end of the file)" in last
-    assert "start must be between 1 and 200" in tools("cat", {"path": "notes/long.lp", "start": "300"})
+    assert first.endswith("... (more of this file: call next_block)")
+    assert tools("next_block", {}).startswith(f"p({BLOCK_LINES + 1}).")
+    last = tools("next_block", {})
+    assert last.startswith(f"p({2 * BLOCK_LINES + 1}).") and last.endswith("p(200).\n... (the end of the file)")
+    assert tools("next_block", {}).startswith("no file is being read")

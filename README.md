@@ -25,7 +25,7 @@ analysis ─► A: direct encoding ─► run on the instances ─► correct: d
 | `debugger.py`, `debugger.html` | the web page: run graph, history, live view, terminal, "Come funziona" |
 | `core/agent.py` | the agent: analysis, direct encodings, vote, choice and implementation of subtasks, final encoding, blame |
 | `core/folder.py` | the problem folder: its layout, encodings, runs, failures, votes, subtasks, templates, conversations, history |
-| `core/tools.py` | the tools: `ls`, `cat` (in blocks), `grep`, `echo`, `time`, `clingo` (templates expanded), `search_templates`, `think` (reasoning: the agent answers without it and calls it when needed) |
+| `core/tools.py` | the tools: `ls`, `cat` (a long file in blocks), `next_block`, `grep`, `echo`, `time`, `clingo` (templates expanded), `search_templates`, `think` (reasoning: the agent answers without it and calls it when needed) |
 | `core/runner.py` | runs an encoding on the instances, checks the answers, counts the ground rules by origin and by rule of the encoding (AST, with lines) |
 | `core/templater.py` | the template of a subtask; expansion of `__apply_template__` calls, one by one, with the origin of every predicate |
 | `core/vote.py` | a decision by vote: one boolean field, asked N times with a JSON schema |
