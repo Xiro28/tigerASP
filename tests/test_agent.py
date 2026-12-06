@@ -247,11 +247,11 @@ class RepeatingLLM(FakeLLM):
         return super().chat(messages, tools, think, schema)
 
 
-def test_one_think_per_turn_and_a_repeated_call_is_not_run(folder):
-    from core.agent import ONE_THINK, SAME
+def test_a_repeated_call_is_not_run(folder):
+    from core.agent import SAME
     assert Agent(folder, RepeatingLLM()).solve() == 1
     saved = json.loads(sorted((folder.path / "conversations").glob("*_code.json"))[-1].read_text())
     results = [(m["tool_name"], m["content"]) for m in saved if m["role"] == "tool"]
-    assert [c for n, c in results if n == "think"] == ["Guess the colour of every node.", ONE_THINK]
+    assert [c for n, c in results if n == "think"] == ["Guess the colour of every node."] * 2  # two thinks, both run
     clingo = [c for n, c in results if n == "clingo"]
     assert "status: SAT" in clingo[0] and clingo[1] == SAME

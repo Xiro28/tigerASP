@@ -27,8 +27,8 @@ ADAPT = ("\n\nA template whose predicates have other arguments than yours (a pai
          "cell((R,C),V).). Try it with clingo before you write the code it already has.")
 THINK = ("Reason step by step on a question, with all the time you need: your answers are written without reasoning, "
          "so call this when something needs thought (the choice of a strategy, why an encoding fails, a hard rule). "
-         "The result is your conclusions; your reasoning itself is not kept. One think at a time: before you call it "
-         "again, read the result of your last think, which may already hold the whole solution.")
+         "The result is your conclusions; your reasoning itself is not kept. Before you call it again, read the result "
+         "of your last think: it may already hold the whole solution.")
 GROUND = 30  # seconds of grounding of a run of the tools
 SOLVE = 30  # seconds of solving of a run of the tools
 MODELS = 3  # answer sets shown by clingo

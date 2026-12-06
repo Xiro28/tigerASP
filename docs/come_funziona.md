@@ -95,7 +95,7 @@ Decomposer, checker, template_test_generator e voti ragionano come dice `THINK`.
 Regole su `think`:
 
 - **Dentro `think` non ci sono tool.** Il prompt lo dice: il modello deve chiudere con le conclusioni e il codice intero, non con "ora scrivo l'encoding e lo provo" (su sudoku un `think` finiva così, senza conclusioni).
-- **Un `think` alla volta.** Prima di chiamarne un altro, il modello deve leggere il risultato dell'ultimo `think`: può già contenere tutta la soluzione. Un secondo `think` nello stesso turno non parte, e il risultato lo dice.
+- **Prima si legge l'ultimo `think`.** La descrizione del tool dice al modello di leggere il risultato dell'ultimo `think` prima di chiamarne un altro: può già contenere tutta la soluzione.
 
 **Chiamate ripetute.** Una chiamata uguale a una già fatta nel passo (stesso tool, stessi argomenti, nessun file scritto nel frattempo) non viene rieseguita: il risultato dice che è lo stesso di prima e chiede di cambiare codice o rispondere. Senza ragionamento, su ball_sort e sudoku l'agente ripeteva lo stesso `clingo` 5–7 volte.
 

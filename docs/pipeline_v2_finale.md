@@ -107,7 +107,7 @@ Attempts done: 2. List of failures:
 - Why: with thinking always on, in the benchmark of 2026-12-06 almost every step of ball_sort ended with an empty answer. The model reasoned for 5–10 minutes and wrote nothing. Every empty answer became an encoding that does not run, and some counted as attempts.
 - The other calls stay as `THINK` says: decomposer, checker, template_test_generator and votes.
 - **No tools inside `think`.** The think prompt says so: the model must end with its conclusions and the whole code, not with what it would do next. On sudoku (2026-12-06) a `think` ended with "Let me write the encoding and test." and gave no conclusions.
-- **One `think` at a time.** Before calling `think` again, the model must read the result of its last `think`: it may already hold the whole solution. A second `think` in the same turn is not run; its result says to read the one above first.
+- **Read the last `think` first.** The tool's description tells the model to read the result of its last `think` before calling it again: it may already hold the whole solution.
 
 **Repeated calls.** A tool call identical to an earlier one in the same step (same tool, same arguments, no file written since) is not run again. Its result says it is the same as above, and asks the agent to change the code or answer. Without reasoning, the agent repeated the same `clingo` call 5–7 times in a row on sudoku and ball_sort.
 

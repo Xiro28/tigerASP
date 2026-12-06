@@ -64,7 +64,7 @@ The decomposer, its checker, the test generator and the votes reason as `THINK` 
 Rules around `think`:
 
 - **No tools inside it.** Its prompt says that the model cannot read or run anything there, and must end with its conclusions and the whole code, not with its next action. On sudoku a `think` reasoned 2,210 characters, ended with "Let me write the encoding and test." and wrote no conclusions.
-- **One per turn.** A second `think` in the same turn is not run. Its result is: "Not run: one think at a time. Read the result of the think above first: it may already hold the whole solution. Call think again only for what it leaves open."
+- **Read the last one first.** The tool's description ends with: "Before you call it again, read the result of your last think: it may already hold the whole solution."
 
 **Repeated calls.** A call identical to an earlier one in the step (same tool, same arguments) is not run when no file was written since (`echo` clears the record). Its result is: "Not run: you made this same call before (and no file changed since), so its result is the same as above. Change the code or the arguments, or answer." Without reasoning, the agent repeated one `clingo` call 7 times on ball_sort and 5 times on sudoku, until the turn limit.
 
