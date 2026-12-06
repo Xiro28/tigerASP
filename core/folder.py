@@ -31,6 +31,7 @@ from core.decomposer import Decomposition, Subtask
 
 INTERNAL = {"history.jsonl", "live.jsonl", "running.json", "terminal.log", "conversations"}  # not shown to the agent
 PROTECTED = ("problem.md", ".lp", ".expected")  # files the agent never writes (in the top folder)
+FRAMEWORK = {"encodings", "runs", "subtasks", "templates", "votes", "failures.json", "analysis.json"}  # written only by the framework
 _lock = threading.Lock()
 
 

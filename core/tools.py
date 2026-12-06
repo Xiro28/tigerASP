@@ -14,7 +14,7 @@ import json
 import re
 
 from core.asp import run_limited, shorten
-from core.folder import PROTECTED, Folder
+from core.folder import FRAMEWORK, PROTECTED, Folder
 from core.templater import expand
 from core.template_search import DESCRIPTION as SEARCH, Search
 
@@ -46,7 +46,8 @@ class Tools:
                 spec("cat", "Read a file of the problem folder.", path="its path in the folder"),
                 spec("grep", "Search the files of the folder for a regular expression; the matching lines.", pattern="a Python regular expression",
                      **{"path?": "a file or folder in it (default: all)"}),
-                spec("echo", "Write a file in the folder (created or replaced). Never problem.md or an instance.", path="its path in the folder",
+                spec("echo", "Write a file in the folder (created or replaced): notes, facts to try. Never problem.md, an instance or "
+                     "a file of the framework (encodings/, runs/, subtasks/, templates/, votes/, failures.json, analysis.json).", path="its path in the folder",
                      text="the whole content"),
                 spec("time", "Measure a run of an encoding file on an instance: seconds of grounding and of solving, ground rules.",
                      path="the encoding file, e.g. encodings/encoding_2.lp", instance=instance),
@@ -92,8 +93,9 @@ class Tools:
         relative = self.folder.inside(path).relative_to(self.folder.path)
         if len(relative.parts) == 1 and str(relative).endswith(PROTECTED):
             return f"{path} is an input of the problem: it cannot be written"
-        if not self.folder.visible(self.folder.inside(path)):
-            return f"{path} is a file of the framework: it cannot be written"
+        if not self.folder.visible(self.folder.inside(path)) or relative.parts[0] in FRAMEWORK:
+            return (f"{path} is written by the framework, it cannot be written: your answer gives the code, and the framework "
+                    "saves it; write your own files elsewhere (e.g. notes/)")
         self.folder.write(str(relative), text)
         return f"written {relative} ({len(text)} characters)"
 

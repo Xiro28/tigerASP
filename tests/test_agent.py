@@ -164,6 +164,7 @@ def test_the_tools_read_and_write_only_the_folder_and_run_the_templates(folder):
     tools = Tools(folder, FakeLLM(), [])
     assert "i1.lp" in tools("ls", {}) and "problem.md" in tools("ls", {}) and "history" not in tools("ls", {})
     assert tools("echo", {"path": "problem.md", "text": "x"}).endswith("cannot be written")
+    assert "written by the framework" in tools("echo", {"path": "encodings/encoding_1.lp", "text": "x"})
     assert tools("echo", {"path": "notes/plan.md", "text": "plan"}).startswith("written") and tools("cat", {"path": "notes/plan.md"}) == "plan"
     assert "outside the folder" in tools("cat", {"path": "../x"}) and "i1.lp:1:" in tools("grep", {"pattern": "edge\\(d"})
     s1 = Subtask("S1", "reach", "", ["link/2", "origin/1"], ["reached/1"], code=S1)

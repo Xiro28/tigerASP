@@ -1,142 +1,140 @@
-# Come funziona tigerASP (v53)
+# Come funziona tigerASP (v2)
 
-*Aggiornato al 3 dicembre 2026, versione 53 di `bench.py`. Il diagramma è nella voce "Architettura"; i dettagli tecnici sono nel README (in inglese); i prompt sono nelle voci qui a sinistra, letti dal disco così come vengono inviati.*
+*Aggiornato al 6 dicembre 2026, versione 100 di `bench.py` (tigerASP v2, branch `main`; la v1 è nel branch `v1`). I dettagli tecnici sono nella voce "The agent, step by step" (in inglese); la specifica è nella voce "Specifica della v2"; i prompt sono nelle voci qui a sinistra, letti dal disco così come vengono inviati.*
 
-tigerASP prende il testo di un problema (`problem.md`) e produce un programma ASP per clingo. Lo fa dividendo il problema in pezzi piccoli e generici (subtask), scrivendo ogni pezzo separatamente e mettendoli insieme con dumbo-asp.
+tigerASP prende il testo di un problema e produce un encoding ASP per clingo. Nella v2 lo fa **un solo agente** (un LLM con dei tool) che lavora nella **cartella del problema**. Lo stato sta solo nei file: a ogni passo l'agente riparte da una conversazione nuova, con la lista dei file della cartella e il compito del passo; tutto quello che produce viene salvato lì.
 
 ## Il flusso
 
 ```
-problema ─► decomposer ⇄ search_templates (libreria di 30 template)
-               │
-               ▼
-          subtask neutri (goal, description, in, visible, rename, adapters, templates)
-               ▲              │
-               └─ corretti ◄──┤ checker: ogni subtask da solo, poi l'insieme
-                              │
-          test di ogni subtask: quelli del template della libreria, altrimenti il template designer
-                              │
-          writer per ogni subtask (2 alla volta) ⇄ run_code (controlli + test + dimensione)
-                              │
-          assemble ─► clingo sugli esempi ─► LLM del composer (con clingo) ─► OK: program.lp
-             ▲               ▲                  │ │ problemi nel codice
-             │               └── rewire: il composer corregge renaming e adapter da sé
-             └── il writer del subtask lo corregge ◄┘
-                              │ ancora errori
-          al decomposer solo i subtask falliti, ognuno come problema a sé (fino a 3 round in tutto)
+analisi ─► A: encoding diretto ─► run sulle istanze ─► corretto: fine
+              │  errori di clingo: corretti subito (max 3 di fila), non sono tentativi
+              │  risultato sbagliato: tentativo F<n> ─► voto {"continue_fixing": bool} × N
+              │         ├─ maggioranza true: un altro encoding diretto (con la lista dei fallimenti)
+              │         └─ false, o 5 tentativi: decomposizione
+          └─► B: decomposizione (decomposer + checker della v1) ─► subtasks/
+                     │  l'agente sceglie quali subtask implementare ─► subtasks/chosen.json
+                     │  per ogni subtask scelto: test (libreria o template_test_generator) ─► codice ─► template tiger/S<k>
+                     ▼
+               encoding finale: l'agente applica i template che vuole (+ regole sue) ─► run
+                     │ sbagliato: la colpa va a un subtask (statistiche di grounding, altrimenti lo sceglie l'agente)
+                     └─ quel subtask viene reimplementato, poi un nuovo encoding finale (max 5 tentativi)
 ```
 
-## I ruoli
+## La cartella del problema
 
-**Decomposer** (`core/decomposer.py`). Divide il problema in subtask indipendenti. Ogni subtask è un pattern generico con un'interfaccia sua (per esempio in: `edge/2`, `start/1`; out: `reach/1`), scritto senza conoscere il problema né gli altri subtask. Il decomposer scrive anche il *renaming*, cioè come i nomi del subtask diventano i predicati del problema, e gli *adapter*, regole che rimodellano un input quando ha un'altra forma.
+| file | cosa contiene |
+|---|---|
+| `problem.md`, `<nome>.lp`, `<nome>.expected` | il problema e le istanze; l'agente non può scriverli |
+| `analysis.json` | la scelta iniziale: `{"decompose": false, "why": "..."}` |
+| `encodings/encoding_K.lp` (+ `.json`) | gli encoding, numerati da 1; il json dice passo, fase, strategia e conversazione |
+| `runs/encoding_K.json` | come è andato l'encoding K su ogni istanza: esito, secondi di grounding e solving, regole ground divise per origine |
+| `failures.json` | i tentativi falliti: `F1`, `F2`, ... con la strategia e cosa è andato storto |
+| `votes/vote_K.json` | i voti: le N risposte, la probabilità e la decisione |
+| `subtasks/` | la decomposizione (un json per subtask) e `chosen.json` |
+| `templates/S<k>.lp` | il template di un subtask, con i suoi test (`.tests.yaml`) e le misure (`.json`) |
+| `conversations/` | ogni conversazione con il LLM, in ordine (l'agente non la vede) |
+| `history.jsonl` | i comandi e le azioni, mostrati in diretta dalla pagina (l'agente non la vede) |
 
-- Non vede il catalogo dei template: lo cerca con il tool `search_templates`, dando parole chiave ("graph, reachability, acyclic").
-- La ricerca restituisce gli 8 template più vicini per embedding (`qwen3-embedding:8b`, scelto nello studio sugli embedder).
-- Per un subtask può nominare uno o più template della libreria.
-- Una risposta malformata (un in non rinominato, due subtask che definiscono lo stesso predicato, un output che nessuno definisce) gli viene rimandata.
+L'agente può scrivere file suoi (note, prove) ma non i file del framework: gli encoding, per esempio, li salva il codice dalla sua risposta, così la numerazione resta giusta.
 
-**Checker della decomposizione** (stesso file). Prima valuta ogni subtask da solo, con il solo problema accanto, poi l'insieme. Risponde OK oppure con la decomposizione corretta, che viene ricontrollata, per al massimo 3 round.
+## I passi
 
-**Test di ogni subtask.**
+**Analisi.** L'agente legge il problema e le istanze, e risponde in JSON (structured output, schema `{"decompose": bool, "why": string}`): encoding diretto (A) o decomposizione (B). In questo passo non scrive codice.
 
-- Un subtask che applica un solo template della libreria riceve i test di quel template: quelli di dumbo-asp, più quelli scritti per tigerASP per i template che non ne avevano.
-- Gli altri subtask ricevono 2-3 test dal **template designer** (`core/template_designer.py`), scritti prima del codice: fatti inventati sugli input e tutti gli answer set attesi. Un test inutilizzabile (atomi fuori dall'interfaccia, fatti che clingo non legge, o un fatto ripetuto: `val(3). val(3).` è un fatto solo e non può sommare a 6) torna una volta al designer con il motivo.
+**A: encoding diretto.** L'agente cerca i template della libreria (`search_templates`, i k più vicini), li applica e scrive il resto; prova il codice con il tool `clingo` mentre lo scrive. L'encoding finale della risposta viene salvato e girato su tutte le istanze della cartella.
+- Un errore di clingo (sintassi, grounding) **non è un tentativo**: l'agente lo corregge subito, al massimo 3 volte di fila; poi l'encoding conta come tentativo fallito.
+- Un risultato sbagliato **è un tentativo**. Ogni nuovo compito comincia con `Attempts done: N. List of failures:` e la lista `- F1: encoding 1, <strategia> -> <cosa è andato storto>`.
+- Dopo ogni tentativo fallito decide un **voto**: la stessa domanda viene fatta N volte (default 3, `--votes`) con lo schema `{"continue_fixing": bool}`. Con la maggioranza (≥ 2 su 3) si continua a correggere, altrimenti si decompone. Dopo 5 tentativi si decompone comunque.
 
-**Writer** (`core/agent.py`). Scrive il codice ASP di un subtask, decide come e spiega il metodo in `<how>`.
+**B: decomposizione.** Il decomposer della v1, con il suo checker, scrive i subtask in `subtasks/` (goal, description, in, visible, template della libreria che lo implementano). Non scrive più renaming né adapter: li sceglie l'agente quando applica i template. Poi l'agente legge i subtask e sceglie quali implementare (JSON con l'elenco degli id): un pezzo troppo piccolo può scriverlo direttamente nell'encoding finale.
 
-- Lavora in una sola conversazione e ha il tool `run_code`, che esegue sul suo codice:
-  - i controlli del pezzo: parsing, interfaccia, aggregati, grounding;
-  - i test del subtask;
-  - la misura della dimensione.
-- Ha al massimo 3 tentativi.
-- Ci sono due writer al lavoro insieme: ognuno parte su un subtask quando i subtask da cui legge sono già scritti.
+**Implementazione di un subtask.** Prima i test: quelli del template della libreria quando il subtask ne applica esattamente uno che li ha, altrimenti li scrive il **template_test_generator** (il template designer della v1). Poi l'agente scrive il codice; il codice controlla il subtask con clingo e lo gira sui test. Se passa diventa il template `tiger/S<k>`, con le misure di ogni test (secondi, regole ground). I test falliti sono tentativi di quel subtask (max 5). Con la strategia `subtasks` dei worker i subtask vengono implementati in parallelo, uno per server.
 
-**Dimensione.**
+**Encoding finale.** Non c'è più il composer né gli adapter: l'agente sceglie quali template applicare (`__apply_template__("tiger/S1", (in, pred), ...)`), può aggiungere regole sue e vede l'encoding diretto fallito. Quando l'encoding finale è sbagliato, la colpa va a un subtask:
+- se un'istanza è troppo grande o troppo lenta e un subtask fa almeno metà delle regole ground, la colpa è sua (le statistiche sono divise per origine con l'AST: ogni predicato è attribuito al template che lo definisce);
+- altrimenti l'agente sceglie il subtask colpevole (JSON con un enum degli id), oppure `none` (le regole sue).
 
-- Dopo i test, il codice viene messo a terra (grounding) sull'istanza più grande che il framework vede, insieme ai subtask che gli danno gli input.
-- Se un predicato produce più di 100.000 regole ground, il writer riceve il conteggio e riscrive il codice solo per questo problema ("specific").
-- Dopo 2 misure "troppo grande" il writer si ferma, e il subtask torna al decomposer.
+Il subtask colpevole viene reimplementato con i suoi fallimenti, poi si scrive di nuovo l'encoding finale, fino a 5 tentativi.
 
-**Stato di ogni subtask** (v50): passato, senza test, tenuto con test falliti, tenuto troppo grande, scartato. Un subtask scartato fa fallire la run; i costi (weak constraint) di subtask diversi si sommano sempre, perché ognuno porta il suo id nel tupla.
+## I comandi
 
-**Templater** (`core/templater.py`, senza LLM). Il codice accettato diventa un template di dumbo-asp (`tiger/Sk`), con i predicati ausiliari resi locali.
+Si danno dal terminale sotto il grafo, oppure con `python run.py CARTELLA <comando>`:
 
-**Composer** (`core/composer.py`). È un solo agente: assembla, esegue, giudica e corregge il wiring.
+| comando | cosa fa |
+|---|---|
+| `solve` | un giro completo, fino a un encoding finale (anche sbagliato) |
+| `decompose` | solo la decomposizione |
+| `code` | l'encoding finale: dalla decomposizione, se c'è (implementa solo i subtask scelti che non hanno ancora un template), altrimenti un encoding diretto |
+| `run --encoding-n=K` | gira l'encoding K sulle istanze (senza `--encoding-n`, l'ultimo) |
 
-- Assembla i template applicati con il loro renaming e lo esegue con clingo sugli esempi: l'esempio del problema e le 2 istanze viste, la più piccola e la più grande. Il grounding ha 30 s, la risoluzione 120 s.
-- Poi il suo **LLM** giudica sempre il programma: ha clingo come tool (`run_clingo`, `run_program`) e segnala solo problemi che ha mostrato con clingo. Fino alla v53 questo ruolo si chiamava Validate.
-- Corregge da sé il **wiring** (renaming e adapter, al massimo 6 regole per subtask), dalla v53: con il tool `rewire` il programma viene riassemblato e rieseguito subito e il composer vede il nuovo risultato; i wiring scritti nella risposta vengono applicati e ricontrollati al round dopo. Fino alla v52 lo faceva un secondo LLM, lo shallow fixer.
-- I problemi nel codice di un subtask tornano al suo writer, che continua la propria conversazione.
-- Ha al massimo 2 round di correzioni.
+I tentativi si contano dai file, quindi si sommano tra comandi diversi sulla stessa cartella.
 
-**Di nuovo al decomposer, solo per quello che è fallito.** Se il programma ha ancora errori, il round successivo decompone di nuovo solo i subtask falliti: quelli nominati dal composer, quelli misurati troppo grandi da clingo e quelli scartati.
+## I tool dell'agente
 
-- Ogni subtask fallito diventa un **problema a sé**: il suo obiettivo e la sua descrizione, i suoi `in` come fatti dati, i suoi `visible` come output da definire, e il motivo per cui il suo codice è fallito.
-- Va al decomposer in una conversazione nuova, con lo stesso system prompt e lo stesso checker.
-- I nuovi subtask prendono il suo posto sulla stessa interfaccia. Un predicato tra di loro che il resto del programma usa già viene rinominato (`nome_s2`).
-- Gli altri subtask restano come sono, con il loro codice e la conversazione del loro writer: non vengono riscritti.
-- Solo se nessun subtask è nominato (è fallito il collegamento) la conversazione del decomposer continua con gli errori e tutto il problema viene decomposto di nuovo.
-- Al massimo 3 round in tutto.
-- Le decomposizioni dei round falliti restano nella run (`earlier_rounds` in `live.json` e `result.json`), con il codice, i test, gli errori e il motivo del fallimento. Il grafo le disegna in grigio sopra quella attuale; il pulsante "Giri precedenti" le porta in vista.
+Sono deterministici: il modello dà solo i contenuti (un percorso, un testo, delle parole chiave), il resto lo fa il codice.
 
-## Memoria delle conversazioni (v51, v52)
+| tool | cosa fa |
+|---|---|
+| `ls`, `cat`, `grep` | leggono la cartella (senza i file interni) |
+| `echo` | scrive un file dell'agente (mai `problem.md`, un'istanza o un file del framework) |
+| `time` | secondi di grounding e solving e regole ground di un encoding su un'istanza |
+| `clingo` | gira codice ASP su un'istanza, dopo aver espanso i template con dumbo-asp (`tiger/S<k>` della cartella e `@dumbo/...` della libreria) |
+| `search_templates` | i k template della libreria più vicini a delle parole chiave (embedding) |
 
-Ogni ruolo (decomposer, checker, template designer, writer, composer) tiene della sua conversazione solo il **primo messaggio** (il compito: il problema, il subtask, il programma) e l'**ultimo turno** (l'ultimo messaggio inviato, con le chiamate ai tool e la risposta). I turni in mezzo vengono scartati. Con `CONVERSATION=all` si torna a tenere tutto, come fino alla v50. Il checker riceve le valutazioni dei singoli subtask in testa al messaggio con cui controlla la decomposizione intera.
+Il risultato di un tool è tagliato a 4.000 caratteri; il `clingo` dei tool si ferma dopo 30 s di grounding e 30 s di solving. Dopo 12 turni con tool l'agente deve rispondere.
 
-I **writer** tengono ancora meno (v52): dentro un tentativo solo l'ultimo `run_code` con il suo risultato (il codice provato prima viene scartato); tra un tentativo e l'altro il loro subtask, l'ultimo messaggio ricevuto e la loro ultima risposta con il codice, senza le chiamate ai tool. Le conversazioni di tutti i ruoli sono in `core/conversation.py`.
+## Un esempio reale
 
-Con `WRITER_THINK=plan` (v53; di default `all`) un writer ragiona solo nella prima chiamata di ogni turno, cioè sulla strategia (il compito, il risultato dei controlli, i problemi trovati dal composer); le chiamate dopo un risultato di `run_code` vanno senza ragionamento e scrivono il codice dalla strategia già pensata. Nella cache del 1° dicembre quelle chiamate erano il 56% del tempo dei writer. Con gpt-oss il ragionamento non si spegne.
+Graeco-Latin su `qwen3.8:27b` (6 dicembre): l'analisi sceglie l'encoding diretto ("It's a single coherent constraint problem…"); l'agente legge il problema e le istanze, prova il codice con `clingo` su tre istanze e risponde. L'encoding 2 è corretto su 3/3 istanze:
 
-## Cosa vede il framework, cosa no
+```
+- example: SAT, grounding 0.003 s, solving 0.002 s, 457 ground rules (counted by origin: encoding 16, instance 5)
+- i2_size5: SAT, grounding 0.005 s, solving 0.002 s, 700 ground rules (counted by origin: encoding 22, instance 8)
+- u1_size2: UNSAT, grounding 0.001 s, solving 0.001 s, 131 ground rules (counted by origin: encoding 6, instance 1)
+```
 
-- Vede il testo del problema, il suo esempio e 2 istanze: la più piccola e la più grande.
-- Le altre istanze sono **nascoste**: servono solo a dare il punteggio. Il riepilogo riporta sia il totale sia le sole nascoste.
-- Il testo dei problemi contiene solo la definizione, senza suggerimenti aggiunti. Restano le correzioni delle ambiguità del testo originale del contest.
+In tutto 9 chiamate al LLM e 35.770 token.
+
+## La pagina
+
+- **Barra in alto**: la raccolta (le esecuzioni singole o un benchmark), la run da aprire, il riepilogo del benchmark, e "Crea" per una cartella nuova da un problema del benchmark. In alto a destra, i comandi in esecuzione adesso.
+- **Grafo**: la catena di quello che l'agente ha fatto (problema, analisi, encoding, voti, decomposizione, encoding finali) in ordine di tempo; i subtask sotto la decomposizione; le linee tratteggiate dai subtask agli encoding che ne applicano il template; il nodo "In corso" mentre un comando gira. Un clic apre il pannello del nodo (codice, esecuzione per istanza con le regole per origine, tentativi, conversazioni); i nodi si trascinano.
+- **Storia** (a sinistra): i comandi e le azioni della run, in diretta, con quello che il LLM sta facendo adesso.
+- **Terminale** (sotto il grafo): `solve`, `decompose`, `code`, `run --encoding-n=K`, `stop`, `help`, `clear`.
+
+## Worker e benchmark
+
+I server LLM e la strategia si danno con un file JSON (`--workers`, come `workers.example.json`):
+
+- `multi-problem`: ogni worker lavora su un problema alla volta (bench);
+- `subtasks`: i problemi uno alla volta, e i subtask di un problema distribuiti sui worker.
+
+Il bench (`bench.py`) prepara per ogni problema una cartella con il testo, l'esempio e le 2 istanze viste (la più piccola e la più grande), lancia `solve` e dà il punteggio all'encoding finale su tutte le istanze, con le stesse regole della v1 (riferimento, soluzione ufficiale, checker del contest). Le altre istanze restano **nascoste**. La baseline (`agentic-asp-solver`, branch main, con i suoi prompt) non vede nessuna istanza. I testi dei problemi contengono solo la definizione.
 
 ## Modello e server
 
-- Il LLM è `qwen3.8:27b`, con reasoning attivo, temperature 0 e seed 0.
-- Il contesto è quello di default del server (`NUM_CTX=0`): 262.144 token con Ollama 0.40.11. Fino alla v50 le run usavano 131.072 token.
-- I server sono quattro Ollama: laia-1 gpu-0 (remoto, con chiave) e laia-3 gpu-0, gpu-1 e gpu-2. Ogni worker del bench usa un server e lavora su un problema alla volta.
-- Il bench *reduced-thinking* (2 dicembre) gira solo su laia-1, dove il reasoning ha un budget forzato di 32k token, con un solo worker e un solo writer alla volta (`WRITERS=1`).
-- Le risposte del LLM sono salvate in una cache sqlite (`cache/llm.sqlite`, o quella data da `LLM_CACHE`), indicizzata su tutti i messaggi.
-- L'embedder della ricerca è `qwen3-embedding:8b` sullo stesso server del worker.
-
-## La baseline
-
-La baseline è `agentic-asp-solver` (branch main, senza modifiche), con i suoi due prompt: solver e validator.
-
-- `baseline_clingo` è la stessa baseline, con il promemoria `core/prompts/clingo.md` di tigerASP aggiunto dopo il prompt del solver.
-- La baseline non vede nessuna istanza: tutte le sue istanze sono nascoste.
+- Il LLM è `qwen3.8:27b` su laia-1 gpu-0, con reasoning attivo, temperature 0 e seed 0, contesto di default del server (`NUM_CTX=0`).
+- I voti usano seed diversi (seed, seed+1, ...), ma con temperature 0 le risposte tendono a coincidere.
+- Le risposte del LLM sono salvate in una cache sqlite (`LLM_CACHE`); la chiave comprende lo schema JSON.
 
 ## I prompt
 
-Ogni ruolo ha una cartella in `core/prompts/`. `system.md` è il prompt di sistema; gli altri file sono messaggi o pezzi che il codice aggiunge.
-
-Dentro un testo, `{nome}` viene sostituito in tre modi:
-
-- da `nome.md` della stessa cartella, quando il chiamante lo attiva;
-- da un valore del chiamante (`{problem}`, `{errors}`);
-- da `core/prompts/clingo.md`, per `{clingo}`.
+Ogni ruolo ha una cartella in `core/prompts/`. `{nome}` dentro un testo viene sostituito da `nome.md` della stessa cartella, da un valore del chiamante o da `core/prompts/clingo.md`.
 
 | ruolo | file | quando |
 |---|---|---|
-| decomposer | `decomposer/system.md` | sempre |
-| | `decomposer/templates.md` | con la libreria: come usare `search_templates` |
-| | `decomposer/subproblem.md` | round successivo: un subtask fallito come problema a sé |
-| | `decomposer/failed.md` | con il precedente: perché il suo codice è fallito |
-| | `decomposer/again.md` | round successivo quando nessun subtask è nominato: tutto il problema di nuovo |
-| checker | `decomposer_checker/system.md` | un subtask da solo |
-| | `decomposer_checker/whole.md` | la decomposizione intera |
-| | `decomposer_checker/issues.md` | i problemi che i controlli di tigerASP trovano ancora nella decomposizione |
-| template designer | `template_designer/system.md` | test dei subtask senza template, o con più template |
-| writer | `writer/system.md` | sempre |
-| | `writer/own.md` | subtask scritto da zero |
-| | `writer/templates.md` | subtask che applica template della libreria |
-| | `writer/run.md` | il tool `run_code` |
-| | `writer/specific.md` | riscrittura solo per questo problema (troppo grande) |
-| | `writer/mcp.md` | solo con `--mcp` (spento nei bench) |
-| composer | `composer/system.md` | giudizio sul programma composto e correzione del wiring |
-| | `composer/tools.md` | i tool `run_clingo`, `run_program` e `rewire` |
-| tutti | `clingo.md` | promemoria di clingo, inserito dove c'è `{clingo}` |
-| baseline | `solver_instructions.md`, `validator_instructions.md` | i prompt di agentic-asp-solver |
+| agente | `agent/system.md` | sempre: la cartella, i tool, il formato delle risposte |
+| | `agent/analyze.md`, `agent/choice.md` | l'analisi e la sua domanda JSON |
+| | `agent/code.md` | un encoding diretto |
+| | `agent/last.md` | dentro `code.md`/`final.md`: l'ultimo encoding sbagliato e la sua run |
+| | `agent/error.md` | la correzione di un errore di clingo |
+| | `agent/vote.md` | la domanda del voto |
+| | `agent/choose.md`, `agent/chosen.md` | la scelta dei subtask da implementare e la sua domanda JSON |
+| | `agent/implement.md`, `agent/library.md`, `agent/implement_last.md` | l'implementazione di un subtask, i template della libreria nominati, il suo ultimo codice fallito |
+| | `agent/final.md`, `agent/direct.md` | l'encoding finale, con gli encoding diretti falliti |
+| | `agent/blame.md` | la scelta del subtask colpevole |
+| decomposer | `decomposer/system.md`, `decomposer/templates.md` | la decomposizione, con `search_templates` |
+| checker | `decomposer_checker/system.md`, `decomposer_checker/whole.md` | un subtask da solo, poi l'insieme |
+| test | `template_test_generator/system.md` | i test di un subtask senza test della libreria |
+| tutti | `clingo.md` | promemoria di clingo, dove c'è `{clingo}` |

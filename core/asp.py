@@ -97,7 +97,7 @@ def run(code: str, models: int = 1, timeout: float = 10.0, grounded=None, projec
 
 
 EXAMPLE_GROUND = 30  # seconds of grounding of a program on an example (an instance) before it is stopped
-SOLVE_EXAMPLE = 120  # seconds of solving of a program on an example before it is stopped (too slow: core/composer.py too_slow)
+SOLVE_EXAMPLE = 120  # seconds of solving of a program on an example before it is stopped
 GROUND = 120  # seconds of grounding of any other run (a subtask, its test, the facts, the adapters) before it is stopped
 
 
