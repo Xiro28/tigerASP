@@ -4,7 +4,7 @@ the text of a file, keywords) and the framework does the rest, so there is no co
     ls                list the files of the folder (or of a folder in it)
     cat               read a file
     grep              search the files for a regular expression
-    echo              write a file (never problem.md or an instance)
+    echo              write a file (never problem.md or instances/)
     time              measure a run of an encoding file on an instance: seconds of grounding and solving, ground rules
     clingo            run ASP code (or a file) on an instance, with its templates expanded by dumbo-asp
     search_templates  the k templates of the library closest to some keywords (core/template_search.py)
@@ -14,7 +14,7 @@ import json
 import re
 
 from core.asp import run_limited, shorten
-from core.folder import FRAMEWORK, PROTECTED, Folder
+from core.folder import FRAMEWORK, INPUTS, Folder
 from core.templater import expand
 from core.template_search import DESCRIPTION as SEARCH, Search
 
@@ -41,12 +41,12 @@ class Tools:
 
     def specs(self) -> list[dict]:
         """The tools, as the LLM gets them."""
-        instance = "the name of an instance of the folder (e.g. c1 for c1.lp), or empty for none"
+        instance = "the name of an instance (e.g. c1 for instances/c1.lp), or empty for none"
         return [spec("ls", "List the files of the problem folder, with their size.", **{"path?": "a folder in it (default: all)"}),
                 spec("cat", "Read a file of the problem folder.", path="its path in the folder"),
                 spec("grep", "Search the files of the folder for a regular expression; the matching lines.", pattern="a Python regular expression",
                      **{"path?": "a file or folder in it (default: all)"}),
-                spec("echo", "Write a file in the folder (created or replaced): notes, facts to try. Never problem.md, an instance or "
+                spec("echo", "Write a file in the folder (created or replaced): notes, facts to try. Never problem.md, instances/ or "
                      "a file of the framework (encodings/, runs/, subtasks/, templates/, votes/, failures.json, analysis.json).", path="its path in the folder",
                      text="the whole content"),
                 spec("time", "Measure a run of an encoding file on an instance: seconds of grounding and of solving, ground rules.",
@@ -91,7 +91,7 @@ class Tools:
 
     def echo(self, path: str, text: str) -> str:
         relative = self.folder.inside(path).relative_to(self.folder.path)
-        if len(relative.parts) == 1 and str(relative).endswith(PROTECTED):
+        if relative.parts[0] in INPUTS:
             return f"{path} is an input of the problem: it cannot be written"
         if not self.folder.visible(self.folder.inside(path)) or relative.parts[0] in FRAMEWORK:
             return (f"{path} is written by the framework, it cannot be written: your answer gives the code, and the framework "

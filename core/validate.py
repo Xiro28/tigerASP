@@ -231,14 +231,14 @@ def check_program(program: str, facts: str, expected: str, output: list[str]) ->
         return [f"clingo error: {result['error']}"], report
     if result["status"] == "UNKNOWN" and result["messages"][:1] == [f"grounding over {EXAMPLE_GROUND} s"]:
         report["grounded"] = ground_counts(program + "\n" + facts)  # which rules ground too much, for their writers
-        return [f"on the example the grounding takes more than {EXAMPLE_GROUND} s: the program grounds too many atoms (it does not scale)"], report
+        return [f"the grounding takes more than {EXAMPLE_GROUND} s: the program grounds too many atoms (it does not scale)"], report
     if not facts:
         return [], report
     errors = example_errors(program + "\n" + facts, expected, output, result, report, optimize)
     stopped = result["status"] == "UNKNOWN" or (optimize and result["status"] == "SAT" and not result["answers"])
     if errors and stopped and "no answer" not in result["messages"]:  # the solving was stopped: the search is too large
         report["slow"] = result.get("stats") or "-"  # for the writers of the subtasks that guess (composer too_slow)
-        errors.append(f"on the example the solving takes more than {SOLVE_EXAMPLE} s and is stopped"
+        errors.append(f"the solving takes more than {SOLVE_EXAMPLE} s and is stopped"
                       + (f"; clingo's statistics of that run: {result['stats']}" if result.get("stats") else ""))
     return errors, report
 
@@ -250,9 +250,9 @@ def example_errors(code: str, expected: str, output: list[str], result: dict, re
         return judged(expected, result, report)
     if is_unsat(expected):
         report["match"] = result["status"] == "UNSAT"
-        return [] if report["match"] else [f"on the example the program is {result['status']}, but it must have no answer set"]
+        return [] if report["match"] else [f"the program is {result['status']}, but it must have no answer set"]
     if result["status"] != "SAT":
-        return [f"on the example the program is {result['status']}, it must have an answer set"]
+        return [f"the program is {result['status']}, it must have an answer set"]
     if constraints := expected_constraints(output, expected):
         return expected_errors(code + "\n" + constraints, expected, result, report, optimize)
     return []
@@ -262,10 +262,10 @@ def judged(judge, result: dict, report: dict) -> list[str]:
     """Errors of a run judged by a function of an answer set (the contest's checker of a problem with many solutions:
     "" when it accepts the answer set, else why not); sets report["match"]."""
     if result["status"] != "SAT":
-        return [f"on the example the program is {result['status']}, it must have an answer set"]
+        return [f"the program is {result['status']}, it must have an answer set"]
     complaints = [c for c in (judge(sorted(answer)) for answer in result["answers"][-3:]) if c]
     report["match"] = not complaints
-    return [f"on the example an answer set is not a solution, the checker says: {complaints[0]}"] if complaints else []
+    return [f"an answer set is not a solution, the checker says: {complaints[0]}"] if complaints else []
 
 
 def expected_errors(code: str, expected: str, result: dict, report: dict, optimize: bool) -> list[str]:
@@ -279,14 +279,14 @@ def expected_errors(code: str, expected: str, result: dict, report: dict, optimi
         return []
     if forced["status"] != "SAT":
         report["match"] = False
-        return [f"on the example the expected output is not an answer set. Expected: {expected} Got: {got}"]
+        return [f"the expected output is not an answer set. Expected: {expected} Got: {got}"]
     if optimize and not (forced["costs"] and result["costs"]):
         report["match"], report["note"] = None, "the expected output is an answer set; its cost was not compared: the optimum was not proven in time"
         return []
     report["match"] = not optimize or forced["costs"][-1:] == result["costs"][-1:]
     if report["match"]:
         return []
-    return [f"on the example the expected output is an answer set, but its cost {forced['costs'][-1]} is not the program's "
+    return [f"the expected output is an answer set, but its cost {forced['costs'][-1]} is not the program's "
             f"optimum {result['costs'][-1]}. Expected: {expected} Got: {got}"]
 
 

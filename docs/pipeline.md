@@ -42,11 +42,11 @@ The agent can write files of its own, such as notes or test facts, with the `ech
 
 ```
 The files of the problem folder (your memory):
-example.lp (69 bytes)
-i2_size5.lp (114 bytes)
+instances/example.lp (69 bytes)
+instances/i2_size5.lp (114 bytes)
+instances/u1_size2.expected (5 bytes)
+instances/u1_size2.lp (9 bytes)
 problem.md (722 bytes)
-u1_size2.expected (5 bytes)
-u1_size2.lp (9 bytes)
 
 Read problem.md and look at the instances. Then choose how to solve the problem: ...
 ```

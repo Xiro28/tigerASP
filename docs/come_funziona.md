@@ -25,7 +25,7 @@ analisi ─► A: encoding diretto ─► run sulle istanze ─► corretto: fin
 
 | file | cosa contiene |
 |---|---|
-| `problem.md`, `<nome>.lp`, `<nome>.expected` | il problema e le istanze; l'agente non può scriverli |
+| `problem.md`, `instances/<nome>.lp`, `instances/<nome>.expected` | il problema e le istanze; l'agente non può scriverli |
 | `analysis.json` | la scelta iniziale: `{"decompose": false, "why": "..."}` |
 | `encodings/encoding_K.lp` (+ `.json`) | gli encoding, numerati da 1; il json dice passo, fase, strategia e conversazione |
 | `runs/encoding_K.json` | come è andato l'encoding K su ogni istanza: esito, secondi di grounding e solving, regole ground divise per origine |

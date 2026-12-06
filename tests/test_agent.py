@@ -93,8 +93,9 @@ class FakeLLM:
 def folder(tmp_path, monkeypatch):
     monkeypatch.setenv("DECOMPOSER_REVIEWS", "1")
     (tmp_path / "problem.md").write_text(PROBLEM)
-    (tmp_path / "i1.lp").write_text(FACTS)
-    (tmp_path / "i1.expected").write_text(EXPECTED)
+    (tmp_path / "instances").mkdir()
+    (tmp_path / "instances" / "i1.lp").write_text(FACTS)
+    (tmp_path / "instances" / "i1.expected").write_text(EXPECTED)
     return Folder(tmp_path)
 
 
@@ -162,11 +163,12 @@ def test_a_vote_is_the_fraction_of_true_answers():
 
 def test_the_tools_read_and_write_only_the_folder_and_run_the_templates(folder):
     tools = Tools(folder, FakeLLM(), [])
-    assert "i1.lp" in tools("ls", {}) and "problem.md" in tools("ls", {}) and "history" not in tools("ls", {})
+    assert "instances/i1.lp" in tools("ls", {}) and "problem.md" in tools("ls", {}) and "history" not in tools("ls", {})
     assert tools("echo", {"path": "problem.md", "text": "x"}).endswith("cannot be written")
+    assert tools("echo", {"path": "instances/i2.lp", "text": "x"}).endswith("cannot be written")
     assert "written by the framework" in tools("echo", {"path": "encodings/encoding_1.lp", "text": "x"})
     assert tools("echo", {"path": "notes/plan.md", "text": "plan"}).startswith("written") and tools("cat", {"path": "notes/plan.md"}) == "plan"
-    assert "outside the folder" in tools("cat", {"path": "../x"}) and "i1.lp:1:" in tools("grep", {"pattern": "edge\\(d"})
+    assert "outside the folder" in tools("cat", {"path": "../x"}) and "instances/i1.lp:1:" in tools("grep", {"pattern": "edge\\(d"})
     s1 = Subtask("S1", "reach", "", ["link/2", "origin/1"], ["reached/1"], code=S1)
     folder.save_template(s1, template_text(s1), {})
     found = tools("clingo", {"code": FINAL + "\n" + "#show reach/1.", "instance": "i1"})

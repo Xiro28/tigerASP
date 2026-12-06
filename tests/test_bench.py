@@ -27,8 +27,9 @@ def test_the_folder_of_a_run_holds_the_problem_and_the_seen_instances_only(tmp_p
 
     problem = load_problems()["hot_pots"]
     folder = bench.prepare_folder(problem, tmp_path / "run")
-    names = sorted(f.name for f in folder.path.iterdir())
-    assert names == sorted(["problem.md", "example.lp"] + [f"{n}.lp" for n in problem["seen"]] + [f"{n}.expected" for n in problem["seen"]])
+    assert sorted(f.name for f in folder.path.iterdir()) == ["instances", "problem.md"]
+    names = sorted(f.name for f in (folder.path / "instances").iterdir())
+    assert names == sorted(["example.lp"] + [f"{n}.lp" for n in problem["seen"]] + [f"{n}.expected" for n in problem["seen"]])
     assert folder.expected(problem["seen"][0]) == problem["expected"][problem["seen"][0]]
     checked = bench.prepare_folder(load_problems()["strawberry_vanilla"], tmp_path / "checked")
     assert (checked.path / ".checker").exists() and str(checked.expected("example")).startswith("any answer set")

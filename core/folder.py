@@ -2,7 +2,7 @@
 saved in it.
 
     problem.md                  the problem
-    <name>.lp                   the instances (facts); <name>.expected: the expected output of one (UNSAT: none), if known
+    instances/<name>.lp         the instances (facts); instances/<name>.expected: what one must give (UNSAT: none), if known
     .checker                    (bench) the benchmark folder whose checker judges the instances (any accepted answer set)
     analysis.json               the first choice: {"decompose": true/false, "why": ...}
     encodings/encoding_K.lp     the encodings, numbered from 1; encoding_K.json: its step, strategy, phase, conversation
@@ -30,7 +30,7 @@ from core import progress
 from core.decomposer import Decomposition, Subtask
 
 INTERNAL = {"history.jsonl", "live.jsonl", "running.json", "terminal.log", "conversations"}  # not shown to the agent
-PROTECTED = ("problem.md", ".lp", ".expected")  # files the agent never writes (in the top folder)
+INPUTS = {"problem.md", "instances"}  # the inputs: the agent never writes them
 FRAMEWORK = {"encodings", "runs", "subtasks", "templates", "votes", "failures.json", "analysis.json"}  # written only by the framework
 _lock = threading.Lock()
 
@@ -49,7 +49,7 @@ class Folder:
 
     def instances(self) -> dict[str, str]:
         """The instances: name -> facts."""
-        return {f.stem: f.read_text(encoding="utf-8") for f in sorted(self.path.glob("*.lp"))}
+        return {f.stem: f.read_text(encoding="utf-8") for f in sorted((self.path / "instances").glob("*.lp"))}
 
     def expected(self, name: str):
         """What instance name must give: the checker of the benchmark (a function of an answer set, .checker), its
@@ -59,7 +59,7 @@ class Folder:
         if benchmark and (benchmark / "instances" / f"{name}.in").exists():
             from bench import Judge  # the checker of the contest, as the benchmark scores it
             return Judge(str(benchmark), name)
-        file = self.path / f"{name}.expected"
+        file = self.path / "instances" / f"{name}.expected"
         return file.read_text(encoding="utf-8") if file.exists() else ""
 
     # ------------------------------------------------------------ encodings and runs

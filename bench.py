@@ -18,7 +18,7 @@ on all of them. Without --workers: one worker, the LLM of the .env.
 
 The folder of a run of the agent (<problem>/run<k>/agent/) holds problem.md and the instances the agent sees: the
 example of the problem (instances/example.lp) and SEEN (2) instances, the smallest and the largest (seen_instances),
-each with what it must give (<name>.expected: the official solution, or UNSAT when the reference encoding finds none;
+each with what it must give (instances/<name>.expected: the official solution, or UNSAT when the reference encoding finds none;
 .checker: the benchmark folder, when the contest's checker judges the answer sets). The other instances are hidden;
 every instance is scored on the last encoding of the agent (its templates expanded), and runs.jsonl and summary.md
 also give the hidden ones alone (hidden_correct).
@@ -161,17 +161,18 @@ def with_seed(llm: LLM, k: int) -> LLM:
 
 
 def prepare_folder(problem: dict, path: Path) -> Folder:
-    """The folder of a run of the agent: problem.md, the example and the seen instances, with what each must give."""
+    """The folder of a run of the agent: problem.md, and in instances/ the example and the seen instances, with what each must give."""
     path.mkdir(parents=True, exist_ok=True)
     (path / "problem.md").write_text(problem["text"], encoding="utf-8")
     seen = [problem["folder"] / "instances" / "example.lp"] + [problem["folder"] / "instances" / f"{n}.lp" for n in problem["seen"]]
     for file in (f for f in seen if f.exists()):
-        shutil.copy(file, path / file.name)
+        (path / "instances").mkdir(exist_ok=True)
+        shutil.copy(file, path / "instances" / file.name)
         expected = expected_of(problem["folder"], file)
         if isinstance(expected, Judge):
             (path / ".checker").write_text(str(Path(problem["folder"]).resolve()), encoding="utf-8")
         elif expected:
-            (path / f"{file.stem}.expected").write_text(expected, encoding="utf-8")
+            (path / "instances" / f"{file.stem}.expected").write_text(expected, encoding="utf-8")
     return Folder(path)
 
 
@@ -288,7 +289,9 @@ class Judge:
     instance: str
 
     def __call__(self, atoms: list[str]) -> str:
-        return verdict(Path(self.folder), self.instance, atoms)
+        """The verdict on the atoms of the output predicates (meta.yaml output), as the score shows them."""
+        output = {o.split("/")[0] for o in yaml.safe_load((Path(self.folder) / "meta.yaml").read_text())["output"]}
+        return verdict(Path(self.folder), self.instance, [a for a in atoms if a.split("(")[0] in output])
 
     def __str__(self) -> str:
         return "any answer set that the checker of the contest accepts"

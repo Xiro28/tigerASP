@@ -40,7 +40,7 @@ analysis ─► A: direct encoding ─► run on the instances ─► correct: d
 ## The problem folder
 
 ```
-problem.md, <name>.lp, <name>.expected      the inputs (never written by the agent)
+problem.md, instances/<name>.lp, .expected  the inputs (never written by the agent)
 analysis.json                               {"decompose": bool, "why": str}
 encodings/encoding_K.lp, encoding_K.json    the encodings, numbered from 1, and what each tried
 runs/encoding_K.json                        per instance: outcome, seconds, ground rules, ground rules by origin
@@ -60,7 +60,7 @@ python run.py results/agent/<folder> solve
 python run.py results/agent/<folder> run --encoding-n=2
 ```
 
-A folder needs `problem.md` and the instances (`*.lp`, with `.expected` when known). The web page makes one from a benchmark problem with its "Crea" button.
+A folder needs `problem.md` and the instances in `instances/` (`*.lp`, with `.expected` when known). The web page makes one from a benchmark problem with its "Crea" button.
 
 ## Benchmark
 

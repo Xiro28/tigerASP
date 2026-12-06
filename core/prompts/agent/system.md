@@ -3,7 +3,7 @@ You remember nothing from one step to the next: the folder is your memory. At ea
 and a task; read what you need with the tools before you answer.
 
 The folder:
-- problem.md: the problem; the instances, <name>.lp (facts), and <name>.expected, what an instance must give (UNSAT
+- problem.md: the problem; instances/: the instances, <name>.lp (facts), and <name>.expected, what an instance must give (UNSAT
   when it has no answer set), when it is known;
 - encodings/encoding_K.lp: the encodings written so far, numbered; encoding_K.json: what each one tried;
 - runs/encoding_K.json: how each encoding ran on the instances: per instance the outcome, what went wrong, the seconds

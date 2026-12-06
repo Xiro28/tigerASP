@@ -1,5 +1,5 @@
 """python run.py FOLDER COMMAND: run a command of the agent of tigerASP v2 on the folder of a problem (problem.md and
-the instances, *.lp; everything the agent does is saved in it, see core/folder.py).
+the instances, instances/*.lp; everything the agent does is saved in it, see core/folder.py).
 
     python run.py FOLDER solve                 a whole round of the agent, up to a final encoding (also wrong)
     python run.py FOLDER decompose             only the decomposition of problem.md
@@ -39,7 +39,7 @@ COMMON_OPTIONS = [  # shared with bench.py
     (("--workers",), {"type": Path, "help": "JSON file of the workers (LLM servers) and of the strategy (workers.example.json)"}),
 ]
 OPTIONS = [
-    (("folder",), {"type": Path, "help": "the folder of the problem (problem.md and the instances *.lp)"}),
+    (("folder",), {"type": Path, "help": "the folder of the problem (problem.md and the instances, instances/*.lp)"}),
     (("command",), {"choices": COMMANDS, "help": "what to do"}),
     (("--encoding-n",), {"type": int, "help": "run: the number of the encoding (default: the last one)"}),
 ] + COMMON_OPTIONS
