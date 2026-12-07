@@ -56,7 +56,7 @@ Read problem.md and look at the instances. Then choose how to solve the problem:
 **Reasoning is a tool.** Every turn of the agent is sent with reasoning off (`think: false`), including the structured answers. The agent reasons only when it calls `think`:
 
 - The call gets the conversation up to the `think` call, plus the question in a user message, with reasoning on and no tools.
-- With `THINK=false` the call has no reasoning either, so a run has none anywhere (the tool stays, as one more answer to a question).
+- With `THINK=false` the call has no reasoning either, so a run has none anywhere (the tool stays, as one more answer to a question). With a level (`THINK=low`, `medium`, `high`) the call reasons at that level, like the other roles.
 - Its answer, the conclusions, is the tool result. The reasoning is not kept. When the answer is empty, the result is the last 6,000 characters of the reasoning.
 - The reasoning is kept on the tool result in the saved conversation of the step, where the page shows it. It is never sent to the LLM again.
 

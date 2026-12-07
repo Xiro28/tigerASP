@@ -118,7 +118,7 @@ Attempts done: 2. List of failures:
 - It returns the **conclusions** of the reasoning as its result. The reasoning itself does not stay in the conversation. If the answer is empty, it returns the end of the reasoning.
 - The reasoning is saved in the step's conversation, on the tool's result, so it can be read in the UI. It is never sent to the LLM again.
 - Why: with thinking always on, in the benchmark of 2026-12-06 almost every step of ball_sort ended with an empty answer. The model reasoned for 5–10 minutes and wrote nothing. Every empty answer became an encoding that does not run, and some counted as attempts.
-- With `THINK=false` the `think` call has no reasoning either: a run without reasoning anywhere (qwen3.8:27b, 2026-12-06).
+- With `THINK=false` the `think` call has no reasoning either: a run without reasoning anywhere (qwen3.8:27b, 2026-12-06). With a level (`THINK=low`) it reasons at that level.
 - The other calls stay as `THINK` says: decomposer, checker, template_test_generator and votes.
 - **No tools inside `think`.** The think prompt says so: the model must end with its conclusions and the whole code, not with what it would do next. On sudoku (2026-12-06) a `think` ended with "Let me write the encoding and test." and gave no conclusions.
 - **Read the last `think` first.** The tool's description tells the model to read the result of its last `think` before calling it again: it may already hold the whole solution.

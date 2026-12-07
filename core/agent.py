@@ -420,7 +420,8 @@ class Agent:
         the tool. The reasoning is kept on the result in the saved conversation (the page shows it), never sent again."""
         call = max(i for i, m in enumerate(messages) if m.get("role") == "assistant" and m.get("tool_calls"))
         asked = messages[:call] + [{"role": "user", "content": prompt("agent", "think", question=question)}]
-        reply = llm.chat(asked, [], think="false" if getattr(llm, "think", "") == "false" else "true")  # THINK=false: no reasoning at all
+        level = getattr(llm, "think", "")  # THINK=false: no reasoning at all; low/medium/high: that level
+        reply = llm.chat(asked, [], think=level if level in ("false", "low", "medium", "high") else "true")
         conclusions = strip_think(reply.get("content") or "").strip()
         reasoning = reply.get("thinking") or reply.get("reasoning_content") or ""
         if not conclusions:
