@@ -44,7 +44,7 @@ from core.conversation import turns
 from core.decomposer import Decomposition, Subtask, decompose, tag
 from core.folder import Folder
 from core.library import load_library
-from core.llm import LLM, ROOT, env, prompt
+from core.llm import LLM, ROOT, env, prompt, skills
 from core.template_test_generator import generate, read_answer, recheck
 from core.templater import CALL, applied_templates, expand, template_text, unwrapped
 from core.tools import RESULT_CHARS, Tools
@@ -117,11 +117,17 @@ class Agent:
     # ---------------------------------------------------------------- 1. analysis
 
     def analyze(self) -> dict:
-        """The first choice: decompose or not (analysis.json)."""
-        schema = {"type": "object", "properties": {"decompose": {"type": "boolean"}, "why": {"type": "string"}}, "required": ["decompose", "why"]}
+        """The first choice: decompose or not, and the skills that fit the problem, named in the tasks that write its
+        code (analysis.json)."""
+        names = list(skills())
+        schema = {"type": "object", "properties": {"decompose": {"type": "boolean"}, "why": {"type": "string"},
+                                                   "skills": {"type": "array", "items": {"type": "string", "enum": names}}},
+                  "required": ["decompose", "why", "skills"]}
         choice = self.decide("analyze", prompt("agent", "analyze"), prompt("agent", "choice"), schema) or {"decompose": False, "why": "no choice could be read"}
+        choice["skills"] = [n for n in choice.get("skills") or [] if n in names]
         self.folder.write_json("analysis.json", choice)
-        self.folder.event("decision", f"analysis: {'decompose' if choice.get('decompose') else 'direct encoding'} ({choice.get('why', '')})")
+        self.folder.event("decision", f"analysis: {'decompose' if choice.get('decompose') else 'direct encoding'} ({choice.get('why', '')}); "
+                          f"skills: {', '.join(choice['skills']) or 'none'}")
         return choice
 
     # ---------------------------------------------------------------- 2. direct encoding
@@ -146,7 +152,17 @@ class Agent:
         search again (searched: those keywords)."""
         keywords = self.searched("direct")
         return prompt("agent", "code", attempts=self.folder.attempts_text("direct"), search=not keywords, searched=bool(keywords),
-                      keywords="; ".join(keywords), **self.last_fields("direct"))
+                      keywords="; ".join(keywords), to_read=read_text(self.problem_skills() + run_skills(self.last_run("direct"))),
+                      **self.last_fields("direct"))
+
+    def problem_skills(self) -> list[str]:
+        """The skills the analysis found fitting the problem (analysis.json)."""
+        return (self.folder.read("analysis.json") or {}).get("skills") or []
+
+    def last_run(self, phase: str) -> dict | None:
+        """The run of the last encoding of a phase (None when there is none)."""
+        mine = [k for k in self.folder.encodings() if self.folder.encoding_info(k).get("phase") == phase]
+        return self.folder.run(mine[-1]) if mine else None
 
     def searched(self, phase: str) -> list[str]:
         """The keywords of the searches of the library made by the steps of a phase, when none of its encodings applies a
@@ -201,7 +217,8 @@ class Agent:
             self.folder.event("error", f"encoding {k} does not run: fixed (not an attempt)", encoding=k)
             k, result = self.encode(f"{step}_error", prompt("agent", "error", path=f"encodings/encoding_{k}.lp", clingo_error=result["error"],
                                                             from_template=bool(result.get("templates")),
-                                                            names=", ".join(result.get("templates", []))), phase)
+                                                            names=", ".join(result.get("templates", [])),
+                                                            to_read=read_text(error_skills(result))), phase)
         return k, result
 
     def again(self, step: str, task: str, phase: str, n: int) -> tuple[int, dict]:
@@ -281,8 +298,9 @@ class Agent:
         self.folder.event("subtask", f"{subtask.id}: implementing ({subtask.goal})", subtask=subtask.id, status="running")
         last = (subtask.applied or unwrapped(self.folder.templates().get(f"tiger/{subtask.id}", ""))).strip() if blamed else ""
         problems, errors, attempts = "", 0, 0
+        reading = self.problem_skills() + (["debug-wrong-results"] if blamed else [])
         while True:
-            answer, _ = self.step(f"implement_{subtask.id}", self.implement_text(subtask, last, problems, blamed), llm)
+            answer, _ = self.step(f"implement_{subtask.id}", self.implement_text(subtask, last, problems, blamed, reading), llm)
             strategy = tag(strip_think(answer), "strategy") or "-"
             if blamed:
                 self.added_tests(subtask, answer)
@@ -291,6 +309,7 @@ class Agent:
             if found:  # it does not run or breaks its interface: fixed, not an attempt
                 errors += 1
                 problems = "It cannot be used:\n" + "\n".join(f"- {e}" for e in found)
+                reading = ["fix-clingo-errors"] if any(re.search(r"clingo|parse|unsafe|syntax", e) for e in found) else []
                 if errors > ERROR_FIXES:
                     self.folder.add_failure(f"{strategy} -> it cannot be used: {found[0][:300]}", "subtask", None, subtask.id)
                     return self.done(subtask, False)
@@ -307,6 +326,7 @@ class Agent:
             if attempts >= MAX_ATTEMPTS:
                 return self.done(subtask, False)
             problems = f"Its tests fail: {failure}" + (f"\nYou said a test is wrong; {said}" if said else "")
+            reading = ["debug-wrong-results"]
 
     def recheck(self, subtask: Subtask, objection: str, llm: LLM) -> str:
         """A test the implementer says is wrong, checked again by the template test generator, which corrects the tests
@@ -331,7 +351,7 @@ class Agent:
             self.folder.save_tests(subtask)
         self.folder.event("subtask", f"{subtask.id}: {len(new)} tests of its own added" + (f" ({'; '.join(issues)[:300]})" if issues else ""), subtask=subtask.id)
 
-    def implement_text(self, subtask: Subtask, last: str, problems: str, blamed: dict | None = None) -> str:
+    def implement_text(self, subtask: Subtask, last: str, problems: str, blamed: dict | None = None, reading: list[str] = ()) -> str:
         """The task of implementing a subtask: its interface, library templates, tests, attempts and last code; the
         final encoding whose failure was put on it (blamed); how to say a test is wrong (not for library tests)."""
         library = {"library": bool(subtask.templates), "names": ", ".join(subtask.templates)}
@@ -340,7 +360,8 @@ class Agent:
                       inputs=", ".join(subtask.inputs) or "none", outputs=", ".join(subtask.outputs) or "none (a constraint)",
                       tests=tests, attempts=self.folder.attempts_text("subtask", subtask.id),
                       implement_last=bool(last or problems), source=last or "(no code)", problems=problems,
-                      wrong_test=not self.library_tests(subtask), blamed=bool(blamed), **(blamed or {}), **library)
+                      wrong_test=not self.library_tests(subtask), blamed=bool(blamed), to_read=read_text(list(reading)),
+                      **(blamed or {}), **library)
 
     def checked(self, subtask: Subtask, written: str) -> list[str]:
         """The code of a subtask set (applied: as written, code: its library templates expanded) and why it cannot be
@@ -433,6 +454,7 @@ class Agent:
         """The task of the final encoding: the templates there are (only those: a subtask whose template could not be
         written has none), the direct encoding that failed, the attempts, the last final encoding."""
         return prompt("agent", "final", templates=", ".join(self.folder.templates()) or "none", attempts=self.folder.attempts_text("final"),
+                      to_read=read_text(["apply-templates"] + self.problem_skills() + run_skills(self.last_run("final"))),
                       **self.direct_fields(), **self.last_fields("final"))
 
     def blame(self, k: int, result: dict) -> tuple[str | None, str]:
@@ -517,6 +539,39 @@ class Agent:
         except json.JSONDecodeError:
             return None
         return found if isinstance(found, dict) else None
+
+
+def read_text(names: list[str]) -> str:
+    """The sentence of a task that names the skills to read before answering ("" when none): the skills of the
+    problem (the analysis), of what went wrong (run_skills, error_skills) or of the task (apply-templates). Listed in
+    the system prompt only, the skills were not read: on ball_sort (2026-12-07) both models wrote a planning encoding
+    without reading state-over-steps."""
+    known = skills()
+    names = [n for n in dict.fromkeys(names) if n in known]
+    if not names:
+        return ""
+    many = len(names) > 1
+    return f"Before you write the code, read the skill{'s' if many else ''} {', '.join(names)} with read_skill and follow {'them' if many else 'it'}."
+
+
+def run_skills(run: dict | None) -> list[str]:
+    """The skills for an encoding that ran with wrong results: reduce-grounding when an instance is too large or too
+    slow, debug-wrong-results when one is wrong otherwise; none for a run that is right or did not run."""
+    if not run or run.get("status") != "wrong":
+        return []
+    errors = [e for i in run.get("instances", {}).values() for e in i.get("errors", [])]
+    slow = [e for e in errors if "takes more than" in e]
+    return (["reduce-grounding"] if slow else []) + (["debug-wrong-results"] if len(slow) < len(errors) else [])
+
+
+def error_skills(result: dict) -> list[str]:
+    """The skills for an encoding that does not run: apply-templates for an error of a template call (dumbo-asp
+    cannot expand it, a call without its full stop, a template that is not there), else fix-clingo-errors (and
+    apply-templates too when the error is in the rules of a template)."""
+    error = result.get("error", "")
+    if re.search(r"dumbo-asp cannot expand|__apply_template__ calls are not ended|there is no template", error):
+        return ["apply-templates"]
+    return ["fix-clingo-errors"] + (["apply-templates"] if result.get("templates") else [])
 
 
 def heaviest(result: dict, applied: list[str]) -> str | None:

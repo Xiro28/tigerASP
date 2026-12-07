@@ -8,5 +8,6 @@ you decide.
 {direct}
 {attempts}
 {last}
+{to_read}
 Answer with what your encoding does, in one line, inside <strategy> ... </strategy>, then with the whole encoding in
 one ```asp block.

@@ -137,6 +137,27 @@ to, and an aggregate cannot hold another one. Assign it to a variable first:
 
 The system prompt lists the skills, one line each (`- fix-clingo-errors: when clingo reports ...`), and says: "Before you do one of these, read its skill with read_skill and follow it". The procedure itself enters a conversation only when the agent reads it, so the prompt does not grow with every skill. The idea is OpenClaw's (`<available_skills>` with name and description, loaded with `skills_read`). There are six skills: `fix-clingo-errors`, `state-over-steps`, `apply-templates`, `debug-wrong-results`, `reduce-grounding`, `graph-connectivity`. Their examples are the lines that failed in the runs of 2026-12-06 and 2026-12-07, each next to its rewrite. Every example was run with clingo: the wrong one gives the error the skill names, and the rewrite runs. In the gpt-oss runs, for example, centered_door tried `Size = 1 + #count{...}`, `#count{...} + 1` and `(#count{...})` in turn, and ball_sort wrote disjunctions `(A ; B)` in bodies.
 
+**The task names the skills.** With the list alone, neither gpt-oss:120b nor qwen3.5:122b read `state-over-steps` while writing ball_sort's planning encoding (2026-12-07). So every task that writes code ends, before its answer format, with a sentence that names the skills to read:
+
+```
+Before you write the code, read the skills apply-templates, state-over-steps with read_skill and follow them.
+```
+
+The names come from three places:
+1. **The problem.** The analysis answers with a third field, `"skills"`, whose items are an enum of the skills' names: those that fit the problem (`[]` when none does). The direct encodings, every subtask and the final encodings name them.
+2. **What went wrong.**
+
+   | what went wrong | skill named |
+   |---|---|
+   | a clingo error | `fix-clingo-errors` |
+   | an error of a template call (dumbo-asp cannot expand it, no full stop, no such template) | `apply-templates` |
+   | an error inside a template's rules | both of the above |
+   | a run with wrong results | `debug-wrong-results` |
+   | an instance too large or too slow | `reduce-grounding` |
+   | a subtask whose check found a clingo error | `fix-clingo-errors` |
+   | a subtask whose tests fail, or that was blamed | `debug-wrong-results` |
+3. **The task.** The final encoding always names `apply-templates`.
+
 **A tool call the server cannot read.** Ollama parses a tool call itself. When the JSON is broken, the stream ends with an error instead of the call:
 
 ```

@@ -3,5 +3,6 @@ Write the encoding of the problem of problem.md.
 
 {attempts}
 {last}
+{to_read}
 Answer with what your encoding tries, in one line, inside <strategy> ... </strategy>, then with the whole encoding in
 one ```asp block.

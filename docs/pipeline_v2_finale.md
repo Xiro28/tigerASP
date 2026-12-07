@@ -150,6 +150,13 @@ Attempts done: 2. List of failures:
 | `reduce-grounding` | a run is too slow or grounds too much |
 | `graph-connectivity` | a connected selection, a tree, paths, component sizes |
 
+**The task names the skills.** Listed only in the system prompt, the skills were not read: on ball_sort (2026-12-07) both gpt-oss:120b and qwen3.5:122b wrote a planning encoding without reading `state-over-steps`. Now each task that writes code ends with "Before you write the code, read the skill(s) ... with read_skill and follow it/them", naming:
+- **the skills of the problem**, chosen by the analysis: its JSON answer has a third field, `"skills"`, the skills of the list that fit the problem (an enum of their names). They are named in the direct encoding, in the implementation of every subtask and in the final encoding;
+- **`fix-clingo-errors`** in the fix of a clingo error, or **`apply-templates`** when the error is in a template call (dumbo-asp cannot expand it, a call without its full stop, a template that is not there); both when the error is in the rules of a template;
+- **`debug-wrong-results`** after a run with wrong results, **`reduce-grounding`** after one too large or too slow (both when both happen);
+- **`apply-templates`** in the final encoding;
+- for a subtask, **`fix-clingo-errors`** after a clingo error of its code, **`debug-wrong-results`** after failing tests and when it was blamed.
+
 **A tool call the server cannot read.** gpt-oss writes some tool calls with broken JSON. On ball_sort (2026-12-07) the code was followed by a stray `]`: `{"code":"...\n"], "instance":"c1"}`. Ollama then answers `error parsing tool call: raw='...', err=invalid character ']' after object key:value pair`. Sending the same request again gives the same broken call. Four sends in 10 minutes crashed ball_sort, and buttons_and_scissors began the same way. Now that answer is never sent again as it is:
 - **Repaired when the fault is small.** The arguments are read from the error. Control characters inside a string are accepted, text after the object is dropped, and a stray `]`, `}` or `,` is removed, at most 3 times. When the result fits exactly one tool, the call is run as if the LLM had written it right.
 - **Otherwise the LLM is told.** The step continues from its conversation with "Your last tool call could not be read, so nothing ran: its arguments are not valid JSON (<the server's reason>). Call the tool again with complete, valid JSON arguments ..., or answer now." This is OpenClaw's way. The turn counts among the step's tool turns.
