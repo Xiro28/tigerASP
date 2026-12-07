@@ -38,7 +38,58 @@ ENV = {"provider": ("PROVIDER", "ollama"), "model": ("MODEL_NAME", "gpt-oss:20b"
 STREAM_EVERY = 4  # seconds between two progress events of a streamed answer
 
 
+REPAIRS = 3  # stray characters removed, at most, from the arguments of a tool call the server could not read
 SERVER_RETRIES = (30, 120, 300)  # seconds waited before sending a call again after the server failed (laia-1 went down for minutes)
+
+
+class RejectedToolCall(RuntimeError):
+    """The server could not read a tool call of the LLM, so nothing ran (Ollama: "error parsing tool call: raw='...',
+    err=..."): raw, the arguments as the LLM wrote them; why, the server's reason; partial, the message streamed
+    before. Never sent again as it is: the same request gives the same broken call (gpt-oss:120b on ball_sort,
+    2026-12-07: the same JSON with a stray ] in 2 of its 4 sends, then the problem crashed)."""
+
+    def __init__(self, error: str, partial: dict):
+        super().__init__(f"the LLM server answered: {error}")
+        found = re.search(r"raw='(.*)', err=(.*)$", error, re.S)
+        self.raw, self.why = (found.group(1), found.group(2).strip()) if found else ("", error)
+        self.partial = partial
+
+
+def repaired_arguments(raw: str) -> dict | None:
+    """The arguments of a tool call the server could not read, repaired when the fault is a small one: control
+    characters inside a string (read as they are), text after the object, a stray ] or } or , where JSON does not allow
+    it (removed, at most REPAIRS times); None when they cannot be repaired into an object."""
+    text = raw.strip()
+    for _ in range(REPAIRS + 1):
+        try:
+            found, _ = json.JSONDecoder(strict=False).raw_decode(text)
+            return found if isinstance(found, dict) else None
+        except json.JSONDecodeError as e:
+            if e.pos >= len(text) or text[e.pos] not in "]},":
+                return None
+            text = text[:e.pos] + text[e.pos + 1:]
+    return None
+
+
+def tool_of(args: dict, tools: list[dict]) -> str | None:
+    """The one tool whose parameters these arguments are (all its required ones given, none it does not have); None
+    when no tool or more than one fits (the server's error gives the arguments, not the tool)."""
+    fits = []
+    for tool in tools:
+        params = tool.get("function", {}).get("parameters", {})
+        if set(params.get("required", [])) <= set(args) <= set(params.get("properties", {})):
+            fits.append(tool["function"]["name"])
+    return fits[0] if len(fits) == 1 else None
+
+
+def unread_call(response) -> None:
+    """RejectedToolCall when an error answer of the server says it could not read a tool call (not streamed)."""
+    try:
+        error = str(response.json().get("error", ""))
+    except (ValueError, AttributeError):
+        return
+    if "error parsing tool call" in error:
+        raise RejectedToolCall(error, {"role": "assistant", "content": ""})
 
 
 def server_failed(error: Exception) -> bool:
@@ -238,11 +289,27 @@ class LLM:
         if saved is not None:
             return saved
         tokens, start = self.tokens, time.time()
-        data = self._send(self._url("/api/chat", "/chat/completions"), self._body(messages, think) | ({"tools": tools} if tools else {}) | self._format(schema))
+        try:
+            data = self._send(self._url("/api/chat", "/chat/completions"), self._body(messages, think) | ({"tools": tools} if tools else {}) | self._format(schema))
+        except RejectedToolCall as e:
+            return self._rejected(e, tools)
         message = self._message(data) if data else {"role": "assistant", "content": ""}
         if key and (message.get("content") or message.get("tool_calls")):
             self._save(key, "message", call | {"message": message} | spent(self.tokens - tokens, start))
         return message
+
+    def _rejected(self, error: RejectedToolCall, tools: list[dict]) -> dict:
+        """The turn whose tool call the server could not read: the call repaired, when its arguments can be
+        (repaired_arguments) and they fit one tool (tool_of), with "repaired" saying why it was broken; else the
+        message without it, with "rejected" (core/conversation.py turns tells the LLM to call it again)."""
+        self.calls += 1
+        args = repaired_arguments(error.raw)
+        name = tool_of(args, tools) if args is not None else None
+        if name:
+            log.warning("a tool call the server could not read (%s) was repaired: %s", error.why[:200], name)
+            return error.partial | {"tool_calls": [{"function": {"name": name, "arguments": args}}], "repaired": error.why}
+        log.warning("a tool call the server could not read (%s) cannot be repaired: the LLM is asked again", error.why[:200])
+        return error.partial | {"rejected": error.why}
 
     def tool_calls(self, message: dict) -> list[tuple[str, str, dict]]:
         """(id, name, arguments) of the tool calls of an assistant message."""
@@ -289,6 +356,8 @@ class LLM:
         for wait in (*SERVER_RETRIES, None):
             try:
                 return self._stream(url, body) if self.provider == "ollama" and self.stream != "0" else self._post(url, body)
+            except RejectedToolCall:
+                raise  # not a fault of the server: sent again, the same call comes back broken
             except (httpx.TransportError, httpx.HTTPStatusError, RuntimeError) as e:
                 if wait is None or not server_failed(e):
                     raise
@@ -306,9 +375,13 @@ class LLM:
             with httpx.stream("POST", url, json=body | {"stream": True}, headers=self._headers(), timeout=self.timeout) as response:
                 if response.status_code >= 400:
                     response.read()
+                    unread_call(response)
                     response.raise_for_status()
                 for line in response.iter_lines():
                     chunk = json.loads(line) if line.strip() else {}
+                    if "error" in chunk and "error parsing tool call" in str(chunk["error"]):
+                        partial = {"role": "assistant", "content": "".join(parts["content"])}
+                        raise RejectedToolCall(str(chunk["error"]), partial | ({"thinking": "".join(parts["thinking"])} if parts["thinking"] else {}))
                     if "error" in chunk:
                         raise RuntimeError(f"the LLM server answered: {chunk['error']}")
                     tokens += self._take(chunk.get("message") or {}, parts, tokens == 0, start)
@@ -344,6 +417,7 @@ class LLM:
             response = httpx.post(url, json=body, headers=self._headers(), timeout=self.timeout)
         except httpx.TimeoutException:
             return self._timed_out()
+        unread_call(response)
         response.raise_for_status()
         self.calls += 1
         return response.json()

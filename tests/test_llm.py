@@ -1,0 +1,67 @@
+"""A tool call the server cannot read (Ollama: "error parsing tool call"): repaired when it can be, else the LLM is
+told so and calls again; never sent again as it is."""
+
+import asyncio
+
+from core.conversation import turns
+from core.llm import LLM, RejectedToolCall, repaired_arguments, tool_of
+from core.tools import spec
+
+TOOLS = [spec("clingo", "run code", **{"code?": "code", "path?": "file", "instance?": "instance"}),
+         spec("echo", "write a file", path="path", text="text"),
+         spec("cat", "read a file", path="path"),
+         spec("ls", "list", **{"path?": "folder"})]
+STRAY = ("error parsing tool call: raw='{\"code\":\"a :- b.\\nc.\\n\"], \"instance\":\"c1\"}', "
+         "err=invalid character ']' after object key:value pair")
+BROKEN = "error parsing tool call: raw='{\"code\":\"a :- b.\\n, \"instance\"}', err=unexpected end of JSON input"
+
+
+def test_the_arguments_of_a_rejected_call_are_repaired_when_the_fault_is_small():
+    error = RejectedToolCall(STRAY, {"role": "assistant", "content": ""})
+    assert error.why == "invalid character ']' after object key:value pair"
+    assert repaired_arguments(error.raw) == {"code": "a :- b.\nc.\n", "instance": "c1"}
+    assert repaired_arguments(RejectedToolCall(BROKEN, {}).raw) is None
+    assert tool_of({"code": "x", "instance": "c1"}, TOOLS) == "clingo" and tool_of({"path": "a", "text": "b"}, TOOLS) == "echo"
+    assert tool_of({"path": "a"}, TOOLS) is None  # cat or ls: not guessed
+
+
+class Rejecting(LLM):
+    """A server that cannot read the first tool call (error), then answers with replies."""
+
+    def __init__(self, error, replies):
+        super().__init__(cache="off")
+        self.errors, self.replies, self.sent = [error], list(replies), []
+
+    def _send(self, url, body):
+        self.sent.append(body["messages"])
+        if self.errors:
+            raise RejectedToolCall(self.errors.pop(), {"role": "assistant", "content": ""})
+        return {"message": self.replies.pop(0), "done_reason": "stop"}
+
+
+def conversation(llm):
+    ran = []
+
+    async def run_tool(name, args):
+        ran.append((name, args))
+        return "status: SAT"
+    messages = [{"role": "system", "content": "s"}, {"role": "user", "content": "task"}]
+    answer = asyncio.run(turns(llm, run_tool, messages, TOOLS, think="false"))
+    return answer, ran, messages
+
+
+def test_a_repairable_rejected_call_is_run():
+    llm = Rejecting(STRAY, [{"role": "assistant", "content": "done"}])
+    answer, ran, messages = conversation(llm)
+    assert answer == "done" and ran == [("clingo", {"code": "a :- b.\nc.\n", "instance": "c1"})]
+    assert len(llm.sent) == 2 and not any("repaired" in m for m in messages)
+
+
+def test_an_unrepairable_rejected_call_is_asked_again_with_the_reason():
+    llm = Rejecting(BROKEN, [{"role": "assistant", "content": "", "tool_calls": [{"function": {"name": "clingo", "arguments": {"code": "a."}}}]},
+                             {"role": "assistant", "content": "done"}])
+    answer, ran, messages = conversation(llm)
+    assert answer == "done" and ran == [("clingo", {"code": "a."})]
+    told = llm.sent[1][-1]
+    assert told["role"] == "user" and told["content"].startswith("Your last tool call could not be read, so nothing ran")
+    assert "unexpected end of JSON input" in told["content"] and len(llm.sent) == 3

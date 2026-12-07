@@ -92,6 +92,9 @@ def latest_call(messages: list[dict], start: int) -> None:
         del messages[start:calls[-1]]
 
 
+REJECTED = ("Your last tool call could not be read, so nothing ran: its arguments are not valid JSON ({why}). Call the "
+            "tool again with complete, valid JSON arguments (inside a string, write a newline as \\n and a quote as \\\"), or "
+            "answer now. Do not repeat the tool calls that already ran, and do not start the task again.")
 PLAIN_EMPTY = "Your answer was empty: everything stayed in your reasoning. Answer now, in the required format."
 
 
@@ -164,6 +167,12 @@ async def turns(llm: LLM, run_tool, messages: list[dict], tools: list[dict], las
         if latest and env("CONVERSATION", "last") != "all":
             latest_call(messages, start)
         message = await asked(llm, messages, tools, turn, planned(latest, turn) or think)
+        if why := message.pop("repaired", None):
+            progress.step("activity", f"a tool call the server could not read ({why}) was repaired and run")
+        if why := message.pop("rejected", None):
+            progress.step("activity", f"a tool call the server could not read ({why}): the LLM is asked to call it again")
+            messages += ([message] if (message.get("content") or "").strip() else []) + [{"role": "user", "content": REJECTED.format(why=why)}]
+            continue
         messages.append(message)
         if not (calls := llm.tool_calls(message)):
             return strip_think(message.get("content") or "") or await not_empty(llm, messages, message, empty)
