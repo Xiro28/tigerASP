@@ -14,7 +14,12 @@ analysis ─► A: direct encoding ─► run on the instances ─► correct: d
                   each one: tests (library or template_test_generator) ─► code ─► template tiger/S<k> + measurements
                   final encoding: the agent applies the templates it wants and adds its own rules
                   wrong: blamed on a subtask (ground rules by origin, else the agent's JSON choice) ─► reimplemented
+                         from its last code, with the run and a test of its own for the case its tests miss
+                  does not run: no subtask blamed, the final encoding is written again
 ```
+
+A subtask never defines what it reads (a state: `state/3` in, `next/3` out). A test the agent says is wrong
+(`<wrong_test>`) is checked again by the template test generator. The JSON answers of the decisions reason as `THINK` says.
 
 ## Code
 
@@ -72,7 +77,7 @@ python bench.py -c agent,baseline -n 3 --workers workers.json
 python bench.py --list
 ```
 
-The current benchmark runs gpt-oss:120b with its advised sampling (the code defaults are Qwen's):
+The current benchmarks: gpt-oss:120b on laia-1 with its advised sampling (the code defaults are Qwen's), and qwen3.5:122b with `THINK=low` on laia-3's own Ollama (`PROVIDER_BASE_URL=http://127.0.0.1:11430`):
 
 ```bash
 MODEL_NAME=gpt-oss:120b TEMPERATURE=1.0 TOP_P=1.0 TOP_K=0 python bench.py -c agent --label v2-gptoss120 \
