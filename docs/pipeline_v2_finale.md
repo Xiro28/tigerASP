@@ -245,3 +245,80 @@ These points are not decided in the original text. Next to each one is the propo
 - Save the current state (v1) in the branch `ap1`.
 - Develop v2 on `main`, starting from `ap1`.
 - Follow this specification without adding anything else. Extra considerations are to be reported at the end of the implementation, or immediately if something does not add up.
+
+---
+
+## 10. Proposal: a state machine (2026-12-07, not implemented)
+
+**Status:** a proposal, written down to judge it against the initial idea before any code. Nothing in this section is implemented.
+
+### 10.1 Why
+
+Today a step is "a task plus the model, free with its tools, until it answers". What the model does inside a step depends on the model:
+- on ball_sort (2026-12-07) qwen3.5:122b read the procedure the task named, and gpt-oss:120b wrote two encodings without reading it;
+- in the runs of 2026-12-06 and 2026-12-07 the same kinds of mistakes came back in every model: clingo errors of the same few kinds, wrong results, grounding too large.
+
+The goal of v2 is to make the model follow implementation procedures for a language that is rare in its training. The proposal is to let the **code** decide which state a step is in, and what the model does there. The model stays free only where it must understand and structure.
+
+### 10.2 The states
+
+```
+ ANALYZE  the model navigates the folder (ls, cat, grep, clingo on the instances, think), understands the problem
+          and structures how to proceed. It answers with its analysis in fixed sections (Input, Output, Choices,
+          Derived, Conditions, Plan); the code checks the sections and saves it in notes/.
+    ▼     same conversation: the code sends the next state as a message
+ WRITE    the procedure of the state is in the task (write-encoding; apply-templates for the final encoding);
+          the model writes the code following its analysis.
+    ▼     the code runs it on the instances
+    ├─ clingo error   → FIX     (procedure fix-clingo-errors in the task)    → run    not an attempt, as today
+    ├─ wrong results  → DEBUG   (procedure debug-wrong-results in the task)  → run    an attempt, as today
+    ├─ too slow/large → GROUND  (procedure reduce-grounding in the task)     → run    an attempt, as today
+    └─ right          → DONE
+```
+
+- **ANALYZE and WRITE** share one conversation, so the model does not lose what it read. **FIX, DEBUG and GROUND** each start a new conversation from the folder: the encoding, its run and the analysis in `notes/`.
+- **The procedure is in the task**, not only named: it no longer depends on whether the model reads it.
+- **Every transition is an event**, and the page shows the current state and the transitions live, so the machine can be studied while it runs.
+- **Where:** everywhere a step writes code: the direct encoding (2.2), each subtask (2.4) and the final encoding (2.5).
+
+### 10.3 What does not change
+
+- The analysis that chooses A or B (2.1).
+- The attempts and the list of failures (2.3).
+- The vote between fixing and decomposing (section 4).
+- The decomposition, the choice of the subtasks and their tests (2.4).
+- The blame of a subtask (2.3).
+- After 5 final attempts, the encoding kept (2.5).
+- The tools (section 3) and the folder as the only memory (section 1).
+
+### 10.4 Distance from the initial idea
+
+The initial idea (section "In short") is **one agent** that decides by itself:
+- direct encoding or decomposition;
+- fixing or decomposing;
+- which subtasks;
+- which templates.
+
+The state machine keeps these four decisions with the agent. It does take from the agent **how it works inside a step**: the order understand → plan → write → fix/debug/ground becomes fixed, and the code decides it from the runs.
+
+**What stays the agent's:** reading, thinking and planning (ANALYZE), the code, and the decisions above.
+**What moves to the code:** when to analyze, which procedure to follow, and when a step moves from writing to fixing, debugging or shrinking the grounding.
+
+This is a step toward a guided pipeline, the opposite direction of v1's fixed modules, and it is to be judged against the single agent.
+
+### 10.5 What was added to the initial idea so far (2026-12-06 and 2026-12-07)
+
+Taken from the runs, each one already in the sections above:
+
+| added | why |
+|---|---|
+| `think` as a tool (section 3) | with reasoning on every turn the steps ended empty |
+| kept encoding after 5 final attempts (2.5) | the last one could be one that does not run |
+| templates shown without their wrapper; only the templates that exist (2.5, 3) | the model copied the wrapper; it applied a template that did not exist |
+| a subtask never defines what it reads (2.4) | S7 of ball_sort could not be implemented |
+| tests can be disputed; the blamed subtask gets its run and writes a test (2.3, 2.4) | wrong tests; a subtask implemented again blind |
+| no blame after a clingo error; the decisions reason (2.3, 3) | blame asked on an encoding that did not run; gpt-oss and Qwen decided differently |
+| errors said on the encoding's lines and the template; dumbo-asp errors in plain words (2.3) | the model could not fix what it could not read |
+| no repeated empty searches (2.2) | the same searches at every attempt |
+| a tool call the server cannot read is repaired or asked again (3) | gpt-oss crashed ball_sort on a stray `]` |
+| skills: general procedures, named in the task (3) | the same kinds of mistakes in every model |
