@@ -113,6 +113,7 @@ Attempts done: 2. List of failures:
 | clingo + dumbo-asp (from Python) | runs an encoding on the instances and expands the templates |
 | template search | retrieves the k most suitable templates from the library |
 | `think` | reasons on a question and returns the conclusions (see below) |
+| `read_skill` | reads a skill: the procedure for one kind of work in ASP (see below) |
 
 **Deterministic tools:** wherever possible the model provides only the content (a path, the text of a file) and the framework builds the command. This avoids syntax errors in the commands.
 
@@ -137,6 +138,21 @@ Attempts done: 2. List of failures:
 **Adapting templates.** The results of the template search end with how to apply a template whose predicates have other arguments: rename its predicates and write conversion rules around the application. On sudoku the agent left out `@dumbo/Sudoku` because it reads `clue((R,C),V)` and the problem gives `clue(R,C,V)`. Yet 3 conversion rules around the application solve all three instances.
 
 **`clingo.md`.** The clingo syntax guide is part of the agent's system prompt, so it is in every step and every `think`.
+
+**Skills: procedures read on demand.** The goal of v2 is to make the model follow implementation procedures in a language that is rare in its training. The procedures are skills, one file each. The system prompt holds only their list, a name and a one-line description saying when to use it, and asks the agent to read the skill before it does that kind of work, and to follow it. The `read_skill` tool gives the whole procedure. The events show which skills a step read. The idea comes from OpenClaw, which lists its skills by name and description and loads them with a tool. The first skills come from the failures of the runs of 2026-12-06 and 2026-12-07, and every example in them is checked with clingo:
+
+| skill | when |
+|---|---|
+| `fix-clingo-errors` | clingo reports a syntax error or unsafe variables |
+| `state-over-steps` | the solution is a sequence of moves or actions over time |
+| `apply-templates` | applying a template |
+| `debug-wrong-results` | an encoding runs with wrong results |
+| `reduce-grounding` | a run is too slow or grounds too much |
+| `graph-connectivity` | a connected selection, a tree, paths, component sizes |
+
+**A tool call the server cannot read.** gpt-oss writes some tool calls with broken JSON. On ball_sort (2026-12-07) the code was followed by a stray `]`: `{"code":"...\n"], "instance":"c1"}`. Ollama then answers `error parsing tool call: raw='...', err=invalid character ']' after object key:value pair`. Sending the same request again gives the same broken call. Four sends in 10 minutes crashed ball_sort, and buttons_and_scissors began the same way. Now that answer is never sent again as it is:
+- **Repaired when the fault is small.** The arguments are read from the error. Control characters inside a string are accepted, text after the object is dropped, and a stray `]`, `}` or `,` is removed, at most 3 times. When the result fits exactly one tool, the call is run as if the LLM had written it right.
+- **Otherwise the LLM is told.** The step continues from its conversation with "Your last tool call could not be read, so nothing ran: its arguments are not valid JSON (<the server's reason>). Call the tool again with complete, valid JSON arguments ..., or answer now." This is OpenClaw's way. The turn counts among the step's tool turns.
 
 ---
 

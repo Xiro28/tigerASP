@@ -10,6 +10,8 @@ the text of a file, keywords) and the framework does the rest, so there is no co
     time              measure a run of an encoding file on an instance: seconds of grounding and solving, ground rules
     clingo            run ASP code (or a file) on an instance, with its templates expanded by dumbo-asp
     search_templates  the k templates of the library closest to some keywords (core/template_search.py)
+    read_skill        a skill: the procedure for one kind of work in ASP (core/prompts/skills/), listed by name in the
+                      system prompt and read when the step needs it
     think             reason on a question: the agent answers without reasoning, and reasons only when it calls this
                       tool (run by the agent, core/agent.py: it has the conversation)
 """
@@ -18,6 +20,7 @@ import json
 import re
 
 from core.asp import run_limited, shorten
+from core.llm import skills
 from core.folder import FRAMEWORK, INPUTS, Folder
 from core.templater import expand, located, unwrapped
 from core.template_search import DESCRIPTION as SEARCH, Search
@@ -82,12 +85,15 @@ class Tools:
                      "by dumbo-asp first): status, answer sets, errors, seconds, ground rules.",
                      **{"code?": "the ASP code", "path?": "or a file of the folder with the code", "instance?": instance}),
                 spec("search_templates", SEARCH, keywords="keywords of the piece you need, comma separated"),
+                spec("read_skill", "Read a skill of the list in your instructions: the procedure, step by step, for one kind of "
+                     "work in ASP. Read it before you do that work, and follow it.", skill="the name of the skill, as the list gives it"),
                 spec("think", THINK, question="what to reason about")]
 
     def __call__(self, name: str, args: dict) -> str:
         """The text result of a tool call; errors are results too."""
         tools = {"ls": self.ls, "cat": self.cat, "grep": self.grep, "echo": self.echo, "time": self.time,
-                 "clingo": self.clingo, "search_templates": self.search_templates, "next_block": self.next_block}
+                 "clingo": self.clingo, "search_templates": self.search_templates, "next_block": self.next_block,
+                 "read_skill": self.read_skill}
         if name not in tools:
             return f"unknown tool {name}: use one of {', '.join(tools)}"
         try:
@@ -186,6 +192,11 @@ class Tools:
             facts = instances[name]
         optimize = "#minimize" in program or "#maximize" in program or ":~" in program
         return run_limited(program + "\n" + facts, models=0 if optimize else MODELS, timeout=SOLVE, ground_limit=GROUND)
+
+    def read_skill(self, skill: str) -> str:
+        found = skills()
+        key = skill.strip().removesuffix(".md")
+        return found[key][1] if key in found else f"there is no skill {skill} (the skills: {', '.join(found) or 'none'})"
 
     def search_templates(self, keywords: str) -> str:
         found = self.search(keywords)

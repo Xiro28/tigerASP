@@ -18,8 +18,12 @@ The folder:
 
 The tools: ls, cat and grep read the folder (cat gives a long file in blocks, next_block the next one); echo writes a file (notes, test facts); clingo runs code or a file on an
 instance and shows the answer sets; time measures an encoding file on an instance; search_templates finds templates in
-the library of tested templates; think reasons on a question and gives back your conclusions. You answer
-without reasoning: when something needs thought, call think first.
+the library of tested templates; read_skill reads a skill; think reasons on a question and gives back your conclusions.
+You answer without reasoning: when something needs thought, call think first.
+
+Skills: the procedures, step by step, for the kinds of work in ASP that most often go wrong. Before you do one of
+these, read its skill with read_skill and follow it:
+{skills}
 
 Templates: apply one with dumbo-asp, writing
     __apply_template__("name", (template_predicate, your_predicate), ...).

@@ -97,6 +97,7 @@ Sono deterministici: il modello dà solo i contenuti (un percorso, un testo, del
 | `clingo` | gira codice ASP su un'istanza, dopo aver espanso i template con dumbo-asp (`tiger/S<k>` della cartella e `@dumbo/...` della libreria) |
 | `search_templates` | i k template della libreria più vicini a delle parole chiave (embedding) |
 | `think` | ragiona su una domanda e restituisce le conclusioni |
+| `read_skill` | legge una skill: la procedura per un tipo di lavoro in ASP |
 
 **File a blocchi.** `cat` non dà un file lungo tutto intero, così un'istanza grande o un encoding lungo non riempiono la conversazione di token. Un blocco ha al massimo 80 righe e 3.000 caratteri; un file che sta in un blocco arriva intero. Altrimenti `cat` dà il primo blocco, che finisce con `... (more of this file: call next_block)`, e il tool `next_block`, senza argomenti, dà il blocco successivo dello stesso file, fino a `... (the end of the file)`. Niente indici di riga: l'agente chiama `next_block` solo se gli serve.
 
@@ -122,6 +123,12 @@ Regole su `think`:
 **Adattare i template.** Il risultato di `search_templates` spiega come applicare un template con argomenti di forma diversa: si rinominano i suoi predicati e si scrivono regole di conversione prima e dopo l'applicazione. Su sudoku l'agente aveva scartato `@dumbo/Sudoku` perché legge `clue((R,C),V)` e il problema dà `clue(R,C,V)`; con 3 regole di conversione il template risolve tutte e tre le istanze.
 
 **`clingo.md`.** La guida alla sintassi di clingo fa parte del system prompt dell'agente: la vedono ogni passo e ogni `think`.
+
+**Skill: procedure lette quando servono.** L'idea della v2 è far seguire al modello delle procedure per un linguaggio che vede poco nel training. Ogni procedura è una skill, un file. Il system prompt ne ha solo l'elenco, con nome e una riga che dice quando usarla, e chiede di leggere la skill prima di fare quel tipo di lavoro e di seguirla. Il tool `read_skill` dà la procedura intera, e gli eventi mostrano quali skill ha letto un passo. L'idea viene da OpenClaw. Le skill sono sei: `fix-clingo-errors`, `state-over-steps`, `apply-templates`, `debug-wrong-results`, `reduce-grounding`, `graph-connectivity`. I loro esempi sono le righe che sono fallite nei run del 6 e 7 dicembre, ognuna accanto alla riscrittura giusta, e sono tutti provati con clingo.
+
+**Chiamate a tool che il server non legge.** gpt-oss a volte scrive il JSON di una chiamata rotto, per esempio con una `]` in più dopo il codice. Ollama allora risponde `error parsing tool call: raw='...', err=...`. Rimandare la stessa richiesta ridava la stessa chiamata rotta: su ball_sort (7 dicembre), dopo 4 invii in 10 minuti, il problema è finito in crash. Adesso quella richiesta non si rimanda mai uguale:
+- se l'errore è piccolo (una `]`, `}` o `,` di troppo, caratteri di controllo in una stringa, testo dopo l'oggetto) gli argomenti vengono riparati, e se corrispondono a un solo tool la chiamata gira;
+- altrimenti il passo continua dicendo al modello che la sua chiamata non si leggeva e di rifarla con JSON valido, come fa OpenClaw.
 
 Il risultato di un tool è tagliato a 6.000 caratteri; il `clingo` dei tool si ferma dopo 30 s di grounding e 30 s di solving. Dopo 12 turni con tool l'agente deve rispondere.
 
@@ -201,3 +208,4 @@ Ogni ruolo ha una cartella in `core/prompts/`. `{nome}` dentro un testo viene so
 | checker | `decomposer_checker/system.md`, `decomposer_checker/whole.md` | un subtask da solo, poi l'insieme |
 | test | `template_test_generator/system.md`, `template_test_generator/recheck.md` | i test di un subtask senza test della libreria; il ricontrollo di un test contestato |
 | tutti | `clingo.md` | promemoria di clingo, dove c'è `{clingo}` |
+| agente | `skills/<nome>.md` | le skill: una procedura ciascuna, elencate nel system prompt (`{skills}`) e lette con `read_skill` |

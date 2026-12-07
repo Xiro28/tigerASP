@@ -430,3 +430,16 @@ def test_the_direct_task_does_not_ask_to_search_again_what_gave_nothing(folder):
     assert "First find the templates" not in task and "(keywords: graph, reachability)" in task
     folder.add_encoding(WRONG, {"phase": "direct", "conversation": path, "templates": ["@dumbo/reachability"]})
     assert "First find the templates you need with search_templates" in agent.code_text()
+
+
+def test_the_skills_are_listed_in_the_system_prompt_and_read_with_a_tool(folder):
+    from core.llm import prompt, skills
+    found = skills()
+    assert "fix-clingo-errors" in found and all(description and text for description, text in found.values())
+    system = prompt("agent")
+    assert all(f"- {name}: {description}" in system for name, (description, _) in found.items())
+    assert "Fixing a clingo error" not in system  # the procedure itself only with read_skill
+    tools = Tools(folder, FakeLLM(), [])
+    assert "read_skill" in [t["function"]["name"] for t in tools.specs()]
+    assert tools("read_skill", {"skill": "fix-clingo-errors"}).startswith("Fixing a clingo error, step by step")
+    assert tools("read_skill", {"skill": "nothing"}).startswith("there is no skill nothing (the skills: ")

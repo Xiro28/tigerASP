@@ -102,6 +102,7 @@ Why: in the run of 2026-12-06 with reasoning on every turn, most steps of ball_s
 | `clingo` | code or a file, an optional instance | status, seconds, ground rules, clingo's messages, up to 3 answer sets (the optimal ones when the code optimizes) |
 | `search_templates` | keywords | the 8 library templates closest by embedding, prefixed `@dumbo/`, and how to adapt their arguments |
 | `think` | a question | the conclusions of a call with reasoning on the conversation so far |
+| `read_skill` | a skill's name | the skill: a procedure, step by step, for one kind of work in ASP |
 
 **Files in blocks.** `cat` does not give a long file whole, so a large instance or a long encoding does not fill the conversation. A block is at most 80 lines and 3,000 characters; a single longer line comes alone, cut. A file that fits in one block comes whole and unchanged. Otherwise `cat` gives the first block and `next_block`, with no arguments, the next ones of the same file, so the agent never handles line numbers:
 
@@ -118,6 +119,37 @@ p(200).
 **Templates without their wrapping.** `cat` and `grep` give a template of `templates/` without the lines the framework adds around the subtask's rules: `__template__("tiger/S1").`, `__doc__("...").` and `__end__.`. The wrapping is deterministic, so the agent writes only the rules. On ball_sort (2026-12-06), when S5 was implemented again, the agent read `templates/S5.lp` and copied the wrapping into its answer. The framework wrapped it again, and dumbo-asp refused every application of the nested template (`Error validating [no nesting=False]`): 7 of the 22 encodings.
 
 Before running, `clingo` and `time` expand every `__apply_template__` call with dumbo-asp: the templates of the folder's subtasks (`tiger/S1`, ...) and those of the library (`@dumbo/<name>`). A tool run stops after 30 s of grounding and 30 s of solving.
+
+**Skills.** A skill is a file holding a procedure for one kind of work in ASP. Its header gives a one-line description that says when to use it:
+
+```
+---
+description: when clingo reports a syntax error or unsafe variables: what each message means and how to rewrite the line.
+---
+Fixing a clingo error, step by step:
+1. Find the rule: the error gives its line in your encoding, or the template it is in. Read the whole rule.
+...
+"syntax error, unexpected #count" (or unexpected + next to an aggregate): an aggregate is not a number you can add
+to, and an aggregate cannot hold another one. Assign it to a variable first:
+    size(S,Z) :- root(S), Z = 1 + #count{ T : reach(S,T) }.     wrong
+    size(S,Z) :- root(S), N = #count{ T : reach(S,T) }, Z = N + 1.
+```
+
+The system prompt lists the skills, one line each (`- fix-clingo-errors: when clingo reports ...`), and says: "Before you do one of these, read its skill with read_skill and follow it". The procedure itself enters a conversation only when the agent reads it, so the prompt does not grow with every skill. The idea is OpenClaw's (`<available_skills>` with name and description, loaded with `skills_read`). There are six skills: `fix-clingo-errors`, `state-over-steps`, `apply-templates`, `debug-wrong-results`, `reduce-grounding`, `graph-connectivity`. Their examples are the lines that failed in the runs of 2026-12-06 and 2026-12-07, each next to its rewrite. Every example was run with clingo: the wrong one gives the error the skill names, and the rewrite runs. In the gpt-oss runs, for example, centered_door tried `Size = 1 + #count{...}`, `#count{...} + 1` and `(#count{...})` in turn, and ball_sort wrote disjunctions `(A ; B)` in bodies.
+
+**A tool call the server cannot read.** Ollama parses a tool call itself. When the JSON is broken, the stream ends with an error instead of the call:
+
+```
+error parsing tool call: raw='{"code":"% encoding for ball sort\nmaxStep(20).\n...\n"], "instance":"c1"}',
+err=invalid character ']' after object key:value pair
+```
+
+This is gpt-oss:120b on ball_sort, 2026-12-07. The error was treated as a server failure and the same request was sent again after 30, 120 and 300 s. The same broken call came back, and ball_sort crashed after 701 s. Now this error is never sent again as it is:
+
+1. **Repair.** The arguments come from `raw`. They are read with control characters allowed inside strings and the text after the object ignored. A `]`, `}` or `,` where JSON does not allow one is removed, at most 3 times. The tool is the only one whose parameters fit the arguments: its required ones are all given, and no argument is one it does not have. `{"code", "instance"}` is `clingo` and `{"path", "text"}` is `echo`. `{"path"}` alone is not guessed, since it could be `cat` or `ls`. The repaired call runs like any other.
+2. **Otherwise** the step goes on from its conversation with a message, after OpenClaw's `REJECTED_TOOL_CALL_RETRY_INSTRUCTION`: "Your last tool call could not be read, so nothing ran: its arguments are not valid JSON (unexpected end of JSON input). Call the tool again with complete, valid JSON arguments (inside a string, write a newline as \n and a quote as \"), or answer now. Do not repeat the tool calls that already ran, and do not start the task again." The request is new, so the answer can differ. The turn counts among the step's `TOOL_CALLS`.
+
+The same holds when the error comes as the body of an HTTP error rather than in the stream.
 
 **Structured answers.** A step that decides ends with one more call, with no tools and a JSON schema as the response format (Ollama `format`, OpenAI `response_format: json_schema`). For example, the analysis:
 
