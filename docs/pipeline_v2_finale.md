@@ -14,7 +14,7 @@ v2 replaces v1's chain of fixed modules (decomposer → tests → writers → co
   - when a step fixes, retries or moves on;
   - which subtask is blamed when a run is too large or too slow (statistics). In the other cases the agent names it;
   - which encoding a failed round keeps;
-  - which skills a task names.
+  - which state a step that writes code is in, and so which procedure its task holds (section 10).
 - **The goal** is to make the model follow implementation procedures for a language that is rare in its training. The procedures are the skills (section 3).
 
 ---
@@ -109,15 +109,7 @@ The agent reads the problem and the instances. It answers with JSON: **A**, the 
   - Why: with reasoning on every turn, the steps often ended with an empty answer.
 - **Skills** are general procedures (kinds of work, never kinds of problem):
   - Each one is a file. The system prompt lists their names and one-line descriptions, and `read_skill` returns a whole one.
-  - Every task that writes code names the skills to read:
-
-  | skill | named when |
-  |---|---|
-  | `write-encoding` | the first code (direct encoding, each subtask) |
-  | `fix-clingo-errors` | a clingo error |
-  | `apply-templates` | an error in a template call; the final encoding |
-  | `debug-wrong-results` | wrong results; failing tests; a blamed subtask |
-  | `reduce-grounding` | a run that is too large or too slow |
+  - The task of each state holds the whole procedure of its skills (section 10).
 
 - **A tool call the server cannot read** (Ollama: `error parsing tool call`) is never sent again as it is.
   - **Small faults are repaired, at most 3 times:** control characters, text after the object, a stray `]`, `}` or `,`. The call runs if its arguments fit exactly one tool.
@@ -192,27 +184,30 @@ A JSON file lists the endpoints and a `strategy`:
 
 ---
 
-## 10. Proposal: a state machine (not implemented)
+## 10. The state machine (implemented 2026-12-07)
 
 ### Why
-- Inside a step the model is free, and what it does depends on the model. On ball_sort, qwen3.5:122b read the skill its task named, and gpt-oss:120b did not.
-- Every model makes the same few kinds of mistakes.
-- The proposal: the **code** chooses the state of a step and gives that state's procedure in full in the task.
+- Inside a step the model was free, and what it did depended on the model. On ball_sort, qwen3.5:122b read the skill its task named, and gpt-oss:120b did not.
+- Every model made the same few kinds of mistakes.
+- So the **code** chooses the state of every step that writes code, and the task holds that state's procedure in full.
 
 ### States
 ```
 ANALYZE  navigate the folder (ls, cat, grep, clingo, think); answer with fixed sections
-         (Input, Output, Choices, Derived, Conditions, Plan), checked and saved in notes/
+         (Input, Output, Choices, Derived, Conditions, Plan), checked (asked once more if some lack), saved in notes/
    ▼     same conversation
-WRITE    procedure in the task (write-encoding; apply-templates in the final encoding)
+WRITE    procedure write-encoding (apply-templates in the final encoding)
    ▼     run
-   ├─ clingo error   → FIX     (fix-clingo-errors)    → run   not an attempt
-   ├─ wrong results  → DEBUG   (debug-wrong-results)  → run   an attempt
-   ├─ too large/slow → GROUND  (reduce-grounding)     → run   an attempt
+   ├─ clingo error   → FIX     (fix-clingo-errors; apply-templates for a template call)  → run   not an attempt
+   ├─ wrong results  → DEBUG   (debug-wrong-results)                                      → run   an attempt
+   ├─ too large/slow → GROUND  (reduce-grounding)                                         → run   an attempt
    └─ right          → DONE
 ```
-- FIX, DEBUG and GROUND each start a new conversation from the folder: the encoding, its run and `notes/`.
-- Every transition is an event, shown live.
+- FIX, DEBUG and GROUND each start a new conversation from the folder: the code, its run and `notes/`.
+- WRITE alone, from `notes/`, when the last encoding did not run or had no code.
+- A subtask: ANALYZE then WRITE; FIX for its check; DEBUG for failing tests (GROUND when a test is too slow).
+- A blamed subtask starts in DEBUG, or in GROUND when the final run is too large or too slow.
+- Every transition is an event, and the page shows the current state.
 - It applies wherever code is written: the direct encoding, each subtask and the final encoding.
 - **Unchanged:** the analysis A/B, the attempts, the vote, the decomposition and its tests, the blame, the encoding kept, the tools.
 
@@ -223,7 +218,7 @@ WRITE    procedure in the task (write-encoding; apply-templates in the final enc
   - the subtasks;
   - the templates;
   - its analysis and its code.
-- **What moves to the code is how a step works.** The order analyze → write → fix/debug/ground becomes fixed, and the code chooses the procedure from the run.
+- **What moves to the code is how a step works.** The order analyze → write → fix/debug/ground is fixed, and the code chooses the procedure from the run.
 - It is one more step from a free agent toward a guided pipeline.
 
 ### Added to the initial idea so far (from the runs)
@@ -239,3 +234,4 @@ WRITE    procedure in the task (write-encoding; apply-templates in the final enc
 | no repeated empty searches | the same searches at every attempt |
 | unreadable tool calls repaired or asked again | gpt-oss crashed a problem on a stray `]` |
 | skills named in the task | the same mistakes in every model |
+| the state machine: analysis in sections, procedures in full in the task | gpt-oss did not read the skills its task named |

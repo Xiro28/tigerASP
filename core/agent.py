@@ -30,6 +30,17 @@ solve:
    miss, and the final encoding written again, up to MAX_ATTEMPTS attempts. A final encoding that does not run (clingo
    errors left) blames no subtask: it is written again.
 The JSON answers of the decisions (analysis, choice, blame) reason as THINK says; the turns before them do not.
+
+Every step that writes code (the direct encoding, each subtask, the final encoding) is a state of a state machine,
+which the code chooses from the folder and the runs; each transition is an event (state):
+    ANALYZE  the agent navigates the folder and answers with its analysis in SECTIONS, saved in notes/<where>.md
+    WRITE    in the same conversation: the code, with the whole procedure of write-encoding (apply-templates for the
+             final encoding) in the task; WRITE alone, from the notes, when the analysis exists
+    FIX      a clingo error: fix-clingo-errors (apply-templates for a template call), not an attempt
+    DEBUG    wrong results: debug-wrong-results, an attempt
+    GROUND   too large or too slow: reduce-grounding, an attempt
+    DONE     right
+FIX, DEBUG and GROUND are new conversations, from the code, its run and the notes.
 """
 
 import asyncio
@@ -60,6 +71,13 @@ EMPTY = "Your answer was empty: everything stayed in your reasoning. Answer now,
 NO_CODE = "your answer has no ```asp block with the code"
 SAME = ("Not run: you made this same call before (and no file changed since), so its result is the same as above. "
         "Change the code or the arguments, or answer.")
+SECTIONS = ("Input", "Output", "Choices", "Derived", "Conditions", "Plan")  # of the analysis (ANALYZE), saved in notes/
+ACT = {"WRITE": "Write the code now, following your analysis",  # what each state asks, before its procedure
+       "FIX": "Fix the error, changing only what it needs",
+       "DEBUG": "Find the rule at fault and fix it: the code must be right on every case",
+       "GROUND": "Make its grounding smaller, and fix what is wrong: it must be right, and in time, on every case"}
+ENCODING = {"it": "your encoding", "whole": "the whole encoding"}  # the answer of a step that writes an encoding
+CODE = {"it": "your code", "whole": "the code"}  # the answer of a step that implements a subtask
 
 
 @dataclass
@@ -100,9 +118,9 @@ class Agent:
         one, written directly from problem.md; clingo errors fixed."""
         decomposition = self.folder.decomposition()
         if decomposition is None:
-            return self.written("code", lambda: self.code_text(), "direct")[0]
+            return self.written("direct")[0]
         self.implement_chosen(decomposition, only_missing=True)
-        return self.written("final", lambda: self.final_text(), "final")[0]
+        return self.written("final")[0]
 
     def run(self, k: int | None = None) -> dict:
         """Run encoding k (default the last one) on the instances."""
@@ -129,8 +147,9 @@ class Agent:
     def direct(self) -> int | None:
         """Branch A: encodings written directly, fixed while the vote says so, then the decomposition."""
         while True:
-            k, result = self.written("code", lambda: self.code_text(), "direct")
+            k, result = self.written("direct")
             if result["status"] == "correct":
+                self.state("direct", "DONE")
                 return k
             self.failed(k, result, "direct")
             if len(self.folder.failures("direct")) >= MAX_ATTEMPTS:
@@ -140,14 +159,13 @@ class Agent:
                 break
         return self.decomposed()
 
-    def code_text(self) -> str:
-        """The task of a direct encoding: the attempts done, and the last encoding when it ran with wrong results. When
-        the earlier steps of the phase searched the library and none of its templates was applied, it is not asked to
-        search again (searched: those keywords)."""
-        keywords = self.searched("direct")
-        return prompt("agent", "code", attempts=self.folder.attempts_text("direct"), search=not keywords, searched=bool(keywords),
-                      keywords="; ".join(keywords), to_read=read_text(run_skills(self.last_run("direct")) or ["write-encoding"]),
-                      **self.last_fields("direct"))
+    def code_text(self, state: str) -> str:
+        """What a step of the direct encoding is about: the attempts done, and the last encoding when it ran with wrong
+        results. ANALYZE searches the library; the later states, when the earlier steps searched it and none of its
+        templates was applied, are told not to search again (searched: those keywords)."""
+        keywords = self.searched("direct") if state != "ANALYZE" else []
+        return prompt("agent", "code", attempts=self.folder.attempts_text("direct"), search=state == "ANALYZE", searched=bool(keywords),
+                      keywords="; ".join(keywords), **self.last_fields("direct"))
 
     def last_run(self, phase: str) -> dict | None:
         """The run of the last encoding of a phase (None when there is none)."""
@@ -190,45 +208,61 @@ class Agent:
                           f"{'continue fixing' if found['decision'] else 'decompose'}", p=found["p"])
         return found["decision"]
 
-    def written(self, step: str, text, phase: str, llm: LLM | None = None) -> tuple[int, dict]:
-        """An encoding written by a step (text(): its task) and run; its clingo errors fixed, ERROR_FIXES at most in
-        a row (they are not attempts). An answer without code is given the same task again, not the fix of an error:
-        the fix of an empty encoding loses the task (on sudoku the final encoding from the templates became a direct
-        one written again from scratch). It is asked with another seed (again)."""
-        task = text()
-        k, result = self.encode(step, task, phase)
+    def written(self, phase: str) -> tuple[int, dict]:
+        """An encoding of a phase (direct, final) written in the state the folder gives (start_state), and run; its
+        clingo errors fixed (FIX), ERROR_FIXES at most in a row: they are not attempts. An answer without code is
+        written again from the analysis (WRITE), not fixed as an error: the fix of an empty encoding loses the task (on
+        sudoku the final encoding from the templates became a direct one written again from scratch). It is asked with
+        another seed (again)."""
+        k, result = self.encode(phase, self.start_state(phase))
         for n in range(1, ERROR_FIXES + 1):
             if result["status"] != "error":
                 break
             if result["error"] == NO_CODE:
-                self.folder.event("error", f"encoding {k} has no code: the same task again (not an attempt)", encoding=k)
-                k, result = self.again(step, task, phase, n)
+                self.folder.event("error", f"encoding {k} has no code: written again from the analysis (not an attempt)", encoding=k)
+                k, result = self.again(phase, n)
                 continue
             self.folder.event("error", f"encoding {k} does not run: fixed (not an attempt)", encoding=k)
-            k, result = self.encode(f"{step}_error", prompt("agent", "error", path=f"encodings/encoding_{k}.lp", clingo_error=result["error"],
-                                                            from_template=bool(result.get("templates")),
-                                                            names=", ".join(result.get("templates", [])),
-                                                            to_read=read_text(error_skills(result))), phase)
+            k, result = self.encode(phase, "FIX", (k, result))
         return k, result
 
-    def again(self, step: str, task: str, phase: str, n: int) -> tuple[int, dict]:
-        """The same task asked again with another seed (the seed + 100 n): with the same seed the same conversation can
-        give the same empty answer."""
+    def start_state(self, phase: str) -> str:
+        """The state a phase starts a new encoding in: ANALYZE (then WRITE) when it has no analysis yet (notes/), DEBUG
+        or GROUND when its last encoding ran with wrong results (GROUND when an instance is too large or too slow),
+        else WRITE from the analysis (its last encoding did not run)."""
+        if not (self.folder.path / notes_of(phase)).exists():
+            return "ANALYZE"
+        return state_of(run_skills(self.last_run(phase)), "WRITE")
+
+    def again(self, phase: str, n: int) -> tuple[int, dict]:
+        """The encoding written again from the analysis with another seed (the seed + 100 n): with the same seed the
+        same conversation can give the same empty answer."""
         seed = self.llm.seed
         self.llm.seed = seed + 100 * n
         try:
-            return self.encode(step, task, phase)
+            return self.encode(phase, "WRITE")
         finally:
             self.llm.seed = seed
 
-    def encode(self, step: str, text: str, phase: str) -> tuple[int, dict]:
-        """One step that writes an encoding: saved (encodings/), then run on the instances (runs/)."""
-        answer, path = self.step(step, text)
+    def encode(self, phase: str, state: str, error: tuple[int, dict] | None = None) -> tuple[int, dict]:
+        """One step of a phase (direct, final) that writes an encoding, in a state; error: for FIX, the encoding that
+        does not run and its run. The encoding saved (encodings/), then run on the instances (runs/)."""
+        step = ("code" if phase == "direct" else "final") + ("_error" if state == "FIX" else "")
+        if state == "FIX":
+            k, result = error
+            subject = prompt("agent", "error", path=f"encodings/encoding_{k}.lp", clingo_error=result["error"],
+                             from_template=bool(result.get("templates")), names=", ".join(result.get("templates", [])))
+        else:
+            subject = self.code_text(state) if phase == "direct" else self.final_text()
+        skills = (error_skills(error[1]) if state == "FIX" else run_skills(self.last_run(phase)) if state in ("DEBUG", "GROUND")
+                  else ["write-encoding" if phase == "direct" else "apply-templates"])
+        answer, path = self.coded(step, phase, state, subject, skills, ENCODING)
         code = extract_code(answer) if "```" in answer else ""
-        info = {"step": step, "phase": phase, "strategy": tag(strip_think(answer), "strategy"), "conversation": path,
+        state = "WRITE" if state == "ANALYZE" else state  # the state that wrote the code
+        info = {"step": step, "phase": phase, "state": state, "strategy": tag(strip_think(answer), "strategy"), "conversation": path,
                 "templates": applied_templates(code)}
         k = self.folder.add_encoding(code or f"% {NO_CODE}", info)
-        self.folder.event("encoding", f"encoding {k} ({phase}): {info['strategy'] or '-'}", encoding=k, phase=phase)
+        self.folder.event("encoding", f"encoding {k} ({phase}, {state}): {info['strategy'] or '-'}", encoding=k, phase=phase, state=state)
         if code:
             return k, runner.run_encoding(self.folder, k)
         result = {"encoding": k, "status": "error", "error": NO_CODE, "instances": {}, "by_origin": {}}
@@ -279,27 +313,38 @@ class Agent:
         mine = [k for k in self.folder.encodings() if self.folder.encoding_info(k).get("phase") == "direct"]
         return {"direct": True, "direct_path": f"encodings/encoding_{mine[-1]}.lp", "direct_run": f"runs/encoding_{mine[-1]}.json"} if mine else {"direct": False}
 
-    def implement(self, subtask: Subtask, llm: LLM, blamed: dict | None = None) -> bool:
-        """A subtask implemented as a template, on its tests: True when they pass. clingo errors and checks are fixed
-        (ERROR_FIXES in a row), failing tests are attempts (MAX_ATTEMPTS). blamed: the final encoding whose failure was
-        put on it (blamed_fields): it starts from its last code, with that run, and adds the case its tests miss as a
-        test of its own. A test it says is wrong (<wrong_test>) is checked again by the template test generator."""
+    def implement(self, subtask: Subtask, llm: LLM, blamed: dict | None = None, skills: list[str] = ()) -> bool:
+        """A subtask implemented as a template, on its tests: True when they pass. Its states: ANALYZE then WRITE (WRITE
+        from its analysis when it has one), FIX for clingo errors and checks (ERROR_FIXES in a row, not attempts),
+        DEBUG (GROUND when a test takes too long) for failing tests, which are attempts (MAX_ATTEMPTS). blamed: the
+        final encoding whose failure was put on it (blamed_fields), skills: those of its run (run_skills): it starts in
+        DEBUG or GROUND from its last code, with that run, and adds the case its tests miss as a test of its own. A test
+        it says is wrong (<wrong_test>) is checked again by the template test generator."""
         subtask.tests = self.tests_of(subtask, llm)
         self.folder.event("subtask", f"{subtask.id}: implementing ({subtask.goal})", subtask=subtask.id, status="running")
         last = (subtask.applied or unwrapped(self.folder.templates().get(f"tiger/{subtask.id}", ""))).strip() if blamed else ""
         problems, errors, attempts = "", 0, 0
-        reading = ["debug-wrong-results"] if blamed else ["write-encoding"]
+        if blamed:  # DEBUG, or GROUND when the run it was blamed for is too large or too slow
+            reading = list(skills or ["debug-wrong-results"])
+            state = state_of(reading, "DEBUG")
+        else:
+            reading = ["write-encoding"]
+            state = "WRITE" if (self.folder.path / notes_of(subtask.id)).exists() else "ANALYZE"
         while True:
-            answer, _ = self.step(f"implement_{subtask.id}", self.implement_text(subtask, last, problems, blamed, reading), llm)
+            answer, _ = self.coded(f"implement_{subtask.id}", subtask.id, state, self.implement_text(subtask, last, problems, blamed),
+                                   reading, CODE, llm)
             strategy = tag(strip_think(answer), "strategy") or "-"
             if blamed:
                 self.added_tests(subtask, answer)
             found = self.checked(subtask, extract_code(answer) if "```" in answer else "")
             last = subtask.applied
-            if found:  # it does not run or breaks its interface: fixed, not an attempt
+            if found:  # it does not run or breaks its interface: fixed (FIX), not an attempt; no code: WRITE again
                 errors += 1
                 problems = "It cannot be used:\n" + "\n".join(f"- {e}" for e in found)
-                reading = ["fix-clingo-errors"] if any(re.search(r"clingo|parse|unsafe|syntax", e) for e in found) else []
+                if found == [NO_CODE]:
+                    state, reading = "WRITE", ["write-encoding"]
+                else:
+                    state, reading = "FIX", subtask_error_skills(found)
                 if errors > ERROR_FIXES:
                     self.folder.add_failure(f"{strategy} -> it cannot be used: {found[0][:300]}", "subtask", None, subtask.id)
                     return self.done(subtask, False)
@@ -316,7 +361,9 @@ class Agent:
             if attempts >= MAX_ATTEMPTS:
                 return self.done(subtask, False)
             problems = f"Its tests fail: {failure}" + (f"\nYou said a test is wrong; {said}" if said else "")
-            reading = ["debug-wrong-results"]
+            reading = (["reduce-grounding"] if "takes more than" in failure else []) + \
+                      (["debug-wrong-results"] if re.search(r"the test fails|clingo error", failure) else [])
+            state = state_of(reading, "DEBUG")
 
     def recheck(self, subtask: Subtask, objection: str, llm: LLM) -> str:
         """A test the implementer says is wrong, checked again by the template test generator, which corrects the tests
@@ -341,16 +388,17 @@ class Agent:
             self.folder.save_tests(subtask)
         self.folder.event("subtask", f"{subtask.id}: {len(new)} tests of its own added" + (f" ({'; '.join(issues)[:300]})" if issues else ""), subtask=subtask.id)
 
-    def implement_text(self, subtask: Subtask, last: str, problems: str, blamed: dict | None = None, reading: list[str] = ()) -> str:
-        """The task of implementing a subtask: its interface, library templates, tests, attempts and last code; the
-        final encoding whose failure was put on it (blamed); how to say a test is wrong (not for library tests)."""
+    def implement_text(self, subtask: Subtask, last: str, problems: str, blamed: dict | None = None) -> str:
+        """What a step of implementing a subtask is about: its interface, library templates, tests, attempts and last
+        code; the final encoding whose failure was put on it (blamed); how to say a test is wrong (not for library
+        tests)."""
         library = {"library": bool(subtask.templates), "names": ", ".join(subtask.templates)}
         tests = "\n".join(f"- {test_text(t)}" for t in runnable_tests(subtask)[0] or subtask.tests) or "(none)"
         return prompt("agent", "implement", id=subtask.id, goal=subtask.goal, description=subtask.description,
                       inputs=", ".join(subtask.inputs) or "none", outputs=", ".join(subtask.outputs) or "none (a constraint)",
                       tests=tests, attempts=self.folder.attempts_text("subtask", subtask.id),
                       implement_last=bool(last or problems), source=last or "(no code)", problems=problems,
-                      wrong_test=not self.library_tests(subtask), blamed=bool(blamed), to_read=read_text(list(reading)),
+                      wrong_test=not self.library_tests(subtask), blamed=bool(blamed),
                       **(blamed or {}), **library)
 
     def checked(self, subtask: Subtask, written: str) -> list[str]:
@@ -398,6 +446,8 @@ class Agent:
         there."""
         self.folder.event("subtask", f"{subtask.id}: {'tests pass' if passed else 'stopped, its tests do not pass'}",
                           subtask=subtask.id, status="passed" if passed else "failed")
+        if passed:
+            self.state(subtask.id, "DONE")
         if not passed and f"tiger/{subtask.id}" not in self.folder.templates():
             chosen = self.folder.read("subtasks/chosen.json") or []
             self.folder.write_json("subtasks/chosen.json", [i for i in chosen if i != subtask.id])
@@ -410,8 +460,9 @@ class Agent:
         """The final encoding from the templates; a wrong one is put on a subtask, which is implemented again, up to
         MAX_ATTEMPTS attempts."""
         while True:
-            k, result = self.written("final", lambda: self.final_text(), "final")
+            k, result = self.written("final")
             if result["status"] == "correct":
+                self.state("final", "DONE")
                 return k
             if result["status"] == "error":  # clingo errors left: the encoding is at fault, it is written again
                 self.folder.event("decision", f"encoding {k} does not run: no subtask is blamed, the final encoding is written again")
@@ -423,7 +474,7 @@ class Agent:
                 return self.kept(k)
             subtask = next((s for s in decomposition.subtasks if s.id == blamed), None)
             if subtask:
-                self.implement(subtask, self.llm, self.blamed_fields(k, result, subtask, why))
+                self.implement(subtask, self.llm, self.blamed_fields(k, result, subtask, why), run_skills(result))
 
     def blamed_fields(self, k: int, result: dict, subtask: Subtask, why: str) -> dict:
         """The fields of blamed.md: the final encoding k whose failure was put on the subtask, its call, why, the run."""
@@ -441,10 +492,9 @@ class Agent:
         return kept
 
     def final_text(self) -> str:
-        """The task of the final encoding: the templates there are (only those: a subtask whose template could not be
-        written has none), the direct encoding that failed, the attempts, the last final encoding."""
+        """What a step of the final encoding is about: the templates there are (only those: a subtask whose template
+        could not be written has none), the direct encoding that failed, the attempts, the last final encoding."""
         return prompt("agent", "final", templates=", ".join(self.folder.templates()) or "none", attempts=self.folder.attempts_text("final"),
-                      to_read=read_text(["apply-templates"] + run_skills(self.last_run("final"))),
                       **self.direct_fields(), **self.last_fields("final"))
 
     def blame(self, k: int, result: dict) -> tuple[str | None, str]:
@@ -466,14 +516,51 @@ class Agent:
 
     # ---------------------------------------------------------------- the conversations
 
+    def coded(self, name: str, where: str, state: str, subject: str, skills: list[str], answer: dict,
+              llm: LLM | None = None) -> tuple[str, str]:
+        """One step of the state machine that writes code, for where (direct, final, a subtask): ANALYZE then WRITE in
+        one conversation (the analysis checked for its SECTIONS, asked once more when some lack, and saved in notes/),
+        or one other state (WRITE from the analysis, FIX, DEBUG, GROUND) in a new conversation. The task is the subject
+        of the step and what the state asks (state.md), with the whole procedure of its skills: in the task, the
+        procedure no longer depends on the model reading it (gpt-oss read none of the skills its tasks named). The
+        answer and the path of the saved conversation."""
+        llm, notes = llm or self.llm, notes_of(where)
+        procedure = {"procedure": bool(skills), "names": ", ".join(skills), "text": procedure_text(skills)}
+        write = prompt("agent", "state", act=ACT["WRITE" if state == "ANALYZE" else state], notes=notes,
+                       from_notes=state != "ANALYZE" and (self.folder.path / notes).exists(), **procedure, **answer)
+        self.state(where, state)
+        if state != "ANALYZE":
+            return self.step(name, f"{subject}\n{write}", llm)
+        asked = []
+
+        def then(reply: str) -> str | None:  # after the analysis: its sections checked, saved; then WRITE
+            if "WRITE" in asked:
+                return None
+            missing = [s for s in SECTIONS if not re.search(rf"^\s*#+\s*{s}\b", reply, re.M | re.I)]
+            if missing and not asked:
+                asked.append("again")
+                self.folder.event("state", f"{where}: ANALYZE, the analysis lacks {', '.join(missing)}: asked again", state="ANALYZE", where=where)
+                return prompt("agent", "sections", missing=", ".join(missing))
+            self.folder.write(notes, reply.strip() + "\n")
+            asked.append("WRITE")
+            self.state(where, "WRITE", f"analysis in {notes}" + (f", without {', '.join(missing)}" if missing else ""))
+            return write
+        answer_text, messages = self.talk(name, f"{subject}\n{prompt('agent', 'state_analyze', notes=notes)}", llm, then)
+        return answer_text, self.folder.save_conversation(name, messages)
+
+    def state(self, where: str, state: str, why: str = "") -> None:
+        """A transition of the state machine: an event (the page shows the state of each step live)."""
+        self.folder.event("state", f"{where}: {state}" + (f" ({why})" if why else ""), state=state, where=where)
+
     def step(self, name: str, task: str, llm: LLM | None = None) -> tuple[str, str]:
         """One step: a new conversation (the folder's files, then the task) with the tools; the final answer and the
         path of the saved conversation."""
         answer, messages = self.talk(name, task, llm or self.llm)
         return answer, self.folder.save_conversation(name, messages)
 
-    def talk(self, name: str, task: str, llm: LLM) -> tuple[str, list[dict]]:
-        """The conversation of a step, until the LLM answers without tool calls."""
+    def talk(self, name: str, task: str, llm: LLM, then=None) -> tuple[str, list[dict]]:
+        """The conversation of a step, until the LLM answers without tool calls; then(answer), when given, can give
+        the next message of the same conversation (ANALYZE, then WRITE), and the conversation goes on."""
         self.folder.event("step", f"{name}: started")
         tools = Tools(self.folder, llm, self.library)
         text = f"The files of the problem folder (your memory):\n{self.folder.listing()}\n\n{task}"
@@ -497,6 +584,9 @@ class Agent:
             self.folder.event("tool", f"{tool} {json.dumps(args, ensure_ascii=False)[:300]}", tool=tool, result=text[:500], echo=False)
             return result
         answer = asyncio.run(turns(llm, use, messages, tools.specs(), LAST, EMPTY, think="false"))
+        while then and (more := then(answer)):
+            messages.append({"role": "user", "content": more})
+            answer = asyncio.run(turns(llm, use, messages, tools.specs(), LAST, EMPTY, think="false"))
         self.folder.event("step", f"{name}: answered ({len(answer)} characters)")
         return answer, messages
 
@@ -531,18 +621,30 @@ class Agent:
         return found if isinstance(found, dict) else None
 
 
-def read_text(names: list[str]) -> str:
-    """The sentence of a task that names the skills to read before answering ("" when none), chosen by what the step
-    does: write-encoding for the first code of a problem or a subtask, those of what went wrong (run_skills,
-    error_skills), apply-templates for the final encoding. The skills are general (for any problem), so the step, not
-    the problem, chooses them. Listed in the system prompt only, they were not read: on ball_sort (2026-12-07) the
-    first encoding steps read none."""
+def procedure_text(names: list[str]) -> str:
+    """The whole procedures of skills, for the task of a state ("" for none). The skills are general (for any problem),
+    so the state, not the problem, chooses them."""
     known = skills()
-    names = [n for n in dict.fromkeys(names) if n in known]
-    if not names:
-        return ""
-    many = len(names) > 1
-    return f"Before you write the code, read the skill{'s' if many else ''} {', '.join(names)} with read_skill and follow {'them' if many else 'it'}."
+    return "\n\n".join(known[n][1] for n in dict.fromkeys(names) if n in known)
+
+
+def notes_of(where: str) -> str:
+    """The file of the analysis of a phase (direct, final) or of a subtask."""
+    return f"notes/{where}.md"
+
+
+def state_of(skills: list[str], otherwise: str) -> str:
+    """The state of the skills of a wrong run: GROUND when a run is too large or too slow, DEBUG when it is wrong
+    otherwise, else otherwise."""
+    return "GROUND" if "reduce-grounding" in skills else "DEBUG" if "debug-wrong-results" in skills else otherwise
+
+
+def subtask_error_skills(found: list[str]) -> list[str]:
+    """The skills for the code of a subtask that cannot be used: fix-clingo-errors for a clingo error, apply-templates
+    for an error of a template call; none for a broken interface (what it must define or read)."""
+    text = " ".join(found)
+    return ((["fix-clingo-errors"] if re.search(r"clingo|parse|unsafe|syntax", text) else []) +
+            (["apply-templates"] if re.search(r"dumbo-asp|__apply_template__|there is no template", text) else []))
 
 
 def run_skills(run: dict | None) -> list[str]:

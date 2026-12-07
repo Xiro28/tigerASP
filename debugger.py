@@ -233,15 +233,19 @@ def conversations_of(folder: Folder, step: str) -> list[str]:
 
 
 def live_step(folder: Folder) -> dict | None:
-    """The step open now (started, not answered) when a command runs: its name and since when."""
+    """The step open now (started, not answered) when a command runs: its name and since when; the state of the state
+    machine each piece of code is in (direct, final, S1: ANALYZE, WRITE, FIX, DEBUG, GROUND, DONE), the last one first."""
     if not running_of(folder):
         return None
     events = read_history(folder)
-    opened = {}
+    opened, states = {}, {}
     for e in events:
         if e["kind"] == "step" and (m := re.match(r"(\w+): (started|answered)", e["text"])):
             opened.pop(m[1], None) if m[2] == "answered" else opened.__setitem__(m[1], e["time"])
-    return {"steps": [{"step": k, "since": v} for k, v in opened.items()]}
+        if e["kind"] == "state" and e.get("where"):
+            states.pop(e["where"], None)
+            states[e["where"]] = {"where": e["where"], "state": e.get("state", ""), "since": e["time"]}
+    return {"steps": [{"step": k, "since": v} for k, v in opened.items()], "states": list(states.values())[::-1]}
 
 
 # ---------------------------------------------------------------- history, files, terminal

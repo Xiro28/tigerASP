@@ -24,7 +24,7 @@ The folder holds the inputs, which the agent can never write, and the artifacts,
 |---|---|
 | problem text, instances, expected outputs | the input; an expected output is `UNSAT` or the atoms of the solution; in a benchmark folder the contest's checker judges instead |
 | analysis | `{"decompose": false, "why": "..."}` |
-| encodings | numbered from 1, each with its step, phase (`direct`, `final`), strategy, conversation, templates applied |
+| encodings | numbered from 1, each with its step, phase (`direct`, `final`), state (§3), strategy, conversation, templates applied |
 | runs | per encoding and instance: outcome, errors, seconds of grounding and of solving, ground rules, ground rules by origin |
 | failures | `[{"id": "F1", "phase": "direct", "encoding": 1, "subtask": null, "text": "encoding 1, <strategy> -> <what went wrong>"}]` |
 | votes | `{"field": "continue_fixing", "answers": [true, false, true], "p": 0.667, "decision": true, "encoding": 1}` |
@@ -32,7 +32,7 @@ The folder holds the inputs, which the agent can never write, and the artifacts,
 | templates | per implemented subtask: the template text, its tests, their results and measurements |
 | conversations, history | every conversation in order, and every command and action; the agent does not see them |
 
-The agent can write files of its own, such as notes or test facts, with the `echo` tool. A write to an input or to an artifact is refused with the reason. In the first real run the agent wrote its encoding into the encodings folder during the analysis, which shifted the numbering; since then the encodings are saved only from its answers.
+The agent can write files of its own, such as notes or test facts, with the `echo` tool. Its analysis of each piece of code (§3, ANALYZE) is saved among its notes. A write to an input or to an artifact is refused with the reason. In the first real run the agent wrote its encoding into the encodings folder during the analysis, which shifted the numbering; since then the encodings are saved only from its answers.
 
 ---
 
@@ -135,27 +135,65 @@ to, and an aggregate cannot hold another one. Assign it to a variable first:
     size(S,Z) :- root(S), N = #count{ T : reach(S,T) }, Z = N + 1.
 ```
 
-The system prompt lists the skills, one line each (`- fix-clingo-errors: when clingo reports ...`), and says: "Before you do one of these, read its skill with read_skill and follow it". The procedure itself enters a conversation only when the agent reads it, so the prompt does not grow with every skill. The idea is OpenClaw's (`<available_skills>` with name and description, loaded with `skills_read`). There are five skills, all general (for any problem, never for one kind of problem): `write-encoding` (the method from the text to the rules: input, output, choices, derived predicates, conditions, optimum, show, check), `fix-clingo-errors`, `apply-templates`, `debug-wrong-results`, `reduce-grounding`. A first set also had `state-over-steps` and `graph-connectivity`, skills for one kind of problem: they were dropped, and their content is now a case of `write-encoding` (a sequence is one more argument of a choice; reachability is recursion on atoms). Their examples are the lines that failed in the runs of 2026-12-06 and 2026-12-07, each next to its rewrite. Every example was run with clingo: the wrong one gives the error the skill names, and the rewrite runs. In the gpt-oss runs, for example, centered_door tried `Size = 1 + #count{...}`, `#count{...} + 1` and `(#count{...})` in turn, and ball_sort wrote disjunctions `(A ; B)` in bodies.
+The system prompt lists the skills, one line each (`- fix-clingo-errors: when clingo reports ...`), and says: "The task of a step gives the procedure to follow; read another one with read_skill when you need it". A procedure enters a conversation through the task of its state (below), or when the agent reads it, so the system prompt does not grow with every skill. The idea is OpenClaw's (`<available_skills>` with name and description, loaded with `skills_read`). There are five skills, all general (for any problem, never for one kind of problem): `write-encoding` (the method from the text to the rules: input, output, choices, derived predicates, conditions, optimum, show, check), `fix-clingo-errors`, `apply-templates`, `debug-wrong-results`, `reduce-grounding`. A first set also had `state-over-steps` and `graph-connectivity`, skills for one kind of problem: they were dropped, and their content is now a case of `write-encoding` (a sequence is one more argument of a choice; reachability is recursion on atoms). Their examples are the lines that failed in the runs of 2026-12-06 and 2026-12-07, each next to its rewrite. Every example was run with clingo: the wrong one gives the error the skill names, and the rewrite runs. In the gpt-oss runs, for example, centered_door tried `Size = 1 + #count{...}`, `#count{...} + 1` and `(#count{...})` in turn, and ball_sort wrote disjunctions `(A ; B)` in bodies.
 
-**The task names the skills.** With the list alone, the first encoding steps of gpt-oss:120b and qwen3.5:122b on ball_sort read no skill (2026-12-07). So every task that writes code ends, before its answer format, with a sentence that names the skills to read:
+**The state machine.** With the list alone, the first encoding steps of gpt-oss:120b and qwen3.5:122b on ball_sort read no skill (2026-12-07). Naming the skill in the task did not change gpt-oss, which wrote two encodings without reading it. So every step that writes code (the direct encoding, each subtask, the final encoding) is now a state that the code chooses, and the task holds the whole procedure of that state, not its name:
+
+| state | when the code enters it | conversation | procedure in the task | counts as an attempt |
+|---|---|---|---|---|
+| ANALYZE | the piece of code (`direct`, `final`, `S1`, ...) has no `notes/<where>.md` yet | new | none: the analysis sections | no |
+| WRITE | after ANALYZE; or alone, from the notes, when the last encoding did not run or had no code | same as ANALYZE; else new | `write-encoding` (`apply-templates` for the final encoding) | no |
+| FIX | clingo or dumbo-asp error; a subtask that breaks its interface | new | `fix-clingo-errors`; `apply-templates` for a template call; both for an error inside a template's rules; none for an interface | no (`ERROR_FIXES` in a row) |
+| DEBUG | wrong results; failing tests; a blamed subtask | new | `debug-wrong-results` | yes |
+| GROUND | an instance or a test too large or too slow; a subtask blamed for such a run | new | `reduce-grounding` (plus `debug-wrong-results` when other instances are wrong too) | yes |
+| DONE | right; tests pass | none | none | – |
+
+ANALYZE ends its task with this message:
 
 ```
-Before you write the code, read the skill write-encoding with read_skill and follow it.
+This step has two parts, in this conversation. First the analysis: do not write the code yet. Read what you need (ls,
+cat, grep), run clingo on an instance or on the facts of a test to see them, and call think when something needs
+thought. Then answer with your analysis, in these sections, each under its own heading:
+## Input
+...
+## Plan
+the rules in the order you will write them, the templates you will apply, and how you will check the code.
+Your analysis is saved in notes/direct.md; the next message asks for the code.
 ```
 
-The skills are general, so the code chooses them by what the step does, never by the problem:
+The code checks the headings `Input`, `Output`, `Choices`, `Derived`, `Conditions`, `Plan`. When some are missing, it asks once more for the whole analysis. It then saves the answer in `notes/<where>.md` and sends WRITE in the same conversation:
 
-| step | skill named |
+```
+Write the code now, following your analysis.
+Follow this procedure (write-encoding):
+Writing an encoding, step by step:
+1. Input: list the predicates the instance gives, ...
+...
+Run your code with the tool clingo before you answer.
+Answer with what your encoding does, in one line, inside <strategy> ... </strategy>, then with the whole encoding in one ```asp block.
+```
+
+The other states start a new conversation. Their task holds three things:
+- what the step is about: the task of the direct encoding, of the subtask or of the final encoding, with the last code and its run, or the clingo error;
+- `Your analysis of this step is in notes/direct.md: read it first.`;
+- what the state asks, before the same procedure block and answer format:
+
+| state | what it asks |
 |---|---|
-| the first direct encoding; every implementation of a subtask | `write-encoding` |
-| after a clingo error | `fix-clingo-errors` |
-| after an error of a template call (dumbo-asp cannot expand it, no full stop, no such template) | `apply-templates` |
-| after an error inside a template's rules | both of the above |
-| after a run with wrong results | `debug-wrong-results` |
-| after an instance too large or too slow | `reduce-grounding` |
-| a subtask whose check found a clingo error | `fix-clingo-errors` |
-| a subtask whose tests fail, or that was blamed | `debug-wrong-results` |
-| the final encoding | `apply-templates` (and those of its last run) |
+| FIX | "Fix the error, changing only what it needs" |
+| DEBUG | "Find the rule at fault and fix it: the code must be right on every case" |
+| GROUND | "Make its grounding smaller, and fix what is wrong: it must be right, and in time, on every case" |
+
+`notes/` stays the agent's own folder, which `echo` can write. The analysis is its note, and a later step may update it.
+
+**The code chooses the state from the folder.** For the direct and the final encoding:
+- ANALYZE when the notes are missing;
+- else DEBUG or GROUND when the last encoding of the phase ran with wrong results;
+- else WRITE.
+
+Inside a step, a clingo error leads to FIX, and an answer without code to WRITE again with another seed. A subtask starts in ANALYZE, or in WRITE when its notes exist. A blamed subtask starts in DEBUG, or in GROUND when the final run it was blamed for is too large or too slow. A subtask's FIX gets `fix-clingo-errors` only when the check names a clingo error (parse, syntax, unsafe). Failing tests lead to DEBUG, or to GROUND when a test "takes more than" its limit.
+
+Each transition is an event `{"kind": "state", "text": "S1: WRITE (analysis in notes/S1.md)", "state": "WRITE", "where": "S1"}`. Each encoding saves the state that wrote it, and ANALYZE+WRITE saves as WRITE. The decisions do not change: the analysis A/B, the vote, the choice of the subtasks, the blame and the kept encoding. The `read_skill` tool stays, for a procedure the state does not give.
 
 **A tool call the server cannot read.** Ollama parses a tool call itself. When the JSON is broken, the stream ends with an error instead of the call:
 
@@ -195,7 +233,7 @@ The task said this explicitly only after the first Hashi run. In that run the ag
 
 ## 5. Branch A: the direct encoding
 
-**The task** asks the agent to find the templates it needs with `search_templates`, apply them, write the missing code, and try it with `clingo` while writing. That request is left out once the phase has searched for nothing: when the saved conversations of the earlier direct steps hold `search_templates` calls and no direct encoding applies an `@dumbo/` template, the task says instead:
+**The task** of ANALYZE asks the agent to find the templates it needs with `search_templates`. The code then applies the ones that fit and writes what is missing (§3, the state machine). The later states do not ask to search. When the saved conversations of the earlier direct steps hold `search_templates` calls and no direct encoding applies an `@dumbo/` template, their task says:
 
 ```
 Your earlier attempts searched the library of templates (keywords: rearrange, move, puzzle, stack, planning; plan,

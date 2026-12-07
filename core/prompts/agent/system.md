@@ -15,14 +15,16 @@ The folder:
   the library that implement it);
 - templates/: the template made of each implemented subtask (S1.lp), its tests (S1.tests.yaml) and their results with
   its measurements (S1.json).
+- notes/: your analysis of each piece of code to write (direct.md, final.md, S1.md, ...), in sections: what the later
+  steps on that code start from.
 
 The tools: ls, cat and grep read the folder (cat gives a long file in blocks, next_block the next one); echo writes a file (notes, test facts); clingo runs code or a file on an
 instance and shows the answer sets; time measures an encoding file on an instance; search_templates finds templates in
 the library of tested templates; read_skill reads a skill; think reasons on a question and gives back your conclusions.
 You answer without reasoning: when something needs thought, call think first.
 
-Skills: the procedures, step by step, for the kinds of work in ASP that most often go wrong. Before you do one of
-these, read its skill with read_skill and follow it:
+Skills: the procedures, step by step, for the kinds of work in ASP that most often go wrong. The task of a step gives
+the procedure to follow; read another one with read_skill when you need it:
 {skills}
 
 Templates: apply one with dumbo-asp, writing

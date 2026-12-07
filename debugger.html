@@ -298,6 +298,7 @@ img.arch { width: 100%; height: auto; display: block; background: #f4f5f2; borde
 .hist .ev.tool .x { color: var(--k-pred); font-family: var(--mono); font-size: 11.5px; word-break: break-word; }
 .hist .ev.failure .x, .hist .ev.error .x { color: var(--bad); }
 .hist .ev.decision .x, .hist .ev.vote .x { color: var(--accent); }
+.hist .ev.state .x { font-weight: 600; }
 .hist .ev.run .x { color: var(--ok); }
 .hist .ev details summary { cursor: pointer; }
 .hist .ev pre { max-height: 220px; overflow: auto; background: var(--soft); border-radius: 5px; padding: 5px 7px; margin-top: 3px; font-size: 11.5px; }
@@ -533,7 +534,7 @@ async function loadHistory() {
   if (S.sel === "__live") renderDetails();
 }
 const KIND_IT = { command: "comando", step: "passo", tool: "tool", decision: "decisione", vote: "voto", encoding: "encoding", run: "run",
-                  failure: "fallimento", error: "errore", subtask: "subtask", decomposition: "decomp.", end: "fine", result: "esito" };
+                  failure: "fallimento", error: "errore", subtask: "subtask", decomposition: "decomp.", end: "fine", result: "esito", state: "stato" };
 function renderHistory() {
   const box = $("hist");
   if (!S.folder) { keepView(box, '<p class="muted small" style="padding:10px">Nessuna run scelta.</p>'); $("nowBox").hidden = true; return; }
@@ -612,7 +613,7 @@ function nodeView(n) {
   if (n.kind === "analysis") return { color: COLOR.decision, lines: [n.choice.decompose ? "→ decomporre" : "→ encoding diretto", n.choice.why || ""] };
   if (n.kind === "encoding") {
     const info = n.info || {}, st = STATUS_IT[n.status] || n.status;
-    return { color: COLOR[n.status] || COLOR.idle, lines: [`${info.phase || info.step || ""}${info.strategy ? ": " + info.strategy : ""}`,
+    return { color: COLOR[n.status] || COLOR.idle, lines: [`${info.phase || info.step || ""}${info.state ? " · " + info.state : ""}${info.strategy ? ": " + info.strategy : ""}`,
              `${st}${n.right ? ` · ${n.right[0]}/${n.right[1]} istanze` : ""}${n.failures.length ? " · " + n.failures.map(f => f.id).join(" ") : ""}`] };
   }
   if (n.kind === "vote") { const v = n.vote; return { color: COLOR.decision, lines: [`${v.decision ? "continuare a correggere" : "decomporre"} (p = ${fmt(v.p)})`, `risposte: ${(v.answers || []).map(a => a === true ? "sì" : a === false ? "no" : "?").join(" ")}`] }; }
@@ -625,8 +626,8 @@ function nodeView(n) {
   return { color: COLOR.idle, lines: [] };
 }
 function liveView() {
-  const r = S.graph.running, steps = (S.graph.live || {}).steps || [];
-  return { color: COLOR.live, lines: [`in corso: ${r.command}`, steps.length ? steps.map(s => s.step).join(", ") : "…"] };
+  const r = S.graph.running, steps = (S.graph.live || {}).steps || [], st = ((S.graph.live || {}).states || [])[0];
+  return { color: COLOR.live, lines: [`in corso: ${r.command}${st ? ` · ${st.where}: ${st.state}` : ""}`, steps.length ? steps.map(s => s.step).join(", ") : "…"] };
 }
 
 // ------------------------------------------------------------ the graph: drawing
@@ -773,7 +774,9 @@ async function bodyOf(n, tab) {
   }
   if (n.kind === "live") {
     const r = g.running, steps = (g.live || {}).steps || [];
-    return kv([["comando", `<span class="mono">${esc(r.command)}</span>`], ["da", since(r.start)], ["passi aperti", steps.map(s => `${esc(s.step)} (${since(s.since)})`).join(", ") || "–"]]) + llmNow(S.llm);
+    const states = (g.live || {}).states || [];
+    return kv([["comando", `<span class="mono">${esc(r.command)}</span>`], ["da", since(r.start)], ["passi aperti", steps.map(s => `${esc(s.step)} (${since(s.since)})`).join(", ") || "–"],
+               ["stati", states.map(s => `${esc(s.where)}: <b>${esc(s.state)}</b> (${since(s.since)})`).join(", ") || "–"]]) + llmNow(S.llm);
   }
   return "";
 }

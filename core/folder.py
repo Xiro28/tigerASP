@@ -5,11 +5,14 @@ saved in it.
     instances/<name>.lp         the instances (facts); instances/<name>.expected: what one must give (UNSAT: none), if known
     .checker                    (bench) the benchmark folder whose checker judges the instances (any accepted answer set)
     analysis.json               the first choice: {"decompose": true/false, "why": ...}
-    encodings/encoding_K.lp     the encodings, numbered from 1; encoding_K.json: its step, strategy, phase, conversation
+    encodings/encoding_K.lp     the encodings, numbered from 1; encoding_K.json: its step, phase, state, strategy,
+                                conversation
     runs/encoding_K.json        how encoding K ran on the instances (core/runner.py)
     failures.json               the attempts that ran with wrong results: [{"id": "F1", "encoding", "phase", "subtask", "text"}]
     votes/vote_K.json           the decisions by vote (core/vote.py)
     subtasks/decomposition.json the decomposition (output, reviews); subtasks/S1.json one per subtask; chosen.json
+    notes/                      the agent's notes; notes/<where>.md the analysis (ANALYZE) of the direct encoding, the
+                                final encoding or a subtask (S1.md)
     templates/S1.lp             the template of an implemented subtask; S1.tests.yaml its tests; S1.json its tests' results
                                 and measurements
     conversations/NNN_step.json every conversation with the LLM, in order

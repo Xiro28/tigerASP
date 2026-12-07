@@ -46,7 +46,7 @@ L'agente può scrivere file suoi (note, prove) ma non i file del framework: gli 
 
 **Analisi.** L'agente legge il problema e le istanze, e risponde in JSON (structured output, schema `{"decompose": bool, "why": string}`): encoding diretto (A) o decomposizione (B). In questo passo non scrive codice. La risposta JSON delle decisioni (analisi, scelta dei subtask, colpa) ragiona come dice `THINK`, mentre i turni prima restano senza ragionamento. Sono le scelte che decidono il giro, e senza ragionamento gpt-oss ragionava comunque e Qwen no.
 
-**A: encoding diretto.** L'agente cerca i template della libreria (`search_templates`, i k più vicini), li applica e scrive il resto; prova il codice con il tool `clingo` mentre lo scrive. L'encoding finale della risposta viene salvato e girato su tutte le istanze della cartella.
+**A: encoding diretto.** Prima l'analisi (stato ANALYZE, vedi i tool): l'agente cerca i template della libreria (`search_templates`, i k più vicini) e fa il piano. Poi, nella stessa conversazione, li applica e scrive il resto (WRITE), provando il codice con il tool `clingo`. L'encoding finale della risposta viene salvato e girato su tutte le istanze della cartella.
 - Un errore di clingo (sintassi, grounding) **non è un tentativo**: l'agente lo corregge subito, al massimo 3 volte di fila; poi l'encoding conta come tentativo fallito.
 - **Errori detti sull'encoding.** clingo indica righe del programma espanso, che l'agente non vede. Ogni posizione diventa la riga dell'encoding, oppure `in the rules of template tiger/S2 (applied at line 1)`. Se l'errore è in un template, il passo di correzione lo sa: può smettere di applicarlo, oppure leggerne le regole e scriverle nell'encoding, modificate, al posto della chiamata.
 - **Errori di dumbo-asp in chiaro.** Una chiamata `__apply_template__(...)` senza il punto finale si mangiava il resto del file, e l'errore di dumbo-asp mostrava tutto il file (qwen3.5:122b su ball_sort, 7 dicembre: 2 encoding). Ora l'errore dice le righe delle chiamate senza punto. Un template annidato (`no nesting=False`) è detto come tale.
@@ -124,13 +124,23 @@ Regole su `think`:
 
 **`clingo.md`.** La guida alla sintassi di clingo fa parte del system prompt dell'agente: la vedono ogni passo e ogni `think`.
 
-**Skill: procedure lette quando servono.** L'idea della v2 è far seguire al modello delle procedure per un linguaggio che vede poco nel training. Ogni procedura è una skill, un file. Il system prompt ne ha solo l'elenco, con nome e una riga che dice quando usarla, e chiede di leggere la skill prima di fare quel tipo di lavoro e di seguirla. Il tool `read_skill` dà la procedura intera, e gli eventi mostrano quali skill ha letto un passo. L'idea viene da OpenClaw. Le skill sono cinque, tutte generali, cioè valide per qualsiasi problema e mai per un tipo di problema: `write-encoding` (il metodo dal testo alle regole: input, output, scelte, predicati derivati, condizioni, ottimo, show, verifica), `fix-clingo-errors`, `apply-templates`, `debug-wrong-results`, `reduce-grounding`. Nella prima versione c'erano anche `state-over-steps` e `graph-connectivity`, legate a un tipo di problema: le ho tolte, e il loro contenuto ora è un caso di `write-encoding`. I loro esempi sono le righe che sono fallite nei run del 6 e 7 dicembre, ognuna accanto alla riscrittura giusta, e sono tutti provati con clingo.
+**Skill: le procedure.** L'idea della v2 è far seguire al modello delle procedure per un linguaggio che vede poco nel training. Ogni procedura è una skill, un file. Il system prompt ne ha solo l'elenco, con nome e una riga che dice quando usarla. La procedura entra nel compito dello stato (sotto), e il tool `read_skill` dà le altre. L'idea viene da OpenClaw. Le skill sono cinque, tutte generali, cioè valide per qualsiasi problema e mai per un tipo di problema: `write-encoding` (il metodo dal testo alle regole: input, output, scelte, predicati derivati, condizioni, ottimo, show, verifica), `fix-clingo-errors`, `apply-templates`, `debug-wrong-results`, `reduce-grounding`. Nella prima versione c'erano anche `state-over-steps` e `graph-connectivity`, legate a un tipo di problema: le ho tolte, e il loro contenuto ora è un caso di `write-encoding`. I loro esempi sono le righe che sono fallite nei run del 6 e 7 dicembre, ognuna accanto alla riscrittura giusta, e sono tutti provati con clingo.
 
-**Il compito nomina le skill.** Con il solo elenco nel system prompt le skill non venivano lette: su ball_sort (7 dicembre) i primi passi di encoding di gpt-oss:120b e di qwen3.5:122b non ne hanno letta nessuna. Ora ogni compito che scrive codice finisce con "Before you write the code, read the skill(s) ... with read_skill and follow it/them". Le skill sono generali, quindi le sceglie il passo, mai il problema:
-- `write-encoding` per il primo codice, cioè il primo encoding diretto e ogni implementazione di un subtask;
-- `fix-clingo-errors` dopo un errore di clingo, `apply-templates` dopo un errore in una chiamata a un template;
-- `debug-wrong-results` dopo risultati sbagliati, `reduce-grounding` dopo un'istanza troppo grande o lenta;
-- `apply-templates` nell'encoding finale.
+**La macchina a stati.** Con il solo elenco nel system prompt le skill non venivano lette: su ball_sort (7 dicembre) i primi passi di encoding di gpt-oss:120b e di qwen3.5:122b non ne hanno letta nessuna. Anche con la skill nominata nel compito, gpt-oss ha scritto due encoding senza leggerla. Ora ogni passo che scrive codice (encoding diretto, ogni subtask, encoding finale) è uno stato, e lo stato lo sceglie il codice. Il compito contiene la procedura intera dello stato, non solo il suo nome:
+
+| stato | quando | conversazione | procedura nel compito | tentativo |
+|---|---|---|---|---|
+| ANALYZE | quel pezzo di codice non ha ancora l'analisi (`notes/direct.md`, `notes/final.md`, `notes/S1.md`) | nuova | nessuna: l'analisi in sezioni | no |
+| WRITE | dopo ANALYZE; da solo, dalle note, se l'ultimo encoding non girava o non aveva codice | la stessa di ANALYZE, altrimenti nuova | `write-encoding` (`apply-templates` per l'encoding finale) | no |
+| FIX | errore di clingo o di dumbo-asp; un subtask che rompe la sua interfaccia | nuova | `fix-clingo-errors`; `apply-templates` per una chiamata a un template; nessuna per l'interfaccia | no (max 3 di fila) |
+| DEBUG | risultati sbagliati, test falliti, subtask incolpato | nuova | `debug-wrong-results` | sì |
+| GROUND | istanza o test troppo grande o lento, subtask incolpato per una run così | nuova | `reduce-grounding` | sì |
+| DONE | giusto, test passati | – | – | – |
+
+- **ANALYZE.** L'agente esplora la cartella (ls, cat, grep, clingo su un'istanza o sui fatti di un test, think) senza scrivere codice. Risponde con l'analisi nelle sezioni `## Input`, `## Output`, `## Choices`, `## Derived`, `## Conditions`, `## Plan`. Il codice controlla che ci siano tutte, e se ne mancano la chiede ancora una volta. Poi la salva in `notes/` e, nella stessa conversazione, manda WRITE: "Write the code now, following your analysis.", seguito dalla procedura.
+- **FIX, DEBUG e GROUND** partono da una conversazione nuova. Hanno il compito del pezzo (con l'ultimo codice e la sua run, o l'errore), "Your analysis of this step is in notes/...: read it first.", quello che chiede lo stato e la procedura.
+- **Le decisioni non cambiano:** analisi A/B, voto, scelta dei subtask, colpa, encoding tenuto. `read_skill` resta, per una procedura che lo stato non dà.
+- **La pagina mostra gli stati.** Ogni transizione è un evento `stato` nella cronologia. Il nodo "in corso" mostra lo stato attuale, e ogni encoding mostra lo stato che l'ha scritto (`direct · DEBUG`).
 
 **Chiamate a tool che il server non legge.** gpt-oss a volte scrive il JSON di una chiamata rotto, per esempio con una `]` in più dopo il codice. Ollama allora risponde `error parsing tool call: raw='...', err=...`. Rimandare la stessa richiesta ridava la stessa chiamata rotta: su ball_sort (7 dicembre), dopo 4 invii in 10 minuti, il problema è finito in crash. Adesso quella richiesta non si rimanda mai uguale:
 - se l'errore è piccolo (una `]`, `}` o `,` di troppo, caratteri di controllo in una stringa, testo dopo l'oggetto) gli argomenti vengono riparati, e se corrispondono a un solo tool la chiamata gira;
@@ -204,6 +214,8 @@ Ogni ruolo ha una cartella in `core/prompts/`. `{nome}` dentro un testo viene so
 | | `agent/code.md`, `agent/search.md`, `agent/searched.md` | un encoding diretto; la richiesta di cercare i template, o le ricerche già fatte senza risultato |
 | | `agent/last.md` | dentro `code.md`/`final.md`: l'ultimo encoding sbagliato e la sua run |
 | | `agent/error.md`, `agent/from_template.md` | la correzione di un errore di clingo; quando l'errore è in un template |
+| | `agent/state_analyze.md`, `agent/sections.md` | ANALYZE: le sezioni dell'analisi; la richiesta di rifarla se ne mancano |
+| | `agent/state.md`, `agent/from_notes.md`, `agent/procedure.md` | WRITE, FIX, DEBUG, GROUND: cosa chiede lo stato, dove sono le note, la procedura intera delle sue skill |
 | | `agent/vote.md` | la domanda del voto |
 | | `agent/choose.md`, `agent/chosen.md` | la scelta dei subtask da implementare e la sua domanda JSON |
 | | `agent/implement.md`, `agent/library.md`, `agent/implement_last.md` | l'implementazione di un subtask, i template della libreria nominati, il suo ultimo codice fallito |

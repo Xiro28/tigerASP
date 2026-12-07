@@ -25,6 +25,7 @@ DECOMPOSITION = """<output>reach/1</output>
 TESTS = """<tests>[{"case": "a path", "facts": "origin(a). link(a,b). link(c,a).", "answers": ["reached(a) reached(b)"]}]</tests>"""
 S1 = "reached(X) :- origin(X).\nreached(Y) :- reached(X), step(X,Y).\nstep(X,Y) :- link(X,Y)."
 FINAL = '__apply_template__("tiger/S1", (link, edge), (origin, start), (reached, reach)).'
+ANALYSIS = "## Input\nedge/2, start/1\n## Output\nreach/1\n## Choices\nnone\n## Derived\nreach\n## Conditions\nnone\n## Plan\nrecursion"
 
 
 def asp(code: str, strategy: str = "a try") -> str:
@@ -61,7 +62,7 @@ class FakeLLM:
             return {"role": "assistant", "content": "OK" if "Above are your evaluations" in last["content"] else DECOMPOSITION}
         if system.startswith("You write the tests"):
             return {"role": "assistant", "content": TESTS}
-        return self.agent(last)
+        return self.agent(messages)
 
     def decided(self, schema):
         """A structured answer: the choice of the analysis, the subtasks to implement, the subtask to blame."""
@@ -69,16 +70,19 @@ class FakeLLM:
         return {"decompose": {"decompose": self.decompose, "why": "test"}, "implement": {"implement": ["S1"]},
                 "subtask": {"subtask": "S1"}}[field]
 
-    def agent(self, last):
-        """The agent's steps: a direct encoding runs clingo once before answering."""
-        text = last.get("content", "")
-        if last["role"] == "user" and "Write the encoding of the problem" in text:
+    def agent(self, messages):
+        """The agent's steps: the analysis (ANALYZE) in sections; a direct encoding runs clingo once before answering."""
+        last = messages[-1]
+        task, text = next(m["content"] for m in messages if m["role"] == "user"), last.get("content", "")
+        if last["role"] == "user" and "First the analysis" in text:
+            return {"role": "assistant", "content": ANALYSIS}
+        if last["role"] == "user" and "This step writes the encoding of the problem" in task:
             return {"role": "assistant", "content": "", "tool_calls": [{"function": {"name": "clingo", "arguments": {"code": self.codes[0], "instance": "i1"}}}]}
-        if last["role"] == "tool" or "does not run" in text:
-            return {"role": "assistant", "content": asp(self.codes.pop(0) if len(self.codes) > 1 or "does not run" not in text else RIGHT)}
-        if "Implement subtask S1" in text:
+        if last["role"] == "tool" or "does not run" in task:
+            return {"role": "assistant", "content": asp(self.codes.pop(0) if len(self.codes) > 1 or "does not run" not in task else RIGHT)}
+        if "This step implements subtask S1" in task:
             return {"role": "assistant", "content": asp(S1, "reachability")}
-        if "Write the final encoding" in text:
+        if "This step writes the final encoding" in task:
             return {"role": "assistant", "content": asp(FINAL, "the template of S1")}
         return {"role": "assistant", "content": "I have read the folder."}
 
@@ -200,7 +204,7 @@ class ThinkingLLM(FakeLLM):
         self.thinks.append((think, messages[-1].get("content", "")))
         self.sent += [(think, m) for m in without_old_reasoning(messages)]
         last = messages[-1]
-        if last["role"] == "user" and "Write the encoding of the problem" in last["content"]:
+        if last["role"] == "user" and "Write the code now" in last["content"]:
             return {"role": "assistant", "content": "", "tool_calls": [{"function": {"name": "think", "arguments": {"question": "which guess?"}}}]}
         if last["role"] == "user" and last["content"].startswith("Reason on this question"):
             assert not tools and "which guess?" in last["content"]
@@ -240,7 +244,7 @@ class RepeatingLLM(FakeLLM):
     def chat(self, messages, tools, think=None, schema=None):
         last = messages[-1]
         clingo = {"function": {"name": "clingo", "arguments": {"code": RIGHT, "instance": "i1"}}}
-        if last["role"] == "user" and "Write the encoding of the problem" in last["content"]:
+        if last["role"] == "user" and "Write the code now" in last["content"]:
             thinks = [{"function": {"name": "think", "arguments": {"question": q}}} for q in ("which guess?", "which check?")]
             return {"role": "assistant", "content": "", "tool_calls": thinks + [clingo]}
         if last["role"] == "user" and last["content"].startswith("Reason on this question"):
@@ -388,9 +392,9 @@ class BlamedLLM(FakeLLM):
         self.extra, self.tasks = extra, []
 
     def chat(self, messages, tools, think=None, schema=None):
-        last = messages[-1].get("content", "")
-        if "Implement subtask S1" in last:
-            self.tasks.append(last)
+        last, task = messages[-1].get("content", ""), messages[1]["content"]
+        if "This step implements subtask S1" in task and messages[-1]["role"] == "user" and "First the analysis" not in last:
+            self.tasks.append(task)
             return {"role": "assistant", "content": asp(S1, "reachability") + self.extra}
         if messages[0]["content"].startswith("You write the tests") and "Its developer says" in last:
             return {"role": "assistant", "content": '<tests>[{"case": "fixed", "facts": "origin(a). link(a,b).", "answers": ["reached(a) reached(b)"]}]</tests>'}
@@ -422,14 +426,14 @@ def test_a_test_said_wrong_is_checked_again_by_the_test_generator(folder):
 
 def test_the_direct_task_does_not_ask_to_search_again_what_gave_nothing(folder):
     agent = Agent(folder, FakeLLM())
-    assert "First find the templates you need with search_templates" in agent.code_text()
+    assert "Find the templates you need with search_templates" in agent.code_text("ANALYZE")
     call = {"function": {"name": "search_templates", "arguments": {"keywords": "graph, reachability"}}}
     path = folder.save_conversation("code", [{"role": "assistant", "content": "", "tool_calls": [call]}])
     folder.add_encoding(WRONG, {"phase": "direct", "conversation": path, "templates": []})
-    task = agent.code_text()
-    assert "First find the templates" not in task and "(keywords: graph, reachability)" in task
+    task = agent.code_text("DEBUG")
+    assert "Find the templates" not in task and "(keywords: graph, reachability)" in task
     folder.add_encoding(WRONG, {"phase": "direct", "conversation": path, "templates": ["@dumbo/reachability"]})
-    assert "First find the templates you need with search_templates" in agent.code_text()
+    assert "keywords" not in agent.code_text("DEBUG")
 
 
 def test_the_skills_are_listed_in_the_system_prompt_and_read_with_a_tool(folder):
@@ -445,17 +449,68 @@ def test_the_skills_are_listed_in_the_system_prompt_and_read_with_a_tool(folder)
     assert tools("read_skill", {"skill": "nothing"}).startswith("there is no skill nothing (the skills: ")
 
 
-def test_the_tasks_name_the_skills_to_read(folder):
-    from core.agent import error_skills, read_text, run_skills
-    agent = Agent(folder, FakeLLM())
-    assert "read the skill write-encoding with read_skill and follow it." in agent.code_text()  # the first encoding
-    k = folder.add_encoding(WRONG, {"phase": "direct"})
-    from core import runner
-    runner.run_encoding(folder, k)
-    assert "read the skill debug-wrong-results with read_skill" in agent.code_text()  # after wrong results
+def test_the_skills_of_a_state(folder):
+    from core.agent import error_skills, procedure_text, run_skills, state_of, subtask_error_skills
     slow = {"status": "wrong", "instances": {"a": {"errors": ["the grounding takes more than 30 s: ..."]}, "b": {"errors": ["wrong"]}}}
     assert run_skills(slow) == ["reduce-grounding", "debug-wrong-results"] and run_skills({"status": "error"}) == []
+    assert state_of(run_skills(slow), "WRITE") == "GROUND" and state_of(["debug-wrong-results"], "WRITE") == "DEBUG"
+    assert state_of([], "WRITE") == "WRITE"
     assert error_skills({"error": "line 3: error: unsafe variables in: ..."}) == ["fix-clingo-errors"]
     assert error_skills({"error": "x", "templates": ["tiger/S2"]}) == ["fix-clingo-errors", "apply-templates"]
     assert error_skills({"error": "these __apply_template__ calls are not ended by a full stop ..."}) == ["apply-templates"]
-    assert read_text(["nothing"]) == "" and "read the skill apply-templates with read_skill" in agent.final_text()
+    assert subtask_error_skills(["you must define reached/1"]) == [] and subtask_error_skills(["the code does not parse: x"]) == ["fix-clingo-errors"]
+    assert procedure_text(["nothing"]) == "" and procedure_text(["write-encoding"]).startswith("Writing an encoding, step by step")
+
+
+def events(folder, kind):
+    return [e for e in (json.loads(line) for line in (folder.path / "history.jsonl").read_text().splitlines()) if e["kind"] == kind]
+
+
+def test_analyze_then_write_in_one_conversation_with_the_procedure_in_the_task(folder):
+    assert Agent(folder, FakeLLM()).solve() == 1
+    assert [e["text"] for e in events(folder, "state")] == ["direct: ANALYZE", "direct: WRITE (analysis in notes/direct.md)", "direct: DONE"]
+    assert (folder.path / "notes" / "direct.md").read_text().startswith("## Input")
+    saved = json.loads(sorted((folder.path / "conversations").glob("*_code.json"))[-1].read_text())
+    users = [m["content"] for m in saved if m["role"] == "user"]
+    assert "First the analysis: do not write the code yet" in users[0] and "This step writes the encoding" in users[0]
+    assert users[1].startswith("Write the code now") and "Writing an encoding, step by step" in users[1]
+    assert "read_skill" not in users[1] and folder.encoding_info(1)["state"] == "WRITE"
+
+
+class NoSectionsLLM(FakeLLM):
+    """An analysis without its sections, at first."""
+
+    def agent(self, messages):
+        if "First the analysis" in messages[-1].get("content", ""):
+            return {"role": "assistant", "content": "It is reachability."}
+        if "Your analysis lacks the sections" in messages[-1].get("content", ""):
+            return {"role": "assistant", "content": ANALYSIS}
+        return super().agent(messages)
+
+
+def test_an_analysis_without_its_sections_is_asked_again_once(folder):
+    assert Agent(folder, NoSectionsLLM()).solve() == 1
+    assert "Input, Output, Choices, Derived, Conditions, Plan: asked again" in events(folder, "state")[1]["text"]
+    assert (folder.path / "notes" / "direct.md").read_text().startswith("## Input")
+
+
+def test_after_wrong_results_debug_and_after_a_clingo_error_fix_with_their_procedures(folder):
+    assert Agent(folder, FakeLLM(codes=[WRONG, BROKEN, RIGHT], keep_fixing=True)).solve() == 3
+    assert [folder.encoding_info(k)["state"] for k in (1, 2, 3)] == ["WRITE", "DEBUG", "FIX"]
+    debug = folder.read(folder.encoding_info(2)["conversation"])
+    task = next(m["content"] for m in debug if m["role"] == "user")
+    assert "Your analysis of this step is in notes/direct.md" in task and "Finding why an encoding is wrong, step by step" in task
+    assert "First the analysis" not in task and "runs but gives wrong results" in task
+    fix = (folder.path / folder.encoding_info(3)["conversation"]).read_text()
+    assert "Fixing a clingo error, step by step" in fix and "Fix the error, changing only what it needs" in fix
+
+def test_a_subtask_blamed_for_a_run_too_large_starts_in_ground(folder):
+    from core import runner
+    _, s1 = decomposed_folder(folder, [{"case": "a path", "facts": "origin(a). link(a,b).", "answers": ["reached(a) reached(b)"]}])
+    llm = BlamedLLM()
+    agent = Agent(folder, llm)
+    k = folder.add_encoding(FINAL, {"phase": "final"})
+    result = runner.run_encoding(folder, k)
+    assert agent.implement(s1, llm, agent.blamed_fields(k, result, s1, "it makes most of the ground rules"), ["reduce-grounding"])
+    assert "Shrinking the grounding, step by step" in llm.tasks[0] and "First the analysis" not in llm.tasks[0]
+    assert [e["text"] for e in events(folder, "state")] == ["S1: GROUND", "S1: DONE"]
