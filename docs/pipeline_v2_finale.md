@@ -144,18 +144,18 @@ Attempts done: 2. List of failures:
 | skill | when |
 |---|---|
 | `fix-clingo-errors` | clingo reports a syntax error or unsafe variables |
-| `state-over-steps` | the solution is a sequence of moves or actions over time |
+| `write-encoding` | writing the code of a problem or of a subtask: the method, for any problem |
 | `apply-templates` | applying a template |
 | `debug-wrong-results` | an encoding runs with wrong results |
 | `reduce-grounding` | a run is too slow or grounds too much |
-| `graph-connectivity` | a connected selection, a tree, paths, component sizes |
 
-**The task names the skills.** Listed only in the system prompt, the skills were not read: on ball_sort (2026-12-07) both gpt-oss:120b and qwen3.5:122b wrote a planning encoding without reading `state-over-steps`. Now each task that writes code ends with "Before you write the code, read the skill(s) ... with read_skill and follow it/them", naming:
-- **the skills of the problem**, chosen by the analysis: its JSON answer has a third field, `"skills"`, the skills of the list that fit the problem (an enum of their names). They are named in the direct encoding, in the implementation of every subtask and in the final encoding;
+**General skills only.** A skill is a procedure for any problem, never for one kind of problem. The first set had `state-over-steps` and `graph-connectivity`, which were dropped for that reason. What they held is now a case of `write-encoding`: a sequence is a choice with one more argument, and reachability is recursion on atoms.
+
+**The task names the skills.** Listed only in the system prompt, the skills were not read: on ball_sort (2026-12-07) the first encoding steps of both gpt-oss:120b and qwen3.5:122b read none. Now each task that writes code ends with "Before you write the code, read the skill(s) ... with read_skill and follow it/them". The skills are general, so the step chooses them, never the problem:
+- **`write-encoding`** for the first code: the first direct encoding, and every implementation of a subtask;
 - **`fix-clingo-errors`** in the fix of a clingo error, or **`apply-templates`** when the error is in a template call (dumbo-asp cannot expand it, a call without its full stop, a template that is not there); both when the error is in the rules of a template;
-- **`debug-wrong-results`** after a run with wrong results, **`reduce-grounding`** after one too large or too slow (both when both happen);
-- **`apply-templates`** in the final encoding;
-- for a subtask, **`fix-clingo-errors`** after a clingo error of its code, **`debug-wrong-results`** after failing tests and when it was blamed.
+- **`debug-wrong-results`** after a run with wrong results, **`reduce-grounding`** after one too large or too slow (both when both happen); also for a subtask whose tests fail or that was blamed, and **`fix-clingo-errors`** after a clingo error in its code;
+- **`apply-templates`** in the final encoding.
 
 **A tool call the server cannot read.** gpt-oss writes some tool calls with broken JSON. On ball_sort (2026-12-07) the code was followed by a stray `]`: `{"code":"...\n"], "instance":"c1"}`. Ollama then answers `error parsing tool call: raw='...', err=invalid character ']' after object key:value pair`. Sending the same request again gives the same broken call. Four sends in 10 minutes crashed ball_sort, and buttons_and_scissors began the same way. Now that answer is never sent again as it is:
 - **Repaired when the fault is small.** The arguments are read from the error. Control characters inside a string are accepted, text after the object is dropped, and a stray `]`, `}` or `,` is removed, at most 3 times. When the result fits exactly one tool, the call is run as if the LLM had written it right.

@@ -117,17 +117,11 @@ class Agent:
     # ---------------------------------------------------------------- 1. analysis
 
     def analyze(self) -> dict:
-        """The first choice: decompose or not, and the skills that fit the problem, named in the tasks that write its
-        code (analysis.json)."""
-        names = list(skills())
-        schema = {"type": "object", "properties": {"decompose": {"type": "boolean"}, "why": {"type": "string"},
-                                                   "skills": {"type": "array", "items": {"type": "string", "enum": names}}},
-                  "required": ["decompose", "why", "skills"]}
+        """The first choice: decompose or not (analysis.json)."""
+        schema = {"type": "object", "properties": {"decompose": {"type": "boolean"}, "why": {"type": "string"}}, "required": ["decompose", "why"]}
         choice = self.decide("analyze", prompt("agent", "analyze"), prompt("agent", "choice"), schema) or {"decompose": False, "why": "no choice could be read"}
-        choice["skills"] = [n for n in choice.get("skills") or [] if n in names]
         self.folder.write_json("analysis.json", choice)
-        self.folder.event("decision", f"analysis: {'decompose' if choice.get('decompose') else 'direct encoding'} ({choice.get('why', '')}); "
-                          f"skills: {', '.join(choice['skills']) or 'none'}")
+        self.folder.event("decision", f"analysis: {'decompose' if choice.get('decompose') else 'direct encoding'} ({choice.get('why', '')})")
         return choice
 
     # ---------------------------------------------------------------- 2. direct encoding
@@ -152,12 +146,8 @@ class Agent:
         search again (searched: those keywords)."""
         keywords = self.searched("direct")
         return prompt("agent", "code", attempts=self.folder.attempts_text("direct"), search=not keywords, searched=bool(keywords),
-                      keywords="; ".join(keywords), to_read=read_text(self.problem_skills() + run_skills(self.last_run("direct"))),
+                      keywords="; ".join(keywords), to_read=read_text(run_skills(self.last_run("direct")) or ["write-encoding"]),
                       **self.last_fields("direct"))
-
-    def problem_skills(self) -> list[str]:
-        """The skills the analysis found fitting the problem (analysis.json)."""
-        return (self.folder.read("analysis.json") or {}).get("skills") or []
 
     def last_run(self, phase: str) -> dict | None:
         """The run of the last encoding of a phase (None when there is none)."""
@@ -298,7 +288,7 @@ class Agent:
         self.folder.event("subtask", f"{subtask.id}: implementing ({subtask.goal})", subtask=subtask.id, status="running")
         last = (subtask.applied or unwrapped(self.folder.templates().get(f"tiger/{subtask.id}", ""))).strip() if blamed else ""
         problems, errors, attempts = "", 0, 0
-        reading = self.problem_skills() + (["debug-wrong-results"] if blamed else [])
+        reading = ["debug-wrong-results"] if blamed else ["write-encoding"]
         while True:
             answer, _ = self.step(f"implement_{subtask.id}", self.implement_text(subtask, last, problems, blamed, reading), llm)
             strategy = tag(strip_think(answer), "strategy") or "-"
@@ -454,7 +444,7 @@ class Agent:
         """The task of the final encoding: the templates there are (only those: a subtask whose template could not be
         written has none), the direct encoding that failed, the attempts, the last final encoding."""
         return prompt("agent", "final", templates=", ".join(self.folder.templates()) or "none", attempts=self.folder.attempts_text("final"),
-                      to_read=read_text(["apply-templates"] + self.problem_skills() + run_skills(self.last_run("final"))),
+                      to_read=read_text(["apply-templates"] + run_skills(self.last_run("final"))),
                       **self.direct_fields(), **self.last_fields("final"))
 
     def blame(self, k: int, result: dict) -> tuple[str | None, str]:
@@ -542,10 +532,11 @@ class Agent:
 
 
 def read_text(names: list[str]) -> str:
-    """The sentence of a task that names the skills to read before answering ("" when none): the skills of the
-    problem (the analysis), of what went wrong (run_skills, error_skills) or of the task (apply-templates). Listed in
-    the system prompt only, the skills were not read: on ball_sort (2026-12-07) both models wrote a planning encoding
-    without reading state-over-steps."""
+    """The sentence of a task that names the skills to read before answering ("" when none), chosen by what the step
+    does: write-encoding for the first code of a problem or a subtask, those of what went wrong (run_skills,
+    error_skills), apply-templates for the final encoding. The skills are general (for any problem), so the step, not
+    the problem, chooses them. Listed in the system prompt only, they were not read: on ball_sort (2026-12-07) the
+    first encoding steps read none."""
     known = skills()
     names = [n for n in dict.fromkeys(names) if n in known]
     if not names:

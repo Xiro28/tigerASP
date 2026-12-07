@@ -448,12 +448,14 @@ def test_the_skills_are_listed_in_the_system_prompt_and_read_with_a_tool(folder)
 def test_the_tasks_name_the_skills_to_read(folder):
     from core.agent import error_skills, read_text, run_skills
     agent = Agent(folder, FakeLLM())
-    assert "read the skill" not in agent.code_text()  # no analysis yet, no run
-    folder.write_json("analysis.json", {"decompose": False, "why": "-", "skills": ["state-over-steps"]})
-    assert "read the skill state-over-steps with read_skill and follow it." in agent.code_text()
+    assert "read the skill write-encoding with read_skill and follow it." in agent.code_text()  # the first encoding
+    k = folder.add_encoding(WRONG, {"phase": "direct"})
+    from core import runner
+    runner.run_encoding(folder, k)
+    assert "read the skill debug-wrong-results with read_skill" in agent.code_text()  # after wrong results
     slow = {"status": "wrong", "instances": {"a": {"errors": ["the grounding takes more than 30 s: ..."]}, "b": {"errors": ["wrong"]}}}
     assert run_skills(slow) == ["reduce-grounding", "debug-wrong-results"] and run_skills({"status": "error"}) == []
     assert error_skills({"error": "line 3: error: unsafe variables in: ..."}) == ["fix-clingo-errors"]
     assert error_skills({"error": "x", "templates": ["tiger/S2"]}) == ["fix-clingo-errors", "apply-templates"]
     assert error_skills({"error": "these __apply_template__ calls are not ended by a full stop ..."}) == ["apply-templates"]
-    assert read_text(["nothing"]) == "" and "skills apply-templates, state-over-steps" in agent.final_text()
+    assert read_text(["nothing"]) == "" and "read the skill apply-templates with read_skill" in agent.final_text()

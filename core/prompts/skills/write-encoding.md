@@ -1,0 +1,20 @@
+---
+description: before you write the code of a problem or of a subtask: the method, for any problem, from its text to its rules.
+---
+Writing an encoding, step by step:
+1. Input: list the predicates the instance gives, the meaning of each argument and its values (read an instance).
+   Use them as they are; never assume a fact the instance does not give.
+2. Output: list the predicates the solution must show, with their arguments, as the problem names them.
+3. Choices: what the solution decides. Each one is a choice rule over the values the input allows:
+       1 { out(X,V) : value(V) } 1 :- item(X).
+   When the solution is a sequence (of moves, actions, positions), its position is one more argument of the choice,
+   bounded by the instance.
+4. Derived: what follows from the input and the choices, with rules that choose nothing: counts and sums with
+   aggregates; what is true at a position of a sequence, from the position before (and what does not change stays
+   as it was); what is reachable, by recursion on atoms without counters.
+5. Conditions: one constraint for each rule of the problem, with its exact scope, never stronger or weaker. Write
+   each one as "it is wrong when ...": :- body.
+6. Optimum: when the problem asks for the least or the most, one #minimize or #maximize over the atoms that count.
+7. Show: #show only the output predicates.
+8. Check: run it with clingo on the smallest instance and compare with what it must give; then time it on the
+   largest.

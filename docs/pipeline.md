@@ -135,28 +135,27 @@ to, and an aggregate cannot hold another one. Assign it to a variable first:
     size(S,Z) :- root(S), N = #count{ T : reach(S,T) }, Z = N + 1.
 ```
 
-The system prompt lists the skills, one line each (`- fix-clingo-errors: when clingo reports ...`), and says: "Before you do one of these, read its skill with read_skill and follow it". The procedure itself enters a conversation only when the agent reads it, so the prompt does not grow with every skill. The idea is OpenClaw's (`<available_skills>` with name and description, loaded with `skills_read`). There are six skills: `fix-clingo-errors`, `state-over-steps`, `apply-templates`, `debug-wrong-results`, `reduce-grounding`, `graph-connectivity`. Their examples are the lines that failed in the runs of 2026-12-06 and 2026-12-07, each next to its rewrite. Every example was run with clingo: the wrong one gives the error the skill names, and the rewrite runs. In the gpt-oss runs, for example, centered_door tried `Size = 1 + #count{...}`, `#count{...} + 1` and `(#count{...})` in turn, and ball_sort wrote disjunctions `(A ; B)` in bodies.
+The system prompt lists the skills, one line each (`- fix-clingo-errors: when clingo reports ...`), and says: "Before you do one of these, read its skill with read_skill and follow it". The procedure itself enters a conversation only when the agent reads it, so the prompt does not grow with every skill. The idea is OpenClaw's (`<available_skills>` with name and description, loaded with `skills_read`). There are five skills, all general (for any problem, never for one kind of problem): `write-encoding` (the method from the text to the rules: input, output, choices, derived predicates, conditions, optimum, show, check), `fix-clingo-errors`, `apply-templates`, `debug-wrong-results`, `reduce-grounding`. A first set also had `state-over-steps` and `graph-connectivity`, skills for one kind of problem: they were dropped, and their content is now a case of `write-encoding` (a sequence is one more argument of a choice; reachability is recursion on atoms). Their examples are the lines that failed in the runs of 2026-12-06 and 2026-12-07, each next to its rewrite. Every example was run with clingo: the wrong one gives the error the skill names, and the rewrite runs. In the gpt-oss runs, for example, centered_door tried `Size = 1 + #count{...}`, `#count{...} + 1` and `(#count{...})` in turn, and ball_sort wrote disjunctions `(A ; B)` in bodies.
 
-**The task names the skills.** With the list alone, neither gpt-oss:120b nor qwen3.5:122b read `state-over-steps` while writing ball_sort's planning encoding (2026-12-07). So every task that writes code ends, before its answer format, with a sentence that names the skills to read:
+**The task names the skills.** With the list alone, the first encoding steps of gpt-oss:120b and qwen3.5:122b on ball_sort read no skill (2026-12-07). So every task that writes code ends, before its answer format, with a sentence that names the skills to read:
 
 ```
-Before you write the code, read the skills apply-templates, state-over-steps with read_skill and follow them.
+Before you write the code, read the skill write-encoding with read_skill and follow it.
 ```
 
-The names come from three places:
-1. **The problem.** The analysis answers with a third field, `"skills"`, whose items are an enum of the skills' names: those that fit the problem (`[]` when none does). The direct encodings, every subtask and the final encodings name them.
-2. **What went wrong.**
+The skills are general, so the code chooses them by what the step does, never by the problem:
 
-   | what went wrong | skill named |
-   |---|---|
-   | a clingo error | `fix-clingo-errors` |
-   | an error of a template call (dumbo-asp cannot expand it, no full stop, no such template) | `apply-templates` |
-   | an error inside a template's rules | both of the above |
-   | a run with wrong results | `debug-wrong-results` |
-   | an instance too large or too slow | `reduce-grounding` |
-   | a subtask whose check found a clingo error | `fix-clingo-errors` |
-   | a subtask whose tests fail, or that was blamed | `debug-wrong-results` |
-3. **The task.** The final encoding always names `apply-templates`.
+| step | skill named |
+|---|---|
+| the first direct encoding; every implementation of a subtask | `write-encoding` |
+| after a clingo error | `fix-clingo-errors` |
+| after an error of a template call (dumbo-asp cannot expand it, no full stop, no such template) | `apply-templates` |
+| after an error inside a template's rules | both of the above |
+| after a run with wrong results | `debug-wrong-results` |
+| after an instance too large or too slow | `reduce-grounding` |
+| a subtask whose check found a clingo error | `fix-clingo-errors` |
+| a subtask whose tests fail, or that was blamed | `debug-wrong-results` |
+| the final encoding | `apply-templates` (and those of its last run) |
 
 **A tool call the server cannot read.** Ollama parses a tool call itself. When the JSON is broken, the stream ends with an error instead of the call:
 
