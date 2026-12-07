@@ -16,8 +16,9 @@ shows:
 - Independence: every subtask is neutral and stands alone; where two subtasks meet, the "visible" of one and the
   "in" of the other have the same form (arity, argument order and meaning), so that the encoding applies them on the
   same predicate. Every output of the problem is given by a subtask.
-- Size: reduce the subtasks further where you can, both ways: split a subtask that does more than one thing into
-  smaller ones; merge pieces that mean nothing alone.
+- Size: every subtask does one thing worth a tested template: split a subtask that does two independent things;
+  merge pieces that mean nothing alone or are a single rule or constraint. Each subtask costs tests and an
+  implementation, so do not split further than that.
 - Reuse: two subtasks with the same pattern (the same goal but for the names) are written once: the encoding applies
   its template twice.
 

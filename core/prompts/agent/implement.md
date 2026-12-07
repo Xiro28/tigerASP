@@ -11,7 +11,9 @@ Its other predicates are its own, local to the template. Keep its grounding smal
 of its runs are measured. Try your code with the tool clingo on the facts of the tests (or your own) while you write
 it.
 
+{wrong_test}
 {attempts}
+{blamed}
 {implement_last}
 Answer with what your code does, in one line, inside <strategy> ... </strategy>, then with the code in one ```asp
 block.

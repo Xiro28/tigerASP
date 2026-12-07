@@ -43,6 +43,7 @@ The agent reads `problem.md`, looks at the instances and chooses whether to:
 4. If the result is wrong, the agent chooses with a **vote** (section 4) between:
    - **keep fixing**, if only small changes are needed: back to step 2 with a new attempt;
    - **decompose**: move on to branch B.
+5. **No search repeated for nothing.** When the earlier steps of branch A searched the library and no encoding applied any of its templates, the next attempt is not asked to search first. Its task names the keywords already searched and says not to search for them again. The prompt asked for a search at every attempt, also after the searches had found nothing that fits.
 
 ### 2.3 Attempts and the list of failures
 
@@ -57,6 +58,8 @@ Attempts done: 2. List of failures:
 - **What counts as an attempt:** only an encoding that **runs but gives wrong results** on the instances.
 - **clingo errors** (syntax, grounding) do not count as an attempt and do not enter the list: they are just fixed.
 - **An answer without code** is not fixed like a clingo error: the step gets its own task again, with another seed. The fix prompt only says that the encoding has no code, so the task was lost: on sudoku the final step from the templates answered empty twice, and the fix rewrote from scratch the direct encoding that had already failed.
+- **Errors said on the encoding.** clingo's errors on an encoding that applies templates point at lines of the expanded program, which the agent never sees. Each place becomes the line of the encoding's own rules, or `in the rules of template tiger/S2 (applied at line 1)`. When the error is in a template, the fix step is told so: it can stop applying that template, or read its rules and write them, changed, in the encoding in place of the call.
+- **dumbo-asp errors in plain words.** A call `__apply_template__(...)` without its full stop ran on into the rest of the file, and dumbo-asp's error showed the whole file. On ball_sort with qwen3.5:122b (2026-12-07) this cost 2 encodings. Now the error names the lines of the calls without the full stop. A template that holds another template's lines (`no nesting=False` in dumbo-asp) is said as such.
 - **While working on the whole program**, a failure concerns the whole encoding. The agent looks for the problematic part with clingo's statistics: grounding times and counts.
 - **The AST is used without a decomposition too.** It gives every rule of the encoding with its line. The ground rules, counted by predicate, are tied back to the rules that make them. The report of every run lists, per instance, the rules of the encoding that make the most ground rules, so the agent sees which rule to change. On the direct encoding 17 of ball_sort, instance c1:
   ```
@@ -71,13 +74,18 @@ Attempts done: 2. List of failures:
 - **After the decomposition**, a failure must be attributed to a subtask:
   - with the AST it is known which subtask or template every rule of the encoding comes from, so the statistics can be split by subtask;
   - if that is not enough, the agent decides which subtask is failing.
+  - **Only when the encoding runs.** A final encoding with clingo errors left is the encoding's fault: no subtask is blamed, and the final encoding is written again. On ball_sort (2026-12-06, encoding 7) the blame question, "runs but gives wrong results", was asked of an encoding that did not run.
+  - **The blamed subtask knows why.** Its new implementation starts from its last code. It also gets the final encoding, the call that applied its template, why the failure was put on it, and the run. Its tests pass, so it must find the case they miss and write it as a test of its own, kept with its tests if usable, and then fix the code. Before this, S3 of ball_sort (2026-12-06) was implemented again with "Attempts done: 0", with no code and no reason, against tests it already passed.
 
 ### 2.4 Branch B: decomposition
 
 1. The problem is split into sub-problems, as in the decomposer of tigerASP v1, and the decomposition is saved in `subtasks/`.
-2. Back to the agent, which reads the folder again and decides **which subtasks are worth implementing**.
+   - **A subtask never defines what it reads.** A state that changes from step to step is read with one predicate (`state/3`) and its next value defined with another (`next/3`); the final encoding connects them. The decomposer, its checker and the message of the decomposition's check say so. On ball_sort (2026-12-06) S7 read and defined `height_prev/3`, `top_prev/3` and `stack_prev/4`. The check refused it, but the message did not say how to fix it, so the decomposition was kept with S7, which no code could implement.
+   - **Not smaller than worth a template.** The checker no longer asks to "reduce the subtasks further". Each subtask does one thing worth a tested template, and a single rule or constraint is merged. With gpt-oss:120b the decompositions had 8–10 subtasks.
+2. Back to the agent, which reads the folder again and decides **which subtasks are worth implementing**. Each one costs its tests and at least one implementation, and its prompt says so. The rest is written in the final encoding. On ball_sort (2026-12-06) the round that implemented all 8 subtasks failed, and the one that chose S1, S3 and S4 solved 10/10.
 3. Every implemented subtask produces its ASP code, which **becomes a template**.
 4. **Every template is always tested** with the module that generates the tests. In v1 it is called `template_designer`: in v2 it is renamed, for example `template_test_generator`.
+   - **A test can be disputed.** A test can be wrong. Its facts can contradict the description, or its answers can differ from what the description gives. The agent then writes the code the description asks for, and names the test in `<wrong_test>`, with why. The template test generator checks it again in a conversation of its own, with reasoning: it corrects the tests, or keeps them and says why. The agent reads that answer. A dispute is not a free attempt: if the tests still fail, it counts. Tests of a library template cannot be disputed. On ball_sort (2026-12-06) a test of S7 gave a bottle with red at position 1 and blue at position 2, yet red as its top ball.
 5. While implementing, the agent tries to **minimize** the time and the grounding counts.
 
 ### 2.5 Final encoding
@@ -120,6 +128,7 @@ Attempts done: 2. List of failures:
 - Why: with thinking always on, in the benchmark of 2026-12-06 almost every step of ball_sort ended with an empty answer. The model reasoned for 5–10 minutes and wrote nothing. Every empty answer became an encoding that does not run, and some counted as attempts.
 - With `THINK=false` the `think` call has no reasoning either: a run without reasoning anywhere (qwen3.8:27b, 2026-12-06). With a level (`THINK=low`) it reasons at that level.
 - The other calls stay as `THINK` says: decomposer, checker, template_test_generator and votes.
+- **The decisions reason.** The JSON answer of the analysis, of the choice of the subtasks and of the blame is asked as `THINK` says, while the step's turns before it stay without reasoning. These choices decide the round. Taken without reasoning, they were the asymmetry between models: gpt-oss reasons anyway, and Qwen does not.
 - **No tools inside `think`.** The think prompt says so: the model must end with its conclusions and the whole code, not with what it would do next. On sudoku (2026-12-06) a `think` ended with "Let me write the encoding and test." and gave no conclusions.
 - **Read the last `think` first.** The tool's description tells the model to read the result of its last `think` before calling it again: it may already hold the whole solution.
 

@@ -92,6 +92,8 @@ def expand(code: str, templates: dict[str, str]) -> tuple[str, str, dict[str, st
     own rules). templates: the folder's templates by name (tiger/S1 -> its text). Each call is expanded alone, with the
     templates it applies before it (dumbo-asp gives its local predicates new names at every application, so this is
     the program dumbo-asp would make of the whole), then the encoding's own rules follow."""
+    if error := unended_calls(code):
+        return "", error, {}
     calls = [m.group(0) for m in CALL.finditer(code)]
     if not calls:
         return code, "", {name: OWN for name in names(analyze(code).heads)}
@@ -102,9 +104,34 @@ def expand(code: str, templates: dict[str, str]) -> tuple[str, str, dict[str, st
             return "", error, {}
         parts.append(text)
         found |= {name: origin_of(call) for name in names(analyze(text).heads)}
-    own = CALL.sub("", code).strip()
-    found |= {name: OWN for name in names(analyze(own).heads)} if own else {}
+    own = own_part(code)
+    found |= {name: OWN for name in names(analyze(own).heads)} if own.strip() else {}
     return "\n".join(parts + [own]), "", found
+
+
+def own_part(code: str) -> str:
+    """The encoding's own rules: the code without its calls, each call left as the newlines it had, so that a line of
+    them is the same line of the encoding (located: clingo's errors said on the encoding's lines)."""
+    return CALL.sub(lambda m: "\n" * m.group(0).count("\n"), code)
+
+
+def unended_calls(code: str) -> str:
+    """Why some __apply_template__ calls of the code are not ended by a full stop ("" when all are): without it the
+    call runs on into the rules after it, and dumbo-asp's error shows the rest of the file."""
+    found = []
+    for m in re.finditer(r"__apply_template__\s*\(", code):
+        depth, i, quoted = 1, m.end(), False
+        while i < len(code) and depth:
+            quoted = quoted != (code[i] == '"')
+            depth += 0 if quoted else (code[i] == "(") - (code[i] == ")")
+            i += 1
+        if depth or not code[i:].lstrip(" \t").startswith("."):
+            line = code[:m.start()].count("\n") + 1
+            found.append(f"line {line}: {' '.join(code[m.start():i].split())[:200]}")
+    if not found:
+        return ""
+    return ("these __apply_template__ calls are not ended by a full stop right after their closing parenthesis: "
+            + "; ".join(found) + ". Write each call as __apply_template__(...). with the full stop after the ')'")
 
 
 def expanded_call(call: str, templates: dict[str, str]) -> tuple[str, str]:
@@ -115,8 +142,41 @@ def expanded_call(call: str, templates: dict[str, str]) -> tuple[str, str]:
     try:
         rules = DumboTemplate.expand_program(SymbolicProgram.parse(templates.get(name, "") + call), register_templates=False)
     except Exception as e:  # noqa: BLE001 - what dumbo-asp says is an error of the encoding
-        return "", f"dumbo-asp cannot expand {call.strip()} ({str(e).splitlines()[0][:300] if str(e) else type(e).__name__})"
+        said = str(e).splitlines()[0][:300] if str(e) else type(e).__name__
+        if "no nesting" in said:
+            said = (f"the code of {name} holds the lines of a template (__template__, __doc__ or __end__): a template cannot "
+                    "hold another one; its code must be only rules")
+        return "", f"dumbo-asp cannot expand {' '.join(call.split())[:300]} ({said})"
     return "\n".join(str(r) for r in rules if not str(r).startswith("__debug__(")), ""
+
+
+BLOCK = re.compile(r"<block>:(\d+):\d+(?:-\d+)?(?::\d+)?:")  # where clingo puts an error: <block>:22:1-48: or <block>:32:1-34:43:
+
+
+def located(error: str, code: str, templates: dict[str, str]) -> tuple[str, list[str]]:
+    """An error of the expanded encoding said on the encoding: each place clingo gives (a line of the expanded
+    program) becomes the line of the encoding's own rules, or the template whose rules it is in, with the line of
+    its call; and the templates the error comes from (also a call dumbo-asp cannot expand)."""
+    named = [m.group(1) for m in re.finditer(r'dumbo-asp cannot expand __apply_template__\(\s*"([^"]+)"', error)]
+    if named or not BLOCK.search(error):
+        return error, named
+    spans, start, found = [], 1, []
+    for m in CALL.finditer(code):
+        text, failed = expanded_call(m.group(0), templates)
+        if failed:
+            return error, []
+        spans.append((start, m.group(1), code[:m.start()].count("\n") + 1))
+        start += text.count("\n") + 1
+
+    def place(m: re.Match) -> str:
+        line = int(m.group(1))
+        if line >= start:
+            return f"line {line - start + 1}:"
+        _, name, at = max(s for s in spans if s[0] <= line)
+        found.append(name)
+        return f"in the rules of template {name} (applied at line {at}):"
+    said = BLOCK.sub(place, error)
+    return said, list(dict.fromkeys(found))
 
 
 def origin_of(call: str) -> str:

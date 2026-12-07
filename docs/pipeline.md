@@ -53,7 +53,7 @@ Read problem.md and look at the instances. Then choose how to solve the problem:
 
 **Tool turns.** The LLM calls tools until it answers without tool calls, for at most `TOOL_CALLS` (12) turns. After the last turn it is told to answer now, without tools. A tool result is cut at 6,000 characters. An empty answer is asked again once.
 
-**Reasoning is a tool.** Every turn of the agent is sent with reasoning off (`think: false`), including the structured answers. The agent reasons only when it calls `think`:
+**Reasoning is a tool.** Every turn of the agent is sent with reasoning off (`think: false`). The exception is the structured answer that ends a deciding step (below), which reasons as `THINK` says. Otherwise the agent reasons only when it calls `think`:
 
 - The call gets the conversation up to the `think` call, plus the question in a user message, with reasoning on and no tools.
 - With `THINK=false` the call has no reasoning either, so a run has none anywhere (the tool stays, as one more answer to a question). With a level (`THINK=low`, `medium`, `high`) the call reasons at that level, like the other roles.
@@ -129,6 +129,8 @@ answer: {"decompose": false, "why": "It's a single coherent constraint problem .
 
 An answer that is not a JSON object counts as no answer: the analysis then falls back to the direct encoding.
 
+This call reasons as `THINK` says, while the turns before it do not. The analysis, the choice of the subtasks and the blame decide the round, and gpt-oss reasons even with `think: false`. When these answers were also sent without reasoning, a gpt-oss run decided with reasoning and a Qwen run without it.
+
 ---
 
 ## 4. Analysis
@@ -141,7 +143,16 @@ The task said this explicitly only after the first Hashi run. In that run the ag
 
 ## 5. Branch A: the direct encoding
 
-**The task** asks the agent to find the templates it needs with `search_templates`, apply them, write the missing code, and try it with `clingo` while writing. The answer must hold the strategy and the code:
+**The task** asks the agent to find the templates it needs with `search_templates`, apply them, write the missing code, and try it with `clingo` while writing. That request is left out once the phase has searched for nothing: when the saved conversations of the earlier direct steps hold `search_templates` calls and no direct encoding applies an `@dumbo/` template, the task says instead:
+
+```
+Your earlier attempts searched the library of templates (keywords: rearrange, move, puzzle, stack, planning; plan,
+move, puzzle, state, action) and applied none of what it gave: do not search for those again; write that code yourself.
+```
+
+These are the searches of gpt-oss:20b on ball_sort (2026-12-06). In the runs of 2026-12-06 and 2026-12-07, the direct phases of ball_sort, sudoku, centered_door and buttons_and_scissors searched and then applied nothing.
+
+The answer must hold the strategy and the code:
 
 ```
 <strategy>One choice rule assigns each cell exactly one ordered pair (A,B); clues are forced; constraints
@@ -170,7 +181,24 @@ Outcome: correct, 3/3 instances right
 
 That Graeco-Latin run took 9 LLM calls and 35,770 tokens. The agent read the problem and the instances, ran its code with `clingo` on all three instances, and answered with a correct encoding.
 
-**Clingo errors.** When the encoding does not run, the next step gets the encoding's path and clingo's error, and must answer with the fixed code. This happens at most `ERROR_FIXES` (3) times in a row. After that, the last encoding counts as a failed attempt. An answer without an `asp` block counts as an error ("your answer has no ```asp block with the code"), but it is not fixed like one: the step is asked its own task again, with another seed (the seed + 100 per try), since the same seed can give the same empty answer. The fix prompt only says that the encoding has no code, so the task was lost: on sudoku (gpt-oss:120b, 2026-12-06) the final step from the templates answered empty twice, and the fix rewrote from scratch the direct encoding that had already failed.
+**Clingo errors.** When the encoding does not run, the next step gets the encoding's path and clingo's error, and must answer with the fixed code. clingo reports places in the expanded program (`<block>:L:C`), which the agent never sees. Each place is said on the encoding: a line of the encoding's own rules (the calls are left as blank lines, so the lines match), or the template whose expansion holds it, with the line of its call:
+
+```
+in the rules of template tiger/S2 (applied at line 1): error: unsafe variables in: bad(X):-[#inc_base];link(X,#Anon0);Y>1.
+line 3: error: unsafe variables in: worse(X):-[#inc_base];bad(X);Z>1.
+```
+
+When the error is in a template, the fix step gets one more paragraph: it can stop applying that template and write what it does, or read its rules and write them in the encoding, changed, in place of the call. Two dumbo-asp errors are said in plain words. A call without its full stop ran on into the rest of the file, and dumbo-asp's message held the whole file (qwen3.5:122b on ball_sort, 2026-12-07: 2 encodings). Now it is:
+
+```
+these __apply_template__ calls are not ended by a full stop right after their closing parenthesis: line 8:
+__apply_template__("tiger/S1", (move, move), (last_move, last_move)); line 11: ... Write each call as
+__apply_template__(...). with the full stop after the ')'
+```
+
+A template that holds another template's lines (`Error validating [no nesting=False]`) becomes "the code of tiger/S5 holds the lines of a template (__template__, __doc__ or __end__): a template cannot hold another one".
+
+These errors are fixed at most `ERROR_FIXES` (3) times in a row. After that, the last encoding counts as a failed attempt. An answer without an `asp` block counts as an error ("your answer has no ```asp block with the code"), but it is not fixed like one: the step is asked its own task again, with another seed (the seed + 100 per try), since the same seed can give the same empty answer. The fix prompt only says that the encoding has no code, so the task was lost: on sudoku (gpt-oss:120b, 2026-12-06) the final step from the templates answered empty twice, and the fix rewrote from scratch the direct encoding that had already failed.
 
 **Wrong results.** A wrong result is an attempt. The code records it as a failure:
 
@@ -219,7 +247,18 @@ The decomposer can name library templates that fit a subtask, from its searches.
 1. One call for each subtask alone, with the problem. It answers OK or gives that subtask's issues.
 2. One call for the whole decomposition, headed by the evaluations from the first pass. It answers OK or gives the complete corrected decomposition.
 
-**The choice.** The agent reads the subtasks and chooses which ones are worth a tested template. A piece that is too small, such as one constraint, is better written directly in the final encoding. The schema restricts the answer to the ids that exist:
+**A subtask never defines what it reads.** A decomposition whose subtask shares a predicate between `in` and `visible` is asked again, and a correction of the checker with one is not used. On ball_sort (gpt-oss:120b, 2026-12-06) the decomposer gave twice:
+
+```
+S7: propagate the whole configuration from step K-1 to step K according to the performed move
+   in: move/3, height_prev/3, top_prev/3, stack_prev/4, step/1   visible: height_prev/3, top_prev/3, stack_prev/4
+```
+
+The message said only "a subtask never defines what it reads", so the second answer had the same S7 and was kept. The interface check then refused every implementation ("do not define height_prev/3: it is an input of this subtask"), and S7 never had a template. Now the decomposer's prompt, the checker's prompt and the message say how to write such a subtask: the state of a step is read with one predicate (`state/3`) and the next one is defined with another (`next/3`), and the final encoding connects them (`state(K+1,X,V) :- next(K,X,V).`).
+
+**Size.** The checker's whole-decomposition prompt said "reduce the subtasks further where you can". It now asks for one thing worth a tested template per subtask: split two independent things, merge a single rule or constraint. It also says that each subtask costs tests and an implementation. With gpt-oss:120b the decompositions had 8–10 subtasks (centered_door 10, ball_sort 8, buttons_and_scissors 8).
+
+**The choice.** The agent reads the subtasks and chooses which ones are worth a tested template. A piece that is too small, such as one constraint, is better written directly in the final encoding. The task also gives the cost: each chosen subtask costs its tests and at least one implementation, minutes each. So it chooses the subtasks whose code is hard to get right without testing it alone. On ball_sort (2026-12-06) the round that chose all 8 subtasks ended with no right encoding. The round that chose S1, S3 and S4, and wrote the rest in the final encoding, solved 10/10 in 20 minutes. The JSON answer reasons (§3). The schema restricts the answer to the ids that exist:
 
 ```
 {"type": "object", "properties": {"implement": {"type": "array", "items": {"type": "string", "enum": ["S1", "S2", ...]}}},
@@ -239,6 +278,14 @@ The agent sees the folder at this point, including the failed direct encodings a
 ```
 
 A test that cannot be used (atoms outside the interface, facts that do not parse, a repeated fact) is sent back once with the reason.
+
+**A wrong test can be disputed.** The test generator works out the answer sets by hand and can be wrong. On ball_sort (2026-12-06) a test of S7 gave bottle `a` with red at position 1 and blue at position 2, and red as its top ball. Its expected destination bottle was in reverse order. The implementing step's task says that a test can be wrong, and how to say so: write the code the description asks for, and after it
+
+```
+<wrong_test>the case: why it is wrong, shown on its facts</wrong_test>
+```
+
+When the tests fail and the answer has this tag, the test generator gets the subtask, its tests and the objection, in a conversation of its own with reasoning. It must check that test again by hand, against the description only. It then answers with all the tests corrected, or with `<keep>why it is right</keep>`. Corrected tests replace the saved ones, and the code is run on them at once. The implementing step reads what the test generator said in its next task ("You said a test is wrong; the test generator checked it and keeps the tests: ..."). A dispute does not stop the count: if the tests still fail, it is an attempt. Tests that come from a library template cannot be disputed.
 
 **The code.** The agent's task holds the subtask (goal, description, in, visible), the library templates it names, and the attempts of this subtask with its last code. The answer must have the same strategy-and-code form as a direct encoding. The code then:
 
@@ -321,7 +368,22 @@ On example, its constraints removed one at a time (4 of 4): without one of these
    ```
 2. **Otherwise the agent names it.** It reads the encoding, the report and the applied subtasks, and answers with the schema `{"subtask": {"enum": ["S1", "S2", "none"]}}`. `none` means the encoding's own rules.
 
-The failure is recorded with that subtask. The subtask is implemented again (its tests stay; its failures are in the task), and then a new final encoding is written. A final encoding that does not run is fixed like a direct one (§5) and is not an attempt. After `MAX_ATTEMPTS` (5) final attempts, the encoding kept is the last one that runs (with wrong results); the very last one only when none before it runs. It is saved as `{"encoding": K}` and scored as it ran: every run saves its program with the templates expanded as they were then, since a subtask implemented again later changes its template. On ball_sort (2026-12-06) the last of 22 encodings did not expand (a dumbo-asp error), while encoding 14 ran and gave answer sets.
+Both happen only when the encoding runs. A final encoding with clingo errors left after its fixes is the encoding's fault: no subtask is blamed, and the final encoding is written again. The blame prompt says "runs but gives wrong results", and on ball_sort (2026-12-06, encoding 7) it had been asked of an encoding that did not run.
+
+The failure is recorded with that subtask. The subtask is implemented again, and then a new final encoding is written. Its task starts from its last code and holds the blame (the reachability problem of the tests):
+
+```
+The final encoding encodings/encoding_1.lp applied this template with __apply_template__("tiger/S1", (link, edge),
+(origin, start), (reached, reach)), ran with wrong results, and the failure was put on this subtask (the agent,
+reading the run, put it on this subtask):
+Outcome: wrong, 0/1 instances right; ...
+Its tests above pass, so the case it gets wrong is one they do not cover. Find that case from the run, on the
+predicates of this subtask (its In and Visible, as the call renames them), and write it as a test, after the code:
+<tests>[{"case": "...", "facts": "facts of its In", "answers": ["every answer set on its Visible"]}]</tests>. Then
+fix the code so that it passes all its tests.
+```
+
+The usable tests of that block are added to the subtask's tests, and the code must pass them all. Before, S3 of ball_sort (gpt-oss:120b, 2026-12-06) was implemented again blind. Its task had "Attempts done: 0", because the failures of the final phase are not those of the subtask, and it had no code and no reason, against tests it already passed. A final encoding that does not run is fixed like a direct one (§5) and is not an attempt. After `MAX_ATTEMPTS` (5) final attempts, the encoding kept is the last one that runs (with wrong results); the very last one only when none before it runs. It is saved as `{"encoding": K}` and scored as it ran: every run saves its program with the templates expanded as they were then, since a subtask implemented again later changes its template. On ball_sort (2026-12-06) the last of 22 encodings did not expand (a dumbo-asp error), while encoding 14 ran and gave answer sets.
 
 ---
 

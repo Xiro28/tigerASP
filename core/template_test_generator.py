@@ -6,6 +6,10 @@ its in and ALL the answer sets its code must have on them, shown on its out (ans
 when it optimizes): the code's answer sets are enumerated and compared with them.
 
 Its answer is asked again, with the reason, while some test cannot be used (RETRIES); the usable tests are kept.
+
+recheck: a test the agent implementing the subtask says is wrong (its facts contradict the description, or its
+answers are not what the description gives) is checked again here, in a new conversation with reasoning: the tests
+corrected, or kept with the reason, which the agent reads.
 """
 
 import json
@@ -14,7 +18,7 @@ from core.asp import analyze, atoms_of, bullets, names, run_limited, strip_think
 from core.decomposer import Subtask, tag
 from core.llm import prompt
 from core.conversation import converse
-from core.validate import expected_atoms, read_test
+from core.validate import expected_atoms, read_test, test_text
 
 RETRIES = 1
 
@@ -30,6 +34,23 @@ def generate(ask, subtask: Subtask, llm=None) -> tuple[list[dict], list[dict]]:
             break
         text = f"Your previous answer could not be used:\n{bullets(issues)}\n\nAnswer again in the required format."
     return tests, history
+
+
+def recheck(ask, subtask: Subtask, objection: str, llm=None) -> tuple[list[dict], list[dict], str]:
+    """The tests of a subtask checked again after the agent says one is wrong (objection): the tests (corrected, or the
+    same list when kept), the conversation, and what the test generator said, as the agent reads it."""
+    tests = "\n".join(f"- {test_text(t)}" for t in subtask.tests)
+    history, text = [], f"{task(subtask)}\n\n" + prompt("template_test_generator", "recheck", tests=tests, objection=objection)
+    for _ in range(RETRIES + 1):
+        answer, _ = converse(ask, llm, prompt("template_test_generator"), history, text)
+        if kept := tag(strip_think(answer), "keep"):
+            return subtask.tests, history, f"the test generator checked it and keeps the tests: {kept}"
+        found, issues = read_answer(answer, subtask)
+        if not issues:
+            return found, history, "the test generator checked it and corrected the tests (above, as they are now)"
+        text = (f"Your previous answer could not be used:\n{bullets(issues)}\n\nAnswer again: all the tests, corrected, in the "
+                "required format, or <keep>why the test is right</keep>.")
+    return subtask.tests, history, "the test generator's correction could not be used: the tests are kept"
 
 
 def task(subtask: Subtask) -> str:

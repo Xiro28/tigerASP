@@ -6,6 +6,10 @@ road/2 or lamp/1). Its developer sees only the subtask, never the problem nor th
 without waiting for any of them: it must be reusable as it is in another program. Its other predicates are its
 own, hidden from the other subtasks.
 
+A subtask never defines a predicate it reads: its in and visible are different predicates. A state that changes
+from one step to the next is a subtask that reads the state of a step with one predicate and defines the next state
+with another (in: state/3, visible: next/3); the final encoding connects them (state(K+1,X,V) :- next(K,X,V).).
+
 Every subtask becomes a tested template. The final encoding applies the templates it needs, renaming their
 in/visible onto the problem's predicates and adding the rules that connect them: you write no renaming and no
 connecting rules, only the subtasks with their interface. Two subtasks connect when the "visible" of one and the "in"

@@ -204,7 +204,8 @@ def problems(decomposition: Decomposition) -> list[str]:
     issues = [] if decomposition.subtasks else ["missing subtasks"]
     issues += [] if decomposition.output else ["write the output predicates to show in <output>, as name/arity"]
     return issues + [f"{s.id}: its in and visible share {', '.join(sorted(set(s.inputs) & set(s.outputs)))}: a subtask never "
-                     "defines what it reads" for s in decomposition.subtasks if set(s.inputs) & set(s.outputs)]
+                     "defines what it reads. Give what it defines other names: a state read at one step as state/3 and its "
+                     "next value defined as next/3; the final encoding connects them" for s in decomposition.subtasks if set(s.inputs) & set(s.outputs)]
 
 
 def render(decomposition: Decomposition) -> str:

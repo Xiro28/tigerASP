@@ -15,7 +15,9 @@ Read the problem again and check, for this subtask:
 - Neutral: its goal, description and in/visible speak of a generic pattern (edge/2, reach/1), not of the story, so that
   it can be reused as it is in another program.
 - Interface: every in/visible has a clear form (arity, argument order, meaning), so that the encoding can apply it on
-  the problem's predicates.
+  the problem's predicates. Its in and visible never share a predicate: a subtask cannot define what it reads. A state
+  carried from one step to the next is read with one predicate (state/3) and its next value defined with another
+  (next/3); the final encoding connects them.
 - Size: it does one thing. If it does more than one, say how to split it.
 
 What clingo can do, to judge whether each subtask can be written well:

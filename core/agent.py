@@ -26,7 +26,10 @@ solve:
    that failed is in the folder) and writes it. When it runs with wrong results, the failure is put on a subtask: the
    one whose rules make most of the grounding when the run is too large or too slow (the statistics split by subtask
    with the AST, core/templater.py origins), else the subtask the agent names (a JSON answer); that subtask is
-   implemented again, with its failures, and the final encoding written again, up to MAX_ATTEMPTS attempts.
+   implemented again, from its last code, with the run it was blamed for and a test of its own for the case its tests
+   miss, and the final encoding written again, up to MAX_ATTEMPTS attempts. A final encoding that does not run (clingo
+   errors left) blames no subtask: it is written again.
+The JSON answers of the decisions (analysis, choice, blame) reason as THINK says; the turns before them do not.
 """
 
 import asyncio
@@ -42,8 +45,8 @@ from core.decomposer import Decomposition, Subtask, decompose, tag
 from core.folder import Folder
 from core.library import load_library
 from core.llm import LLM, ROOT, env, prompt
-from core.template_test_generator import generate
-from core.templater import applied_templates, expand, template_text
+from core.template_test_generator import generate, read_answer, recheck
+from core.templater import CALL, applied_templates, expand, template_text, unwrapped
 from core.tools import RESULT_CHARS, Tools
 from core.validate import check_subtask, declared, run_test, runnable_tests, test_text
 from core.vote import VOTES, vote
@@ -138,8 +141,30 @@ class Agent:
         return self.decomposed()
 
     def code_text(self) -> str:
-        """The task of a direct encoding: the attempts done, and the last encoding when it ran with wrong results."""
-        return prompt("agent", "code", attempts=self.folder.attempts_text("direct"), **self.last_fields("direct"))
+        """The task of a direct encoding: the attempts done, and the last encoding when it ran with wrong results. When
+        the earlier steps of the phase searched the library and none of its templates was applied, it is not asked to
+        search again (searched: those keywords)."""
+        keywords = self.searched("direct")
+        return prompt("agent", "code", attempts=self.folder.attempts_text("direct"), search=not keywords, searched=bool(keywords),
+                      keywords="; ".join(keywords), **self.last_fields("direct"))
+
+    def searched(self, phase: str) -> list[str]:
+        """The keywords of the searches of the library made by the steps of a phase, when none of its encodings applies a
+        template of the library (else none: the search found something)."""
+        mine = [self.folder.encoding_info(k) for k in self.folder.encodings()]
+        mine = [i for i in mine if i.get("phase") == phase]
+        if any(t.startswith("@dumbo/") for i in mine for t in i.get("templates", [])):
+            return []
+        found = []
+        messages = [m for i in mine if i.get("conversation") for m in self.folder.read(i["conversation"]) or []]
+        for m in messages:
+            for call in m.get("tool_calls") or []:
+                function = call.get("function", {})
+                args = function.get("arguments") or {}
+                args = json.loads(args) if isinstance(args, str) else args
+                if function.get("name") == "search_templates" and str(args.get("keywords", "")).strip():
+                    found.append(str(args["keywords"]).strip())
+        return list(dict.fromkeys(found))
 
     def last_fields(self, phase: str) -> dict:
         """The fields of last.md: the last encoding of a phase, when it ran with wrong results (else none)."""
@@ -174,7 +199,9 @@ class Agent:
                 k, result = self.again(step, task, phase, n)
                 continue
             self.folder.event("error", f"encoding {k} does not run: fixed (not an attempt)", encoding=k)
-            k, result = self.encode(f"{step}_error", prompt("agent", "error", path=f"encodings/encoding_{k}.lp", clingo_error=result["error"]), phase)
+            k, result = self.encode(f"{step}_error", prompt("agent", "error", path=f"encodings/encoding_{k}.lp", clingo_error=result["error"],
+                                                            from_template=bool(result.get("templates")),
+                                                            names=", ".join(result.get("templates", []))), phase)
         return k, result
 
     def again(self, step: str, task: str, phase: str, n: int) -> tuple[int, dict]:
@@ -245,15 +272,20 @@ class Agent:
         mine = [k for k in self.folder.encodings() if self.folder.encoding_info(k).get("phase") == "direct"]
         return {"direct": True, "direct_path": f"encodings/encoding_{mine[-1]}.lp", "direct_run": f"runs/encoding_{mine[-1]}.json"} if mine else {"direct": False}
 
-    def implement(self, subtask: Subtask, llm: LLM) -> bool:
+    def implement(self, subtask: Subtask, llm: LLM, blamed: dict | None = None) -> bool:
         """A subtask implemented as a template, on its tests: True when they pass. clingo errors and checks are fixed
-        (ERROR_FIXES in a row), failing tests are attempts (MAX_ATTEMPTS)."""
+        (ERROR_FIXES in a row), failing tests are attempts (MAX_ATTEMPTS). blamed: the final encoding whose failure was
+        put on it (blamed_fields): it starts from its last code, with that run, and adds the case its tests miss as a
+        test of its own. A test it says is wrong (<wrong_test>) is checked again by the template test generator."""
         subtask.tests = self.tests_of(subtask, llm)
         self.folder.event("subtask", f"{subtask.id}: implementing ({subtask.goal})", subtask=subtask.id, status="running")
-        last, problems, errors, attempts = "", "", 0, 0
+        last = (subtask.applied or unwrapped(self.folder.templates().get(f"tiger/{subtask.id}", ""))).strip() if blamed else ""
+        problems, errors, attempts = "", 0, 0
         while True:
-            answer, _ = self.step(f"implement_{subtask.id}", self.implement_text(subtask, last, problems), llm)
+            answer, _ = self.step(f"implement_{subtask.id}", self.implement_text(subtask, last, problems, blamed), llm)
             strategy = tag(strip_think(answer), "strategy") or "-"
+            if blamed:
+                self.added_tests(subtask, answer)
             found = self.checked(subtask, extract_code(answer) if "```" in answer else "")
             last = subtask.applied
             if found:  # it does not run or breaks its interface: fixed, not an attempt
@@ -263,7 +295,10 @@ class Agent:
                     self.folder.add_failure(f"{strategy} -> it cannot be used: {found[0][:300]}", "subtask", None, subtask.id)
                     return self.done(subtask, False)
                 continue
-            errors, failure = 0, run_test(subtask)
+            errors, failure, said = 0, run_test(subtask), ""
+            if failure and not self.library_tests(subtask) and (objection := tag(strip_think(answer), "wrong_test")):
+                said = self.recheck(subtask, objection, llm)
+                failure = run_test(subtask)  # on the tests as they are now
             self.folder.save_template(subtask, template_text(subtask), self.report(subtask, strategy, failure))
             if not failure:
                 return self.done(subtask, True)
@@ -271,16 +306,41 @@ class Agent:
             self.folder.add_failure(f"{strategy} -> its tests fail: {failure[:600]}", "subtask", None, subtask.id)
             if attempts >= MAX_ATTEMPTS:
                 return self.done(subtask, False)
-            problems = f"Its tests fail: {failure}"
+            problems = f"Its tests fail: {failure}" + (f"\nYou said a test is wrong; {said}" if said else "")
 
-    def implement_text(self, subtask: Subtask, last: str, problems: str) -> str:
-        """The task of implementing a subtask: its interface, library templates, tests, attempts and last code."""
+    def recheck(self, subtask: Subtask, objection: str, llm: LLM) -> str:
+        """A test the implementer says is wrong, checked again by the template test generator, which corrects the tests
+        or keeps them; what it said, as the implementer reads it."""
+        self.folder.event("step", f"{subtask.id}: a test is said to be wrong, the template test generator checks it", subtask=subtask.id)
+        tests, conversation, said = recheck(llm.ask, subtask, objection, llm)
+        self.folder.save_conversation(f"tests_{subtask.id}_check", conversation)
+        if tests is not subtask.tests:
+            subtask.tests = tests
+            self.folder.save_tests(subtask)
+        self.folder.event("decision", f"{subtask.id}: {said}", subtask=subtask.id)
+        return said
+
+    def added_tests(self, subtask: Subtask, answer: str) -> None:
+        """The tests a blamed subtask writes for the case its tests miss (<tests>), added to its tests when usable."""
+        if not tag(strip_think(answer), "tests"):
+            return
+        found, issues = read_answer(answer, subtask)
+        new = [t for t in found if t not in subtask.tests]
+        if new:
+            subtask.tests = subtask.tests + new
+            self.folder.save_tests(subtask)
+        self.folder.event("subtask", f"{subtask.id}: {len(new)} tests of its own added" + (f" ({'; '.join(issues)[:300]})" if issues else ""), subtask=subtask.id)
+
+    def implement_text(self, subtask: Subtask, last: str, problems: str, blamed: dict | None = None) -> str:
+        """The task of implementing a subtask: its interface, library templates, tests, attempts and last code; the
+        final encoding whose failure was put on it (blamed); how to say a test is wrong (not for library tests)."""
         library = {"library": bool(subtask.templates), "names": ", ".join(subtask.templates)}
         tests = "\n".join(f"- {test_text(t)}" for t in runnable_tests(subtask)[0] or subtask.tests) or "(none)"
         return prompt("agent", "implement", id=subtask.id, goal=subtask.goal, description=subtask.description,
                       inputs=", ".join(subtask.inputs) or "none", outputs=", ".join(subtask.outputs) or "none (a constraint)",
                       tests=tests, attempts=self.folder.attempts_text("subtask", subtask.id),
-                      implement_last=bool(last or problems), source=last or "(no code)", problems=problems, **library)
+                      implement_last=bool(last or problems), source=last or "(no code)", problems=problems,
+                      wrong_test=not self.library_tests(subtask), blamed=bool(blamed), **(blamed or {}), **library)
 
     def checked(self, subtask: Subtask, written: str) -> list[str]:
         """The code of a subtask set (applied: as written, code: its library templates expanded) and why it cannot be
@@ -297,15 +357,19 @@ class Agent:
         saved = self.folder.tests(subtask.id)
         if saved is not None:
             return saved
-        library = [t for t in self.library if t.name in subtask.templates]
-        if len(subtask.templates) == 1 and library and library[0].tests:
-            subtask.tests = library[0].tests
+        if self.library_tests(subtask):
+            subtask.tests = next(t for t in self.library if t.name in subtask.templates).tests
         else:
             self.folder.event("step", f"{subtask.id}: the template test generator writes its tests", subtask=subtask.id)
             subtask.tests, conversation = generate(llm.ask, subtask, llm)
             self.folder.save_conversation(f"tests_{subtask.id}", conversation)
         self.folder.save_tests(subtask)
         return subtask.tests
+
+    def library_tests(self, subtask: Subtask) -> bool:
+        """Whether the tests of a subtask are those of its library template (it applies exactly one that has tests)."""
+        library = [t for t in self.library if t.name in subtask.templates]
+        return len(subtask.templates) == 1 and bool(library) and bool(library[0].tests)
 
     def report(self, subtask: Subtask, strategy: str, failure: str) -> dict:
         """The results of the tests of a subtask's template and its measurements on each test (seconds, ground rules)."""
@@ -338,13 +402,22 @@ class Agent:
             k, result = self.written("final", lambda: self.final_text(), "final")
             if result["status"] == "correct":
                 return k
-            blamed = self.blame(k, result)
+            if result["status"] == "error":  # clingo errors left: the encoding is at fault, it is written again
+                self.folder.event("decision", f"encoding {k} does not run: no subtask is blamed, the final encoding is written again")
+                blamed, why = None, ""
+            else:
+                blamed, why = self.blame(k, result)
             self.failed(k, result, "final", blamed)
             if len(self.folder.failures("final")) >= MAX_ATTEMPTS:
                 return self.kept(k)
             subtask = next((s for s in decomposition.subtasks if s.id == blamed), None)
             if subtask:
-                self.implement(subtask, self.llm)
+                self.implement(subtask, self.llm, self.blamed_fields(k, result, subtask, why))
+
+    def blamed_fields(self, k: int, result: dict, subtask: Subtask, why: str) -> dict:
+        """The fields of blamed.md: the final encoding k whose failure was put on the subtask, its call, why, the run."""
+        call = next((m.group(0) for m in CALL.finditer(self.folder.encoding(k)) if m.group(1) == f"tiger/{subtask.id}"), "")
+        return {"final_path": f"encodings/encoding_{k}.lp", "call": " ".join(call.split()), "why": why, "report": runner.report(result)}
 
     def kept(self, k: int) -> int:
         """The encoding kept after MAX_ATTEMPTS failed final encodings: the last one that runs (with wrong results), or
@@ -362,21 +435,22 @@ class Agent:
         return prompt("agent", "final", templates=", ".join(self.folder.templates()) or "none", attempts=self.folder.attempts_text("final"),
                       **self.direct_fields(), **self.last_fields("final"))
 
-    def blame(self, k: int, result: dict) -> str | None:
-        """The subtask that makes final encoding k fail: from the statistics when the run is too large or too slow and
-        one subtask makes most of the ground rules, else the one the agent names; None for the encoding's own rules."""
+    def blame(self, k: int, result: dict) -> tuple[str | None, str]:
+        """The subtask that makes final encoding k (which runs with wrong results) fail, and why: from the statistics
+        when the run is too large or too slow and one subtask makes most of the ground rules, else the one the agent
+        names; None for the encoding's own rules."""
         applied = [n.removeprefix("tiger/") for n in applied_templates(self.folder.encoding(k)) if n.startswith("tiger/")]
         if not applied:
-            return None
+            return None, ""
         if heavy := heaviest(result, applied):
             self.folder.event("decision", f"encoding {k}: its failure is put on {heavy}, which makes most of the ground rules")
-            return heavy
+            return heavy, "it makes most of the ground rules of the runs that are too large or too slow"
         schema = {"type": "object", "properties": {"subtask": {"type": "string", "enum": applied + ["none"]}}, "required": ["subtask"]}
         text = prompt("agent", "blame", path=f"encodings/encoding_{k}.lp", report=runner.report(result), source=self.folder.encoding(k),
                       applied=", ".join(applied))
         found = (self.decide("blame", text, 'Answer now in JSON: {"subtask": "S..."} or {"subtask": "none"}.', schema) or {}).get("subtask")
         self.folder.event("decision", f"encoding {k}: the agent puts its failure on {found or 'none'}")
-        return found if found in applied else None
+        return (found, "the agent, reading the run, put it on this subtask") if found in applied else (None, "")
 
     # ---------------------------------------------------------------- the conversations
 
@@ -431,10 +505,11 @@ class Agent:
 
     def decide(self, name: str, task: str, question: str, schema: dict) -> dict | None:
         """A step that ends with a JSON answer: the conversation with the tools, then the question answered in the form
-        of the schema (structured output); None when it cannot be read."""
+        of the schema (structured output), with reasoning (the THINK of the LLM: none with THINK=false): the decision
+        itself is where the step must think; None when it cannot be read."""
         _, messages = self.talk(name, task, self.llm)
         messages.append({"role": "user", "content": question})
-        message = self.llm.chat(messages, [], think="false", schema=schema)
+        message = self.llm.chat(messages, [], schema=schema)
         messages.append(message)
         self.folder.save_conversation(name, messages)
         try:

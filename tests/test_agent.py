@@ -211,11 +211,12 @@ class ThinkingLLM(FakeLLM):
         return super().chat(messages, tools, think, schema)
 
 
-def test_the_agent_reasons_only_with_the_think_tool(folder):
+def test_the_agent_reasons_only_with_the_think_tool_and_in_its_decisions(folder):
     llm = ThinkingLLM()
     assert Agent(folder, llm).solve() == 1
     reasoned = [text for think, text in llm.thinks if think != "false"]
-    assert len(reasoned) == 1 and reasoned[0].startswith("Reason on this question")
+    assert len(reasoned) == 2 and reasoned[0].startswith("Answer now with your choice")  # the decision of the analysis
+    assert reasoned[1].startswith("Reason on this question")
     saved = json.loads(sorted((folder.path / "conversations").glob("*_code.json"))[-1].read_text())
     reply = next(m for m in saved if m.get("tool_name") == "think")
     assert reply["thinking"] == "long reasoning"  # saved for the page
@@ -330,3 +331,102 @@ def test_a_subtask_without_a_template_leaves_the_templates_to_use(folder):
     agent.done(s1, False)  # its tests fail, but its template is there: it stays
     assert folder.read("subtasks/chosen.json") == ["S1"]
     assert "The templates there are: tiger/S1." in agent.final_text()
+
+
+def test_a_call_without_its_full_stop_and_a_nested_template_are_said_plainly():
+    s1 = Subtask("S1", "reach", "", ["link/2", "origin/1"], ["reached/1"], code=S1)
+    templates = {"tiger/S1": template_text(s1)}
+    _, error, _ = expand(FINAL.rstrip(".") + "\nok :- reach(c).", templates)
+    assert error.startswith("these __apply_template__ calls are not ended by a full stop") and "line 1:" in error
+    nested = Subtask("S1", "reach", "", ["link/2", "origin/1"], ["reached/1"], code=template_text(s1))
+    _, error, _ = expand(FINAL, {"tiger/S1": template_text(nested)})
+    assert "a template cannot hold another one" in error
+
+
+def test_a_clingo_error_is_said_on_the_lines_of_the_encoding_and_names_its_template(folder):
+    from core import runner
+    from core.llm import prompt
+    s2 = Subtask("S2", "bad", "", ["link/2"], ["bad/1"], code="bad(X) :- link(X,_), Y > 1.")
+    folder.save_template(s2, template_text(s2), {})
+    k = folder.add_encoding('__apply_template__("tiger/S2", (link, edge), (bad, bad)).\n\nworse(X) :- bad(X), Z > 1.\n', {"phase": "final"})
+    result = runner.run_encoding(folder, k)
+    assert result["status"] == "error" and result["templates"] == ["tiger/S2"]
+    assert "in the rules of template tiger/S2 (applied at line 1):" in result["error"] and "line 3:" in result["error"]
+    task = prompt("agent", "error", path="encodings/encoding_1.lp", clingo_error=result["error"], from_template=True, names="tiger/S2")
+    assert "The error is in the rules of a template (tiger/S2)" in task and "cat templates/<id>.lp" in task
+
+
+def decomposed_folder(folder, tests):
+    """The folder with a decomposition of one subtask, S1, its template and its tests."""
+    from core.decomposer import Decomposition
+    from core.validate import read_test
+    s1 = Subtask("S1", "the nodes reached from the origin", "", ["link/2", "origin/1"], ["reached/1"], code=S1)
+    decomposition = Decomposition([s1], ["reach/1"])
+    folder.save_decomposition(decomposition)
+    folder.save_template(s1, template_text(s1), {})
+    s1.tests = [read_test(t) for t in tests]
+    folder.save_tests(s1)
+    return decomposition, s1
+
+
+def test_a_final_encoding_that_does_not_run_is_put_on_no_subtask(folder, monkeypatch):
+    decomposition, _ = decomposed_folder(folder, [])
+    agent = Agent(folder, FakeLLM(codes=[]))
+    broken, right = folder.add_encoding(BROKEN, {"phase": "final"}), folder.add_encoding(FINAL, {"phase": "final"})
+    results = iter([(broken, {"status": "error", "error": "syntax", "instances": {}}), (right, {"status": "correct"})])
+    monkeypatch.setattr(agent, "written", lambda *a: next(results))
+    monkeypatch.setattr(agent, "blame", lambda *a: pytest.fail("blamed after a clingo error"))
+    assert agent.final(decomposition) == right
+    assert [f["subtask"] for f in folder.failures("final")] == [None]
+
+
+class BlamedLLM(FakeLLM):
+    """The blamed subtask answers with its code and a test of its own; the test said wrong is corrected."""
+
+    def __init__(self, extra=""):
+        super().__init__()
+        self.extra, self.tasks = extra, []
+
+    def chat(self, messages, tools, think=None, schema=None):
+        last = messages[-1].get("content", "")
+        if "Implement subtask S1" in last:
+            self.tasks.append(last)
+            return {"role": "assistant", "content": asp(S1, "reachability") + self.extra}
+        if messages[0]["content"].startswith("You write the tests") and "Its developer says" in last:
+            return {"role": "assistant", "content": '<tests>[{"case": "fixed", "facts": "origin(a). link(a,b).", "answers": ["reached(a) reached(b)"]}]</tests>'}
+        return super().chat(messages, tools, think, schema)
+
+
+def test_a_blamed_subtask_starts_from_its_code_and_the_run_and_adds_the_case_its_tests_miss(folder):
+    from core import runner
+    _, s1 = decomposed_folder(folder, [{"case": "a path", "facts": "origin(a). link(a,b).", "answers": ["reached(a) reached(b)"]}])
+    llm = BlamedLLM('\n<tests>[{"case": "a cycle", "facts": "origin(a). link(a,b). link(b,a).", "answers": ["reached(a) reached(b)"]}]</tests>')
+    agent = Agent(folder, llm)
+    k = folder.add_encoding(FINAL, {"phase": "final"})
+    result = runner.run_encoding(folder, k)
+    assert agent.implement(s1, llm, agent.blamed_fields(k, result, s1, "the agent put it there"))
+    task = llm.tasks[0]
+    assert 'applied this template with __apply_template__("tiger/S1", (link, edge), (origin, start), (reached, reach)).' in task
+    assert "(the agent put it there)" in task and "Your last code for it" in task and "reached(Y) :- reached(X)" in task
+    assert [t["case"] for t in folder.tests("S1")] == ["a path", "a cycle"]
+
+
+def test_a_test_said_wrong_is_checked_again_by_the_test_generator(folder):
+    _, s1 = decomposed_folder(folder, [{"case": "wrong", "facts": "origin(a). link(a,b).", "answers": ["reached(a)"]}])
+    llm = BlamedLLM("\n<wrong_test>wrong: b is reached from a</wrong_test>")
+    assert Agent(folder, llm).implement(s1, llm)
+    assert "<wrong_test>" in llm.tasks[0]
+    assert folder.tests("S1")[0]["answers"] == [["reached(a)", "reached(b)"]] and not folder.failures()
+    assert list((folder.path / "conversations").glob("*_tests_S1_check.json"))
+
+
+def test_the_direct_task_does_not_ask_to_search_again_what_gave_nothing(folder):
+    agent = Agent(folder, FakeLLM())
+    assert "First find the templates you need with search_templates" in agent.code_text()
+    call = {"function": {"name": "search_templates", "arguments": {"keywords": "graph, reachability"}}}
+    path = folder.save_conversation("code", [{"role": "assistant", "content": "", "tool_calls": [call]}])
+    folder.add_encoding(WRONG, {"phase": "direct", "conversation": path, "templates": []})
+    task = agent.code_text()
+    assert "First find the templates" not in task and "(keywords: graph, reachability)" in task
+    folder.add_encoding(WRONG, {"phase": "direct", "conversation": path, "templates": ["@dumbo/reachability"]})
+    assert "First find the templates you need with search_templates" in agent.code_text()

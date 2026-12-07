@@ -23,7 +23,7 @@ from clingo import ast
 
 from core.asp import EXAMPLE_GROUND, GROUND_COUNT, SOLVE_EXAMPLE, ground_counts, run_limited
 from core.folder import Folder
-from core.templater import OWN, expand
+from core.templater import OWN, expand, located
 from core.validate import example_errors
 
 INSTANCE = "instance"  # the origin of the facts of an instance
@@ -43,6 +43,8 @@ def run_encoding(folder: Folder, k: int) -> dict:
                   "by_origin": dict(sum((Counter(i["by_origin"]) for i in instances.values()), Counter()).most_common())}
         if unsat := first_unsat(instances, folder.instances()):
             result["unsat"] = {"instance": unsat} | unsat_causes(program, folder.instances()[unsat], origins, rules)
+    if result["status"] == "error":  # said on the encoding's lines, with the templates it comes from
+        result["error"], result["templates"] = located(result["error"], folder.encoding(k), folder.templates())
     folder.save_run(k, result, "" if error else program)
     folder.event("run", f"encoding {k}: {summary(result)}", encoding=k, status=result["status"])
     return result

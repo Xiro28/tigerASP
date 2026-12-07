@@ -1,6 +1,6 @@
 # Come funziona tigerASP (v2)
 
-*Aggiornato al 6 dicembre 2026, versione 100 di `bench.py` (tigerASP v2, branch `main`; la v1 è nel branch `v1`). I dettagli tecnici sono nella voce "The agent, step by step" (in inglese); la specifica è nella voce "Specifica della v2"; i prompt sono nelle voci qui a sinistra, letti dal disco così come vengono inviati.*
+*Aggiornato al 7 dicembre 2026, versione 100 di `bench.py` (tigerASP v2, branch `main`; la v1 è nel branch `v1`). I dettagli tecnici sono nella voce "The agent, step by step" (in inglese); la specifica è nella voce "Specifica della v2"; i prompt sono nelle voci qui a sinistra, letti dal disco così come vengono inviati.*
 
 tigerASP prende il testo di un problema e produce un encoding ASP per clingo. Nella v2 lo fa **un solo agente** (un LLM con dei tool) che lavora nella **cartella del problema**. Lo stato sta solo nei file: a ogni passo l'agente riparte da una conversazione nuova, con la lista dei file della cartella e il compito del passo; tutto quello che produce viene salvato lì.
 
@@ -18,7 +18,8 @@ analisi ─► A: encoding diretto ─► run sulle istanze ─► corretto: fin
                      ▼
                encoding finale: l'agente applica i template che vuole (+ regole sue) ─► run
                      │ sbagliato: la colpa va a un subtask (statistiche di grounding, altrimenti lo sceglie l'agente)
-                     └─ quel subtask viene reimplementato, poi un nuovo encoding finale (max 5 tentativi)
+                     │ non gira: nessun subtask ha colpa, si riscrive l'encoding finale
+                     └─ quel subtask viene reimplementato (dal suo codice, con la run e un test suo), poi un nuovo encoding finale (max 5 tentativi)
                             dopo 5: si tiene l'ultimo encoding che gira (l'ultimo in assoluto se nessuno gira)
 ```
 
@@ -43,22 +44,32 @@ L'agente può scrivere file suoi (note, prove) ma non i file del framework: gli 
 
 ## I passi
 
-**Analisi.** L'agente legge il problema e le istanze, e risponde in JSON (structured output, schema `{"decompose": bool, "why": string}`): encoding diretto (A) o decomposizione (B). In questo passo non scrive codice.
+**Analisi.** L'agente legge il problema e le istanze, e risponde in JSON (structured output, schema `{"decompose": bool, "why": string}`): encoding diretto (A) o decomposizione (B). In questo passo non scrive codice. La risposta JSON delle decisioni (analisi, scelta dei subtask, colpa) ragiona come dice `THINK`, mentre i turni prima restano senza ragionamento. Sono le scelte che decidono il giro, e senza ragionamento gpt-oss ragionava comunque e Qwen no.
 
 **A: encoding diretto.** L'agente cerca i template della libreria (`search_templates`, i k più vicini), li applica e scrive il resto; prova il codice con il tool `clingo` mentre lo scrive. L'encoding finale della risposta viene salvato e girato su tutte le istanze della cartella.
 - Un errore di clingo (sintassi, grounding) **non è un tentativo**: l'agente lo corregge subito, al massimo 3 volte di fila; poi l'encoding conta come tentativo fallito.
+- **Errori detti sull'encoding.** clingo indica righe del programma espanso, che l'agente non vede. Ogni posizione diventa la riga dell'encoding, oppure `in the rules of template tiger/S2 (applied at line 1)`. Se l'errore è in un template, il passo di correzione lo sa: può smettere di applicarlo, oppure leggerne le regole e scriverle nell'encoding, modificate, al posto della chiamata.
+- **Errori di dumbo-asp in chiaro.** Una chiamata `__apply_template__(...)` senza il punto finale si mangiava il resto del file, e l'errore di dumbo-asp mostrava tutto il file (qwen3.5:122b su ball_sort, 7 dicembre: 2 encoding). Ora l'errore dice le righe delle chiamate senza punto. Un template annidato (`no nesting=False`) è detto come tale.
+- **Niente ricerche ripetute a vuoto.** Se i passi precedenti dell'encoding diretto hanno cercato nella libreria e nessun encoding ha applicato un suo template, il compito non chiede più di cercare: dice le parole chiave già cercate e di non cercarle di nuovo.
 - Un risultato sbagliato **è un tentativo**. Ogni nuovo compito comincia con `Attempts done: N. List of failures:` e la lista `- F1: encoding 1, <strategia> -> <cosa è andato storto>`.
 - Dopo ogni tentativo fallito decide un **voto**: la stessa domanda viene fatta N volte (default 3, `--votes`) con lo schema `{"continue_fixing": bool}`. Con la maggioranza (≥ 2 su 3) si continua a correggere, altrimenti si decompone. Dopo 5 tentativi si decompone comunque.
 
-**B: decomposizione.** Il decomposer della v1, con il suo checker, scrive i subtask in `subtasks/` (goal, description, in, visible, template della libreria che lo implementano). Non scrive più renaming né adapter: li sceglie l'agente quando applica i template. Poi l'agente legge i subtask e sceglie quali implementare (JSON con l'elenco degli id): un pezzo troppo piccolo può scriverlo direttamente nell'encoding finale.
+**B: decomposizione.** Il decomposer della v1, con il suo checker, scrive i subtask in `subtasks/` (goal, description, in, visible, template della libreria che lo implementano). Non scrive più renaming né adapter: li sceglie l'agente quando applica i template.
+- **Un subtask non definisce quello che legge.** Uno stato che cambia da un passo all'altro si legge con un predicato (`state/3`) e si definisce il successivo con un altro (`next/3`); l'encoding finale li collega. Lo dicono il decomposer, il checker e il messaggio del controllo. Su ball_sort (6 dicembre) S7 leggeva e definiva `height_prev/3`: il controllo lo rifiutava senza dire come correggerlo, la decomposizione è rimasta così e S7 non ha mai avuto un template.
+- **Non più piccoli di un template.** Il checker non chiede più di "ridurre ancora" i subtask: ognuno fa una cosa che valga un template testato, e una regola o un vincolo singolo si accorpa. Con gpt-oss:120b le decomposizioni avevano 8–10 subtask.
 
-**Implementazione di un subtask.** Prima i test: quelli del template della libreria quando il subtask ne applica esattamente uno che li ha, altrimenti li scrive il **template_test_generator** (il template designer della v1). Poi l'agente scrive il codice; il codice controlla il subtask con clingo e lo gira sui test. Se passa diventa il template `tiger/S<k>`, con le misure di ogni test (secondi, regole ground). I test falliti sono tentativi di quel subtask (max 5). Con la strategia `subtasks` dei worker i subtask vengono implementati in parallelo, uno per server.
+Poi l'agente legge i subtask e sceglie quali implementare (JSON con l'elenco degli id): un pezzo troppo piccolo può scriverlo direttamente nell'encoding finale. Il compito dice anche il costo: ogni subtask scelto costa i suoi test e almeno un'implementazione, minuti ciascuno. Su ball_sort (6 dicembre) il giro che li ha scelti tutti e 8 non ha trovato un encoding giusto; quello che ha scelto S1, S3 e S4 ha risolto 10/10 in 20 minuti.
+
+**Implementazione di un subtask.** Prima i test: quelli del template della libreria quando il subtask ne applica esattamente uno che li ha, altrimenti li scrive il **template_test_generator** (il template designer della v1). Poi l'agente scrive il codice; il codice controlla il subtask con clingo e lo gira sui test. Se passa diventa il template `tiger/S<k>`, con le misure di ogni test (secondi, regole ground). I test falliti sono tentativi di quel subtask (max 5).
+- **Un test si può contestare.** Il generatore dei test calcola le risposte a mano e può sbagliare (su ball_sort un test di S7 dava rosso in posizione 1 e blu in posizione 2, ma rosso come pallina in cima). L'agente scrive il codice che chiede la descrizione e, dopo il codice, `<wrong_test>il caso: perché è sbagliato</wrong_test>`. Il template_test_generator lo ricontrolla, in una conversazione sua con ragionamento: corregge i test o li tiene e dice perché, e l'agente legge la risposta nel compito dopo. Se i test falliscono ancora, il tentativo conta. I test di un template della libreria non si contestano. Con la strategia `subtasks` dei worker i subtask vengono implementati in parallelo, uno per server.
 
 **Encoding finale.** Non c'è più il composer né gli adapter: il compito dice quali template ci sono ("The templates there are: tiger/S5, tiger/S8. Apply only these"). Un subtask che finisce senza template (il suo codice non è mai stato usabile) esce dai template da usare (`subtasks/chosen.json`): su ball_sort (2026-12-06) S7 non aveva template, ma l'agente aveva letto una sua nota con `__template__("tiger/S7")` e lo ha applicato in 3 encoding, tutti con l'errore "there is no template tiger/S7". L'agente sceglie quali template applicare (`__apply_template__("tiger/S1", (in, pred), ...)`), può aggiungere regole sue e vede l'encoding diretto fallito. Quando l'encoding finale è sbagliato, la colpa va a un subtask:
 - se un'istanza è troppo grande o troppo lenta e un subtask fa almeno metà delle regole ground, la colpa è sua (le statistiche sono divise per origine con l'AST: ogni predicato è attribuito al template che lo definisce);
 - altrimenti l'agente sceglie il subtask colpevole (JSON con un enum degli id), oppure `none` (le regole sue).
 
-Il subtask colpevole viene reimplementato con i suoi fallimenti, poi si scrive di nuovo l'encoding finale, fino a 5 tentativi. Dopo 5 encoding finali falliti si tiene l'ultimo encoding che gira (con risultati sbagliati); l'ultimo in assoluto solo se nessuno di quelli prima gira. Il benchmark valuta quell'encoding com'è girato, con i template di allora: su ball_sort (2026-12-06) l'ultimo encoding era un errore di dumbo-asp, mentre l'encoding 14 girava.
+La colpa si dà solo se l'encoding gira: un encoding finale che resta con errori di clingo è colpa dell'encoding, nessun subtask viene incolpato e si riscrive l'encoding finale (su ball_sort, 6 dicembre, la domanda "gira ma dà risultati sbagliati" era stata fatta su un encoding che non girava).
+
+Il subtask colpevole viene reimplementato partendo dal suo ultimo codice. Il compito contiene l'encoding finale, la chiamata che applicava il template, perché la colpa è sua e la run. I suoi test passano, quindi deve trovare il caso che non coprono, scriverlo come test suo (aggiunto ai test se usabile) e correggere il codice. Prima S3 di ball_sort veniva reimplementato alla cieca: "Attempts done: 0", senza codice né motivo, contro test che già passava. Poi si scrive di nuovo l'encoding finale, fino a 5 tentativi. Dopo 5 encoding finali falliti si tiene l'ultimo encoding che gira (con risultati sbagliati); l'ultimo in assoluto solo se nessuno di quelli prima gira. Il benchmark valuta quell'encoding com'è girato, con i template di allora: su ball_sort (2026-12-06) l'ultimo encoding era un errore di dumbo-asp, mentre l'encoding 14 girava.
 
 ## I comandi
 
@@ -99,7 +110,7 @@ Sono deterministici: il modello dà solo i contenuti (un percorso, un testo, del
 - Il ragionamento si salva sul risultato del tool, nella conversazione del passo: nella pagina si apre sotto "ragionamento". Non viene mai rimandato al LLM.
 - Motivo: nel bench del 6 dicembre, con il thinking sempre attivo, quasi tutti i passi su ball_sort finivano con una risposta vuota dopo 5–10 minuti di ragionamento.
 
-Decomposer, checker, template_test_generator e voti ragionano come dice `THINK`.
+Decomposer, checker, template_test_generator, voti e la risposta JSON delle decisioni (analisi, scelta dei subtask, colpa) ragionano come dice `THINK`.
 
 Regole su `think`:
 
@@ -177,15 +188,16 @@ Ogni ruolo ha una cartella in `core/prompts/`. `{nome}` dentro un testo viene so
 |---|---|---|
 | agente | `agent/system.md` | sempre: la cartella, i tool, il formato delle risposte |
 | | `agent/analyze.md`, `agent/choice.md` | l'analisi e la sua domanda JSON |
-| | `agent/code.md` | un encoding diretto |
+| | `agent/code.md`, `agent/search.md`, `agent/searched.md` | un encoding diretto; la richiesta di cercare i template, o le ricerche già fatte senza risultato |
 | | `agent/last.md` | dentro `code.md`/`final.md`: l'ultimo encoding sbagliato e la sua run |
-| | `agent/error.md` | la correzione di un errore di clingo |
+| | `agent/error.md`, `agent/from_template.md` | la correzione di un errore di clingo; quando l'errore è in un template |
 | | `agent/vote.md` | la domanda del voto |
 | | `agent/choose.md`, `agent/chosen.md` | la scelta dei subtask da implementare e la sua domanda JSON |
 | | `agent/implement.md`, `agent/library.md`, `agent/implement_last.md` | l'implementazione di un subtask, i template della libreria nominati, il suo ultimo codice fallito |
+| | `agent/wrong_test.md`, `agent/blamed.md` | come contestare un test; l'encoding finale fallito per colpa del subtask |
 | | `agent/final.md`, `agent/direct.md` | l'encoding finale, con gli encoding diretti falliti |
 | | `agent/blame.md` | la scelta del subtask colpevole |
 | decomposer | `decomposer/system.md`, `decomposer/templates.md` | la decomposizione, con `search_templates` |
 | checker | `decomposer_checker/system.md`, `decomposer_checker/whole.md` | un subtask da solo, poi l'insieme |
-| test | `template_test_generator/system.md` | i test di un subtask senza test della libreria |
+| test | `template_test_generator/system.md`, `template_test_generator/recheck.md` | i test di un subtask senza test della libreria; il ricontrollo di un test contestato |
 | tutti | `clingo.md` | promemoria di clingo, dove c'è `{clingo}` |

@@ -19,7 +19,7 @@ import re
 
 from core.asp import run_limited, shorten
 from core.folder import FRAMEWORK, INPUTS, Folder
-from core.templater import expand, unwrapped
+from core.templater import expand, located, unwrapped
 from core.template_search import DESCRIPTION as SEARCH, Search
 
 RESULT_CHARS = 6000  # a result longer than this is cut
@@ -157,7 +157,7 @@ class Tools:
             return result
         times = result.get("times", {})
         return (f"{result['status']}: grounding {times.get('ground', '-')} s, solving {times.get('solve', '-')} s, "
-                f"{result.get('rules', 0)} ground rules" + (f"; {result['error']}" if result["error"] else ""))
+                f"{result.get('rules', 0)} ground rules" + (f"; {located(result['error'], code, self.folder.templates())[0]}" if result["error"] else ""))
 
     def clingo(self, code: str = "", path: str = "", instance: str = "") -> str:
         code = code or (self.cat(path) if path else "")
@@ -167,7 +167,7 @@ class Tools:
         if isinstance(result, str):
             return result
         lines = [f"status: {result['status']}", f"seconds: {json.dumps(result.get('times', {}))}, ground rules: {result.get('rules', 0)}"]
-        lines += [f"error: {result['error']}"] if result["error"] else []
+        lines += [f"error: {located(result['error'], code, self.folder.templates())[0]}"] if result["error"] else []
         lines += [f"clingo says: {m}" for m in result["messages"][:10]]
         lines += [f"answer sets (at most {MODELS}, the optimal ones when it optimizes):\n{shorten(result['answers'][-MODELS:], ATOMS)}"] if result["answers"] else []
         return "\n".join(lines)
