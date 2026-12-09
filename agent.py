@@ -443,9 +443,11 @@ class Agent:
         LLM until it answers, TOOL_CALLS tool calls at most in each step (then only the answer can be written). A tool
         call whose next_step is another step of work moves the conversation to it (decide gives what it asks, with
         the skills of that step; skills_ are those of the first). The history: in ANALYZE it fills with what the model
-        reads; when it moves on with its plan written (notes/<where>.md), the history is reset to the task and the
-        plan, which stays until the answer; back in ANALYZE, the old plan and the results stay until the new plan,
-        and then the history is reset again. The failures of the code stay in the task of every step until the new
+        reads; when it moves on with a new plan written (notes/<where>.md, other than the one the step started from or
+        last reset to), the history is reset to the task and the plan, which stays until the answer, and the count of
+        the calls starts again; back in ANALYZE, the old plan and the results stay until the new plan, and then the
+        history is reset again. A move without a new plan keeps the history and the count: on 2026-12-09 gemma4 went
+        back to ANALYZE, wrote the same plan and moved to WRITE, whose reset gave the same history again, 2,200 times. The failures of the code stay in the task of every step until the new
         plan (attempts);
         DECOMPOSE (direct only) ends it. The answer (None when there is none), the step it ended in, the path of the
         saved conversation."""
@@ -454,7 +456,7 @@ class Agent:
             self.state(where, state)
         messages = self.opening(where, state, subject, skills_, fields)
         done: dict[str, str] = {}  # the calls since the last echo: a call made again is not run
-        calls = 0
+        calls, before = 0, self.plan(where)  # before: the plan the step started from (a new plan differs from it)
         while True:
             last = calls >= TOOL_CALLS
             if last:
@@ -471,14 +473,14 @@ class Agent:
             moved = self.moved(where, state, call.next_step)
             if moved == "DECOMPOSE":
                 return None, moved, self.folder.save_conversation(where, messages)
-            if moved != state and state == "ANALYZE" and self.plan(where):  # the plan is written: the history is reset
+            if moved != state and state == "ANALYZE" and self.plan(where) and self.plan(where) != before:  # a new plan: reset
                 self.folder.save_conversation(f"{where}_plan", messages)
                 self.since[where] = len(self.failures_of(where))  # the failures stay until the new plan
-                state, calls = moved, 0
+                state, calls, before = moved, 0, self.plan(where)
                 self.state(where, state, "the model moved; the history is reset to the plan")
                 messages = self.opening(where, state, subject, None, fields)
-            elif moved != state:  # back to ANALYZE (the old plan and the results stay until the new plan), or on
-                state, calls = moved, 0
+            elif moved != state:  # back to ANALYZE (the old plan and the results stay until the new plan), or on; the
+                state = moved   # calls go on counting: moving back and forth never resets them
                 self.state(where, state, "the model moved")
                 messages.append({"role": "user", "content": self.decide(where, state, None, fields)})
 

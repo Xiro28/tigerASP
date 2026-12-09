@@ -645,3 +645,26 @@ def test_a_subtask_blamed_for_a_run_too_large_starts_in_ground(folder):
     assert "Shrinking the grounding, step by step" in json.dumps(folder.read(sorted(
         str(p.relative_to(folder.path)) for p in (folder.path / "conversations").glob("*S1*"))[-1]))
     assert [e["text"] for e in events(folder, "state")] == ["S1: GROUND", "S1: DONE"]
+
+
+class SamePlanLLM(FakeLLM):
+    """After the reset it goes back to ANALYZE at once and writes the same plan again, forever (gemma4, 2026-12-09)."""
+
+    def agent(self, messages, fields):
+        last = messages[-1]["content"]
+        if messages[-1]["role"] == "user" and "Write the code now" in last:
+            return call("clingo", "ANALYZE", code=RIGHT, instance="i1")
+        if last == loop.LAST:
+            return answer(strategy="at the limit", code=RIGHT)
+        if "This is the step ANALYZE" in last or last.startswith("Result of clingo"):
+            return call("echo", "WRITE", path="notes/direct.md", text=ANALYSIS)
+        if last.startswith("Result of echo"):
+            return call("clingo", "ANALYZE", code=RIGHT, instance="i1")
+        return super().agent(messages, fields)
+
+
+def test_the_same_plan_again_does_not_reset_the_history(folder, monkeypatch):
+    monkeypatch.setattr(loop, "TOOL_CALLS", 6)
+    assert Agent(folder, SamePlanLLM()).solve() == 1 and folder.encoding_info(1)["strategy"] == "at the limit"
+    resets = [e for e in events(folder, "state") if "reset" in e["text"]]
+    assert len(resets) == 1  # only the first plan resets the history; the moves after it keep it, and the calls count

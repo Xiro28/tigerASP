@@ -281,7 +281,7 @@ The decomposition is a second file. The run on the instances, the events of the 
 - In ANALYZE the history fills with what the model reads.
 - The plan is the analysis the model writes in `notes/<where>.md`. When the model moves on with it, the history is reset to the task and the plan.
 - The plan stays until the end of the writing step, and in every later step on that code.
-- Back in ANALYZE, the old plan and the results stay until the new plan; then the history is reset again.
+- Back in ANALYZE, the old plan and the results stay until the new plan; then the history is reset again. Only a new plan (other than the last one) resets it, and only a reset starts the count of the tool calls again: gemma4 rewrote the same plan and moved back and forth 2,200 times.
 - The failures stay in the task until the new plan.
 - The decomposer gets the direct plan and its failures. After the decomposition, the decomposition is the plan: the choice of the subtasks gets it, and the final encoding has it as its plan, so it starts in WRITE.
 

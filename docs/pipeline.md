@@ -75,6 +75,8 @@ Your plan, written before (it is in notes/direct.md when you wrote it): follow i
 
 When the model goes back to ANALYZE from another step, the old plan and the results of the calls stay in the history until it writes the new plan; then the history is reset again, to the new plan. The conversation of each ANALYZE is saved apart, so the reset loses nothing on the page.
 
+Only a new plan resets the history: one that differs from the plan the step started from, or last reset to. The count of the tool calls starts again only at a reset, never at a move. Why: on 2026-12-09 gemma4:31b, implementing a subtask of ball_sort, ran clingo with `"next_step": "ANALYZE"` right after the reset, wrote the same plan again and moved to WRITE. The reset gave the same history as before, the cache gave the same answer, and the count started again at every move: 2,200 rounds and 8,800 turns in 90 minutes, until the run was stopped.
+
 **The failures stay until the new plan.** The task of every step lists the failed attempts of its code (`Attempts done: 2. List of failures since your last plan:`), those after the last plan. A new plan drops the failures before it.
 
 **The decomposition starts from the plan.** The decomposer gets the problem, the plan of the encoding written without a decomposition, and its failures:
