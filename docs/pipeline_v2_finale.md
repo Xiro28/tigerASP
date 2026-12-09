@@ -111,7 +111,14 @@ The agent reads the problem and the instances. It answers with JSON: **A**, the 
   - Each one is a file. The system prompt lists their names and one-line descriptions, and `read_skill` returns a whole one.
   - The task of each state holds the whole procedure of its skills (section 10).
 
-- **A tool call the server cannot read** (Ollama: `error parsing tool call` for gpt-oss's JSON, a 500 with `XML syntax error` for qwen's XML) is never sent again as it is.
+- **The agent's tool calls are JSON messages, not the server's tool calls.**
+  - Each turn of the agent is sent without tools and with a JSON schema the server enforces as a grammar. The schema is one object per tool, `{"tool": <its name>, <its arguments>}`, plus the answer, `{"tool": "answer", <the fields of the task>}`.
+  - The code reads the object and runs the tool. The result comes back in a user message, `Result of <tool>:` and the text.
+  - The system prompt lists the tools and their arguments as text.
+  - After `TOOL_CALLS` calls, the schema allows only the answer.
+  - A message that is not one JSON object (cut by the timeout) runs nothing. The model is told so, and the turn counts.
+  - Why: Ollama parsed the tool calls itself. A call that never closed came back empty after up to 70,000 tokens (qwen3.8, gemma4), as a 500 `XML syntax error` (qwen3.8), or as `error parsing tool call` (gpt-oss).
+- **A tool call the server cannot read** (Ollama: `error parsing tool call` for gpt-oss's JSON, a 500 with `XML syntax error` for qwen's XML) is never sent again as it is. This holds for the roles that still use the server's tool calls (the decomposer's `search_templates`).
   - **Small faults are repaired, at most 3 times:** control characters, text after the object, a stray `]`, `}` or `,`. The call runs if its arguments fit exactly one tool.
   - **Otherwise the model is told** that nothing ran and why, and calls again.
 
@@ -209,7 +216,7 @@ WRITE    procedure write-encoding (apply-templates in the final encoding)
 - WRITE alone, from `notes/`, when the last encoding did not run or had no code.
 - A subtask: ANALYZE then WRITE; FIX for its check; DEBUG for failing tests (GROUND when a test is too slow).
 - A blamed subtask starts in DEBUG, or in GROUND when the final run is too large or too slow.
-- Every state that writes code ends with its answer asked in JSON, in a turn without tools, under a schema the server enforces as a grammar: `strategy` and `code`, and for a subtask `wrong_test` and (blamed) `tests`. An empty answer or the limit of tool calls leads straight to it.
+- Every state that writes code ends with the answer of the schema of its turns (`"tool": "answer"`): `strategy` and `code`, and for a subtask `wrong_test` and (blamed) `tests`. At the limit of tool calls, the last turn allows only the answer.
 - Every transition is an event, and the page shows the current state.
 - It applies wherever code is written: the direct encoding, each subtask and the final encoding.
 - **Unchanged:** the analysis A/B, the attempts, the vote, the decomposition and its tests, the blame, the encoding kept, the tools.
@@ -240,3 +247,4 @@ WRITE    procedure write-encoding (apply-templates in the final encoding)
 | the state machine: analysis in sections, procedures in full in the task | gpt-oss did not read the skills its task named |
 | the code answer asked in JSON under a schema (a grammar) | answers empty after up to 70,000 tokens the server never sent, or without code (qwen3.8, gemma4, qwen3-coder) |
 | `cat` gives a whole file; no more blocks (`next_block`) | in 89 of 308 cut files the agent read only the first block, most often of its own notes |
+| tool calls as JSON messages under a schema, not the server's tool calls | empty answers, XML 500s and timeouts from Ollama's parser of tool calls (qwen3.8, gemma4) |

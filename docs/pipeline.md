@@ -51,7 +51,13 @@ problem.md (722 bytes)
 Read problem.md and look at the instances. Then choose how to solve the problem: ...
 ```
 
-**Tool turns.** The LLM calls tools until it answers without tool calls, for at most `TOOL_CALLS` (12) turns. After the last turn it is told to answer now, without tools. A tool result is cut at 6,000 characters. An empty answer is asked again once. A step that writes code ends differently: at the limit, or on an empty answer, nothing is asked again, and its answer is asked in JSON (below).
+**Tool turns.** Each message of the agent is one JSON object: the call of one tool, or its answer (below, "Tool calls as JSON"). The LLM calls tools until it writes the answer, for at most `TOOL_CALLS` (12) calls. Then one more turn is sent, with the message:
+
+```
+You reached the limit of tool calls: answer now, with "tool": "answer", with what you have.
+```
+
+In that turn the schema allows only the answer. A tool result is cut at 6,000 characters (`cat` excepted).
 
 **Reasoning is a tool.** Every turn of the agent is sent with reasoning off (`think: false`). The exception is the structured answer that ends a deciding step (below), which reasons as `THINK` says. Otherwise the agent reasons only when it calls `think`:
 
@@ -191,7 +197,43 @@ Inside a step, a clingo error leads to FIX, and an answer without code to WRITE 
 
 Each transition is an event `{"kind": "state", "text": "S1: WRITE (analysis in notes/S1.md)", "state": "WRITE", "where": "S1"}`. Each encoding saves the state that wrote it, and ANALYZE+WRITE saves as WRITE. The decisions do not change: the analysis A/B, the vote, the choice of the subtasks, the blame and the kept encoding. The `read_skill` tool stays, for a procedure the state does not give.
 
-**A tool call the server cannot read.** Ollama parses a tool call itself. When the JSON is broken, the stream ends with an error instead of the call:
+**Tool calls as JSON.** The agent does not use the server's tool calls. Each turn is sent without tools and with a JSON schema as the response format (Ollama `format`), which the server enforces as a grammar. The schema is an `anyOf` with one object per tool, whose `tool` is a constant and whose other fields are the tool's arguments, plus the answer:
+
+```
+{"anyOf": [
+  {"type": "object", "properties": {"tool": {"const": "cat"}, "path": {"type": "string", ...}}, "required": ["tool", "path"]},
+  {"type": "object", "properties": {"tool": {"const": "clingo"}, "code": {...}, "path": {...}, "instance": {...}},
+   "required": ["tool", "instance"]},
+  ...
+  {"type": "object", "properties": {"tool": {"const": "answer"}, "strategy": {"type": "string"}, "code": {"type": "string"}},
+   "required": ["tool", "strategy", "code"]}]}
+```
+
+The answer has the fields of the step: `strategy` and `code` for a step that writes code (with `wrong_test` and `tests` for a subtask, below), and `text` for any other step. The system prompt says the format and lists the tools as text:
+
+```
+Each message of yours is one JSON object: the call of one tool, with its arguments, for example
+{"tool": "cat", "path": "problem.md"}, whose result comes in the next message; or your answer, {"tool": "answer", ...},
+with the fields the task asks for ("text" when it asks for none), which ends the step. The tools:
+- ls: List the files of the problem folder, with their size. Arguments: "path" (optional): a folder in it (default: all).
+- cat: Read a whole file of the problem folder (a file longer than 20000 characters is cut: read the rest with grep). Arguments: "path": its path in the folder.
+...
+```
+
+The code reads the object, runs the tool and sends the result in a user message, `Result of cat:` followed by the text. These are the first turns of gemma4:31b on ball_sort (2026-12-09, `THINK=low`), each a few seconds:
+
+```
+turn 1: answered (cat)    2,606 tokens   9.5 s
+turn 2: answered (cat)    3,152 tokens   1.8 s
+turn 3: answered (think)  3,335 tokens   2.0 s
+{"tool": "think", "question": "How to solve the Ball Sort problem? Should I write the encoding directly or decompose it into subtasks?"}
+```
+
+A message that is not one JSON object (cut by the 1800 s timeout) runs nothing. The next message says: "Your message could not be read as one JSON object (it was cut): nothing ran. Write it again, shorter." The turn counts among the `TOOL_CALLS`.
+
+Why: with the server's tool calls, Ollama parsed each call itself. A call that never closed came back empty after up to 70,000 tokens (qwen3.8:27b and gemma4:31b, 2026-12-07 and 2026-12-08), or ran into the timeout (gemma4:31b: 29 timeouts on 2 problems), or came back as a server error (next paragraph). Under the grammar, the message is text the server streams as it comes.
+
+**A tool call the server cannot read.** This holds for the roles that still use the server's tool calls (the decomposer, with `search_templates`). Ollama parses a tool call itself. When the JSON is broken, the stream ends with an error instead of the call:
 
 ```
 error parsing tool call: raw='{"code":"% encoding for ball sort\nmaxStep(20).\n...\n"], "instance":"c1"}',
@@ -244,15 +286,15 @@ move, puzzle, state, action) and applied none of what it gave: do not search for
 
 These are the searches of gpt-oss:20b on ball_sort (2026-12-06). In the runs of 2026-12-06 and 2026-12-07, the direct phases of ball_sort, sudoku, centered_door and buttons_and_scissors searched and then applied nothing.
 
-**The answer is asked in JSON.** When the agent answers without tool calls (or answers empty, or reaches the limit of tool calls), the code sends one more message, in a turn without tools and without reasoning:
+**The answer is JSON.** The code is the answer of the schema of every turn (§3, "Tool calls as JSON"). The task of the state ends with:
 
 ```
-Answer now in JSON, with what you have:
+Run your code with the tool clingo before you answer. Then answer, with "tool": "answer":
 - "strategy": what your encoding does, in one line;
 - "code": the whole encoding, as clingo reads it (without ``` marks);
 ```
 
-The request carries a JSON schema (Ollama `format`, OpenAI `response_format`), which the server turns into a grammar: the model can only write an object with these fields, all required, all strings. A subtask adds `wrong_test` (a string, `""` when every test is right) unless its tests come from the library, and `tests` (a list of `{case, facts, answers}`) when it is blamed. This is gemma4:31b on a short task (2026-12-09, outside a run), 85 tokens in 5 s:
+The fields are required, all strings. A subtask adds `wrong_test` (a string, `""` when every test is right) unless its tests come from the library, and `tests` (a list of `{case, facts, answers}`) when it is blamed. This is gemma4:31b on a short task (2026-12-09, outside a run), 85 tokens in 5 s:
 
 ```
 {"strategy": "Assign exactly one of three colors to each node and constrain adjacent nodes to have different colors.",
@@ -262,7 +304,7 @@ The request carries a JSON schema (Ollama `format`, OpenAI `response_format`), w
 
 The code turns the object back into the text the steps read: `<strategy>`, the code in an ```asp block, `<wrong_test>`, `<tests>`.
 
-Why: in the runs of 2026-12-07 and 2026-12-08, the answer that should hold the code often came empty or without code. qwen3.8:27b and gemma4:31b generated up to 70,000 tokens in one turn that the server never sent (0 characters of text or reasoning), or the call ran into the 1800 s timeout; qwen3-coder:30b answered in words, without the code block, in 14 of the 16 encodings of ball_sort. Under the grammar, no tool call can start, and the answer is text the server streams as it comes.
+Why: in the runs of 2026-12-07 and 2026-12-08, the answer that should hold the code often came empty or without code. qwen3.8:27b and gemma4:31b generated up to 70,000 tokens in one turn that the server never sent (0 characters of text or reasoning), or the call ran into the 1800 s timeout; qwen3-coder:30b answered in words, without the code block, in 14 of the 16 encodings of ball_sort. From 2026-12-09 to the JSON tool calls the same day, this answer was asked in one more turn without tools; now it is the last message of the step's own turns.
 
 **What the code does with the answer:**
 
@@ -389,7 +431,7 @@ A test that cannot be used (atoms outside the interface, facts that do not parse
 
 When the tests fail and this field is not empty, the test generator gets the subtask, its tests and the objection, in a conversation of its own with reasoning. It must check that test again by hand, against the description only. It then answers with all the tests corrected, or with `<keep>why it is right</keep>`. Corrected tests replace the saved ones, and the code is run on them at once. The implementing step reads what the test generator said in its next task ("You said a test is wrong; the test generator checked it and keeps the tests: ..."). A dispute does not stop the count: if the tests still fail, it is an attempt. Tests that come from a library template cannot be disputed.
 
-**The code.** The agent's task holds the subtask (goal, description, in, visible), the library templates it names, and the attempts of this subtask with its last code. The answer is asked in JSON as for a direct encoding, with the fields of a subtask. The code then:
+**The code.** The agent's task holds the subtask (goal, description, in, visible), the library templates it names, and the attempts of this subtask with its last code. The answer is JSON as for a direct encoding, with the fields of a subtask. The code then:
 
 1. checks the subtask's code: it must parse, define its `visible` and read only its `in` (the interface), keep in the tuple of a `#sum` or weak constraint every variable of its condition, and ground;
 2. runs every test: it enumerates up to 50 answer sets (the optimal ones when the code optimizes), projects them on `visible`, and compares them as a set with the expected answer sets;

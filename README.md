@@ -20,8 +20,9 @@ analysis ─► A: direct encoding ─► run on the instances ─► correct: d
 
 Every step that writes code is a state the code chooses: ANALYZE (the analysis in sections, saved in `notes/`), then
 WRITE in the same conversation; FIX after a clingo error, DEBUG after wrong results, GROUND after a run too large or too
-slow, each a new conversation. The task of a state holds the whole procedure of its skill, and its answer (the
-strategy and the code) is asked at the end in JSON, under a schema the server enforces as a grammar.
+slow, each a new conversation. The task of a state holds the whole procedure of its skill. Each message of the agent
+is one JSON object under a schema the server enforces as a grammar: a tool call, `{"tool": "cat", "path": ...}`, or
+the answer, `{"tool": "answer", "strategy": ..., "code": ...}` (the server's own tool calls are not used).
 A subtask never defines what it reads (a state: `state/3` in, `next/3` out). A test the agent says is wrong
 (`wrong_test`) is checked again by the template test generator. The JSON answers of the decisions reason as `THINK` says.
 

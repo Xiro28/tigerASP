@@ -143,12 +143,19 @@ Regole su `think`:
 - **Le decisioni non cambiano:** analisi A/B, voto, scelta dei subtask, colpa, encoding tenuto. `read_skill` resta, per una procedura che lo stato non dà.
 - **La pagina mostra gli stati.** Ogni transizione è un evento `stato` nella cronologia. Il nodo "in corso" mostra lo stato attuale, e ogni encoding mostra lo stato che l'ha scritto (`direct · DEBUG`).
 
-**Chiamate a tool che il server non legge.** gpt-oss a volte scrive il JSON di una chiamata rotto, per esempio con una `]` in più dopo il codice. Ollama allora risponde `error parsing tool call: raw='...', err=...`. Rimandare la stessa richiesta ridava la stessa chiamata rotta: su ball_sort (7 dicembre), dopo 4 invii in 10 minuti, il problema è finito in crash. Adesso quella richiesta non si rimanda mai uguale:
+**Chiamate ai tool in JSON.** L'agente non usa le chiamate ai tool del server (Ollama). Ogni turno parte senza tool e con uno schema JSON che il server impone come grammatica: un oggetto per tool, `{"tool": "cat", "path": "problem.md"}`, più la risposta, `{"tool": "answer", ...}` con i campi del passo (`strategy` e `code` se scrive codice, altrimenti `text`). Il prompt di sistema spiega il formato ed elenca i tool con i loro argomenti, come testo.
+- Il codice legge l'oggetto, esegue il tool e manda il risultato in un messaggio `Result of cat:` seguito dal testo.
+- Dopo 12 chiamate arriva "You reached the limit of tool calls: answer now", e lo schema permette solo la risposta.
+- Un messaggio che non è un oggetto JSON (tagliato dal timeout) non esegue niente: il modello viene avvisato e lo riscrive, e il turno conta.
+- Primi turni di gemma4:31b su ball_sort (9 dicembre, `THINK=low`): `cat` in 9,5 s, `cat` in 1,8 s, poi `{"tool": "think", "question": "How to solve the Ball Sort problem? Should I write the encoding directly or decompose it into subtasks?"}` in 2 s.
+- Motivo: con le chiamate del server era Ollama a leggerle. Una chiamata che non si chiudeva tornava vuota dopo fino a 70.000 token (qwen3.8, gemma4), finiva al timeout (gemma4: 29 timeout su 2 problemi), o tornava come errore del server (paragrafo sotto). Con la grammatica il messaggio è testo che il server manda mentre arriva.
+
+**Chiamate a tool che il server non legge.** Vale per i ruoli che usano ancora le chiamate del server (il decomposer, con `search_templates`). gpt-oss a volte scrive il JSON di una chiamata rotto, per esempio con una `]` in più dopo il codice. Ollama allora risponde `error parsing tool call: raw='...', err=...`. Rimandare la stessa richiesta ridava la stessa chiamata rotta: su ball_sort (7 dicembre), dopo 4 invii in 10 minuti, il problema è finito in crash. Adesso quella richiesta non si rimanda mai uguale:
 - se l'errore è piccolo (una `]`, `}` o `,` di troppo, caratteri di controllo in una stringa, testo dopo l'oggetto) gli argomenti vengono riparati, e se corrispondono a un solo tool la chiamata gira;
 - altrimenti il passo continua dicendo al modello che la sua chiamata non si leggeva e di rifarla con argomenti validi, come fa OpenClaw.
 - qwen3.8 scrive le chiamate in XML: una chiamata che non si chiude torna come errore 500 con `{"error":"XML syntax error on line 331: unexpected EOF"}`. Su ball_sort (9 dicembre) la stessa richiesta ha dato lo stesso errore a ogni invio, fino al crash. Adesso anche questo errore vale come chiamata illeggibile: il modello viene avvisato e rifà la chiamata.
 
-Il risultato di un tool è tagliato a 6.000 caratteri; il `clingo` dei tool si ferma dopo 30 s di grounding e 30 s di solving. Dopo 12 turni con tool l'agente deve rispondere.
+Il risultato di un tool è tagliato a 6.000 caratteri; il `clingo` dei tool si ferma dopo 30 s di grounding e 30 s di solving. Dopo 12 chiamate l'agente deve rispondere.
 
 ## Un esempio reale
 
@@ -176,10 +183,9 @@ On example, its constraints removed one at a time (3 of 3): without one of these
 #false :- 1 != #count { (R,C): assign(R,C,V), block_of(R,C,B) }; value(V); subgrid(K).
 ```
 
-**La risposta con il codice è chiesta in JSON.** Quando l'agente risponde senza chiamare tool (o risponde vuoto, o arriva al limite delle chiamate), il codice manda un altro messaggio, in un turno senza tool e senza ragionamento: "Answer now in JSON, with what you have", con i campi `strategy` (cosa fa il codice, in una riga) e `code` (tutto il codice, come lo legge clingo). La richiesta porta uno schema JSON, che il server trasforma in una grammatica: il modello può scrivere solo un oggetto con quei campi. Un subtask aggiunge `wrong_test` (vuoto se i test sono giusti), tranne quando i suoi test vengono dalla libreria, e `tests` quando è incolpato. Il codice ritrasforma l'oggetto nel testo che i passi leggono (`<strategy>`, il blocco `asp`, `<wrong_test>`, `<tests>`).
+**La risposta con il codice è in JSON.** Il passo finisce con il messaggio `{"tool": "answer", ...}` dello schema di ogni turno (sopra, "Chiamate ai tool in JSON"), con i campi `strategy` (cosa fa il codice, in una riga) e `code` (tutto il codice, come lo legge clingo). Un subtask aggiunge `wrong_test` (se le sue prove non vengono dalla libreria) e `tests` (quando è accusato). Il codice rimette la risposta nel testo che i passi leggono: `<strategy>`, il codice in un blocco ```asp, `<wrong_test>`, `<tests>`.
 
-- Motivo: nelle run del 7 e 8 dicembre la risposta con il codice arrivava spesso vuota o senza codice. qwen3.8:27b e gemma4:31b generavano fino a 70.000 token in un turno senza che il server ne mandasse uno, oppure la chiamata arrivava al timeout di 1800 s; qwen3-coder:30b rispondeva a parole, senza codice, in 14 dei 16 encoding di ball_sort. Con la grammatica non può partire nessuna chiamata di tool, e la risposta arriva man mano.
-- In un passo che scrive codice, una risposta vuota o il limite delle chiamate non fanno più ripetere la domanda: si passa subito alla risposta in JSON.
+- Motivo: nelle run del 7 e 8 dicembre la risposta con il codice arrivava spesso vuota o senza codice. qwen3.8:27b e gemma4:31b generavano fino a 70.000 token in un turno senza che il server ne mandasse uno, oppure la chiamata arrivava al timeout di 1800 s; qwen3-coder:30b rispondeva a parole, senza codice, in 14 dei 16 encoding di ball_sort.
 
 **Risposta senza codice.** Una risposta con `code` vuoto (o un JSON illeggibile) non è corretta come un errore di clingo: lo step riceve di nuovo il suo stesso compito, con un altro seed (con lo stesso seed può tornare la stessa risposta vuota). Il prompt di correzione dice solo che l'encoding non ha codice e il compito si perdeva: su sudoku lo step finale dai template ha risposto vuoto due volte, e la correzione ha riscritto da zero l'encoding diretto già fallito.
 
@@ -223,7 +229,7 @@ Ogni ruolo ha una cartella in `core/prompts/`. `{nome}` dentro un testo viene so
 | | `agent/error.md`, `agent/from_template.md` | la correzione di un errore di clingo; quando l'errore è in un template |
 | | `agent/state_analyze.md`, `agent/sections.md` | ANALYZE: le sezioni dell'analisi; la richiesta di rifarla se ne mancano |
 | | `agent/state.md`, `agent/from_notes.md`, `agent/procedure.md` | WRITE, FIX, DEBUG, GROUND: cosa chiede lo stato, dove sono le note, la procedura intera delle sue skill |
-| | `agent/answer.md`, `agent/answer_wrong_test.md`, `agent/answer_tests.md` | la risposta in JSON con il codice; i campi `wrong_test` e `tests` di un subtask |
+| | `agent/answer_wrong_test.md`, `agent/answer_tests.md` | i campi `wrong_test` e `tests` della risposta di un subtask |
 | | `agent/vote.md` | la domanda del voto |
 | | `agent/choose.md`, `agent/chosen.md` | la scelta dei subtask da implementare e la sua domanda JSON |
 | | `agent/implement.md`, `agent/library.md`, `agent/implement_last.md` | l'implementazione di un subtask, i template della libreria nominati, il suo ultimo codice fallito |
