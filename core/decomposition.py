@@ -1,0 +1,345 @@
+"""The decomposition of tigerASP v3 (the step DECOMPOSE of agent.py): the problem split into subtasks by the decomposer
+of tigerASP v1 with its checker (core/decomposer.py); the agent chooses the subtasks worth a template; each one gets
+its tests (those of its library template, else the template test generator) and is implemented in the steps of
+agent.py on its tests: its check and the tests correct the step the model proposed (an error that keeps it from being
+used: FIX; failing tests: an attempt, DEBUG or GROUND; passing: DONE). Then the final encoding applies the templates;
+when it runs with wrong results the failure is put on a subtask (the one that makes most of the ground rules of a run
+too large or too slow, else the one the agent names), which is implemented again from its last code with that run and
+a test of its own for the case its tests miss, and the final encoding is written again: MAX_ATTEMPTS attempts, then
+the last encoding that runs is kept. The functions take the agent (agent.py), whose loop runs every conversation."""
+
+import re
+
+from pydantic import Field, create_model
+
+from support import runner
+from core.asp import run_limited
+from core.decomposer import Decomposition, Subtask, decompose as split
+from core.llm import env, prompt
+from core.template_test_generator import generate, read_answer, recheck as checked_again
+from core.templater import CALL, applied_templates, expand, template_text, unwrapped
+from core.validate import check_subtask, declared, run_test, runnable_tests, test_text
+
+CODE = {"it": "your code", "whole": "the code"}  # the answer of a step that implements a subtask
+
+
+def decompose(agent) -> Decomposition:
+    """The decomposition of problem.md (decomposer and checker), saved in subtasks/."""
+    agent.folder.event("step", "decompose: the problem split into subtasks (decomposer and its checker)")
+    retries, reviews = int(env("DECOMPOSER_RETRIES", "1")), int(env("DECOMPOSER_REVIEWS", "3"))
+    found = split(agent.llm.ask, agent.folder.problem() + earlier_plan(agent), retries, reviews, tools=agent.llm, templates=agent.library)
+    agent.folder.save_decomposition(found)
+    agent.folder.save_conversation("decompose", found.exchanges)
+    agent.folder.event("decomposition", f"{len(found.subtasks)} subtasks: " + "; ".join(f"{s.id} {s.goal}" for s in found.subtasks),
+                       reviews=found.reviews)
+    return found
+
+
+def earlier_plan(agent) -> str:
+    """What the decomposition starts from: the plan of the direct encoding and its failures since that plan ("" when
+    there are neither)."""
+    plan, failures = agent.plan("direct"), agent.failures_of("direct")
+    if not plan and not failures:
+        return ""
+    return prompt("agent", "earlier_plan", notes="notes/direct.md", written_plan=plan or "(none)", attempts=agent.attempts("direct"))
+
+
+def decomposition_text(found: Decomposition) -> str:
+    """The decomposition as a plan: after it, it takes the place of the plan of the direct encoding (the choice of the
+    subtasks, the final encoding)."""
+    lines = [f"The decomposition (subtasks/), output {', '.join(found.output) or '-'}:"]
+    for s in found.subtasks:
+        lines.append(f"- {s.id}: {s.goal}. {s.description} In: {', '.join(s.inputs) or 'none'}. Visible: {', '.join(s.outputs) or 'none'}." +
+                     (f" Library templates: {', '.join(s.templates)}." if s.templates else ""))
+    return "\n".join(lines)
+
+
+def decomposed(agent) -> int | None:
+    """DECOMPOSE: the decomposition (made if not yet), the subtasks chosen and implemented, the final encoding."""
+    found = agent.folder.decomposition() or decompose(agent)
+    if not found.subtasks:
+        agent.folder.event("error", "the decomposition has no subtask: no final encoding")
+        return None
+    implement_chosen(agent, found)
+    return final(agent, found)
+
+
+# ---------------------------------------------------------------- the subtasks
+
+
+def implement_chosen(agent, found: Decomposition, only_missing: bool = False) -> None:
+    """The subtasks the agent chooses (subtasks/chosen.json; with only_missing, the saved choice and only those
+    without a template), implemented: on all the workers at once with their strategy subtasks."""
+    chosen = agent.folder.read("subtasks/chosen.json") if only_missing else None
+    chosen = chosen if chosen is not None else choose(agent, found)
+    todo = [s for s in found.subtasks if s.id in chosen and not (only_missing and f"tiger/{s.id}" in agent.folder.templates())]
+    if agent.workers.strategy == "subtasks" and len(agent.workers.llms) > 1 and len(todo) > 1:
+        agent.folder.event("step", f"implementing {', '.join(s.id for s in todo)} on {len(agent.workers.llms)} workers")
+        agent.workers.map(todo, lambda s, llm: implement(agent, s, llm))
+    else:
+        for s in todo:
+            implement(agent, s, agent.llm)
+
+
+def choose(agent, found: Decomposition) -> list[str]:
+    """The subtasks the agent chooses to implement as templates (its answer: "implement", their ids)."""
+    ids = [s.id for s in found.subtasks]
+    Chosen = create_model("Chosen", __base__=agent_module().Answer, __doc__="Your answer, which ends the step.",
+                          implement=(list[str], Field(description="the ids of the subtasks to implement as templates")))
+    answer, _, _ = agent.step("choose", None, prompt("agent", "choose", **direct_fields(agent)) + "\n" + decomposition_text(found), Chosen)
+    chosen = [i for i in answer.implement if i in ids] if answer else ids
+    agent.folder.write_json("subtasks/chosen.json", chosen)
+    agent.folder.event("decision", f"subtasks to implement: {', '.join(chosen) or 'none'}")
+    return chosen
+
+
+def implement(agent, subtask: Subtask, llm, blamed: dict | None = None, skills: list[str] = ()) -> bool:
+    """A subtask implemented as a template on its tests, in the steps of agent.py: True when they pass. It starts in
+    ANALYZE (WRITE when its analysis exists); blamed (blamed_fields): the final encoding whose failure was put on it,
+    and it starts in DEBUG or GROUND (skills: those of that run) from its last code, adding a test of its own for the
+    case its tests miss. After each answer the code corrects the step: FIX when the code cannot be used (WRITE when it
+    has none; ERROR_FIXES in a row), DEBUG or GROUND when its tests fail (an attempt, MAX_ATTEMPTS), DONE when they pass.
+    A test it says is wrong ("wrong_test") is checked again by the template test generator."""
+    a = agent_module()
+    subtask.tests = tests_of(agent, subtask, llm)
+    agent.folder.event("subtask", f"{subtask.id}: implementing ({subtask.goal})", subtask=subtask.id, status="running")
+    last = (subtask.applied or unwrapped(agent.folder.templates().get(f"tiger/{subtask.id}", ""))).strip() if blamed else ""
+    fields = CODE | {"answer_wrong_test": not library_tests(agent, subtask), "answer_tests": bool(blamed)}
+    answer_class = code_answer(fields)
+    problems, errors, attempts = "", 0, 0
+    reading = list(skills or ["debug-wrong-results"]) if blamed else None
+    state = a.state_of(reading, "DEBUG") if blamed else ("WRITE" if (agent.folder.path / a.notes_of(subtask.id)).exists() else "ANALYZE")
+    while True:
+        answer, _, _ = agent.step(subtask.id, state, implement_text(agent, subtask, last, problems, blamed), answer_class, llm, reading, fields)
+        strategy = (answer.strategy if answer else "") or "-"
+        if blamed and answer and answer.tests:
+            added_tests(agent, subtask, answer.tests)
+        found = checked(subtask, answer.code.strip() if answer else "")
+        last = subtask.applied
+        if found:  # it does not run or breaks its interface: FIX, not an attempt; no code: WRITE again
+            errors += 1
+            problems = "It cannot be used:\n" + "\n".join(f"- {e}" for e in found)
+            state, reading = ("WRITE", None) if found == [a.NO_CODE] else ("FIX", subtask_error_skills(found))
+            if errors > a.ERROR_FIXES:
+                agent.folder.add_failure(f"{strategy} -> it cannot be used: {found[0][:300]}", "subtask", None, subtask.id)
+                return done(agent, subtask, False)
+            continue
+        errors, failure, said = 0, run_test(subtask), ""
+        if failure and not library_tests(agent, subtask) and (objection := getattr(answer, "wrong_test", "").strip()):
+            said = recheck(agent, subtask, objection, llm)
+            failure = run_test(subtask)  # on the tests as they are now
+        agent.folder.save_template(subtask, template_text(subtask), report(subtask, strategy, failure))
+        if not failure:
+            return done(agent, subtask, True)
+        attempts += 1
+        agent.folder.add_failure(f"{strategy} -> its tests fail: {failure[:600]}", "subtask", None, subtask.id)
+        if attempts >= a.MAX_ATTEMPTS:
+            return done(agent, subtask, False)
+        problems = f"Its tests fail: {failure}" + (f"\nYou said a test is wrong; {said}" if said else "")
+        reading = (["reduce-grounding"] if "takes more than" in failure else []) + \
+                  (["debug-wrong-results"] if re.search(r"the test fails|clingo error", failure) else [])
+        state = a.state_of(reading, "DEBUG")
+
+
+def code_answer(fields: dict):
+    """The answer of a subtask: the code, with "wrong_test" (unless its tests come from the library) and "tests"
+    (when it is blamed)."""
+    a = agent_module()
+    extra = {"wrong_test": (str, Field(description='"" when every test is right; else the wrong test and why'))} if fields["answer_wrong_test"] else {}
+    extra |= {"tests": (list[a.Test], Field(description="the tests of the case your tests miss"))} if fields["answer_tests"] else {}
+    return create_model("SubtaskCode", __base__=a.Code, __doc__=a.Code.__doc__, **extra)
+
+
+def implement_text(agent, subtask: Subtask, last: str, problems: str, blamed: dict | None = None) -> str:
+    """What a step on a subtask is about: its interface, library templates, tests, attempts and last code; the final
+    encoding whose failure was put on it (blamed); how to say a test is wrong (not for library tests)."""
+    library = {"library": bool(subtask.templates), "names": ", ".join(subtask.templates)}
+    tests = "\n".join(f"- {test_text(t)}" for t in runnable_tests(subtask)[0] or subtask.tests) or "(none)"
+    return prompt("agent", "implement", id=subtask.id, goal=subtask.goal, description=subtask.description,
+                  inputs=", ".join(subtask.inputs) or "none", outputs=", ".join(subtask.outputs) or "none (a constraint)",
+                  tests=tests, attempts=agent.attempts(subtask.id),
+                  implement_last=bool(last or problems), source=last or "(no code)", problems=problems,
+                  wrong_test=not library_tests(agent, subtask), blamed=bool(blamed), **(blamed or {}), **library)
+
+
+def checked(subtask: Subtask, written: str) -> list[str]:
+    """The code of a subtask set (applied: as written, code: its library templates expanded) and why it cannot be
+    used: no code, dumbo-asp or clingo errors, its interface broken (core/validate.py check_subtask)."""
+    subtask.applied = written
+    if not written:
+        return [agent_module().NO_CODE]
+    subtask.code, error, _ = expand(written, {})
+    return [error] if error else check_subtask(subtask)
+
+
+def tests_of(agent, subtask: Subtask, llm) -> list[dict]:
+    """The tests of a subtask: those saved, else those of its library template (when it applies exactly one that has
+    tests), else written by the template test generator; saved in templates/S1.tests.yaml."""
+    saved = agent.folder.tests(subtask.id)
+    if saved is not None:
+        return saved
+    if library_tests(agent, subtask):
+        subtask.tests = next(t for t in agent.library if t.name in subtask.templates).tests
+    else:
+        agent.folder.event("step", f"{subtask.id}: the template test generator writes its tests", subtask=subtask.id)
+        subtask.tests, conversation = generate(llm.ask, subtask, llm)
+        agent.folder.save_conversation(f"tests_{subtask.id}", conversation)
+    agent.folder.save_tests(subtask)
+    return subtask.tests
+
+
+def library_tests(agent, subtask: Subtask) -> bool:
+    """Whether the tests of a subtask are those of its library template (it applies exactly one that has tests)."""
+    library = [t for t in agent.library if t.name in subtask.templates]
+    return len(subtask.templates) == 1 and bool(library) and bool(library[0].tests)
+
+
+def recheck(agent, subtask: Subtask, objection: str, llm) -> str:
+    """A test the implementer says is wrong, checked again by the template test generator, which corrects the tests or
+    keeps them; what it said, as the implementer reads it."""
+    agent.folder.event("step", f"{subtask.id}: a test is said to be wrong, the template test generator checks it", subtask=subtask.id)
+    tests, conversation, said = checked_again(llm.ask, subtask, objection, llm)
+    agent.folder.save_conversation(f"tests_{subtask.id}_check", conversation)
+    if tests is not subtask.tests:
+        subtask.tests = tests
+        agent.folder.save_tests(subtask)
+    agent.folder.event("decision", f"{subtask.id}: {said}", subtask=subtask.id)
+    return said
+
+
+def added_tests(agent, subtask: Subtask, tests: list) -> None:
+    """The tests a blamed subtask writes for the case its tests miss, added to its tests when usable."""
+    import json
+    found, issues = read_answer(f"<tests>{json.dumps([t.model_dump() for t in tests])}</tests>", subtask)
+    new = [t for t in found if t not in subtask.tests]
+    if new:
+        subtask.tests = subtask.tests + new
+        agent.folder.save_tests(subtask)
+    agent.folder.event("subtask", f"{subtask.id}: {len(new)} tests of its own added" + (f" ({'; '.join(issues)[:300]})" if issues else ""), subtask=subtask.id)
+
+
+def report(subtask: Subtask, strategy: str, failure: str) -> dict:
+    """The results of the tests of a subtask's template and its measurements on each test (seconds, ground rules)."""
+    measured = []
+    for test in runnable_tests(subtask)[0]:
+        result = run_limited(f"{declared(subtask.inputs)}\n{subtask.code}\n{test['facts']}", models=1, timeout=10)
+        measured.append({"case": test.get("case", ""), "ground_s": result.get("times", {}).get("ground"),
+                         "solve_s": result.get("times", {}).get("solve"), "rules": result.get("rules", 0)})
+    return {"subtask": subtask.id, "strategy": strategy, "passed": not failure, "failure": failure, "tests": len(subtask.tests),
+            "measured": measured, "inputs": subtask.inputs, "outputs": subtask.outputs}
+
+
+def done(agent, subtask: Subtask, passed: bool) -> bool:
+    """The end of a subtask. One that ends without a template leaves the templates to use (subtasks/chosen.json)."""
+    agent.folder.event("subtask", f"{subtask.id}: {'tests pass' if passed else 'stopped, its tests do not pass'}",
+                       subtask=subtask.id, status="passed" if passed else "failed")
+    if passed:
+        agent.state(subtask.id, "DONE")
+    if not passed and f"tiger/{subtask.id}" not in agent.folder.templates():
+        chosen = agent.folder.read("subtasks/chosen.json") or []
+        agent.folder.write_json("subtasks/chosen.json", [i for i in chosen if i != subtask.id])
+        agent.folder.event("decision", f"{subtask.id}: no template could be written, it leaves the templates to use", subtask=subtask.id)
+    return passed
+
+
+def subtask_error_skills(found: list[str]) -> list[str]:
+    """The skills for the code of a subtask that cannot be used: fix-clingo-errors for a clingo error, apply-templates
+    for an error of a template call; none for a broken interface."""
+    text = " ".join(found)
+    return ((["fix-clingo-errors"] if re.search(r"clingo|parse|unsafe|syntax", text) else []) +
+            (["apply-templates"] if re.search(r"dumbo-asp|__apply_template__|there is no template", text) else []))
+
+
+# ---------------------------------------------------------------- the final encoding
+
+
+def final(agent, found: Decomposition) -> int:
+    """The final encoding from the templates, in the steps of agent.py; a wrong one is put on a subtask, which is
+    implemented again, up to MAX_ATTEMPTS attempts (then kept)."""
+    a = agent_module()
+    state = agent.start_state("final")
+    while True:
+        k, result, proposed = agent.encoded("final", state)
+        state, attempt = agent.corrected("final", proposed, k, result)
+        if state == "DONE":
+            agent.state("final", "DONE")
+            return k
+        if not attempt:
+            continue
+        if result["status"] == "error":  # clingo errors left: the encoding is at fault, it is written again
+            agent.folder.event("decision", f"encoding {k} does not run: no subtask is blamed, the final encoding is written again")
+            blamed, why = None, ""
+        else:
+            blamed, why = blame(agent, k, result)
+        agent.failed(k, result, "final", blamed)
+        if len(agent.folder.failures("final")) >= a.MAX_ATTEMPTS:
+            return kept(agent, k)
+        subtask = next((s for s in found.subtasks if s.id == blamed), None)
+        if subtask:
+            implement(agent, subtask, agent.llm, blamed_fields(agent, k, result, subtask, why), a.run_skills(result))
+
+
+def final_text(agent) -> str:
+    """The task of the final encoding: the templates there are, the direct encoding that failed, the attempts, the last
+    final encoding."""
+    return prompt("agent", "final", templates=", ".join(agent.folder.templates()) or "none", attempts=agent.attempts("final"),
+                  **direct_fields(agent), **agent.last_fields("final"))
+
+
+def direct_fields(agent) -> dict:
+    """The fields of direct.md: the last direct encoding, when there is one that failed."""
+    mine = [k for k in agent.folder.encodings() if agent.folder.encoding_info(k).get("phase") == "direct"]
+    return {"direct": True, "direct_path": f"encodings/encoding_{mine[-1]}.lp", "direct_run": f"runs/encoding_{mine[-1]}.json"} if mine else {"direct": False}
+
+
+def blame(agent, k: int, result: dict) -> tuple[str | None, str]:
+    """The subtask that makes final encoding k (wrong results) fail, and why: the one that makes most of the ground
+    rules when the run is too large or too slow, else the one the agent names; None for the encoding's own rules."""
+    applied = [n.removeprefix("tiger/") for n in applied_templates(agent.folder.encoding(k)) if n.startswith("tiger/")]
+    if not applied:
+        return None, ""
+    if heavy := heaviest(result, applied):
+        agent.folder.event("decision", f"encoding {k}: its failure is put on {heavy}, which makes most of the ground rules")
+        return heavy, "it makes most of the ground rules of the runs that are too large or too slow"
+    Culprit = create_model("Culprit", __base__=agent_module().Answer, __doc__="Your answer, which ends the step.",
+                           subtask=(str, Field(description='the subtask whose template is wrong, or "none"')))
+    text = prompt("agent", "blame", path=f"encodings/encoding_{k}.lp", report=runner.report(result), source=agent.folder.encoding(k),
+                  applied=", ".join(applied))
+    answer, _, _ = agent.step("blame", None, text, Culprit)
+    named = answer.subtask if answer else None
+    agent.folder.event("decision", f"encoding {k}: the agent puts its failure on {named or 'none'}")
+    return (named, "the agent, reading the run, put it on this subtask") if named in applied else (None, "")
+
+
+def blamed_fields(agent, k: int, result: dict, subtask: Subtask, why: str) -> dict:
+    """The fields of blamed.md: the final encoding k whose failure was put on the subtask, its call, why, the run."""
+    call = next((m.group(0) for m in CALL.finditer(agent.folder.encoding(k)) if m.group(1) == f"tiger/{subtask.id}"), "")
+    return {"final_path": f"encodings/encoding_{k}.lp", "call": " ".join(call.split()), "why": why, "report": runner.report(result)}
+
+
+def heaviest(result: dict, applied: list[str]) -> str | None:
+    """The subtask that makes at least half of the ground rules on the instances too large or too slow (None when no
+    instance is, or no subtask does)."""
+    slow = [i for i in result["instances"].values() if any(re.search(r"takes more than", e) for e in i["errors"])]
+    totals: dict[str, int] = {}
+    for i in slow:
+        for origin, n in i.get("by_origin", {}).items():
+            totals[origin] = totals.get(origin, 0) + n
+    best = max(applied, key=lambda s: totals.get(s, 0))
+    return best if totals and totals.get(best, 0) * 2 >= sum(totals.values()) else None
+
+
+def kept(agent, k: int) -> int:
+    """The encoding kept after MAX_ATTEMPTS failed final encodings: the last one that runs, else k."""
+    running = [n for n in agent.folder.encodings() if (agent.folder.run(n) or {}).get("status", "error") != "error"]
+    chosen = running[-1] if running else k
+    why = "the last one that runs" if running else "none runs, the last one"
+    agent.folder.event("decision", f"{agent_module().MAX_ATTEMPTS} final encodings failed: {why} is kept, encoding {chosen}", encoding=chosen)
+    agent.folder.keep(chosen)
+    return chosen
+
+
+def agent_module():
+    """agent.py (the loop, its classes and settings): imported when used, since agent.py imports this file."""
+    import agent
+    return agent

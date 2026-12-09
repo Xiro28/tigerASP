@@ -1,4 +1,4 @@
-"""python bench.py: tigerASP v2 (the agent) against agentic-asp-solver, on the benchmark problems.
+"""python bench.py: tigerASP v3 (the agent) against agentic-asp-solver, on the benchmark problems.
 
     python bench.py                                    all problems, all configurations, once
     python bench.py -p sudoku -c agent -n 3            some problems and configurations, 3 runs each
@@ -6,13 +6,13 @@
     python bench.py --list                             problems and configurations
 
 Configurations:
-    agent            tigerASP v2: the agent (core/agent.py) runs the command solve on the folder of the problem
-    baseline         agentic-asp-solver, main branch, unchanged (core/baseline.py), with its own system prompts
+    agent            tigerASP v3: the agent (agent.py) runs the command solve on the folder of the problem
+    baseline         agentic-asp-solver, main branch, unchanged (baseline/baseline.py), with its own system prompts
     baseline_clingo  the same, with core/prompts/clingo.md of tigerASP after its solver prompt
     The baseline is scored on the code blocks of its answer (extract_code); the score of its answer as it saves it
     (problem.lp, prose included) is in raw_correct.
 
-Workers (core/workers.py): with the strategy multi-problem, as many runs at the same time as there are workers, each on
+Workers (support/workers.py): with the strategy multi-problem, as many runs at the same time as there are workers, each on
 one worker; with subtasks, one run at a time, the agent on the first worker and the subtasks of a decomposed problem
 on all of them. Without --workers: one worker, the LLM of the .env.
 
@@ -52,16 +52,17 @@ from pathlib import Path
 
 import yaml
 
-from core import baseline, progress
+from baseline import baseline
+from support import progress
 from core.asp import extract_code, names, run_limited
 from core.folder import Folder
 from core.llm import LLM, ROOT
 from core.templater import expand
-from core.workers import Workers
+from support.workers import Workers
 from run import COMMON_OPTIONS, execute, parser_with, setup, setup_logging
 
 BENCH = ROOT / "benchmarks"
-VERSION = 100  # tigerASP v2 (the versions of v1 went up to 53, see the branch v1): one agent with tools, working in the folder of the problem
+VERSION = 300  # tigerASP v3 (v2: 100, branch main; v1 up to 53, branch v1): one loop of JSON tool calls with next_step (agent.py)
 GROUND_LIMIT = 60  # seconds of grounding of a program on an instance when scoring; beyond, the instance is UNKNOWN (not correct)
 SOLVE_LIMIT = 180  # seconds of solving when scoring (an optimum must be proven in it)
 SCORE_MODELS = 1000  # answer sets enumerated (projected on the output) to compare a program with the reference encoding

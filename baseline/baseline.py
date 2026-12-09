@@ -1,11 +1,11 @@
 """Baseline: agentic-asp-solver (the published main branch, unchanged) on a problem, for the benchmark.
 
-It runs almasp.main of the clone (through core/baseline_main.py, which takes its program from the last get_model of
+It runs almasp.main of the clone (through baseline/baseline_main.py, which takes its program from the last get_model of
 its validator instead of the last message of its solver, often prose) in AGENTIC_DIR (default ../agentic-asp-solver-main) with
 the Python of AGENTIC_PYTHON (default the venv of ../agentic-asp-solver, which has its dependencies), in the folder of
 the run, with the LLM of tigerASP: same model, temperature and reasoning (THINK as REASONING_LEVEL), same server
 (for Ollama through OLLAMA_HOST and OLLAMA_API_KEY, since agentic-asp-solver does not pass its base_url to Ollama) and
-the same context size (NUM_CTX, set by core/baseline_main.py on its Ollama client). The git revision of the clone is
+the same context size (NUM_CTX, set by baseline/baseline_main.py on its Ollama client). The git revision of the clone is
 recorded with every run (revision()). The MCP solver and MAX_ITERATIONS come from the environment (.env of agentic-asp-solver).
 It gets its own system prompts (prompts/solver_instructions.md and prompts/validator_instructions.md of the clone,
 as in its README); with clingo, the solver prompt is followed by core/prompts/clingo.md of tigerASP (solver.md in the
@@ -29,7 +29,7 @@ def solve(problem: str, llm: LLM, folder: Path, clingo: bool = False) -> dict:
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "problem.md").write_text(problem, encoding="utf-8")
     (folder / "solver.md").write_text(solver_prompt(clingo), encoding="utf-8")
-    command = [python(), str(ROOT / "core" / "baseline_main.py"), "problem.md", "--export-path", ".", "--solver-prompt", "solver.md",
+    command = [python(), str(ROOT / "baseline" / "baseline_main.py"), "problem.md", "--export-path", ".", "--solver-prompt", "solver.md",
                "--validator-prompt", str(agentic_dir() / "prompts" / "validator_instructions.md")]
     with open(folder / "output.txt", "w", encoding="utf-8") as output:
         subprocess.run(command, cwd=folder, env=environment(llm), stdout=output, stderr=subprocess.STDOUT, timeout=TIMEOUT, check=False)

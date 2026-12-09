@@ -1,6 +1,6 @@
-This step has two parts, in this conversation. First the analysis: do not write the code yet. Read what you need (ls,
-cat, grep), run clingo on an instance or on the facts of a test to see them, and call think when something needs
-thought. Then answer with your analysis, in these sections, each under its own heading:
+This is the step ANALYZE: do not write the code yet. Read what you need (ls, cat, grep), run clingo on an instance or
+on the facts of a test to see them, and call think when something needs thought. Then write your analysis with echo
+in {notes}, in these sections, each under its own heading:
 ## Input
 the predicates the input gives, the meaning of each argument and its values, as you read them;
 ## Output
@@ -15,4 +15,4 @@ reachable;
 each rule of the problem as "it is wrong when ...", with its exact scope;
 ## Plan
 the rules in the order you will write them, the templates you will apply, and how you will check the code.
-Your analysis is saved in {notes}; the next message asks for the code.
+With that echo, move on: "next_step": "WRITE", to write the code{decompose}.

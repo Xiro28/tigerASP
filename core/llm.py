@@ -23,7 +23,7 @@ from pathlib import Path
 
 import httpx
 
-from core import progress
+from support import progress
 from core.asp import strip_think
 
 log = logging.getLogger("tigerasp")

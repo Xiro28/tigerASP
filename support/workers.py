@@ -6,7 +6,7 @@
 strategy:
 - multi-problem: as many problems at the same time as there are workers, each problem on one worker (bench.py);
 - subtasks: one problem at a time; when it is decomposed, the templates of its subtasks are made on all the workers
-  at the same time (core/agent.py implement).
+  at the same time (core/decomposition.py implement).
 url: an Ollama server (native API), as a URL or by its name in SERVERS; token: its key ("$NAME": the environment
 variable NAME), none for a server without one. Without a file there is one worker: the LLM of the .env.
 """

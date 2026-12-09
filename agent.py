@@ -1,0 +1,718 @@
+"""python agent.py FOLDER: tigerASP v3, the agent on the folder of a problem (problem.md, instances/), up to a final
+encoding. Every message of the LLM is one JSON object under a schema the server enforces as a grammar (the classes
+below): the call of a tool or the answer, each with "next_step", the step the model wants next. The code runs the call
+(execute); the next step is the one the model proposed, corrected by the code when a run says otherwise (corrected);
+decide gives the model what to do in that step: its task and the whole procedure of its skills.
+
+The steps of a piece of code (the direct encoding, a subtask, the final encoding):
+    ANALYZE    read the folder, write the analysis in notes/<where>.md, then move to WRITE (or DECOMPOSE: direct only)
+    WRITE      write the code (write-encoding; apply-templates for the final encoding)
+    FIX        a clingo error (fix-clingo-errors, apply-templates): not an attempt (ERROR_FIXES in a row at most)
+    DEBUG      wrong results (debug-wrong-results): an attempt
+    GROUND     too large or too slow (reduce-grounding): an attempt
+    DECOMPOSE  the decomposition (core/decomposition.py): the subtasks as tested templates, then the final encoding
+    DONE       right
+A tool call whose next_step is another step of work moves the conversation to it. An answer ends the conversation: its
+code runs, and the run corrects the step the model proposed: a code that does not run goes to FIX, a right one to
+DONE, a wrong one (an attempt) to DEBUG or GROUND; after a wrong direct encoding a vote chooses between fixing it and
+DECOMPOSE (after MAX_ATTEMPTS attempts, DECOMPOSE). FIX, DEBUG and GROUND start a new conversation from the folder.
+
+Everything configurable is an environment variable (the LLM: core/llm.py).
+"""
+
+# ---------------------------------------------------------------- imports
+
+import json
+import re
+import sys
+import time
+from dataclasses import dataclass, field
+from functools import cached_property
+from pathlib import Path
+from typing import Literal, get_args
+
+from pydantic import BaseModel, Field, ValidationError
+
+from core import decomposition
+from support import progress, runner
+from core.asp import run_limited, shorten, strip_think
+from core.folder import FRAMEWORK, INPUTS, Folder
+from core.library import load_library
+from core.llm import LLM, ROOT, env, prompt, skills
+from core.template_search import DESCRIPTION as SEARCH, Search
+from core.templater import applied_templates, expand, located, unwrapped
+from core.vote import VOTES, vote
+from support.workers import Workers
+
+TOOL_CALLS = int(env("TOOL_CALLS", "12"))  # tool calls in one step; then only the answer can be written
+MAX_ATTEMPTS = int(env("MAX_ATTEMPTS", "5"))  # attempts (runs with wrong results) of one piece of code
+ERROR_FIXES = int(env("ERROR_FIXES", "3"))  # fixes of clingo errors in a row; then the code counts as an attempt
+RESULT_CHARS = int(env("RESULT_CHARS", "6000"))  # a tool result longer than this is cut (not cat's)
+CAT_CHARS = int(env("CAT_CHARS", "20000"))  # cat gives a file whole up to this; the rest is read with grep
+TOOL_GROUND = int(env("TOOL_GROUND", "30"))  # seconds of grounding of a run of the tools
+TOOL_SOLVE = int(env("TOOL_SOLVE", "30"))  # seconds of solving of a run of the tools
+MODELS, ATOMS = 3, 80  # answer sets shown by the tool clingo, atoms shown of each
+LIBRARY = ROOT / "core" / "library" / "templates.yaml"
+WORK = ("ANALYZE", "WRITE", "FIX", "DEBUG", "GROUND")  # the steps a tool call can move to
+ACT = {"WRITE": "Write the code now, following your analysis",  # what each step asks, before its procedure
+       "FIX": "Fix the error, changing only what it needs",
+       "DEBUG": "Find the rule at fault and fix it: the code must be right on every case",
+       "GROUND": "Make its grounding smaller, and fix what is wrong: it must be right, and in time, on every case"}
+ENCODING = {"it": "your encoding", "whole": "the whole encoding"}  # the answer of a step that writes an encoding
+LAST = 'You reached the limit of tool calls: answer now, with "tool": "answer", with what you have.'
+UNREAD = "Your message could not be read as one JSON object (it was cut): nothing ran. Write it again, shorter."
+NO_CODE = "your answer has no code"
+SAME = ("Not run: you made this same call before (and no file changed since), so its result is the same as above. "
+        "Change the code or the arguments, or answer.")
+ADAPT = ("\n\nA template whose predicates have other arguments than yours (a pair (R,C) where you have R,C, a size where "
+         "you have another number) still applies: rename its predicates to predicates of your own and write rules around "
+         "the application that convert, before it (given((R,C),V) :- clue(R,C,V).) and after it (out(R,C,V) :- "
+         "cell((R,C),V).). Try it with clingo before you write the code it already has.")
+INSTANCE = "the name of an instance (e.g. c1 for instances/c1.lp), or empty for none"
+
+# ---------------------------------------------------------------- the tool calls
+
+Step = Literal["ANALYZE", "WRITE", "FIX", "DEBUG", "GROUND", "DECOMPOSE", "DONE"]
+
+
+class Call(BaseModel):
+    """A message of the LLM: a tool, its arguments, and the step after it."""
+    tool: str
+    next_step: Step = Field(description="the step after this message: the one you are in, or the one to move to")
+
+
+class Ls(Call):
+    """List the files of the problem folder, with their size."""
+    tool: Literal["ls"]
+    path: str = Field("", description="a folder in it (default: all)")
+
+
+class Cat(Call):
+    tool: Literal["cat"]
+    path: str = Field(description="its path in the folder")
+
+
+Cat.__doc__ = f"Read a whole file of the problem folder (a file longer than {CAT_CHARS} characters is cut: read the rest with grep)."
+
+
+class Grep(Call):
+    """Search the files of the folder for a regular expression; the matching lines."""
+    tool: Literal["grep"]
+    pattern: str = Field(description="a Python regular expression")
+    path: str = Field("", description="a file or folder in it (default: all)")
+
+
+class Echo(Call):
+    """Write a file in the folder (created or replaced): notes, facts to try. Never problem.md, instances/ or a file of
+    the framework (encodings/, runs/, subtasks/, templates/, votes/, failures.json, analysis.json)."""
+    tool: Literal["echo"]
+    path: str = Field(description="its path in the folder")
+    text: str = Field(description="the whole content")
+
+
+class Time(Call):
+    """Measure a run of an encoding file on an instance: seconds of grounding and of solving, ground rules."""
+    tool: Literal["time"]
+    path: str = Field(description="the encoding file, e.g. encodings/encoding_2.lp")
+    instance: str = Field("", description=INSTANCE)
+
+
+class Clingo(Call):
+    """Run ASP code with clingo on an instance (templates applied with __apply_template__ are expanded by dumbo-asp
+    first): status, answer sets, errors, seconds, ground rules."""
+    tool: Literal["clingo"]
+    code: str = Field("", description="the ASP code")
+    path: str = Field("", description="or a file of the folder with the code")
+    instance: str = Field("", description=INSTANCE)
+
+
+class SearchTemplates(Call):
+    tool: Literal["search_templates"]
+    keywords: str = Field(description="keywords of the piece you need, comma separated")
+
+
+SearchTemplates.__doc__ = SEARCH
+
+
+class ReadSkill(Call):
+    """Read a skill of the list in your instructions: the procedure, step by step, for one kind of work in ASP. Read it
+    before you do that work, and follow it."""
+    tool: Literal["read_skill"]
+    skill: str = Field(description="the name of the skill, as the list gives it")
+
+
+class Think(Call):
+    """Reason step by step on a question, with all the time you need: your answers are written without reasoning, so
+    call this when something needs thought (the choice of a strategy, why an encoding fails, a hard rule). The result
+    is your conclusions; your reasoning itself is not kept. Before you call it again, read the result of your last
+    think: it may already hold the whole solution."""
+    tool: Literal["think"]
+    question: str = Field(description="what to reason about")
+
+
+class Answer(Call):
+    """Your answer, which ends the step."""
+    tool: Literal["answer"]
+
+
+class Code(Answer):
+    """Your answer, which ends the step: the code."""
+    strategy: str = Field(description="what the code does, in one line")
+    code: str = Field(description="the whole code, as clingo reads it (without ``` marks)")
+
+
+class Test(BaseModel):
+    """A test of a subtask: facts of its In and every answer set on its Visible."""
+    case: str
+    facts: str
+    answers: list[str]
+
+
+TOOLS = [Ls, Cat, Grep, Echo, Time, Clingo, SearchTemplates, ReadSkill, Think]
+
+
+def name_of(call: type[Call]) -> str:
+    """The name of a tool (the constant of its "tool")."""
+    return get_args(call.model_fields["tool"].annotation)[0]
+
+
+def schema_of(classes: list[type[Call]]) -> dict:
+    """The JSON schema of a message: one of the classes (anyOf), each an object with its "tool" constant."""
+    return {"anyOf": [inlined(c.model_json_schema()) for c in classes]}
+
+
+def inlined(schema: dict) -> dict:
+    """A schema with its $defs written in place of their $ref (the grammar of the server needs no references)."""
+    defs = schema.pop("$defs", {})
+
+    def filled(node):
+        if isinstance(node, dict):
+            return filled(defs[node["$ref"].rsplit("/", 1)[-1]]) if "$ref" in node else {k: filled(v) for k, v in node.items()}
+        return [filled(v) for v in node] if isinstance(node, list) else node
+    return filled(schema)
+
+
+def read(text: str, classes: list[type[Call]]) -> Call | None:
+    """The call of a message; None when it is not one JSON object of the classes (a message cut by the timeout)."""
+    try:
+        found = json.loads(strip_think(text).strip().strip("`").removeprefix("json"))
+    except json.JSONDecodeError:
+        return None
+    by_name = {name_of(c): c for c in classes}
+    try:
+        return by_name[found["tool"]].model_validate(found)
+    except (KeyError, TypeError, ValidationError):
+        return None
+
+
+def listed(classes: list[type[Call]]) -> str:
+    """The tools as the system prompt lists them: name, description, arguments."""
+    lines = []
+    for c in classes:
+        arguments = [f'"{n}"{"" if f.is_required() else " (optional)"}: {f.description}' for n, f in c.model_fields.items()
+                     if n not in ("tool", "next_step")]
+        lines.append(f"- {name_of(c)}: {' '.join((c.__doc__ or '').split())} Arguments: {', '.join(arguments) or 'none'}.")
+    return "\n".join(lines)
+
+
+# ---------------------------------------------------------------- the agent
+
+
+@dataclass
+class Agent:
+    """The agent on one folder: its LLM, the workers for the subtasks, the votes of a decision; the clingo errors in a
+    row and the answers without code in a row, per piece of code."""
+
+    folder: Folder
+    llm: LLM
+    workers: Workers = field(default_factory=Workers)
+    votes: int = VOTES
+    errors: dict = field(default_factory=dict)
+    empty: dict = field(default_factory=dict)
+    since: dict = field(default_factory=dict)  # per piece of code, the failures before its last plan (not shown)
+
+    @cached_property
+    def library(self) -> list:
+        """The templates of the library (search_templates, and the tests of a library template)."""
+        return load_library(LIBRARY)
+
+    @cached_property
+    def search(self) -> Search:
+        return Search(self.library, self.llm)
+
+    # ------------------------------------------------------------ the commands (run.py)
+
+    def solve(self) -> int | None:
+        """A whole round, up to a final encoding (also wrong): its number (None when there is none)."""
+        self.folder.event("command", "solve")
+        return self.direct()
+
+    def decompose(self):
+        """Only the decomposition of problem.md (subtasks/)."""
+        return decomposition.decompose(self)
+
+    def code(self) -> int | None:
+        """The final encoding, once (its clingo errors fixed): from the decomposition when there is one, else direct."""
+        if self.folder.decomposition() is None:
+            return self.once("direct")
+        decomposition.implement_chosen(self, self.folder.decomposition(), only_missing=True)
+        return self.once("final")
+
+    def run(self, k: int | None = None) -> dict:
+        """Run encoding k (default the last one) on the instances."""
+        found = self.folder.encodings()
+        if not found:
+            raise ValueError("there is no encoding yet")
+        k = k or found[-1]
+        if k not in found:
+            raise ValueError(f"there is no encoding {k} (encodings 1..{found[-1]})")
+        return runner.run_encoding(self.folder, k)
+
+    # ------------------------------------------------------------ the main loop: the direct encoding
+
+    def direct(self) -> int | None:
+        """The direct encoding, step after step, until it is right or the model (or the vote) chooses DECOMPOSE."""
+        state = self.start_state("direct")
+        while True:
+            k, result, proposed = self.encoded("direct", state)
+            state, attempt = self.corrected("direct", proposed, k, result)
+            if attempt:
+                self.failed(k, result, "direct")
+                if len(self.folder.failures("direct")) >= MAX_ATTEMPTS:
+                    self.folder.event("decision", f"{MAX_ATTEMPTS} attempts failed: decompose")
+                    state = "DECOMPOSE"
+                elif not self.keep_fixing(k, result):
+                    state = "DECOMPOSE"
+            if state == "DONE":
+                self.state("direct", "DONE")
+                return k
+            if state == "DECOMPOSE":
+                self.state("direct", "DECOMPOSE")
+                return decomposition.decomposed(self)
+
+    def once(self, where: str) -> int | None:
+        """An encoding of where (direct, final) written once: until it runs, right or wrong."""
+        state = self.start_state(where)
+        while True:
+            k, result, proposed = self.encoded(where, state)
+            state, attempt = self.corrected(where, proposed, k, result)
+            if attempt or state in ("DONE", "DECOMPOSE"):
+                return k
+
+    def encoded(self, where: str, state: str) -> tuple[int | None, dict | None, str]:
+        """One step on an encoding (direct, final): the conversation, then the code of its answer saved (encodings/)
+        and run on the instances (runs/). The encoding, its run and the step the model proposed (no encoding when it
+        moved to DECOMPOSE). After an answer without code, the step is asked with another seed (the seed + 100 n)."""
+        seed, n = self.llm.seed, self.empty.get(where, 0)
+        self.llm.seed = seed + 100 * n
+        try:
+            answer, state, path = self.step(where, state, self.subject(where, state), Code)
+        finally:
+            self.llm.seed = seed
+        if answer is None and state == "DECOMPOSE":
+            return None, None, "DECOMPOSE"
+        code = answer.code.strip() if answer else ""
+        self.empty[where] = 0 if code else n + 1
+        wrote = "WRITE" if state == "ANALYZE" else state
+        info = {"step": ("code" if where == "direct" else "final") + ("_error" if wrote == "FIX" else ""), "phase": where,
+                "state": wrote, "strategy": answer.strategy if answer else "", "conversation": path, "templates": applied_templates(code)}
+        k = self.folder.add_encoding(code or f"% {NO_CODE}", info)
+        self.folder.event("encoding", f"encoding {k} ({where}, {wrote}): {info['strategy'] or '-'}", encoding=k, phase=where, state=wrote)
+        if code:
+            return k, runner.run_encoding(self.folder, k), answer.next_step
+        result = {"encoding": k, "status": "error", "error": NO_CODE, "instances": {}, "by_origin": {}}
+        self.folder.save_run(k, result)
+        return k, result, answer.next_step if answer else state
+
+    def corrected(self, where: str, proposed: str, k: int | None, result: dict | None) -> tuple[str, bool]:
+        """The step after an answer: the one the model proposed, corrected by the run of its code; and whether the run
+        is a failed attempt. Right: DONE. A clingo error: FIX (an answer without code: WRITE), ERROR_FIXES times in a
+        row, then an attempt. Wrong results: an attempt, DEBUG (GROUND when an instance is too large or too slow)."""
+        if result is None:
+            return proposed, False
+        if result["status"] == "correct":
+            self.errors[where] = 0
+            return "DONE", False
+        if result["status"] == "error" and self.errors.get(where, 0) < ERROR_FIXES:
+            self.errors[where] = self.errors.get(where, 0) + 1
+            no_code = result["error"] == NO_CODE
+            self.folder.event("error", f"encoding {k} " + ("has no code: written again" if no_code else "does not run: fixed") +
+                              " (not an attempt)", encoding=k)
+            return ("WRITE" if no_code else "FIX"), False
+        self.errors[where] = 0
+        return state_of(run_skills(result), "WRITE"), True
+
+    def start_state(self, where: str) -> str:
+        """The step a piece of code starts in: ANALYZE without its plan (notes/; for the final encoding the
+        decomposition is its plan), else DEBUG or GROUND after a wrong run, else WRITE."""
+        if not self.plan(where):
+            return "ANALYZE"
+        return state_of(run_skills(self.last_run(where)), "WRITE")
+
+    def failed(self, k: int, result: dict, phase: str, subtask: str | None = None) -> None:
+        """Record encoding k (wrong results, or clingo errors left) as a failed attempt."""
+        strategy = self.folder.encoding_info(k).get("strategy") or "-"
+        self.folder.add_failure(f"encoding {k}, {strategy} -> {runner.summary(result)}", phase, k, subtask)
+
+    def keep_fixing(self, k: int, result: dict) -> bool:
+        """The vote after a wrong direct encoding: continue fixing it (True) or decompose."""
+        question = prompt("agent", "vote", attempts=self.folder.attempts_text("direct"), path=f"encodings/encoding_{k}.lp",
+                          report=runner.report(result), source=self.folder.encoding(k))
+        found = vote(self.llm, self.system(), question, "continue_fixing", self.votes)
+        n = self.folder.add_vote(found | {"encoding": k})
+        self.folder.event("vote", f"vote {n}: continue fixing with probability {found['p']} ({found['answers']}): "
+                          f"{'continue fixing' if found['decision'] else 'decompose'}", p=found["p"])
+        return found["decision"]
+
+    def state(self, where: str, state: str, why: str = "") -> None:
+        """A step of a piece of code: an event (the page shows it)."""
+        self.folder.event("state", f"{where}: {state}" + (f" ({why})" if why else ""), state=state, where=where)
+
+    # ------------------------------------------------------------ what the model does in a step
+
+    def subject(self, where: str, state: str) -> str:
+        """What a step on an encoding is about: the error of the last one (FIX), else the task of the direct or of the
+        final encoding."""
+        if state == "FIX" and (run := self.last_run(where)):
+            k = run["encoding"]
+            return prompt("agent", "error", path=f"encodings/encoding_{k}.lp", clingo_error=run["error"],
+                          from_template=bool(run.get("templates")), names=", ".join(run.get("templates", [])))
+        return self.code_text(state) if where == "direct" else decomposition.final_text(self)
+
+    def decide(self, where: str, state: str, skills_: list[str] | None = None, answer: dict | None = None) -> str:
+        """What the model does in a step: ANALYZE, the analysis to write in notes/ and where to move next; the other
+        steps, what they ask and the whole procedure of their skills (skills_, else those of the step: of the last
+        run for FIX, DEBUG and GROUND). answer: the fields of the answer of a subtask (answer_wrong_test, answer_tests)."""
+        notes = notes_of(where)
+        if state == "ANALYZE":
+            return prompt("agent", "state_analyze", notes=notes, decompose=where == "direct")
+        names = skills_ if skills_ is not None else self.skills_of(where, state)
+        procedure = {"procedure": bool(names), "names": ", ".join(names), "text": procedure_text(names)}
+        return prompt("agent", "state", act=ACT[state], **procedure, **(answer or ENCODING))
+
+    def skills_of(self, where: str, state: str) -> list[str]:
+        """The skills of a step: WRITE write-encoding (apply-templates for the final encoding); FIX those of the error
+        of the last run; DEBUG and GROUND those of the last run."""
+        if state == "WRITE":
+            return ["apply-templates" if where == "final" else "write-encoding"]
+        run = self.last_run(where) or {}
+        if state == "FIX":
+            return error_skills(run) if run.get("status") == "error" else ["fix-clingo-errors"]
+        return run_skills(run) or (["reduce-grounding"] if state == "GROUND" else ["debug-wrong-results"])
+
+    def code_text(self, state: str) -> str:
+        """The task of the direct encoding: the attempts done, the last encoding when it ran with wrong results; ANALYZE
+        searches the library, the later steps are told not to search again what gave nothing (searched)."""
+        keywords = self.searched("direct") if state != "ANALYZE" else []
+        return prompt("agent", "code", attempts=self.attempts("direct"), search=state == "ANALYZE", searched=bool(keywords),
+                      keywords="; ".join(keywords), **self.last_fields("direct"))
+
+    def last_run(self, where: str) -> dict | None:
+        """The run of the last encoding of a phase (None when there is none)."""
+        mine = [k for k in self.folder.encodings() if self.folder.encoding_info(k).get("phase") == where]
+        return self.folder.run(mine[-1]) if mine else None
+
+    def last_fields(self, where: str) -> dict:
+        """The fields of last.md: the last encoding of a phase, when it ran with wrong results (else none)."""
+        run = self.last_run(where)
+        if not run or run["status"] != "wrong":
+            return {"last": False}
+        k = run["encoding"]
+        return {"last": True, "path": f"encodings/encoding_{k}.lp", "run_path": f"runs/encoding_{k}.json", "report": runner.report(run)}
+
+    def searched(self, where: str) -> list[str]:
+        """The keywords of the searches of the library of a phase, when none of its encodings applies a template of the
+        library (else none: the search found something)."""
+        mine = [self.folder.encoding_info(k) for k in self.folder.encodings()]
+        mine = [i for i in mine if i.get("phase") == where]
+        if any(t.startswith("@dumbo/") for i in mine for t in i.get("templates", [])):
+            return []
+        calls = [read(m.get("content") or "", [SearchTemplates]) for i in mine if i.get("conversation")
+                 for m in self.folder.read(i["conversation"]) or [] if m.get("role") == "assistant"]
+        return list(dict.fromkeys(c.keywords.strip() for c in calls if c and c.keywords.strip()))
+
+    def system(self) -> str:
+        """The system prompt, with the tools and their arguments."""
+        return prompt("agent", tools=listed(TOOLS))
+
+    # ------------------------------------------------------------ the conversation of a step
+
+    def step(self, where: str, state: str | None, subject: str, answer: type[Answer], llm: LLM | None = None,
+             skills_: list[str] | None = None, fields: dict | None = None) -> tuple[Answer | None, str | None, str]:
+        """One conversation, on a piece of code (where) from a step (None: a decision, with no steps): the turns of the
+        LLM until it answers, TOOL_CALLS tool calls at most in each step (then only the answer can be written). A tool
+        call whose next_step is another step of work moves the conversation to it (decide gives what it asks, with
+        the skills of that step; skills_ are those of the first). The history: in ANALYZE it fills with what the model
+        reads; when it moves on with its plan written (notes/<where>.md), the history is reset to the task and the
+        plan, which stays until the answer; back in ANALYZE, the old plan and the results stay until the new plan,
+        and then the history is reset again. The failures of the code stay in the task of every step until the new
+        plan (attempts);
+        DECOMPOSE (direct only) ends it. The answer (None when there is none), the step it ended in, the path of the
+        saved conversation."""
+        llm = llm or self.llm
+        if state:
+            self.state(where, state)
+        messages = self.opening(where, state, subject, skills_, fields)
+        done: dict[str, str] = {}  # the calls since the last echo: a call made again is not run
+        calls = 0
+        while True:
+            last = calls >= TOOL_CALLS
+            if last:
+                messages.append({"role": "user", "content": LAST})
+            call = self.turn(llm, messages, ([] if last else TOOLS) + [answer], "last (answer only)" if last else str(calls + 1))
+            if isinstance(call, Answer) or (call is None and last):
+                return call, state, self.folder.save_conversation(where, messages)
+            calls += 1
+            if call is None:
+                messages.append({"role": "user", "content": UNREAD})
+                continue
+            result, kept = self.execute(call, llm, messages, done)
+            messages.append({"role": "user", "content": f"Result of {call.tool}:\n{result}"} | kept)
+            moved = self.moved(where, state, call.next_step)
+            if moved == "DECOMPOSE":
+                return None, moved, self.folder.save_conversation(where, messages)
+            if moved != state and state == "ANALYZE" and self.plan(where):  # the plan is written: the history is reset
+                self.folder.save_conversation(f"{where}_plan", messages)
+                self.since[where] = len(self.failures_of(where))  # the failures stay until the new plan
+                state, calls = moved, 0
+                self.state(where, state, "the model moved; the history is reset to the plan")
+                messages = self.opening(where, state, subject, None, fields)
+            elif moved != state:  # back to ANALYZE (the old plan and the results stay until the new plan), or on
+                state, calls = moved, 0
+                self.state(where, state, "the model moved")
+                messages.append({"role": "user", "content": self.decide(where, state, None, fields)})
+
+    def opening(self, where: str, state: str | None, subject: str, skills_: list[str] | None, fields: dict | None) -> list[dict]:
+        """The history a step starts from: the system prompt and one message with the files of the folder, the subject
+        of the step, the plan (notes/<where>.md, when written: it stays until the code is written) and what the step
+        asks."""
+        plan = self.plan(where) if state and state != "ANALYZE" else ""
+        text = (f"The files of the problem folder (your memory):\n{self.folder.listing()}\n\n{subject}\n" +
+                (prompt("agent", "plan", notes=notes_of(where), written_plan=plan) if plan else "") +
+                (self.decide(where, state, skills_, fields) if state else ""))
+        return [{"role": "system", "content": self.system()}, {"role": "user", "content": text}]
+
+    def attempts(self, where: str) -> str:
+        """The attempts of a piece of code and its failures since its last plan."""
+        phase, subtask = (where, None) if where in ("direct", "final") else ("subtask", where)
+        return self.folder.attempts_text(phase, subtask, self.since.get(where, 0))
+
+    def failures_of(self, where: str) -> list[dict]:
+        return self.folder.failures(where) if where in ("direct", "final") else self.folder.failures("subtask", where)
+
+    def plan(self, where: str) -> str:
+        """The plan of a piece of code: its analysis, notes/<where>.md, as the model wrote it; for the final encoding,
+        until it writes one, the decomposition, which takes the place of the plan of the direct encoding ("" when
+        there is none)."""
+        file = self.folder.path / notes_of(where)
+        if file.exists():
+            return file.read_text(encoding="utf-8").strip()
+        found = self.folder.decomposition() if where == "final" else None
+        return decomposition.decomposition_text(found) if found else ""
+
+    def moved(self, where: str, state: str | None, proposed: str) -> str | None:
+        """The step a tool call moves to: the one the model proposed among the steps of work, or DECOMPOSE for the
+        direct encoding; DONE needs a right run, so a tool call does not move to it. A decision has no steps."""
+        if state is None:
+            return None
+        return proposed if proposed in WORK or (proposed == "DECOMPOSE" and where == "direct") else state
+
+    def turn(self, llm: LLM, messages: list[dict], classes: list[type[Call]], label: str) -> Call | None:
+        """One message of the LLM, under the schema of the classes, without reasoning: its call (None when unreadable)."""
+        progress.step("llm", f"turn {label}: waiting for the LLM", status="waiting", turn=label)
+        progress.bind()  # the events of the streamed answer (core/llm.py) are of this run
+        start, tokens = time.time(), getattr(llm, "tokens", 0)
+        message = llm.chat(messages, [], think="false", schema=schema_of(classes))
+        messages.append(message)
+        call = read(message.get("content") or "", classes)
+        progress.step("llm", f"turn {label}: answered ({call.tool if call else 'unreadable'}, next step {call.next_step if call else '-'})",
+                      status="answered", turn=label, tokens=getattr(llm, "tokens", 0) - tokens, seconds=progress.since(start))
+        return call
+
+    # ------------------------------------------------------------ the execution of a tool call
+
+    def execute(self, call: Call, llm: LLM, messages: list[dict], done: dict) -> tuple[str, dict]:
+        """The result of a tool call, and what is kept on it without being sent again (the reasoning of think). A call
+        made before, with no file written since, is not run again."""
+        args = call.model_dump(exclude={"tool", "next_step"})
+        key = f"{call.tool} {json.dumps(args, sort_keys=True)}"
+        progress.step("tool", f"{call.tool}: {args.get('code') or args.get('keywords') or json.dumps(args)}", tool=call.tool)
+        kept = {}
+        if key in done:
+            result = SAME
+        elif isinstance(call, Think):
+            result, kept = self.think(llm, messages[:-1], call.question)
+        else:
+            result = self.tool(call.tool, args)
+        if isinstance(call, Echo):
+            done.clear()  # a file changed: the same call may give another result
+        elif result != SAME:
+            done[key] = result
+        progress.step("result", f"{call.tool}: {result}", tool=call.tool)
+        self.folder.event("tool", f"{call.tool} {json.dumps(args, ensure_ascii=False)[:300]}", tool=call.tool, result=result[:500], echo=False)
+        return result, kept
+
+    def tool(self, name: str, args: dict) -> str:
+        """The text result of a tool (not think); errors are results too."""
+        try:
+            text = getattr(self, f"tool_{name}")(**args)
+        except (OSError, ValueError, re.error) as e:
+            return f"error: {e}"
+        return text if len(text) <= RESULT_CHARS or name == "cat" else text[:RESULT_CHARS] + "\n... (cut)"
+
+    def think(self, llm: LLM, before: list[dict], question: str) -> tuple[str, dict]:
+        """The think tool: the conversation before the call and the question, in a call with reasoning (THINK) and
+        without a schema; the result is its conclusions (the end of its reasoning when it gave none), the reasoning is
+        kept on the result for the page, never sent again."""
+        asked = before + [{"role": "user", "content": prompt("agent", "think", question=question)}]
+        level = getattr(llm, "think", "")
+        reply = llm.chat(asked, [], think=level if level in ("false", "low", "medium", "high") else "true")
+        conclusions = strip_think(reply.get("content") or "").strip()
+        reasoning = reply.get("thinking") or reply.get("reasoning_content") or ""
+        if not conclusions:
+            conclusions = f"(no conclusions written; the end of the reasoning:)\n...{reasoning[-RESULT_CHARS:]}" if reasoning else "(no answer)"
+        cut = conclusions if len(conclusions) <= RESULT_CHARS else conclusions[:RESULT_CHARS] + "\n... (cut)"
+        return cut, ({"thinking": reasoning} if reasoning else {})
+
+    def tool_ls(self, path: str = "") -> str:
+        lines = self.folder.listing().splitlines()
+        return "\n".join(line for line in lines if line.startswith(path.strip("./"))) or f"nothing in {path}"
+
+    def shown(self, file: Path) -> str:
+        """A file as cat and grep show it: a template of templates/ without its wrapping, which the framework adds."""
+        text = file.read_text(encoding="utf-8", errors="replace")
+        in_templates = file.relative_to(self.folder.path).parts[0] == "templates" and file.suffix == ".lp"
+        return unwrapped(text) if in_templates else text
+
+    def tool_cat(self, path: str) -> str:
+        file = self.folder.inside(path)
+        if not file.is_file() or not self.folder.visible(file):
+            return f"there is no file {path} (see ls)"
+        text = self.shown(file)
+        if len(text) <= CAT_CHARS:
+            return text
+        shown = text[:CAT_CHARS].rpartition("\n")[0] or text[:CAT_CHARS]
+        return (f"{shown}\n... (cut: the file has {len(text.splitlines())} lines and {len(text)} characters, these are the "
+                f"first {len(shown.splitlines())}; read the rest with grep)")
+
+    def tool_grep(self, pattern: str, path: str = "") -> str:
+        found, regex = [], re.compile(pattern)
+        root = self.folder.inside(path or ".")
+        files = [root] if root.is_file() else sorted(f for f in root.rglob("*") if f.is_file() and self.folder.visible(f))
+        for f in files:
+            found += [f"{f.relative_to(self.folder.path)}:{n}: {line}" for n, line in enumerate(self.shown(f).splitlines(), 1) if regex.search(line)]
+        return "\n".join(found) or "no match"
+
+    def tool_echo(self, path: str, text: str) -> str:
+        relative = self.folder.inside(path).relative_to(self.folder.path)
+        if relative.parts[0] in INPUTS:
+            return f"{path} is an input of the problem: it cannot be written"
+        if not self.folder.visible(self.folder.inside(path)) or relative.parts[0] in FRAMEWORK:
+            return (f"{path} is written by the framework, it cannot be written: your answer gives the code, and the framework "
+                    "saves it; write your own files elsewhere (e.g. notes/)")
+        self.folder.write(str(relative), text)
+        return f"written {relative} ({len(text)} characters)"
+
+    def tool_time(self, path: str, instance: str = "") -> str:
+        code = self.tool_cat(path)
+        if code.startswith("there is no file"):
+            return code
+        result = self.clingo_run(code, instance)
+        if isinstance(result, str):
+            return result
+        times = result.get("times", {})
+        return (f"{result['status']}: grounding {times.get('ground', '-')} s, solving {times.get('solve', '-')} s, "
+                f"{result.get('rules', 0)} ground rules" + (f"; {located(result['error'], code, self.folder.templates())[0]}" if result["error"] else ""))
+
+    def tool_clingo(self, code: str = "", path: str = "", instance: str = "") -> str:
+        code = code or (self.tool_cat(path) if path else "")
+        if not code.strip():
+            return "give the code, or the path of a file with it"
+        result = self.clingo_run(code, instance)
+        if isinstance(result, str):
+            return result
+        lines = [f"status: {result['status']}", f"seconds: {json.dumps(result.get('times', {}))}, ground rules: {result.get('rules', 0)}"]
+        lines += [f"error: {located(result['error'], code, self.folder.templates())[0]}"] if result["error"] else []
+        lines += [f"clingo says: {m}" for m in result["messages"][:10]]
+        lines += [f"answer sets (at most {MODELS}, the optimal ones when it optimizes):\n{shorten(result['answers'][-MODELS:], ATOMS)}"] if result["answers"] else []
+        return "\n".join(lines)
+
+    def clingo_run(self, code: str, instance: str) -> dict | str:
+        """clingo on code with its templates expanded and the facts of an instance; a text when it cannot run."""
+        program, error, _ = expand(code, self.folder.templates())
+        if error:
+            return error
+        facts = ""
+        if instance.strip():
+            instances = self.folder.instances()
+            name = instance.strip().removesuffix(".lp")
+            if name not in instances:
+                return f"there is no instance {instance} (the instances: {', '.join(instances)})"
+            facts = instances[name]
+        optimize = "#minimize" in program or "#maximize" in program or ":~" in program
+        return run_limited(program + "\n" + facts, models=0 if optimize else MODELS, timeout=TOOL_SOLVE, ground_limit=TOOL_GROUND)
+
+    def tool_read_skill(self, skill: str) -> str:
+        found = skills()
+        key = skill.strip().removesuffix(".md")
+        return found[key][1] if key in found else f"there is no skill {skill} (the skills: {', '.join(found) or 'none'})"
+
+    def tool_search_templates(self, keywords: str) -> str:
+        found = self.search(keywords)
+        return re.sub(r'^- "', '- "@dumbo/', found, flags=re.M) + ADAPT if found.startswith("- ") else found
+
+
+# ---------------------------------------------------------------- the skills of a run
+
+
+def procedure_text(names: list[str]) -> str:
+    """The whole procedures of skills, for the task of a step ("" for none)."""
+    known = skills()
+    return "\n\n".join(known[n][1] for n in dict.fromkeys(names) if n in known)
+
+
+def notes_of(where: str) -> str:
+    """The file of the analysis of a piece of code (direct, final, a subtask)."""
+    return f"notes/{where}.md"
+
+
+def state_of(skills_: list[str], otherwise: str) -> str:
+    """The step of the skills of a wrong run: GROUND when a run is too large or too slow, DEBUG when it is wrong
+    otherwise, else otherwise."""
+    return "GROUND" if "reduce-grounding" in skills_ else "DEBUG" if "debug-wrong-results" in skills_ else otherwise
+
+
+def run_skills(run: dict | None) -> list[str]:
+    """The skills of an encoding that ran with wrong results: reduce-grounding when an instance is too large or too
+    slow, debug-wrong-results when one is wrong otherwise; none for a run that is right or did not run."""
+    if not run or run.get("status") != "wrong":
+        return []
+    errors = [e for i in run.get("instances", {}).values() for e in i.get("errors", [])]
+    slow = [e for e in errors if "takes more than" in e]
+    return (["reduce-grounding"] if slow else []) + (["debug-wrong-results"] if len(slow) < len(errors) else [])
+
+
+def error_skills(result: dict) -> list[str]:
+    """The skills of an encoding that does not run: apply-templates for an error of a template call, else
+    fix-clingo-errors (and apply-templates when the error is in the rules of a template)."""
+    error = result.get("error", "")
+    if re.search(r"dumbo-asp cannot expand|__apply_template__ calls are not ended|there is no template", error):
+        return ["apply-templates"]
+    return ["fix-clingo-errors"] + (["apply-templates"] if result.get("templates") else [])
+
+
+# ---------------------------------------------------------------- main
+
+
+def main() -> None:
+    """python agent.py FOLDER: a whole round on the folder (the commands one by one: run.py)."""
+    from run import execute, setup, setup_logging, parser_with, COMMON_OPTIONS
+    args = parser_with(__doc__, [(("folder",), {"type": Path, "help": "the folder of the problem"})] + COMMON_OPTIONS).parse_args()
+    setup_logging(threads=False)
+    llm, workers = setup(args)
+    found = execute(Folder(args.folder), "solve", llm, workers, args.votes)
+    print(json.dumps({k: v for k, v in found.items() if k != "report"}), found.get("report", ""), sep="\n", flush=True)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

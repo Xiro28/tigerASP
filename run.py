@@ -1,4 +1,4 @@
-"""python run.py FOLDER COMMAND: run a command of the agent of tigerASP v2 on the folder of a problem (problem.md and
+"""python run.py FOLDER COMMAND: run a command of the agent of tigerASP v3 on the folder of a problem (problem.md and
 the instances, instances/*.lp; everything the agent does is saved in it, see core/folder.py).
 
     python run.py FOLDER solve                 a whole round of the agent, up to a final encoding (also wrong)
@@ -23,12 +23,12 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-from core import progress, runner
-from core.agent import Agent
+from support import progress, runner
+from agent import Agent
 from core.folder import Folder
 from core.llm import LLM, ROOT
 from core.vote import VOTES
-from core import workers as workers_of
+from support import workers as workers_of
 
 COMMANDS = ("solve", "decompose", "code", "run")
 COMMON_OPTIONS = [  # shared with bench.py

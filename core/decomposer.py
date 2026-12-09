@@ -1,5 +1,5 @@
 """Decomposer: splits the problem into independent subtasks, as the decomposer of tigerASP v1, and the agent decides
-what to do with them (core/agent.py).
+what to do with them (core/decomposition.py).
 
 Each subtask has goal, description, in and visible (the predicates it reads and defines, with neutral names), and,
 with the library, the templates of the library that implement it (found with the tool search_templates,
@@ -20,7 +20,7 @@ import re
 from dataclasses import dataclass, field, replace
 from functools import partial
 
-from core import progress
+from support import progress
 from core.asp import bullets, strip_think
 from core.conversation import converse
 from core.llm import LLM, call, prompt

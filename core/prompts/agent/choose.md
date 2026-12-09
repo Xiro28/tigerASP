@@ -4,4 +4,4 @@ tested on its own; a piece too small for that (one constraint, one rule) is bett
 encoding. Each subtask you choose costs its tests and at least one implementation, minutes each: choose those whose
 code is hard to get right without testing it alone, and write the rest in the final encoding.
 {direct}
-Keep your reasoning short, then answer with the subtasks to implement and why, in one or two sentences.
+Then answer, with "tool": "answer": "implement", the list of the ids of the subtasks to implement as templates.

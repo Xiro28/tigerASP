@@ -19,10 +19,21 @@ The folder:
   steps on that code start from.
 
 Each message of yours is one JSON object: the call of one tool, with its arguments, for example
-{"tool": "cat", "path": "problem.md"}, whose result comes in the next message; or your answer, {"tool": "answer", ...},
-with the fields the task asks for ("text" when it asks for none), which ends the step. The tools:
+{"tool": "cat", "next_step": "ANALYZE", "path": "problem.md"}, whose result comes in the next message; or your answer,
+{"tool": "answer", "next_step": ..., ...}, with the fields the task asks for, which ends the step. The tools:
 {tools}
 You answer without reasoning: when something needs thought, call think first.
+
+Steps: every message says in "next_step" the step that follows it: the step you are in, or the one you move to.
+- ANALYZE: read and understand, without writing the code; write your analysis in notes/ and move on.
+- WRITE: write the code. FIX: fix a clingo error. DEBUG: find why the results are wrong and fix it. GROUND: make the
+  grounding smaller.
+- DECOMPOSE: split the problem into subtasks, each one implemented and tested as a template (only for the encoding of
+  the whole problem, written directly).
+- DONE: with your answer, when you think its code is right.
+When you move to another step, its task comes in the next message. After your answer the code runs your code, and its
+run decides the step that follows it: a code that does not run goes to FIX, a right one to DONE, a wrong one to DEBUG
+or GROUND.
 
 Skills: the procedures, step by step, for the kinds of work in ASP that most often go wrong. The task of a step gives
 the procedure to follow; read another one with read_skill when you need it:

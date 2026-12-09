@@ -39,7 +39,7 @@ def test_the_workers_share_the_items_and_each_has_its_server():
     import time
 
     from core.llm import LLM
-    from core.workers import load
+    from support.workers import load
 
     path = Path(__file__).parent / "workers.json"
     path.write_text('{"strategy": "subtasks", "workers": [{"url": "laia-3:0"}, {"url": "http://gpu1"}, {"url": "laia-1", "token": "$NO_SUCH_KEY"}]}')

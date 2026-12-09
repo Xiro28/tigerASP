@@ -7,7 +7,7 @@ saved in it.
     analysis.json               the first choice: {"decompose": true/false, "why": ...}
     encodings/encoding_K.lp     the encodings, numbered from 1; encoding_K.json: its step, phase, state, strategy,
                                 conversation
-    runs/encoding_K.json        how encoding K ran on the instances (core/runner.py)
+    runs/encoding_K.json        how encoding K ran on the instances (support/runner.py)
     failures.json               the attempts that ran with wrong results: [{"id": "F1", "encoding", "phase", "subtask", "text"}]
     votes/vote_K.json           the decisions by vote (core/vote.py)
     subtasks/decomposition.json the decomposition (output, reviews); subtasks/S1.json one per subtask; chosen.json
@@ -17,7 +17,7 @@ saved in it.
                                 and measurements
     conversations/NNN_step.json every conversation with the LLM, in order
     history.jsonl               the commands and actions, one json per line (the debugger shows them live)
-    live.jsonl                  the progress events of the LLM (core/progress.py) while a command runs
+    live.jsonl                  the progress events of the LLM (support/progress.py) while a command runs
     running.json                the command running now (pid, command, start); terminal.log its output
 """
 
@@ -29,7 +29,7 @@ from pathlib import Path
 
 import yaml
 
-from core import progress
+from support import progress
 from core.decomposer import Decomposition, Subtask
 
 INTERNAL = {"history.jsonl", "live.jsonl", "running.json", "terminal.log", "conversations"}  # not shown to the agent
@@ -128,13 +128,14 @@ class Folder:
         self.event("failure", f"{failure['id']}{f' ({subtask})' if subtask else ''}: {text}", phase=phase, subtask=subtask)
         return failure
 
-    def attempts_text(self, phase: str, subtask: str | None = None) -> str:
-        """The attempts done and the strategies that failed, as every new attempt is told."""
+    def attempts_text(self, phase: str, subtask: str | None = None, since: int = 0) -> str:
+        """The attempts done and the strategies that failed, as every new attempt is told: those after the first
+        since ones (the failures since the last plan of the agent)."""
         found = self.failures(phase, subtask)
-        if not found:
-            return "Attempts done: 0."
-        lines = [f"- {f['id']}{' (' + f['subtask'] + ')' if f.get('subtask') and not subtask else ''}: {f['text']}" for f in found]
-        return f"Attempts done: {len(found)}. List of failures:\n" + "\n".join(lines)
+        if not found[since:]:
+            return f"Attempts done: {len(found)}."
+        lines = [f"- {f['id']}{' (' + f['subtask'] + ')' if f.get('subtask') and not subtask else ''}: {f['text']}" for f in found[since:]]
+        return f"Attempts done: {len(found)}. List of failures{' since your last plan' if since else ''}:\n" + "\n".join(lines)
 
     def add_vote(self, vote: dict) -> int:
         """Save a decision by vote; its number."""

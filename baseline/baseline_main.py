@@ -4,7 +4,7 @@ its Ollama client gets the context size of tigerASP (NUM_CTX), so that both have
 never sets it: the server's default would be used, which with Ollama 0.40.11 is the model's maximum, 262144, twice
 tigerASP's).
 
-Run by core/baseline.py with the clone's code on PYTHONPATH; the rest of agentic-asp-solver is unchanged.
+Run by baseline/baseline.py with the clone's code on PYTHONPATH; the rest of agentic-asp-solver is unchanged.
 """
 
 import os

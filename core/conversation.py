@@ -31,7 +31,7 @@ import time
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
-from core import progress
+from support import progress
 from core.asp import strip_think
 from core.llm import LLM, call, earlier, env
 

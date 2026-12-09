@@ -5,7 +5,15 @@ import asyncio
 
 from core.conversation import turns
 from core.llm import LLM, RejectedToolCall, repaired_arguments, tool_of
-from core.tools import spec
+
+
+def spec(name: str, description: str, **params: str) -> dict:
+    """A tool in the format of the chat APIs (the decomposer's native calls): string parameters, optional with a ?."""
+    properties = {p.rstrip("?"): {"type": "string", "description": d} for p, d in params.items()}
+    required = [p for p in params if not p.endswith("?")]
+    return {"type": "function", "function": {"name": name, "description": description,
+                                             "parameters": {"type": "object", "properties": properties, "required": required}}}
+
 
 TOOLS = [spec("clingo", "run code", **{"code?": "code", "path?": "file", "instance?": "instance"}),
          spec("echo", "write a file", path="path", text="text"),
