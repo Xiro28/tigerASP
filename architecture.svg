@@ -13,30 +13,38 @@
 <text x="1432" y="40" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="start" fill="#222">other LLM roles</text>
 <rect x="20" y="78" width="770" height="962" rx="10" fill="#fafafa" stroke="#b8b8b8"/>
 <text x="36" y="102" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="15" font-weight="bold" text-anchor="start" fill="#222">solve: the direct encoding, or the decomposition</text>
-<rect x="40" y="118" width="210" height="86" rx="8" fill="#e8f0fe" stroke="#3b6fd8" stroke-width="1.6"/>
-<text x="145.0" y="138" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" text-anchor="middle" fill="#3b6fd8">ANALYZE</text>
-<text x="145.0" y="156" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">reads the folder: commands only</text>
-<text x="145.0" y="172" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">next_step: ANALYZE | PLAN</text>
-<text x="145.0" y="188" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">the model decides when</text>
-<rect x="290" y="118" width="210" height="86" rx="8" fill="#e8f0fe" stroke="#3b6fd8" stroke-width="1.6"/>
-<text x="395.0" y="138" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" text-anchor="middle" fill="#3b6fd8">PLAN</text>
-<text x="395.0" y="156" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">answer: the plan (sections)</text>
-<text x="395.0" y="172" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">code writes notes/direct.md</text>
-<text x="395.0" y="188" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">then the history is reset</text>
-<rect x="540" y="118" width="230" height="86" rx="8" fill="#fff4e0" stroke="#d68a00" stroke-width="1.6"/>
-<text x="655.0" y="138" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" text-anchor="middle" fill="#d68a00">vote on the plan  × 3</text>
-<text x="655.0" y="156" font-family="DejaVu Sans Mono, Menlo, monospace" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">{&quot;write_directly&quot;: bool}</text>
-<text x="655.0" y="172" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">on problem.md + the plan</text>
-<text x="655.0" y="188" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">majority</text>
-<line x1="250" y1="161" x2="288" y2="161" stroke="#555" stroke-width="1.6" marker-end="url(#a)"/>
-<line x1="500" y1="161" x2="538" y2="161" stroke="#555" stroke-width="1.6" marker-end="url(#a)"/>
-<text x="145" y="222" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="11" font-weight="normal" text-anchor="middle" fill="#777" font-style="italic">after 12 commands the code moves it</text>
+<rect x="40" y="118" width="170" height="86" rx="8" fill="#e8f0fe" stroke="#3b6fd8" stroke-width="1.6"/>
+<text x="125.0" y="138" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" text-anchor="middle" fill="#3b6fd8">ANALYZE</text>
+<text x="125.0" y="156" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">reads, commands only</text>
+<text x="125.0" y="172" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">next: ANALYZE | PLAN</text>
+<text x="125.0" y="188" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">once</text>
+<rect x="238" y="108" width="160" height="86" rx="8" fill="#e8f0fe" stroke="#3b6fd8" stroke-width="1.2"/>
+<rect x="233" y="113" width="160" height="86" rx="8" fill="#e8f0fe" stroke="#3b6fd8" stroke-width="1.2"/>
+<rect x="228" y="118" width="160" height="86" rx="8" fill="#e8f0fe" stroke="#3b6fd8" stroke-width="1.6"/>
+<text x="308.0" y="138" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" text-anchor="middle" fill="#3b6fd8">PLAN  × 3</text>
+<text x="308.0" y="156" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">from the one analysis</text>
+<text x="308.0" y="172" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">seeds: +0, +1, +2</text>
+<text x="308.0" y="188" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">answer: the plan</text>
+<rect x="416" y="118" width="160" height="86" rx="8" fill="#fff4e0" stroke="#d68a00" stroke-width="1.6"/>
+<text x="496.0" y="138" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" text-anchor="middle" fill="#d68a00">best plan  × 3</text>
+<text x="496.0" y="156" font-family="DejaVu Sans Mono, Menlo, monospace" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">{&quot;best&quot;: N}</text>
+<text x="496.0" y="172" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">most votes (tie: first)</text>
+<text x="496.0" y="188" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">→ notes/direct.md</text>
+<rect x="596" y="118" width="174" height="86" rx="8" fill="#fff4e0" stroke="#d68a00" stroke-width="1.6"/>
+<text x="683.0" y="138" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" text-anchor="middle" fill="#d68a00">vote on the plan  × 3</text>
+<text x="683.0" y="156" font-family="DejaVu Sans Mono, Menlo, monospace" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">write_directly: bool</text>
+<text x="683.0" y="172" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">problem.md + the plan</text>
+<text x="683.0" y="188" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">majority</text>
+<line x1="210" y1="161" x2="226" y2="161" stroke="#555" stroke-width="1.6" marker-end="url(#a)"/>
+<line x1="398" y1="161" x2="414" y2="161" stroke="#555" stroke-width="1.6" marker-end="url(#a)"/>
+<line x1="576" y1="161" x2="594" y2="161" stroke="#555" stroke-width="1.6" marker-end="url(#a)"/>
+<text x="40" y="222" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="11" font-weight="normal" text-anchor="start" fill="#777" font-style="italic">after 12 commands the code moves it to PLAN</text>
 <text x="40" y="262" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" text-anchor="start" fill="#3b6fd8">A · the direct encoding</text>
 <text x="420" y="262" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" text-anchor="start" fill="#8a4fb5">B · the decomposition</text>
-<path d="M 600 204 L 600 236 L 330 236 L 330 272" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#a)"/>
-<text x="400" y="231" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="normal" text-anchor="start" fill="#555" font-style="italic">true: write it directly</text>
-<path d="M 710 204 L 710 272" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#a)"/>
-<text x="716" y="240" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="normal" text-anchor="start" fill="#555" font-style="italic">false</text>
+<path d="M 650 204 L 650 240 L 330 240 L 330 272" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#a)"/>
+<text x="400" y="235" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="normal" text-anchor="start" fill="#555" font-style="italic">true: write it directly</text>
+<path d="M 740 204 L 740 272" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#a)"/>
+<text x="746" y="244" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="normal" text-anchor="start" fill="#555" font-style="italic">false</text>
 <rect x="40" y="274" width="330" height="70" rx="8" fill="#e8f0fe" stroke="#3b6fd8" stroke-width="1.6"/>
 <text x="205.0" y="294" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" text-anchor="middle" fill="#3b6fd8">WRITE</text>
 <text x="205.0" y="312" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">task + plan + procedure write</text>
@@ -71,7 +79,7 @@
 <line x1="250" y1="602" x2="250" y2="628" stroke="#555" stroke-width="1.6" marker-end="url(#a)"/>
 <text x="256.0" y="610.0" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="normal" text-anchor="start" fill="#555" font-style="italic">true</text>
 <path d="M 370 665 L 386 665 L 386 398 L 372 398" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#a)"/>
-<text x="205" y="720" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="normal" text-anchor="middle" fill="#555" font-style="italic">then run again</text>
+<text x="205" y="720" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="normal" text-anchor="middle" fill="#555" font-style="italic">then run again; every conversation has a new seed</text>
 <path d="M 370 567 L 398 567 L 398 300 L 418 300" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#a)"/>
 <rect x="420" y="274" width="350" height="86" rx="8" fill="#f6ecfb" stroke="#8a4fb5" stroke-width="1.6"/>
 <text x="595.0" y="294" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" text-anchor="middle" fill="#8a4fb5">decomposer + checker</text>
@@ -85,7 +93,7 @@
 <rect x="420" y="468" width="350" height="104" rx="8" fill="#e8f0fe" stroke="#3b6fd8" stroke-width="1.6"/>
 <text x="595.0" y="488" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" text-anchor="middle" fill="#3b6fd8">each chosen subtask</text>
 <text x="595.0" y="506" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">tests: its library template&#x27;s, or the test generator</text>
-<text x="595.0" y="522" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">ANALYZE → PLAN → WRITE (no vote)</text>
+<text x="595.0" y="522" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">ANALYZE → PLAN × 3 → best plan → WRITE</text>
 <text x="595.0" y="538" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">→ FIX | DEBUG | GROUND until its tests pass</text>
 <text x="595.0" y="554" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">→ template tiger/S&lt;k&gt; (templates/)</text>
 <line x1="595" y1="440" x2="595" y2="466" stroke="#555" stroke-width="1.6" marker-end="url(#a)"/>
@@ -109,12 +117,12 @@
 <text x="430" y="884" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="normal" text-anchor="start" fill="#555" font-style="italic">it is re-implemented from its code (DEBUG | GROUND),</text>
 <text x="430" y="900" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="normal" text-anchor="start" fill="#555" font-style="italic">then a new final encoding; after 5 attempts</text>
 <text x="430" y="916" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="normal" text-anchor="start" fill="#555" font-style="italic">the last encoding that runs is kept</text>
-<rect x="40" y="938" width="730" height="96" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.6"/>
-<text x="52" y="960" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" text-anchor="start" fill="#222">The history and the plan</text>
-<text x="52" y="980" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="start" fill="#222">ANALYZE and PLAN are one conversation: the history fills with what the model reads.</text>
-<text x="52" y="996" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="start" fill="#222">Every later step on that code starts a new conversation from the task and the plan (never back to ANALYZE);</text>
-<text x="52" y="1012" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="start" fill="#222">the failures since the plan stay in the task. The decomposer gets the direct plan and its failures;</text>
-<text x="52" y="1028" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="start" fill="#222">after the decomposition, the decomposition is the plan of the final encoding.</text>
+<rect x="40" y="926" width="730" height="108" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.6"/>
+<text x="52" y="946" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" text-anchor="start" fill="#222">The history, the plan and the seeds</text>
+<text x="52" y="966" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="start" fill="#222">ANALYZE runs once: the history fills with what the model reads; 3 plans go on from it (seed +0, +1, +2).</text>
+<text x="52" y="982" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="start" fill="#222">Every later step on that code starts a new conversation from the task and the chosen plan (never back to</text>
+<text x="52" y="998" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="start" fill="#222">ANALYZE), with its own seed (the seed + the number of earlier ones); the failures since the plan stay in the task.</text>
+<text x="52" y="1014" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="start" fill="#222">The decomposer gets the direct plan and its failures; then the decomposition is the plan of the final encoding.</text>
 <rect x="810" y="78" width="730" height="962" rx="10" fill="#fafafa" stroke="#b8b8b8"/>
 <text x="826" y="102" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="15" font-weight="bold" text-anchor="start" fill="#222">One step: a conversation of JSON calls</text>
 <rect x="830" y="118" width="690" height="104" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.6"/>
@@ -126,8 +134,8 @@
 <rect x="830" y="250" width="330" height="86" rx="8" fill="#f6ecfb" stroke="#8a4fb5" stroke-width="1.6"/>
 <text x="995.0" y="270" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" text-anchor="middle" fill="#8a4fb5">LLM turn (Ollama)</text>
 <text x="995.0" y="288" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">think = false: no reasoning</text>
-<text x="995.0" y="304" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">format = the JSON schema,</text>
-<text x="995.0" y="320" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">enforced as a grammar</text>
+<text x="995.0" y="304" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">format = the JSON schema (a grammar)</text>
+<text x="995.0" y="320" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">num_predict = MAX_TOKENS (8192)</text>
 <line x1="995" y1="222" x2="995" y2="248" stroke="#555" stroke-width="1.6" marker-end="url(#a)"/>
 <rect x="1190" y="250" width="330" height="86" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.6"/>
 <text x="1355.0" y="270" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" text-anchor="middle" fill="#333">the schema</text>
@@ -184,7 +192,7 @@
 <text x="842" y="835" font-family="DejaVu Sans Mono, Menlo, monospace" font-size="12" font-weight="bold" text-anchor="start" fill="#222">search_templates</text>
 <text x="985" y="835" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="start" fill="#222">the library, by embedding</text>
 <text x="842" y="856" font-family="DejaVu Sans Mono, Menlo, monospace" font-size="12" font-weight="bold" text-anchor="start" fill="#222">think</text>
-<text x="985" y="856" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="start" fill="#222">one call with reasoning</text>
+<text x="985" y="856" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="start" fill="#222">reasoning, ≤ 8192 tokens</text>
 <rect x="1190" y="730" width="330" height="150" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.6"/>
 <text x="1200" y="750" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" text-anchor="start" fill="#333">The folder (the only state)</text>
 <text x="1202" y="772" font-family="DejaVu Sans Mono, Menlo, monospace" font-size="12" font-weight="bold" text-anchor="start" fill="#222">problem.md, instances/</text>
@@ -200,7 +208,7 @@
 <rect x="830" y="908" width="690" height="118" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.6"/>
 <text x="842" y="930" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" text-anchor="start" fill="#222">Everything configurable is an environment variable</text>
 <text x="842" y="950" font-family="DejaVu Sans Mono, Menlo, monospace" font-size="12" font-weight="normal" text-anchor="start" fill="#222">TOOL_CALLS 12 · MAX_ATTEMPTS 5 · ERROR_FIXES 3 · MAX_CHARS 2048 · VOTES 3</text>
-<text x="842" y="967" font-family="DejaVu Sans Mono, Menlo, monospace" font-size="12" font-weight="normal" text-anchor="start" fill="#222">RESULT_CHARS 6000 · CAT_CHARS 20000 · TOOL_GROUND / TOOL_SOLVE 30 s</text>
-<text x="842" y="984" font-family="DejaVu Sans Mono, Menlo, monospace" font-size="12" font-weight="normal" text-anchor="start" fill="#222">MODEL_NAME · PROVIDER_BASE_URL · THINK · LLM_CACHE · LLM_TIMEOUT</text>
+<text x="842" y="967" font-family="DejaVu Sans Mono, Menlo, monospace" font-size="12" font-weight="normal" text-anchor="start" fill="#222">PLANS 3 · MAX_TOKENS 8192 · RESULT_CHARS 6000 · CAT_CHARS 20000</text>
+<text x="842" y="984" font-family="DejaVu Sans Mono, Menlo, monospace" font-size="12" font-weight="normal" text-anchor="start" fill="#222">TOOL_GROUND / TOOL_SOLVE 30 s · MODEL_NAME · THINK · LLM_CACHE · LLM_TIMEOUT</text>
 <text x="842" y="1001" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="start" fill="#222">THINK: the reasoning of think, the votes and the other roles (decomposer + checker, test generator)</text>
 </svg>
