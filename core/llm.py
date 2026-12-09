@@ -31,7 +31,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PROMPTS = Path(__file__).resolve().parent / "prompts"
 ENV = {"provider": ("PROVIDER", "ollama"), "model": ("MODEL_NAME", "gpt-oss:20b"), "base_url": ("PROVIDER_BASE_URL", "http://localhost:11434"),
        "api_key": ("PROVIDER_API_KEY", "ollama"), "temperature": ("TEMPERATURE", "0.6"), "top_p": ("TOP_P", "0.95"), "top_k": ("TOP_K", "20"), "num_ctx": ("NUM_CTX", "32768"),
-       "timeout": ("LLM_TIMEOUT", "600"), "max_tokens": ("MAX_TOKENS", "0"),
+       "timeout": ("LLM_TIMEOUT", "600"), "max_tokens": ("MAX_TOKENS", "8192"),
        "think": ("THINK", ""), "seed": ("SEED", "0"), "cache": ("LLM_CACHE", "cache/llm.sqlite"), "stream": ("LLM_STREAM", "1")}
 
 
@@ -216,7 +216,7 @@ class LLM:
     top_k: int = 20
     num_ctx: int = 32768
     timeout: float = 600.0
-    max_tokens: int = 0
+    max_tokens: int = 0  # tokens of an answer, reasoning included (0: no limit); MAX_TOKENS=8192 since 2026-12-09
     think: str = ""
     seed: int = 0
     cache: str = "cache/llm.sqlite"  # SQLite file of the cached answers, relative to tigerASP; "off": no cache
@@ -224,6 +224,7 @@ class LLM:
     tokens: int = 0
     calls: int = 0
     cached: int = 0  # answers taken from the cache (not counted in calls and tokens)
+    cut: bool = False  # the last answer was cut by MAX_TOKENS (or by the server), reasoning included
 
     @classmethod
     def from_env(cls) -> "LLM":
@@ -306,6 +307,7 @@ class LLM:
         call = {"think": think, "messages": messages, "tools": tools} | ({"schema": schema} if schema else {})
         key = self._key(call)
         saved = self._load(key, "message")
+        self.cut = False
         if saved is not None:
             return saved
         tokens, start = self.tokens, time.time()
@@ -455,7 +457,8 @@ class LLM:
         ollama = self.provider == "ollama"
         self.tokens += data.get("prompt_eval_count", 0) + data.get("eval_count", 0) if ollama else data.get("usage", {}).get("total_tokens", 0)
         message, reason = (data["message"], data.get("done_reason")) if ollama else (data["choices"][0]["message"], data["choices"][0].get("finish_reason"))
-        if reason == "length":
+        self.cut = reason == "length"
+        if self.cut:
             limit = f"MAX_TOKENS={self.max_tokens}" if self.max_tokens else "the server limit or a full context (NUM_CTX)"
             log.warning("the LLM answer was cut by %s, reasoning included", limit)
         if not (message.get("content") or "").strip() and not message.get("tool_calls"):

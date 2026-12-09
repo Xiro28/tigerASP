@@ -270,9 +270,12 @@ The decomposition is a second file. The run on the instances, the events of the 
 - Every message says the step after it: ANALYZE, PLAN, WRITE, FIX, DEBUG, GROUND or DONE.
 - A tool call with another step moves the conversation to it. DONE does not move.
 - ANALYZE: commands only, next_step ANALYZE or PLAN; the model moves to PLAN when it wants (after `TOOL_CALLS` the code moves it). PLAN: its answer is the plan, which the code writes in `notes/<where>.md`.
-- After the plan of the direct encoding, a vote (`write_directly`, N answers, majority) chooses WRITE or DECOMPOSE. Subtasks plan without a vote.
+- ANALYZE runs once; from the message that asks the plan, `PLANS` (3) plans go on, each in its own conversation with seed + 0, 1, 2. With more than one plan, a vote (`best`, N answers, the number of the plan; most votes, the first on a tie) chooses the one written.
+- After the plan of the direct encoding, a vote (`write_directly`, N answers, majority) chooses WRITE or DECOMPOSE. Subtasks choose among their plans but have no vote on WRITE or DECOMPOSE.
 - After the plan, never back to ANALYZE: the schema of each turn has only the steps that can follow (ANALYZE: ANALYZE, PLAN; PLAN: PLAN; after: WRITE, FIX, DEBUG, GROUND, DONE).
 - Every text field of the schema has `maxLength` `MAX_CHARS` (2048, characters taken as tokens): the grammar closes the string, so a message never runs on to the timeout.
+- Every LLM call has at most `MAX_TOKENS` (8192) tokens, reasoning included. A `think` cut by it returns the end of its reasoning and says it was cut (gemma4 repeated one block for 48k tokens to the timeout; qwen3.8 reasoned 92k characters in circles).
+- Every conversation on the code has its own seed: the seed + the number of the earlier encodings of the phase (for a subtask, of its earlier conversations), so each fix is sampled anew.
 - The answer ends the conversation, and the run of its code decides the next step:
   - does not run: FIX (without code: WRITE), not an attempt, `ERROR_FIXES` in a row;
   - right: DONE;

@@ -7,8 +7,9 @@ decide gives the model what to do in that step: its task and its procedure, writ
 The steps of a piece of code (the direct encoding, a subtask, the final encoding):
     ANALYZE    read the folder: commands only, next_step ANALYZE to stay, PLAN to move on (the model decides;
                after TOOL_CALLS calls the code moves it)
-    PLAN       answer the plan, which the code writes in notes/<where>.md; the history is then reset to the plan, and
-               never back to ANALYZE. For the direct encoding a vote then chooses: WRITE it, or DECOMPOSE
+    PLAN       answer the plan: PLANS plans go on from the one analysis, each with its seed, and a vote chooses the
+               best, which the code writes in notes/<where>.md; the history is then reset to the plan, and never back
+               to ANALYZE. For the direct encoding a vote then chooses: WRITE it, or DECOMPOSE
     WRITE      write the code (write-encoding; apply-templates for the final encoding)
     FIX        a clingo error (fix-clingo-errors, apply-templates): not an attempt (ERROR_FIXES in a row at most)
     DEBUG      wrong results (debug-wrong-results): an attempt
@@ -19,7 +20,8 @@ The steps of a piece of code (the direct encoding, a subtask, the final encoding
 A tool call whose next_step is another step of work moves the conversation to it. An answer ends the conversation: its
 code runs, and the run corrects the step the model proposed: a code that does not run goes to FIX, a right one to
 DONE, a wrong one (an attempt) to DEBUG or GROUND; after a wrong direct encoding a vote chooses between fixing it and
-DECOMPOSE (after MAX_ATTEMPTS attempts, DECOMPOSE). FIX, DEBUG and GROUND start a new conversation from the folder.
+DECOMPOSE (after MAX_ATTEMPTS attempts, DECOMPOSE). FIX, DEBUG and GROUND start a new conversation from the folder,
+each with a seed of its own (the seed + the number of the code's earlier conversations).
 
 Everything configurable is an environment variable (the LLM: core/llm.py).
 """
@@ -30,6 +32,7 @@ import json
 import re
 import sys
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
@@ -45,7 +48,7 @@ from core.library import load_library
 from core.llm import LLM, ROOT, env, prompt
 from core.template_search import DESCRIPTION as SEARCH, Search
 from core.templater import applied_templates, expand, located, unwrapped
-from core.vote import VOTES, vote
+from core.vote import VOTES, choose, vote
 from support.workers import Workers
 
 TOOL_CALLS = int(env("TOOL_CALLS", "12"))  # tool calls in one step (ANALYZE, PLAN, ...); then it moves on, or only the answer can be written
@@ -56,6 +59,7 @@ CAT_CHARS = int(env("CAT_CHARS", "20000"))  # cat gives a file whole up to this;
 TOOL_GROUND = int(env("TOOL_GROUND", "30"))  # seconds of grounding of a run of the tools
 TOOL_SOLVE = int(env("TOOL_SOLVE", "30"))  # seconds of solving of a run of the tools
 MAX_CHARS = int(env("MAX_CHARS", "2048"))  # the most characters of a text field of a message (the schema's maxLength)
+PLANS = int(env("PLANS", "3"))  # plans written from one analysis, each with its seed; a vote chooses the best
 MODELS, ATOMS = 3, 80  # answer sets shown by the tool clingo, atoms shown of each
 LIBRARY = ROOT / "core" / "library" / "templates.yaml"
 WORK = ("ANALYZE", "PLAN", "WRITE", "FIX", "DEBUG", "GROUND")  # the steps a tool call can move to (steps: which, where)
@@ -237,14 +241,13 @@ def listed(classes: list[type[Call]]) -> str:
 @dataclass
 class Agent:
     """The agent on one folder: its LLM, the workers for the subtasks, the votes of a decision; the clingo errors in a
-    row and the answers without code in a row, per piece of code."""
+    row, per piece of code."""
 
     folder: Folder
     llm: LLM
     workers: Workers = field(default_factory=Workers)
     votes: int = VOTES
     errors: dict = field(default_factory=dict)
-    empty: dict = field(default_factory=dict)
     since: dict = field(default_factory=dict)  # per piece of code, the failures before its last plan (not shown)
 
     @cached_property
@@ -326,16 +329,12 @@ class Agent:
 
     def encoded(self, where: str, state: str) -> tuple[int | None, dict | None, str]:
         """One step on an encoding (direct, final): the conversation, then the code of its answer saved (encodings/)
-        and run on the instances (runs/). The encoding, its run and the step the model proposed. After an answer
-        without code, the step is asked with another seed (the seed + 100 n)."""
-        seed, n = self.llm.seed, self.empty.get(where, 0)
-        self.llm.seed = seed + 100 * n
-        try:
+        and run on the instances (runs/). The encoding, its run and the step the model proposed. Each conversation
+        has a seed of its own, the seed + the number of the encodings of where written before (an answer without
+        code is one too): every fix, and an answer asked again, is sampled anew."""
+        with seeded(self.llm, len(self.written(where))):
             answer, state, path = self.step(where, state, self.subject(where, state), Code)
-        finally:
-            self.llm.seed = seed
         code = answer.code.strip() if answer else ""
-        self.empty[where] = 0 if code else n + 1
         wrote = state
         info = {"step": ("code" if where == "direct" else "final") + ("_error" if wrote == "FIX" else ""), "phase": where,
                 "state": wrote, "strategy": answer.strategy if answer else "", "conversation": path, "templates": applied_templates(code)}
@@ -370,27 +369,51 @@ class Agent:
         return state_of(run_procedures(self.last_run(where)), "WRITE")
 
     def planned(self, where: str, subject: str, llm: LLM | None = None) -> str:
-        """ANALYZE and PLAN, one conversation: the model reads what it needs (the history fills with it), moves to
-        PLAN and answers its plan, which the code writes in notes/<where>.md: from then on every step on that code
-        starts from the plan, with a new history. An answer without a plan is asked again with another seed (the seed
-        + 100 n), ERROR_FIXES times at most. The failures shown from then on are those after this plan."""
+        """ANALYZE once, then PLANS plans: the model reads what it needs (the history fills with it) and moves to PLAN;
+        from there each plan goes on in a conversation of its own (<where>_plan_<n>), with the seed + n - 1, so that
+        the plans differ. An answer without a plan does not count: another seed is asked, PLANS + ERROR_FIXES
+        conversations at most. With more than one plan a vote chooses the best (best_plan). The plan is written in
+        notes/<where>.md: from then on every step on that code starts from it, with a new history. The failures shown
+        from then on are those after this plan."""
         llm = llm or self.llm
-        seed, plan = llm.seed, ""
-        for n in range(ERROR_FIXES + 1):
-            llm.seed = seed + 100 * n
-            try:
-                answer, _, _ = self.step(where, "ANALYZE", subject, Planned, llm)
-            finally:
-                llm.seed = seed
-            plan = answer.plan.strip() if answer else ""
-            if plan:
-                break
-            self.folder.event("error", f"{where}: the answer has no plan: asked again")
+        history, plans, n = self.analyzed(where, subject, llm), [], 0
+        while len(plans) < PLANS and n < PLANS + ERROR_FIXES:
+            n += 1
+            if n > 1:  # the first plan goes on in the PLAN the analysis moved to
+                self.state(where, "PLAN", f"plan {n}")
+            messages = list(history)
+            with seeded(llm, n - 1):
+                answer, _ = self.converse(where, "PLAN", messages, Planned, llm)
+            self.folder.save_conversation(f"{where}_plan_{n}", messages)
+            if answer and answer.plan.strip():
+                plans.append(answer.plan.strip())
+            else:
+                self.folder.event("error", f"{where}: plan {n} has no plan: another one is asked")
+        plan = self.best_plan(where, subject, plans, llm) if len(plans) > 1 else (plans or [""])[0]
         if plan:
             self.folder.write(notes_of(where), plan)
         self.since[where] = len(self.failures_of(where))
         self.folder.event("step", f"{where}: " + (f"the plan is written in {notes_of(where)}" if plan else "no plan"))
         return plan
+
+    def analyzed(self, where: str, subject: str, llm: LLM) -> list[dict]:
+        """ANALYZE: the conversation, up to the message that asks the plan (the model moved to PLAN, or the code after
+        TOOL_CALLS calls)."""
+        self.state(where, "ANALYZE")
+        messages = self.opening(where, "ANALYZE", subject, None, None)
+        self.converse(where, "ANALYZE", messages, Planned, llm, until="PLAN")
+        return messages
+
+    def best_plan(self, where: str, subject: str, plans: list[str], llm: LLM) -> str:
+        """The vote among the plans of a piece of code: the task (problem.md for the direct encoding) and the plans,
+        numbered; the plan with the most votes (the first of them on a tie)."""
+        task = self.folder.problem() if where == "direct" else subject
+        shown = "\n\n".join(f"### Plan {i}\n{p}" for i, p in enumerate(plans, 1))
+        question = prompt("agent", "vote_best_plan", task=task, count=str(len(plans)), plans=shown)
+        found = choose(llm, self.system(), question, "best", len(plans), self.votes)
+        n = self.folder.add_vote(found | {"after": "plans", "where": where, "plans": plans})
+        self.folder.event("vote", f"vote {n}: {where}, plan {found['decision']} of {len(plans)} ({found['answers']})")
+        return plans[found["decision"] - 1]
 
     def write_directly(self) -> bool:
         """The vote on the plan of the direct encoding: write it directly (True) or decompose the problem."""
@@ -462,9 +485,13 @@ class Agent:
         return prompt("agent", "code", attempts=self.attempts("direct"), search=state == "ANALYZE", searched=bool(keywords),
                       keywords="; ".join(keywords), **self.last_fields("direct"))
 
+    def written(self, where: str) -> list[int]:
+        """The encodings of a phase (direct, final)."""
+        return [k for k in self.folder.encodings() if self.folder.encoding_info(k).get("phase") == where]
+
     def last_run(self, where: str) -> dict | None:
         """The run of the last encoding of a phase (None when there is none)."""
-        mine = [k for k in self.folder.encodings() if self.folder.encoding_info(k).get("phase") == where]
+        mine = self.written(where)
         return self.folder.run(mine[-1]) if mine else None
 
     def last_fields(self, where: str) -> dict:
@@ -494,20 +521,27 @@ class Agent:
 
     def step(self, where: str, state: str | None, subject: str, answer: type[Answer], llm: LLM | None = None,
              procedures: list[str] | None = None, fields: dict | None = None) -> tuple[Answer | None, str | None, str]:
-        """One conversation, on a piece of code (where) from a step (None: a decision, with no steps): the turns of the
-        LLM until it answers, TOOL_CALLS tool calls at most in each step (then only the answer can be written). A tool
-        call whose next_step is another step of work it allows (steps) moves the conversation to it (decide gives what
-        it asks, with the procedure of that step; procedures are those of the first). In ANALYZE every message is a command
-        (no answer) whose next_step is ANALYZE or PLAN: the model stays in ANALYZE as long as it names it, and moves to
-        PLAN when it says so (after TOOL_CALLS calls the code moves it); PLAN counts its calls again. In ANALYZE and PLAN the
-        history fills with what the model reads; the plan they answer (planned) is the start of every later step on
-        that code, with a new history, and the model never goes back to ANALYZE (on 2026-12-09, going back, gemma4
-        rewrote its plan every few minutes and never wrote the code). The answer (None when there is none), the step
-        it ended in, the path of the saved conversation."""
+        """One conversation, on a piece of code (where) from a step (None: a decision, with no steps): its opening and
+        its turns (converse). The answer (None when there is none), the step it ended in, the path of the saved
+        conversation."""
         llm = llm or self.llm
         if state:
             self.state(where, state)
         messages = self.opening(where, state, subject, procedures, fields)
+        call, state = self.converse(where, state, messages, answer, llm, fields)
+        return call, state, self.folder.save_conversation(where, messages)
+
+    def converse(self, where: str, state: str | None, messages: list[dict], answer: type[Answer], llm: LLM,
+                 fields: dict | None = None, until: str | None = None) -> tuple[Answer | None, str | None]:
+        """The turns of the LLM on messages (they grow) until it answers, TOOL_CALLS tool calls at most in each step
+        (then only the answer can be written); until: the step at which the conversation stops, before its turns (no
+        answer). A tool call whose next_step is another step of work it allows (steps) moves the conversation to it
+        (decide gives what it asks, with the procedure of that step). In ANALYZE every message is a command (no answer)
+        whose next_step is ANALYZE or PLAN: the model stays in ANALYZE as long as it names it, and moves to PLAN when it
+        says so (after TOOL_CALLS calls the code moves it); PLAN counts its calls again. In ANALYZE and PLAN the history
+        fills with what the model reads; the plan they answer (planned) is the start of every later step on that code,
+        with a new history, and the model never goes back to ANALYZE (on 2026-12-09, going back, gemma4 rewrote its
+        plan every few minutes and never wrote the code). The answer (None when there is none) and the step it ended in."""
         done: dict[str, str] = {}  # the calls since the last echo: a call made again is not run
         calls = 0
         while True:
@@ -515,13 +549,15 @@ class Agent:
                 state, calls = "PLAN", 0
                 self.state(where, state, f"{TOOL_CALLS} calls of analysis")
                 messages.append({"role": "user", "content": self.decide(where, state)})
+                if state == until:
+                    return None, state
             last = calls >= TOOL_CALLS
             if last:
                 messages.append({"role": "user", "content": LAST})
             classes = TOOLS if state == "ANALYZE" else ([] if last else TOOLS) + [answer]  # ANALYZE: only commands
             call = self.turn(llm, messages, classes, "last (answer only)" if last else str(calls + 1), self.steps(where, state))
-            if isinstance(call, Answer) or (call is None and last):  # the conversation of a plan is saved apart
-                return call, state, self.folder.save_conversation(f"{where}_plan" if state == "PLAN" else where, messages)
+            if isinstance(call, Answer) or (call is None and last):
+                return call, state
             calls += 1
             if call is None:
                 messages.append({"role": "user", "content": UNREAD})
@@ -533,6 +569,8 @@ class Agent:
                 state, calls = moved, 0 if moved == "PLAN" else calls
                 self.state(where, state, "the model moved")
                 messages.append({"role": "user", "content": self.decide(where, state, None, fields)})
+                if state == until:
+                    return None, state
 
     def opening(self, where: str, state: str | None, subject: str, procedures: list[str] | None, fields: dict | None) -> list[dict]:
         """The history a step starts from: the system prompt and one message with the files of the folder, the subject
@@ -625,15 +663,19 @@ class Agent:
 
     def think(self, llm: LLM, before: list[dict], question: str) -> tuple[str, dict]:
         """The think tool: the conversation before the call and the question, in a call with reasoning (THINK) and
-        without a schema; the result is its conclusions (the end of its reasoning when it gave none), the reasoning is
-        kept on the result for the page, never sent again."""
+        without a schema; the result is its conclusions (the end of its reasoning when it gave none: when MAX_TOKENS
+        cut it, the result says so), the reasoning is kept on the result for the page, never sent again. On
+        2026-12-09, without a limit, gemma4 repeated the same checks for 48k tokens (30 minutes, then the timeout) and
+        qwen3.8 reasoned 92k characters in circles: the limit stops them, and what they reasoned is not lost."""
         asked = before + [{"role": "user", "content": prompt("agent", "think", question=question)}]
         level = getattr(llm, "think", "")
         reply = llm.chat(asked, [], think=level if level in ("false", "low", "medium", "high") else "true")
         conclusions = strip_think(reply.get("content") or "").strip()
         reasoning = reply.get("thinking") or reply.get("reasoning_content") or ""
         if not conclusions:
-            conclusions = f"(no conclusions written; the end of the reasoning:)\n...{reasoning[-RESULT_CHARS:]}" if reasoning else "(no answer)"
+            head = (f"(your reasoning was cut at {llm.max_tokens} tokens, before its conclusions; its end:)" if getattr(llm, "cut", False)
+                    else "(no conclusions written; the end of the reasoning:)")
+            conclusions = f"{head}\n...{reasoning[-RESULT_CHARS:]}" if reasoning else "(no answer)"
         cut = conclusions if len(conclusions) <= RESULT_CHARS else conclusions[:RESULT_CHARS] + "\n... (cut)"
         return cut, ({"thinking": reasoning} if reasoning else {})
 
@@ -721,6 +763,17 @@ class Agent:
 
 
 # ---------------------------------------------------------------- the procedures of a step
+
+
+@contextmanager
+def seeded(llm: LLM, n: int):
+    """The LLM with its seed + n for a while (a conversation), then its seed again."""
+    seed = llm.seed
+    llm.seed = seed + n
+    try:
+        yield llm
+    finally:
+        llm.seed = seed
 
 
 def procedure_text(names: list[str]) -> str:

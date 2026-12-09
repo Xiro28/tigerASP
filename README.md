@@ -24,11 +24,14 @@ Each message of the agent is one JSON object under a schema the server enforces 
 PLAN, WRITE, FIX, DEBUG, GROUND, DONE. A tool call moves the conversation to its step; the run of an answer's code
 corrects it (does not run: FIX; right: DONE; wrong: DEBUG or GROUND, an attempt; after a wrong direct encoding, the
 vote or DECOMPOSE). The task of a step holds its procedure (no skills, no `read_skill`). In ANALYZE the model reads (commands only,
-next_step ANALYZE or PLAN) and moves to PLAN when it wants; its answer in PLAN is the plan, written in `notes/<where>.md`.
-For the direct encoding a vote on the plan chooses WRITE or DECOMPOSE. Then the history is reset to the task and the
+next_step ANALYZE or PLAN) and moves to PLAN when it wants; from that one analysis `PLANS` (3) plans are written, each
+with its seed, and a vote (`{"best": N}`) chooses the one written in `notes/<where>.md`. For the direct encoding a vote
+on the plan chooses WRITE or DECOMPOSE. Every conversation on the code has its own seed (the seed + the number of the
+earlier ones), so every fix is sampled anew. Then the history is reset to the task and the
 plan, which stays until the code is written; never back to ANALYZE (the schema of each turn has only the steps that
 can follow).
-Every text field of a message is at most `MAX_CHARS` (2048) characters, a `maxLength` of the schema. The failures stay in the task until the new plan. The
+Every text field of a message is at most `MAX_CHARS` (2048) characters, a `maxLength` of the schema, and every LLM
+call at most `MAX_TOKENS` (8192) tokens, reasoning included (a cut `think` returns the end of its reasoning). The failures stay in the task until the new plan. The
 decomposer starts from the direct plan and its failures; then the decomposition is the plan of the final encoding.
 A subtask never defines what it reads (a state: `state/3` in, `next/3` out). A test the agent says is wrong
 (`wrong_test`) is checked again by the template test generator.
@@ -116,8 +119,8 @@ python debugger.py            # http://0.0.0.0:8502, token WEB_TOKEN
 
 | what | variables |
 |---|---|
-| LLM | `PROVIDER`, `MODEL_NAME`, `PROVIDER_BASE_URL`, `PROVIDER_API_KEY`, `TEMPERATURE` (0.6), `TOP_P` (0.95), `TOP_K` (20), `SEED`, `THINK` (the agent reasons only with its `think` tool), `NUM_CTX` (0: the server's default), `LLM_TIMEOUT` |
-| agent | `TOOL_CALLS` (tool turns per step, 12), `MAX_CHARS` (characters of a text field of a message, 2048), `DECOMPOSER_REVIEWS` (checker rounds, 3), `DECOMPOSER_RETRIES` (1) |
+| LLM | `PROVIDER`, `MODEL_NAME`, `PROVIDER_BASE_URL`, `PROVIDER_API_KEY`, `TEMPERATURE` (0.6), `TOP_P` (0.95), `TOP_K` (20), `SEED`, `THINK` (the agent reasons only with its `think` tool), `NUM_CTX` (0: the server's default), `LLM_TIMEOUT`, `MAX_TOKENS` (tokens of an answer, reasoning included, 8192; 0: no limit) |
+| agent | `TOOL_CALLS` (tool turns per step, 12), `MAX_CHARS` (characters of a text field of a message, 2048), `PLANS` (plans from one analysis, 3), `DECOMPOSER_REVIEWS` (checker rounds, 3), `DECOMPOSER_RETRIES` (1) |
 | cache | `LLM_CACHE` (SQLite file, default `cache/llm.sqlite`; `off`: no cache) |
 | template search | `EMBED_MODEL` (default `qwen3-embedding:8b`), `EMBED_URL` (default: the LLM's server) |
 | baseline | `AGENTIC_DIR` (default `../agentic-asp-solver-main`), `AGENTIC_PYTHON`, `MAX_ITERATIONS` |

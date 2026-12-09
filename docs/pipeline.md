@@ -73,7 +73,25 @@ The model proposes the step and the code corrects it:
 
 Each step is an event; a move made by the model reads `direct: PLAN (the model moved)`.
 
-**The history and the plan.** ANALYZE and PLAN are one conversation. In ANALYZE the history fills with what the model reads, and in PLAN it is still there. The answer of PLAN is the plan, `{"tool": "answer", "next_step": "PLAN", "plan": "## Input\n..."}`, and the code writes it in `notes/<where>.md`. An answer without a plan is asked again with another seed, `ERROR_FIXES` (3) times at most. Then the history is reset: WRITE starts from the system prompt and one message with the files, the task of the step, the plan and what WRITE asks. The plan stays in the history until the answer. Every later step on the same code starts the same way, with the plan:
+**The history and the plan.** ANALYZE and PLAN are one conversation. In ANALYZE the history fills with what the model reads, and in PLAN it is still there. The answer of PLAN is the plan, `{"tool": "answer", "next_step": "PLAN", "plan": "## Input\n..."}`.
+
+**Several plans from one analysis.** ANALYZE runs once. Its conversation stops at the message that asks the plan, and from there `PLANS` (3) plans go on, each in a conversation of its own with seed + 0, seed + 1, seed + 2 (with temperature 0.6 the plans differ). Each one can still read or run what it needs before it answers. An answer without a plan does not count, and another seed is asked, `PLANS + ERROR_FIXES` conversations at most. The conversations are saved as `<n>_<where>_plan_1.json`, `_plan_2.json`, ...; the second and third are the events `direct: PLAN (plan 2)`, `direct: PLAN (plan 3)`.
+
+With more than one plan, a vote chooses the best (§5, the same mechanism): `VOTES` (3) independent answers, ask *k* with seed + *k*, to the task (`problem.md` for the encoding of the whole problem, the task of the subtask for a subtask) and the plans, numbered `### Plan 1`, `### Plan 2`, ...; the schema is `{"best": {"type": "integer", "enum": [1, 2, 3]}}`:
+
+```
+Choose the best plan: the one that reads the input and shows the output exactly as the task says, covers every rule
+of the task with its exact scope, and is the simplest to write and to check. Answer in JSON: {"best": N}, N the number
+of the plan.
+```
+
+The plan with the most votes wins; on a tie, the first of them. The vote is saved with `"after": "plans"`, the counts and the plans themselves:
+
+```
+vote 1: direct, plan 2 of 3 ([2, 2, 1])
+```
+
+The code writes the chosen plan in `notes/<where>.md`. Then the history is reset: WRITE starts from the system prompt and one message with the files, the task of the step, the plan and what WRITE asks. The plan stays in the history until the answer. Every later step on the same code starts the same way, with the plan:
 
 ```
 Your plan, written before (it is in notes/direct.md when you wrote it): follow it.
@@ -90,9 +108,9 @@ template, and the final encoding applies them. Answer in JSON: {"write_directly"
 {"write_directly": false} to decompose.
 ```
 
-A majority of `true` goes to WRITE; otherwise to DECOMPOSE. A subtask, and the command `code`, plan without a vote.
+A majority of `true` goes to WRITE; otherwise to DECOMPOSE. A subtask, and the command `code`, choose among their plans but have no vote on WRITE or DECOMPOSE.
 
-After the plan there is no way back to ANALYZE: the model goes on with the code. The conversation of ANALYZE and PLAN is saved apart (`<n>_direct_plan.json`), so the reset loses nothing on the page.
+After the plan there is no way back to ANALYZE: the model goes on with the code. The conversations of ANALYZE and PLAN are saved apart (`<n>_direct_plan_<k>.json`, each with the analysis), so the reset loses nothing on the page.
 
 Why: on 2026-12-09 gemma4:31b, implementing a subtask of ball_sort, ran clingo with `"next_step": "ANALYZE"` right after the reset, wrote the same plan again and moved to WRITE. The reset gave the same history as before, the cache gave the same answer, and the count started again at every move: 2,200 rounds and 8,800 turns in 90 minutes, until the run was stopped. With the reset only on a new plan, gemma4:31b went back to ANALYZE and wrote a new plan for subtask S1 every few minutes, and never wrote its code. The plan was then a file the model wrote with `echo` during ANALYZE, and the choice between WRITE and DECOMPOSE its own `next_step`; now the plan is an answer of its own step, and the choice a vote.
 
@@ -115,7 +133,7 @@ The decomposition (subtasks/), output reach/1:
 - S1: the nodes reached from the origin. reached(X) for every node X on a path from origin(O) In: link/2, origin/1. Visible: reached/1.
 ```
 
-Each subtask writes its own plan in ANALYZE and PLAN.
+Each subtask writes its own plans in ANALYZE and PLAN, and a vote chooses the best.
 
 **Tool turns.** Each message of the agent is one JSON object: the call of one tool, or its answer (below, "Tool calls as JSON"). The LLM calls tools until it writes the answer, for at most `TOOL_CALLS` (12) calls. Then one more turn is sent, with the message:
 
@@ -130,6 +148,9 @@ In that turn the schema allows only the answer. A tool result is cut at 6,000 ch
 - The call gets the conversation up to the `think` call, plus the question in a user message, with reasoning on and no tools.
 - With `THINK=false` the call has no reasoning either, so a run has none anywhere (the tool stays, as one more answer to a question). With a level (`THINK=low`, `medium`, `high`) the call reasons at that level, like the other roles.
 - Its answer, the conclusions, is the tool result. The reasoning is not kept. When the answer is empty, the result is the last 6,000 characters of the reasoning.
+- **The limit of tokens.** Every call has `num_predict` = `MAX_TOKENS` (8192), reasoning included. A `think` cut by it has no conclusions; its result then says so and gives the end of what was reasoned: `(your reasoning was cut at 8192 tokens, before its conclusions; its end:)` followed by the last 6,000 characters. A call of the decomposer cut by it is an empty answer, asked again without reasoning (§6).
+
+Why the limit: in the runs of 2026-12-09 (v3f, ball_sort), 95% of the calls stayed under 4,000 tokens, and fewer than 10 per problem went over 8,000. Those few took hours and gave nothing. gemma4:31b, writing the decomposition, repeated the same block ("Final check on the move condition ... (OK)", "I'm done. Wait, one more thing") for 48,551 tokens, until the 1800 s timeout, twice. qwen3.8:27b, in DEBUG, reasoned 92,005 characters in circles ("I'm completely stuck", then again), and never saw that its rule `{ move(K,f,t) : bottle(f), bottle(t), f != t }` names constants, not variables.
 - The reasoning is kept on the tool result in the saved conversation of the step, where the page shows it. It is never sent to the LLM again.
 
 The decomposer, its checker, the test generator and the votes reason as `THINK` says.
@@ -218,7 +239,7 @@ Until 2026-12-09 the procedures were skills: files with a one-line description, 
 | state | when the code enters it | conversation | procedure in the task | counts as an attempt |
 |---|---|---|---|---|
 | ANALYZE | the piece of code (`direct`, `S1`, ...) has no plan yet | new | none | no |
-| PLAN | the model moves to it from ANALYZE (or `TOOL_CALLS` commands of ANALYZE) | the same | none: the plan's sections | no |
+| PLAN | the model moves to it from ANALYZE (or `TOOL_CALLS` commands of ANALYZE) | the same; `PLANS` copies, each with its seed | none: the plan's sections | no |
 | WRITE | after the plan (for the direct encoding, the vote); or from the plan, when the last encoding did not run or had no code | new, from the plan | write (templates for the final encoding) | no |
 | FIX | clingo or dumbo-asp error; a subtask that breaks its interface | new | fix; templates for a template call; both for an error inside a template's rules; none for an interface | no (`ERROR_FIXES` in a row) |
 | DEBUG | wrong results; failing tests; a blamed subtask | new | debug | yes |
@@ -281,7 +302,9 @@ FIX, DEBUG and GROUND start a new conversation. Their task holds three things:
 - else DEBUG or GROUND when the last encoding of the phase ran with wrong results;
 - else WRITE.
 
-Inside a step, a clingo error leads to FIX, and an answer without code to WRITE again with another seed. A subtask starts in ANALYZE, or in WRITE when its plan exists. A blamed subtask starts in DEBUG, or in GROUND when the final run it was blamed for is too large or too slow. A subtask's FIX gets the procedure fix only when the check names a clingo error (parse, syntax, unsafe). Failing tests lead to DEBUG, or to GROUND when a test "takes more than" its limit.
+Inside a step, a clingo error leads to FIX, and an answer without code to WRITE again.
+
+**A seed for each conversation.** Every conversation on the code has a seed of its own: for the direct and the final encoding, the seed + the number of encodings of that phase written before (an answer without code writes one too); for a subtask, the seed + the number of its conversations before. So every fix, and every answer asked again, is sampled anew, while the calls inside one conversation keep one seed (and the cache finds them again). Before, every FIX, DEBUG and GROUND had the same seed, and only an answer without code changed it (+100). A subtask starts in ANALYZE, or in WRITE when its plan exists. A blamed subtask starts in DEBUG, or in GROUND when the final run it was blamed for is too large or too slow. A subtask's FIX gets the procedure fix only when the check names a clingo error (parse, syntax, unsafe). Failing tests lead to DEBUG, or to GROUND when a test "takes more than" its limit.
 
 Each transition is an event `{"kind": "state", "text": "S1: PLAN (the model moved)", "state": "PLAN", "where": "S1"}`. Each encoding saves the state that wrote it.
 
@@ -357,7 +380,7 @@ This is the second turn of the analysis of ball_sort, 2026-12-09: the same error
 
 ## 4. Analysis
 
-The first steps on the problem are ANALYZE and PLAN of the encoding of the whole problem. The model reads the problem and the instances, moves to PLAN when it knows enough, and answers its plan. Then a vote on the problem and the plan chooses (§3, "The vote on the plan"): WRITE, the encoding directly, when it can be written and checked in one piece; or DECOMPOSE, when the problem has several parts that are hard to get right together. In version 2 this choice was a separate step with a JSON answer `{"decompose": bool, "why": ...}`; in the first version 3, the model's own `next_step` at the end of ANALYZE.
+The first steps on the problem are ANALYZE and PLAN of the encoding of the whole problem. The model reads the problem and the instances once, moves to PLAN when it knows enough, and from there writes `PLANS` (3) plans, each with its seed; a vote chooses the best (§3). Then a vote on the problem and that plan chooses (§3, "The vote on the plan"): WRITE, the encoding directly, when it can be written and checked in one piece; or DECOMPOSE, when the problem has several parts that are hard to get right together. In version 2 this choice was a separate step with a JSON answer `{"decompose": bool, "why": ...}`; in the first version 3, the model's own `next_step` at the end of ANALYZE.
 
 ---
 
@@ -427,7 +450,7 @@ __apply_template__(...). with the full stop after the ')'
 
 A template that holds another template's lines (`Error validating [no nesting=False]`) becomes "the code of tiger/S5 holds the lines of a template (__template__, __doc__ or __end__): a template cannot hold another one".
 
-These errors are fixed at most `ERROR_FIXES` (3) times in a row. After that, the last encoding counts as a failed attempt. An answer without code (an empty `code`, or JSON that cannot be read) counts as an error ("your answer has no code"), but it is not fixed like one: the step is asked its own task again, with another seed (the seed + 100 per try), since the same seed can give the same empty answer. The fix prompt only says that the encoding has no code, so the task was lost: on sudoku (gpt-oss:120b, 2026-12-06) the final step from the templates answered empty twice, and the fix rewrote from scratch the direct encoding that had already failed.
+These errors are fixed at most `ERROR_FIXES` (3) times in a row. After that, the last encoding counts as a failed attempt. An answer without code (an empty `code`, or JSON that cannot be read) counts as an error ("your answer has no code"), but it is not fixed like one: the step is asked its own task again, with another seed (§3, "A seed for each conversation"), since the same seed can give the same empty answer. The fix prompt only says that the encoding has no code, so the task was lost: on sudoku (gpt-oss:120b, 2026-12-06) the final step from the templates answered empty twice, and the fix rewrote from scratch the direct encoding that had already failed.
 
 **Wrong results.** A wrong result is an attempt. The code records it as a failure:
 
@@ -668,7 +691,8 @@ Results are given for all instances and for the hidden ones. The baseline (agent
 
 - **API.** Native Ollama API, streamed, with progress events every 4 s. Transport errors and 5xx answers are retried after 30, 120 and 300 s.
 - **Cache.** Answers are cached in SQLite. The key hashes the model, temperature, top_p, top_k, seed, reasoning setting, all messages, the tools and the JSON schema. Empty answers are never cached.
-- **Votes.** Seeds seed, seed + 1, ... make the votes independent calls; with temperature 0.6 they can differ.
+- **Votes.** Seeds seed, seed + 1, ... make the votes independent calls; with temperature 0.6 they can differ. The plans (seed + 0, 1, 2) and the conversations on the code (seed + their number) differ the same way.
+- **Limit.** `num_predict` = `MAX_TOKENS` (8192) on every call, reasoning included (§3, "Reasoning is a tool").
 - **Models.** The code defaults are the sampling Qwen advises with reasoning (`qwen3.8:27b`: 0.6, 0.95, 20). The benchmark now runs `gpt-oss:120b` on laia-1 gpu-0, with its own advised sampling passed in the environment: `TEMPERATURE=1.0 TOP_P=1.0 TOP_K=0`. On sudoku (2026-12-06), Qwen had no right encoding after more than 20 minutes: its hidden reasoning was long, and some answers came back empty after 7 minutes or more. gpt-oss:120b solved 4/4 instances in 15 minutes. gpt-oss also answers empty at times, but after 10–70 s.
 - **Time.** The target is about 20 minutes per problem on average, with no hard limit: a problem can take longer, and the round always ends with an encoding. The first run of the 9 problems on gpt-oss:120b (2026-12-06) took 51 minutes on ball_sort (0/10, 355 LLM calls, 1.8 M tokens) and 55 minutes on buttons_and_scissors (0/10, 265 calls) before it was restarted with the changes of §3 (templates without their wrapping) and §8 (the encoding kept).
 
@@ -685,6 +709,8 @@ Results are given for all instances and for the hidden ones. The baseline (agent
 | `DECOMPOSER_REVIEWS` | 3 | checker rounds (0: no checker) |
 | `TOOL_CALLS` | 12 | tool calls in one step (only a new plan starts the count again) before only the answer can be written |
 | `MAX_CHARS` | 2048 | the most characters of a text field of a message (`maxLength` in the schema) |
+| `PLANS` | 3 | plans written from one analysis, each with its seed; a vote chooses the best |
+| `MAX_TOKENS` | 8192 | tokens of one LLM answer, reasoning included (0: no limit) |
 | `RESULT_CHARS` / `CAT_CHARS` | 6000 / 20000 | a tool result is cut at this length / `cat` gives a file whole up to this |
 | `TOOL_GROUND` / `TOOL_SOLVE` | 30 / 30 | seconds of grounding / of solving of the tool `clingo` |
 | `THINK` / `TEMPERATURE` / `TOP_P` / `TOP_K` / `SEED` | `true` / 0.6 / 0.95 / 20 / 0 | reasoning of the decomposer, checker, test generator and votes (the agent reasons only with `think`); sampling |

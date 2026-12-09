@@ -95,24 +95,27 @@ def choose(agent, found: Decomposition) -> list[str]:
 
 def implement(agent, subtask: Subtask, llm, blamed: dict | None = None, procedures: list[str] = ()) -> bool:
     """A subtask implemented as a template on its tests, in the steps of agent.py: True when they pass. It starts in
-    ANALYZE and PLAN (planned; WRITE when its plan exists); blamed (blamed_fields): the final encoding whose failure was put on it,
-    and it starts in DEBUG or GROUND (procedures: those of that run) from its last code, adding a test of its own for the
-    case its tests miss. After each answer the code corrects the step: FIX when the code cannot be used (WRITE when it
-    has none; ERROR_FIXES in a row), DEBUG or GROUND when its tests fail (an attempt, MAX_ATTEMPTS), DONE when they pass.
-    A test it says is wrong ("wrong_test") is checked again by the template test generator."""
+    ANALYZE and PLAN (planned; WRITE when its plan exists); blamed (blamed_fields): the final encoding whose failure was
+    put on it, and it starts in DEBUG or GROUND (procedures: those of that run) from its last code, adding a test of its
+    own for the case its tests miss. Each conversation has the seed + its number (0, 1, ...): every fix is sampled anew.
+    After each answer the code corrects the step: FIX when the code cannot be used (WRITE when it has none;
+    ERROR_FIXES in a row), DEBUG or GROUND when its tests fail (an attempt, MAX_ATTEMPTS), DONE when they pass. A test
+    it says is wrong ("wrong_test") is checked again by the template test generator."""
     a = agent_module()
     subtask.tests = tests_of(agent, subtask, llm)
     agent.folder.event("subtask", f"{subtask.id}: implementing ({subtask.goal})", subtask=subtask.id, status="running")
     last = (subtask.applied or unwrapped(agent.folder.templates().get(f"tiger/{subtask.id}", ""))).strip() if blamed else ""
     fields = CODE | {"answer_wrong_test": not library_tests(agent, subtask), "answer_tests": bool(blamed)}
     answer_class = code_answer(fields)
-    problems, errors, attempts = "", 0, 0
+    problems, errors, attempts, n = "", 0, 0, 0
     reading = list(procedures or ["debug"]) if blamed else None
     if not blamed and not (agent.folder.path / a.notes_of(subtask.id)).exists():  # first its plan (ANALYZE, PLAN)
         agent.planned(subtask.id, implement_text(agent, subtask, last, problems, blamed), llm)
     state = a.state_of(reading, "DEBUG") if blamed else "WRITE"
     while True:
-        answer, _, _ = agent.step(subtask.id, state, implement_text(agent, subtask, last, problems, blamed), answer_class, llm, reading, fields)
+        with a.seeded(llm, n):
+            answer, _, _ = agent.step(subtask.id, state, implement_text(agent, subtask, last, problems, blamed), answer_class, llm, reading, fields)
+        n += 1
         strategy = (answer.strategy if answer else "") or "-"
         if blamed and answer and answer.tests:
             added_tests(agent, subtask, answer.tests)

@@ -12,7 +12,7 @@ from core import decomposition as decomposing
 from core.decomposer import Subtask
 from core.folder import Folder
 from core.templater import expand, template_text
-from core.vote import read_boolean, vote
+from core.vote import choose, read_boolean, vote
 
 PROBLEM = "Given edge(X,Y) and start(S), compute reach(X): the nodes reached from S following the edges.\nOutput: reach/1."
 FACTS = "start(a). edge(a,b). edge(b,c). edge(d,a)."
@@ -69,7 +69,7 @@ class FakeLLM:
         self.calls += 1
         self.asked.append(user)
         if schema:
-            return json.dumps({"continue_fixing": self.keep_fixing, "write_directly": not self.decompose})
+            return json.dumps({"continue_fixing": self.keep_fixing, "write_directly": not self.decompose, "best": 1})
         return "OK"  # the checker of the decomposition, on each subtask alone
 
     def chat(self, messages, tools, think=None, schema=None):
@@ -118,6 +118,7 @@ class FakeLLM:
 @pytest.fixture
 def folder(tmp_path, monkeypatch):
     monkeypatch.setenv("DECOMPOSER_REVIEWS", "1")
+    monkeypatch.setattr(loop, "PLANS", 1)  # one plan, no vote among plans (test_plans_* ask more)
     (tmp_path / "problem.md").write_text(PROBLEM)
     (tmp_path / "instances").mkdir()
     (tmp_path / "instances" / "i1.lp").write_text(FACTS)
@@ -165,7 +166,7 @@ def test_every_message_is_a_tool_or_the_answer_with_its_next_step(folder):
 
 def test_once_the_plan_is_written_the_history_is_the_task_and_the_plan(folder):
     Agent(folder, FakeLLM()).solve()
-    analysis = folder.read(str(next((folder.path / "conversations").glob("*_direct_plan.json")).relative_to(folder.path)))
+    analysis = folder.read(str(next((folder.path / "conversations").glob("*_direct_plan_1.json")).relative_to(folder.path)))
     users = [m["content"] for m in analysis if m["role"] == "user"]
     assert "This is the step ANALYZE" in users[0] and "This step writes the encoding" in users[0] and "DECOMPOSE" not in users[0]
     assert users[1].startswith("Result of cat:\n") and "This is the step PLAN" in users[2]  # PLAN still has what was read
@@ -318,7 +319,7 @@ def test_an_answer_without_code_gets_the_same_task_again(folder):
     assert Agent(folder, llm).solve() == 2
     assert folder.run(1)["error"] == "your answer has no code" and folder.run(2)["status"] == "correct"
     assert folder.encoding_info(2)["step"] == "code" and not folder.failures()
-    assert not any("does not run" in a for a in llm.asked) and 100 in llm.seeds and llm.seed == 0
+    assert not any("does not run" in a for a in llm.asked) and 1 in llm.seeds and llm.seed == 0
 
 
 class CutOnceLLM(FakeLLM):
@@ -672,7 +673,7 @@ class AnalyzingLLM(FakeLLM):
 
 def test_analyze_stays_until_the_model_moves_to_plan(folder):
     assert Agent(folder, AnalyzingLLM()).solve() == 1
-    plan = folder.read(str(next((folder.path / "conversations").glob("*_direct_plan.json")).relative_to(folder.path)))
+    plan = folder.read(str(next((folder.path / "conversations").glob("*_direct_plan_1.json")).relative_to(folder.path)))
     assert sum(m["content"].startswith("Result of cat") for m in plan if m["role"] == "user") == 4
     assert [e["text"] for e in events(folder, "state")][:2] == ["direct: ANALYZE", "direct: PLAN (the model moved)"]
 
@@ -688,3 +689,80 @@ def test_the_vote_on_the_plan_gets_the_problem_and_the_plan(folder):
     Agent(folder, llm).solve()
     question = next(m for m in llm.asked if '"write_directly"' in m)
     assert PROBLEM in question and ANALYSIS in question and "notes/direct.md" in question
+
+
+# ---------------------------------------------------------------- plans from one analysis, seeds, the limit of tokens
+
+
+class PlansLLM(FakeLLM):
+    """Each plan says its seed; the vote among the plans chooses the second."""
+
+    def agent(self, messages, fields):
+        if "This is the step PLAN" in messages[-1]["content"]:
+            return answer("PLAN", plan=f"{ANALYSIS}\nseed {self.seed}")
+        return super().agent(messages, fields)
+
+    def ask(self, system, user, think=None, schema=None):
+        if schema and "best" in schema["properties"]:
+            self.calls += 1
+            self.asked.append(user)
+            return json.dumps({"best": 2})
+        return super().ask(system, user, think, schema)
+
+
+def test_plans_go_on_from_one_analysis_and_a_vote_chooses_the_best(folder, monkeypatch):
+    monkeypatch.setattr(loop, "PLANS", 3)
+    llm = PlansLLM()
+    assert Agent(folder, llm).solve() == 1
+    plans = [folder.read(f"conversations/{p.name}") for p in sorted((folder.path / "conversations").glob("*_direct_plan_*.json"))]
+    assert len(plans) == 3 and all(p[:4] == plans[0][:4] for p in plans)  # the same analysis, then each its plan
+    assert [json.loads(p[-1]["content"])["plan"].split("seed ")[-1] for p in plans] == ["0", "1", "2"]
+    assert sum("This is the step ANALYZE" in m for m in llm.asked) == 1  # one analysis
+    best = folder.read("votes/vote_1.json")
+    assert best["after"] == "plans" and best["decision"] == 2 and best["counts"] == {"1": 0, "2": 3, "3": 0}
+    question = next(m for m in llm.asked if '"best"' in m)
+    assert PROBLEM in question and "### Plan 1" in question and "### Plan 3" in question
+    assert (folder.path / "notes" / "direct.md").read_text().endswith("seed 1") and folder.read("votes/vote_2.json")["after"] == "plan"
+    assert "direct: PLAN (plan 2)" in [e["text"] for e in events(folder, "state")]
+
+
+def test_the_choice_is_the_option_with_most_votes_the_first_on_a_tie():
+    class Voter:
+        def __init__(self, said):
+            self.said = iter(said)
+
+        def ask(self, system, question, schema=None):
+            assert schema["properties"]["best"]["enum"] == [1, 2, 3]
+            return next(self.said)
+
+    found = choose(Voter(['{"best": 3}', '{"best": 2}', '{"best": 3}']), "s", "q", "best", 3)
+    assert found["decision"] == 3 and found["answers"] == [3, 2, 3]
+    found = choose(Voter(['{"best": 3}', '{"best": 2}', '{"best": 7}']), "s", "q", "best", 3)
+    assert found["decision"] == 2 and found["answers"] == [3, 2, None]  # a tie: the first
+
+
+class SeedsLLM(FakeLLM):
+    """Records the seed of every message by the task of its conversation."""
+
+    def agent(self, messages, fields):
+        self.seen = getattr(self, "seen", []) + [(current(messages), self.seed)]
+        return super().agent(messages, fields)
+
+
+def test_every_conversation_on_the_code_has_a_seed_of_its_own(folder):
+    llm = SeedsLLM(codes=[WRONG, WRONG, RIGHT], keep_fixing=True)
+    assert Agent(folder, llm).solve() == 3
+    assert [seed for step, seed in llm.seen if step in ("WRITE", "DEBUG")] == [0, 0, 1, 1, 2, 2]  # clingo, then the answer
+    assert llm.seed == 0
+
+
+def test_a_reasoning_cut_by_the_limit_of_tokens_says_so(folder):
+    class CutLLM(FakeLLM):
+        max_tokens, cut = 8192, True
+
+        def chat(self, messages, tools, think=None, schema=None):
+            return {"role": "assistant", "content": "", "thinking": "first this, then that"}
+
+    result, kept = Agent(folder, CutLLM()).think(CutLLM(), [{"role": "system", "content": "s"}], "why?")
+    assert result.startswith("(your reasoning was cut at 8192 tokens") and result.endswith("first this, then that")
+    assert kept == {"thinking": "first this, then that"}
