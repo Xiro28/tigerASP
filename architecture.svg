@@ -1,0 +1,206 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1560" height="1060" viewBox="0 0 1560 1060">
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#555"/></marker></defs>
+<rect width="1560" height="1060" fill="#ffffff"/>
+<text x="30" y="38" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="22" font-weight="bold" text-anchor="start" fill="#222">tigerASP v3: one agent, one loop (agent.py)</text>
+<text x="30" y="60" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="13" font-weight="normal" text-anchor="start" fill="#555">Left: a command (solve), step by step. Right: what every step is: one conversation of JSON calls on the problem folder, the only state.</text>
+<rect x="990" y="28" width="16" height="14" rx="3" fill="#e8f0fe" stroke="#3b6fd8" stroke-width="1.4"/>
+<text x="1012" y="40" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="start" fill="#222">model step</text>
+<rect x="1130" y="28" width="16" height="14" rx="3" fill="#eef7ee" stroke="#3e8e41" stroke-width="1.4"/>
+<text x="1152" y="40" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="start" fill="#222">code</text>
+<rect x="1270" y="28" width="16" height="14" rx="3" fill="#fff4e0" stroke="#d68a00" stroke-width="1.4"/>
+<text x="1292" y="40" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="start" fill="#222">vote (N answers)</text>
+<rect x="1410" y="28" width="16" height="14" rx="3" fill="#f6ecfb" stroke="#8a4fb5" stroke-width="1.4"/>
+<text x="1432" y="40" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="start" fill="#222">other LLM roles</text>
+<rect x="20" y="78" width="770" height="962" rx="10" fill="#fafafa" stroke="#b8b8b8"/>
+<text x="36" y="102" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="15" font-weight="bold" text-anchor="start" fill="#222">solve: the direct encoding, or the decomposition</text>
+<rect x="40" y="118" width="210" height="86" rx="8" fill="#e8f0fe" stroke="#3b6fd8" stroke-width="1.6"/>
+<text x="145.0" y="138" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" text-anchor="middle" fill="#3b6fd8">ANALYZE</text>
+<text x="145.0" y="156" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">reads the folder: commands only</text>
+<text x="145.0" y="172" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">next_step: ANALYZE | PLAN</text>
+<text x="145.0" y="188" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">the model decides when</text>
+<rect x="290" y="118" width="210" height="86" rx="8" fill="#e8f0fe" stroke="#3b6fd8" stroke-width="1.6"/>
+<text x="395.0" y="138" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" text-anchor="middle" fill="#3b6fd8">PLAN</text>
+<text x="395.0" y="156" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">answer: the plan (sections)</text>
+<text x="395.0" y="172" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">code writes notes/direct.md</text>
+<text x="395.0" y="188" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">then the history is reset</text>
+<rect x="540" y="118" width="230" height="86" rx="8" fill="#fff4e0" stroke="#d68a00" stroke-width="1.6"/>
+<text x="655.0" y="138" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" text-anchor="middle" fill="#d68a00">vote on the plan  × 3</text>
+<text x="655.0" y="156" font-family="DejaVu Sans Mono, Menlo, monospace" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">{&quot;write_directly&quot;: bool}</text>
+<text x="655.0" y="172" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">on problem.md + the plan</text>
+<text x="655.0" y="188" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">majority</text>
+<line x1="250" y1="161" x2="288" y2="161" stroke="#555" stroke-width="1.6" marker-end="url(#a)"/>
+<line x1="500" y1="161" x2="538" y2="161" stroke="#555" stroke-width="1.6" marker-end="url(#a)"/>
+<text x="145" y="222" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="11" font-weight="normal" text-anchor="middle" fill="#777" font-style="italic">after 12 commands the code moves it</text>
+<text x="40" y="262" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" text-anchor="start" fill="#3b6fd8">A · the direct encoding</text>
+<text x="420" y="262" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" text-anchor="start" fill="#8a4fb5">B · the decomposition</text>
+<path d="M 600 204 L 600 236 L 330 236 L 330 272" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#a)"/>
+<text x="400" y="231" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="normal" text-anchor="start" fill="#555" font-style="italic">true: write it directly</text>
+<path d="M 710 204 L 710 272" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#a)"/>
+<text x="716" y="240" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="normal" text-anchor="start" fill="#555" font-style="italic">false</text>
+<rect x="40" y="274" width="330" height="70" rx="8" fill="#e8f0fe" stroke="#3b6fd8" stroke-width="1.6"/>
+<text x="205.0" y="294" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" text-anchor="middle" fill="#3b6fd8">WRITE</text>
+<text x="205.0" y="312" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">task + plan + procedure write</text>
+<text x="205.0" y="328" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">answer: strategy + code</text>
+<rect x="40" y="372" width="330" height="52" rx="8" fill="#eef7ee" stroke="#3e8e41" stroke-width="1.6"/>
+<text x="205.0" y="392" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" text-anchor="middle" fill="#3e8e41">run on the instances</text>
+<text x="205.0" y="410" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">runs/encoding_K.json</text>
+<line x1="205" y1="344" x2="205" y2="370" stroke="#555" stroke-width="1.6" marker-end="url(#a)"/>
+<rect x="40" y="452" width="58" height="60" rx="8" fill="#eef7ee" stroke="#3e8e41" stroke-width="1.6"/>
+<text x="69.0" y="472" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" text-anchor="middle" fill="#3e8e41">DONE</text>
+<text x="69.0" y="490" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">right</text>
+<rect x="106" y="452" width="142" height="60" rx="8" fill="#e8f0fe" stroke="#3b6fd8" stroke-width="1.6"/>
+<text x="177.0" y="472" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" text-anchor="middle" fill="#3b6fd8">FIX</text>
+<text x="177.0" y="490" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">clingo error</text>
+<text x="177.0" y="506" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">(≤ 3 in a row)</text>
+<rect x="256" y="452" width="114" height="60" rx="8" fill="#fdecec" stroke="#c94141" stroke-width="1.6"/>
+<text x="313.0" y="472" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" text-anchor="middle" fill="#c94141">attempt</text>
+<text x="313.0" y="490" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">wrong: F&lt;n&gt;</text>
+<text x="313.0" y="506" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">in failures.json</text>
+<line x1="69" y1="424" x2="69" y2="450" stroke="#555" stroke-width="1.6" marker-end="url(#a)"/>
+<line x1="177" y1="424" x2="177" y2="450" stroke="#555" stroke-width="1.6" marker-end="url(#a)"/>
+<line x1="313" y1="424" x2="313" y2="450" stroke="#555" stroke-width="1.6" marker-end="url(#a)"/>
+<rect x="130" y="532" width="240" height="70" rx="8" fill="#fff4e0" stroke="#d68a00" stroke-width="1.6"/>
+<text x="250.0" y="552" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" text-anchor="middle" fill="#d68a00">vote  × 3</text>
+<text x="250.0" y="570" font-family="DejaVu Sans Mono, Menlo, monospace" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">{&quot;continue_fixing&quot;: bool}</text>
+<text x="250.0" y="586" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">false, or 5 attempts: → B</text>
+<line x1="313" y1="512" x2="313" y2="530" stroke="#555" stroke-width="1.6" marker-end="url(#a)"/>
+<rect x="130" y="630" width="240" height="70" rx="8" fill="#e8f0fe" stroke="#3b6fd8" stroke-width="1.6"/>
+<text x="250.0" y="650" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" text-anchor="middle" fill="#3b6fd8">DEBUG | GROUND</text>
+<text x="250.0" y="668" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">wrong | too large or slow</text>
+<text x="250.0" y="684" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">procedure debug | ground</text>
+<line x1="250" y1="602" x2="250" y2="628" stroke="#555" stroke-width="1.6" marker-end="url(#a)"/>
+<text x="256.0" y="610.0" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="normal" text-anchor="start" fill="#555" font-style="italic">true</text>
+<path d="M 370 665 L 386 665 L 386 398 L 372 398" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#a)"/>
+<text x="205" y="720" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="normal" text-anchor="middle" fill="#555" font-style="italic">then run again</text>
+<path d="M 370 567 L 398 567 L 398 300 L 418 300" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#a)"/>
+<rect x="420" y="274" width="350" height="86" rx="8" fill="#f6ecfb" stroke="#8a4fb5" stroke-width="1.6"/>
+<text x="595.0" y="294" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" text-anchor="middle" fill="#8a4fb5">decomposer + checker</text>
+<text x="595.0" y="312" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">problem + the direct plan + its failures</text>
+<text x="595.0" y="328" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">→ subtasks/S1.json … (goal, in, visible,</text>
+<text x="595.0" y="344" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">    library templates that fit)</text>
+<rect x="420" y="388" width="350" height="52" rx="8" fill="#e8f0fe" stroke="#3b6fd8" stroke-width="1.6"/>
+<text x="595.0" y="408" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" text-anchor="middle" fill="#3b6fd8">choose</text>
+<text x="595.0" y="426" font-family="DejaVu Sans Mono, Menlo, monospace" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">answer: {&quot;implement&quot;: [&quot;S1&quot;, &quot;S3&quot;]}</text>
+<line x1="595" y1="360" x2="595" y2="386" stroke="#555" stroke-width="1.6" marker-end="url(#a)"/>
+<rect x="420" y="468" width="350" height="104" rx="8" fill="#e8f0fe" stroke="#3b6fd8" stroke-width="1.6"/>
+<text x="595.0" y="488" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" text-anchor="middle" fill="#3b6fd8">each chosen subtask</text>
+<text x="595.0" y="506" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">tests: its library template&#x27;s, or the test generator</text>
+<text x="595.0" y="522" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">ANALYZE → PLAN → WRITE (no vote)</text>
+<text x="595.0" y="538" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">→ FIX | DEBUG | GROUND until its tests pass</text>
+<text x="595.0" y="554" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">→ template tiger/S&lt;k&gt; (templates/)</text>
+<line x1="595" y1="440" x2="595" y2="466" stroke="#555" stroke-width="1.6" marker-end="url(#a)"/>
+<rect x="420" y="600" width="350" height="86" rx="8" fill="#e8f0fe" stroke="#3b6fd8" stroke-width="1.6"/>
+<text x="595.0" y="620" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" text-anchor="middle" fill="#3b6fd8">final encoding</text>
+<text x="595.0" y="638" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">its plan is the decomposition: starts in WRITE</text>
+<text x="595.0" y="654" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">procedure templates</text>
+<text x="595.0" y="670" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">applies tiger/S&lt;k&gt; + its own rules</text>
+<line x1="595" y1="572" x2="595" y2="598" stroke="#555" stroke-width="1.6" marker-end="url(#a)"/>
+<rect x="420" y="714" width="350" height="52" rx="8" fill="#eef7ee" stroke="#3e8e41" stroke-width="1.6"/>
+<text x="595.0" y="734" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" text-anchor="middle" fill="#3e8e41">run on the instances</text>
+<text x="595.0" y="752" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">right: DONE</text>
+<line x1="595" y1="686" x2="595" y2="712" stroke="#555" stroke-width="1.6" marker-end="url(#a)"/>
+<rect x="420" y="794" width="350" height="70" rx="8" fill="#e8f0fe" stroke="#3b6fd8" stroke-width="1.6"/>
+<text x="595.0" y="814" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" text-anchor="middle" fill="#3b6fd8">blame a subtask</text>
+<text x="595.0" y="832" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">the one making most ground rules,</text>
+<text x="595.0" y="848" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">else the agent&#x27;s answer {&quot;subtask&quot;: &quot;S2&quot;}</text>
+<line x1="595" y1="766" x2="595" y2="792" stroke="#555" stroke-width="1.6" marker-end="url(#a)"/>
+<text x="601.0" y="774.0" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="normal" text-anchor="start" fill="#555" font-style="italic">wrong</text>
+<path d="M 420 829 L 408 829 L 408 520 L 418 520" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#a)"/>
+<text x="430" y="884" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="normal" text-anchor="start" fill="#555" font-style="italic">it is re-implemented from its code (DEBUG | GROUND),</text>
+<text x="430" y="900" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="normal" text-anchor="start" fill="#555" font-style="italic">then a new final encoding; after 5 attempts</text>
+<text x="430" y="916" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="normal" text-anchor="start" fill="#555" font-style="italic">the last encoding that runs is kept</text>
+<rect x="40" y="938" width="730" height="96" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.6"/>
+<text x="52" y="960" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" text-anchor="start" fill="#222">The history and the plan</text>
+<text x="52" y="980" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="start" fill="#222">ANALYZE and PLAN are one conversation: the history fills with what the model reads.</text>
+<text x="52" y="996" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="start" fill="#222">Every later step on that code starts a new conversation from the task and the plan (never back to ANALYZE);</text>
+<text x="52" y="1012" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="start" fill="#222">the failures since the plan stay in the task. The decomposer gets the direct plan and its failures;</text>
+<text x="52" y="1028" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="start" fill="#222">after the decomposition, the decomposition is the plan of the final encoding.</text>
+<rect x="810" y="78" width="730" height="962" rx="10" fill="#fafafa" stroke="#b8b8b8"/>
+<text x="826" y="102" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="15" font-weight="bold" text-anchor="start" fill="#222">One step: a conversation of JSON calls</text>
+<rect x="830" y="118" width="690" height="104" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.6"/>
+<text x="842" y="140" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" text-anchor="start" fill="#222">Messages</text>
+<text x="842" y="160" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="start" fill="#222">system: the folder, the tools, the JSON format with next_step, the steps, templates, ASCII, clingo reminder</text>
+<text x="842" y="176" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="start" fill="#222">user: the files of the folder + the task (problem, attempts, last code and its run, or the error)</text>
+<text x="842" y="192" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="start" fill="#222">      + the plan (notes/&lt;where&gt;.md) + what the step asks + its procedure (write, templates, fix, debug, ground)</text>
+<text x="842" y="208" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="start" fill="#222">then: each call, and &quot;Result of &lt;tool&gt;:&quot; with its result (≤ 6,000 characters; cat ≤ 20,000)</text>
+<rect x="830" y="250" width="330" height="86" rx="8" fill="#f6ecfb" stroke="#8a4fb5" stroke-width="1.6"/>
+<text x="995.0" y="270" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" text-anchor="middle" fill="#8a4fb5">LLM turn (Ollama)</text>
+<text x="995.0" y="288" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">think = false: no reasoning</text>
+<text x="995.0" y="304" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">format = the JSON schema,</text>
+<text x="995.0" y="320" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">enforced as a grammar</text>
+<line x1="995" y1="222" x2="995" y2="248" stroke="#555" stroke-width="1.6" marker-end="url(#a)"/>
+<rect x="1190" y="250" width="330" height="86" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.6"/>
+<text x="1355.0" y="270" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" text-anchor="middle" fill="#333">the schema</text>
+<text x="1355.0" y="288" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">anyOf: one object per tool class (pydantic)</text>
+<text x="1355.0" y="304" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">next_step: an enum, the steps allowed here</text>
+<text x="1355.0" y="320" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">every text field: maxLength 2048</text>
+<line x1="1160" y1="293" x2="1188" y2="293" stroke="#999" stroke-dasharray="4,3"/>
+<rect x="830" y="364" width="690" height="70" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.6"/>
+<text x="1175.0" y="384" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" text-anchor="middle" fill="#333">one JSON object</text>
+<text x="1175.0" y="402" font-family="DejaVu Sans Mono, Menlo, monospace" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">{&quot;tool&quot;: &quot;cat&quot;, &quot;next_step&quot;: &quot;ANALYZE&quot;, &quot;path&quot;: &quot;problem.md&quot;}</text>
+<text x="1175.0" y="418" font-family="DejaVu Sans Mono, Menlo, monospace" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">{&quot;tool&quot;: &quot;answer&quot;, &quot;next_step&quot;: &quot;DONE&quot;, &quot;strategy&quot;: &quot;...&quot;, &quot;code&quot;: &quot;...&quot;}</text>
+<line x1="995" y1="336" x2="995" y2="362" stroke="#555" stroke-width="1.6" marker-end="url(#a)"/>
+<rect x="830" y="462" width="330" height="104" rx="8" fill="#eef7ee" stroke="#3e8e41" stroke-width="1.6"/>
+<text x="995.0" y="482" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" text-anchor="middle" fill="#3e8e41">a call</text>
+<text x="995.0" y="500" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">the code runs the tool</text>
+<text x="995.0" y="516" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">→ &quot;Result of cat:&quot; …</text>
+<text x="995.0" y="532" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">next_step moves the step (if allowed)</text>
+<text x="995.0" y="548" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">≤ TOOL_CALLS (12) per step</text>
+<rect x="1190" y="462" width="330" height="104" rx="8" fill="#eef7ee" stroke="#3e8e41" stroke-width="1.6"/>
+<text x="1355.0" y="482" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" text-anchor="middle" fill="#3e8e41">the answer</text>
+<text x="1355.0" y="500" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">ends the conversation</text>
+<text x="1355.0" y="516" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">the code runs it: the run decides</text>
+<text x="1355.0" y="532" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">FIX | DONE | DEBUG | GROUND</text>
+<text x="1355.0" y="548" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">(the model&#x27;s next_step is corrected)</text>
+<line x1="995" y1="434" x2="995" y2="460" stroke="#555" stroke-width="1.6" marker-end="url(#a)"/>
+<line x1="1355" y1="434" x2="1355" y2="460" stroke="#555" stroke-width="1.6" marker-end="url(#a)"/>
+<path d="M 830 514 L 818 514 L 818 170 L 828 170" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#a)"/>
+<text x="813" y="420" transform="rotate(-90 813 420)" font-family="DejaVu Sans, Arial, sans-serif" font-size="11.5" font-style="italic" fill="#555">next turn</text>
+<text x="830" y="594" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" text-anchor="start" fill="#222">Steps and the next_step each allows</text>
+<rect x="830" y="606" width="690" height="26" fill="#e9e9e9" stroke="#cfcfcf"/>
+<text x="838" y="624" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="bold" text-anchor="start" fill="#222">step</text>
+<text x="1033" y="624" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="bold" text-anchor="start" fill="#222">messages</text>
+<text x="1263" y="624" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="bold" text-anchor="start" fill="#222">next_step</text>
+<rect x="830" y="632" width="690" height="26" fill="#ffffff" stroke="#cfcfcf"/>
+<text x="838" y="650" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="start" fill="#222">ANALYZE</text>
+<text x="1033" y="650" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="start" fill="#222">commands only</text>
+<text x="1263" y="650" font-family="DejaVu Sans Mono, Menlo, monospace" font-size="12" font-weight="normal" text-anchor="start" fill="#222">ANALYZE, PLAN</text>
+<rect x="830" y="658" width="690" height="26" fill="#ffffff" stroke="#cfcfcf"/>
+<text x="838" y="676" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="start" fill="#222">PLAN</text>
+<text x="1033" y="676" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="start" fill="#222">commands, or the answer: the plan</text>
+<text x="1263" y="676" font-family="DejaVu Sans Mono, Menlo, monospace" font-size="12" font-weight="normal" text-anchor="start" fill="#222">PLAN</text>
+<rect x="830" y="684" width="690" height="26" fill="#ffffff" stroke="#cfcfcf"/>
+<text x="838" y="702" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="start" fill="#222">WRITE · FIX · DEBUG · GROUND</text>
+<text x="1033" y="702" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="start" fill="#222">commands, or the answer: the code</text>
+<text x="1263" y="702" font-family="DejaVu Sans Mono, Menlo, monospace" font-size="12" font-weight="normal" text-anchor="start" fill="#222">WRITE, FIX, DEBUG, GROUND, DONE</text>
+<rect x="830" y="730" width="330" height="150" rx="8" fill="#eef7ee" stroke="#3e8e41" stroke-width="1.6"/>
+<text x="840" y="750" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" text-anchor="start" fill="#3e8e41">Tools</text>
+<text x="842" y="772" font-family="DejaVu Sans Mono, Menlo, monospace" font-size="12" font-weight="bold" text-anchor="start" fill="#222">ls · cat · grep</text>
+<text x="985" y="772" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="start" fill="#222">read the folder</text>
+<text x="842" y="793" font-family="DejaVu Sans Mono, Menlo, monospace" font-size="12" font-weight="bold" text-anchor="start" fill="#222">echo</text>
+<text x="985" y="793" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="start" fill="#222">write notes (never inputs)</text>
+<text x="842" y="814" font-family="DejaVu Sans Mono, Menlo, monospace" font-size="12" font-weight="bold" text-anchor="start" fill="#222">clingo · time</text>
+<text x="985" y="814" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="start" fill="#222">run code</text>
+<text x="842" y="835" font-family="DejaVu Sans Mono, Menlo, monospace" font-size="12" font-weight="bold" text-anchor="start" fill="#222">search_templates</text>
+<text x="985" y="835" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="start" fill="#222">the library, by embedding</text>
+<text x="842" y="856" font-family="DejaVu Sans Mono, Menlo, monospace" font-size="12" font-weight="bold" text-anchor="start" fill="#222">think</text>
+<text x="985" y="856" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="start" fill="#222">one call with reasoning</text>
+<rect x="1190" y="730" width="330" height="150" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.6"/>
+<text x="1200" y="750" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" text-anchor="start" fill="#333">The folder (the only state)</text>
+<text x="1202" y="772" font-family="DejaVu Sans Mono, Menlo, monospace" font-size="12" font-weight="bold" text-anchor="start" fill="#222">problem.md, instances/</text>
+<text x="1370" y="772" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="start" fill="#222">the inputs</text>
+<text x="1202" y="793" font-family="DejaVu Sans Mono, Menlo, monospace" font-size="12" font-weight="bold" text-anchor="start" fill="#222">notes/</text>
+<text x="1370" y="793" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="start" fill="#222">the plans</text>
+<text x="1202" y="814" font-family="DejaVu Sans Mono, Menlo, monospace" font-size="12" font-weight="bold" text-anchor="start" fill="#222">encodings/, runs/</text>
+<text x="1370" y="814" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="start" fill="#222">the code and its runs</text>
+<text x="1202" y="835" font-family="DejaVu Sans Mono, Menlo, monospace" font-size="12" font-weight="bold" text-anchor="start" fill="#222">failures.json, votes/</text>
+<text x="1370" y="835" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="start" fill="#222">attempts, decisions</text>
+<text x="1202" y="856" font-family="DejaVu Sans Mono, Menlo, monospace" font-size="12" font-weight="bold" text-anchor="start" fill="#222">subtasks/, templates/</text>
+<text x="1370" y="856" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="start" fill="#222">the decomposition</text>
+<rect x="830" y="908" width="690" height="118" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.6"/>
+<text x="842" y="930" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" text-anchor="start" fill="#222">Everything configurable is an environment variable</text>
+<text x="842" y="950" font-family="DejaVu Sans Mono, Menlo, monospace" font-size="12" font-weight="normal" text-anchor="start" fill="#222">TOOL_CALLS 12 · MAX_ATTEMPTS 5 · ERROR_FIXES 3 · MAX_CHARS 2048 · VOTES 3</text>
+<text x="842" y="967" font-family="DejaVu Sans Mono, Menlo, monospace" font-size="12" font-weight="normal" text-anchor="start" fill="#222">RESULT_CHARS 6000 · CAT_CHARS 20000 · TOOL_GROUND / TOOL_SOLVE 30 s</text>
+<text x="842" y="984" font-family="DejaVu Sans Mono, Menlo, monospace" font-size="12" font-weight="normal" text-anchor="start" fill="#222">MODEL_NAME · PROVIDER_BASE_URL · THINK · LLM_CACHE · LLM_TIMEOUT</text>
+<text x="842" y="1001" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="start" fill="#222">THINK: the reasoning of think, the votes and the other roles (decomposer + checker, test generator)</text>
+</svg>
