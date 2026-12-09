@@ -17,6 +17,9 @@ clingo syntax (not Prolog). Use only these forms:
     #minimize{ W,I : pick(I,W) }.        #maximize likewise; a higher @level counts first
   In a body an aggregate is compared or assigned: S = #sum{ ... }, #count{ ... } >= 2.
 - Constraint: :- body.  Every rule ends with a period.
+- In a rule body , and ; both separate the literals (the templates are written with ;):
+    p(X) :- q(X); r(X).   is   p(X) :- q(X), r(X).
+  Inside an aggregate ; separates its elements.
 - Safety: every variable of a rule must appear in a positive body atom (bind it with a domain such as num(X)).
 Grounding size (clingo makes every rule ground before solving: keep it small):
 - A rule with k variables over a domain of N values makes up to N^k ground rules: count them before writing it.

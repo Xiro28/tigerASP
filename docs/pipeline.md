@@ -37,7 +37,7 @@ The agent can write files of its own, such as notes or test facts, with the `ech
 
 ## 3. The conversation of a step
 
-**Messages.** The system prompt describes the folder, the tools, how to apply templates, and the clingo reminder. The user message is:
+**Messages.** The system prompt describes the folder, the tools, how to apply templates, and the clingo reminder. The reminder says that `,` and `;` both separate the literals of a body (the expanded templates are written with `;`): on 2026-12-09 (v3k, ball_sort) gemma4:31b read the template of S3, whose tests passed, and concluded it was "fundamentally broken because it uses semicolons (`;`) instead of commas". The user message is:
 
 ```
 The files of the problem folder (your memory):
