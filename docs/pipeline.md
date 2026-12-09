@@ -94,8 +94,7 @@ Why: in the run of 2026-12-06 with reasoning on every turn, most steps of ball_s
 | tool | input | result |
 |---|---|---|
 | `ls` | an optional folder | the visible files with their size |
-| `cat` | a path | the file, or its first block when it is longer than 80 lines or 3,000 characters |
-| `next_block` | nothing | the next block of the file read with `cat` |
+| `cat` | a path | the whole file; past 20,000 characters, its first lines and how long it is |
 | `grep` | a regular expression, an optional path | `path:line: text` for each match |
 | `echo` | a path, the whole text | written, or the reason it is refused |
 | `time` | an encoding file, an instance | `SAT: grounding 0.005 s, solving 0.002 s, 700 ground rules` |
@@ -104,17 +103,14 @@ Why: in the run of 2026-12-06 with reasoning on every turn, most steps of ball_s
 | `think` | a question | the conclusions of a call with reasoning on the conversation so far |
 | `read_skill` | a skill's name | the skill: a procedure, step by step, for one kind of work in ASP |
 
-**Files in blocks.** `cat` does not give a long file whole, so a large instance or a long encoding does not fill the conversation. A block is at most 80 lines and 3,000 characters; a single longer line comes alone, cut. A file that fits in one block comes whole and unchanged. Otherwise `cat` gives the first block and `next_block`, with no arguments, the next ones of the same file, so the agent never handles line numbers:
+**Whole files.** `cat` gives a file whole, up to 20,000 characters (about 6,000 tokens). Only a large instance is longer: the largest of the benchmarks has 196,530 characters, the median 354. `cat` then gives its first lines, cut at a line, and says how long the file is:
 
 ```
-p(80).
-... (more of this file: call next_block)
-...
-p(200).
-... (the end of the file)
+p(2345).
+... (cut: the file has 5000 lines and 43892 characters, these are the first 2345; read the rest with grep)
 ```
 
-`next_block` is the one tool a repeated identical call does not stop: each call gives another block.
+Before 2026-12-09, `cat` gave a file in blocks of 80 lines and 3,000 characters, and a `next_block` tool gave the next one. In the runs of 2026-12-07 and 2026-12-08, 308 of 2,731 `cat` calls came cut: 195 were the agent's own notes (`notes/`, whose last section is the Plan), 37 encodings, 31 runs. After 89 of them the agent did not call `next_block` and went on from the first block only.
 
 **Templates without their wrapping.** `cat` and `grep` give a template of `templates/` without the lines the framework adds around the subtask's rules: `__template__("tiger/S1").`, `__doc__("...").` and `__end__.`. The wrapping is deterministic, so the agent writes only the rules. On ball_sort (2026-12-06), when S5 was implemented again, the agent read `templates/S5.lp` and copied the wrapping into its answer. The framework wrapped it again, and dumbo-asp refused every application of the nested template (`Error validating [no nesting=False]`): 7 of the 22 encodings.
 

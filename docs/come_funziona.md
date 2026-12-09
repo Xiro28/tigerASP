@@ -90,8 +90,7 @@ Sono deterministici: il modello dà solo i contenuti (un percorso, un testo, del
 
 | tool | cosa fa |
 |---|---|
-| `ls`, `cat`, `grep` | leggono la cartella (senza i file interni); `cat` dà i file lunghi a blocchi |
-| `next_block` | il blocco successivo del file letto con `cat` |
+| `ls`, `cat`, `grep` | leggono la cartella (senza i file interni); `cat` dà il file intero |
 | `echo` | scrive un file dell'agente (mai `problem.md`, un'istanza o un file del framework) |
 | `time` | secondi di grounding e solving e regole ground di un encoding su un'istanza |
 | `clingo` | gira codice ASP su un'istanza, dopo aver espanso i template con dumbo-asp (`tiger/S<k>` della cartella e `@dumbo/...` della libreria) |
@@ -99,7 +98,9 @@ Sono deterministici: il modello dà solo i contenuti (un percorso, un testo, del
 | `think` | ragiona su una domanda e restituisce le conclusioni |
 | `read_skill` | legge una skill: la procedura per un tipo di lavoro in ASP |
 
-**File a blocchi.** `cat` non dà un file lungo tutto intero, così un'istanza grande o un encoding lungo non riempiono la conversazione di token. Un blocco ha al massimo 80 righe e 3.000 caratteri; un file che sta in un blocco arriva intero. Altrimenti `cat` dà il primo blocco, che finisce con `... (more of this file: call next_block)`, e il tool `next_block`, senza argomenti, dà il blocco successivo dello stesso file, fino a `... (the end of the file)`. Niente indici di riga: l'agente chiama `next_block` solo se gli serve.
+**File interi.** `cat` dà il file intero, fino a 20.000 caratteri (circa 6.000 token). Solo un'istanza grande è più lunga (la più grande dei benchmark ha 196.530 caratteri, la mediana 354): allora `cat` dà le prime righe e dice quanto è lungo il file, e il resto si legge con `grep`.
+
+- Motivo: prima `cat` dava i file a blocchi di 80 righe e 3.000 caratteri, e il tool `next_block` il blocco successivo. Nelle run del 7 e 8 dicembre 308 `cat` su 2.731 sono arrivati tagliati: 195 erano le note dell'agente stesso (`notes/`, che finiscono con il Plan), 37 encoding, 31 run. In 89 casi l'agente non ha chiamato `next_block` ed è andato avanti con il solo primo blocco.
 
 **Template senza involucro.** `cat` e `grep` mostrano un template di `templates/` senza le righe che il framework aggiunge attorno alle regole del subtask: `__template__("tiger/S1").`, `__doc__("...").` e `__end__.`. L'involucro lo mette il framework, l'agente scrive solo le regole. Su ball_sort (2026-12-06), reimplementando S5, l'agente aveva letto `templates/S5.lp` e copiato l'involucro nella risposta; il framework lo ha avvolto di nuovo e dumbo-asp ha rifiutato ogni applicazione del template annidato (`Error validating [no nesting=False]`): 7 encoding su 22.
 

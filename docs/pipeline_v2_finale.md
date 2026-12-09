@@ -89,7 +89,7 @@ The agent reads the problem and the instances. It answers with JSON: **A**, the 
 | tool | use |
 |---|---|
 | `ls`, `grep` | list and search the folder |
-| `cat`, `next_block` | read a file in blocks (at most 80 lines and 3,000 characters each) |
+| `cat` | read a whole file (past 20,000 characters it is cut: the rest is read with `grep`) |
 | `echo` | write a file |
 | `clingo` | run an encoding on the instances, its templates expanded (dumbo-asp) |
 | `time` | measure runs, to compare versions |
@@ -173,6 +173,8 @@ A JSON file lists the endpoints and a `strategy`:
 - time and ground rules are measured per subtask and per program, and there is one version per subtask;
 - the agent sees the example and 2 instances.
 
+**Tried and dropped:** a grammar of clingo's statements on the `code` of a fix of syntax errors (2026-12-09). On the encodings of the benchmarks it accepted every valid statement and rejected 80 of the 91 encodings with syntax errors, but Ollama could not load it: its JSON-schema patterns become a grammar only up to about 10,000 characters for a group under `?` or `*`, and the smallest pattern that follows clingo's terms was 24,000.
+
 **Open:** the host and port of each laia-3 GPU in the worker file.
 
 ---
@@ -237,3 +239,4 @@ WRITE    procedure write-encoding (apply-templates in the final encoding)
 | skills named in the task | the same mistakes in every model |
 | the state machine: analysis in sections, procedures in full in the task | gpt-oss did not read the skills its task named |
 | the code answer asked in JSON under a schema (a grammar) | answers empty after up to 70,000 tokens the server never sent, or without code (qwen3.8, gemma4, qwen3-coder) |
+| `cat` gives a whole file; no more blocks (`next_block`) | in 89 of 308 cut files the agent read only the first block, most often of its own notes |
