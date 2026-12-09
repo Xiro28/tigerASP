@@ -44,7 +44,7 @@ def call(tool: str, next_step: str, **args) -> dict:
     return said({"tool": tool, "next_step": next_step, **args})
 
 
-MARKS = {"This is the step ANALYZE": "ANALYZE", "Write the code now": "WRITE", "Fix the error": "FIX",
+MARKS = {"This is the step ANALYZE": "ANALYZE", "This is the step PLAN": "PLAN", "Write the code now": "WRITE", "Fix the error": "FIX",
          "Find the rule at fault": "DEBUG", "Make its grounding smaller": "GROUND"}
 
 
@@ -54,7 +54,7 @@ def current(messages: list[dict]) -> str:
 
 
 class FakeLLM:
-    """Answers by role and step, as scripted: decompose (ANALYZE moves to DECOMPOSE), codes (the direct encodings, in
+    """Answers by role and step, as scripted: decompose (the vote on the plan decomposes), codes (the direct encodings, in
     order), keep_fixing (the votes)."""
 
     model, temperature, seed, tokens, calls, cached, base_url = "fake", 0.0, 0, 0, 0, 0, "http://fake"
@@ -69,7 +69,7 @@ class FakeLLM:
         self.calls += 1
         self.asked.append(user)
         if schema:
-            return json.dumps({"continue_fixing": self.keep_fixing})
+            return json.dumps({"continue_fixing": self.keep_fixing, "write_directly": not self.decompose})
         return "OK"  # the checker of the decomposition, on each subtask alone
 
     def chat(self, messages, tools, think=None, schema=None):
@@ -92,7 +92,7 @@ class FakeLLM:
         return {"role": "tool", "content": text, "tool_name": name}
 
     def agent(self, messages, fields):
-        """The agent's steps: ANALYZE writes the analysis and moves on; the direct encoding runs clingo once before
+        """The agent's steps: ANALYZE reads problem.md and moves to PLAN, which answers the plan; the direct encoding runs clingo once before
         answering; the decisions answer with S1."""
         task, last = messages[1]["content"], messages[-1]["content"]
         if "implement" in fields:
@@ -100,8 +100,9 @@ class FakeLLM:
         if "subtask" in fields and "code" not in fields:
             return answer(subtask="S1")
         if "This is the step ANALYZE" in last:
-            notes = re.search(r"write your analysis with echo\s+in (\S+),", last).group(1)
-            return call("echo", "DECOMPOSE" if self.decompose and notes == "notes/direct.md" else "WRITE", path=notes, text=ANALYSIS)
+            return call("cat", "PLAN", path="problem.md")
+        if "This is the step PLAN" in last:
+            return answer("PLAN", plan=ANALYSIS)
         if "This step writes the encoding of the problem" in task and not last.startswith("Result of clingo"):
             return call("clingo", current(messages), code=self.codes[0], instance="i1")
         if "This step writes the encoding of the problem" in task or "does not run" in task:
@@ -140,19 +141,24 @@ def test_a_right_direct_encoding_ends_the_round(folder):
     assert Agent(folder, llm).solve() == 1
     assert folder.run(1)["status"] == "correct" and folder.encoding_info(1)["strategy"] == "a try" and not folder.failures()
     assert any("status: SAT" in m for m in llm.asked)  # the clingo tool ran the code on the instance
-    assert [e["text"] for e in events(folder, "state")] == ["direct: ANALYZE", "direct: WRITE (the model moved; the history is reset to the plan)",
+    assert [e["text"] for e in events(folder, "state")] == ["direct: ANALYZE", "direct: PLAN (the model moved)", "direct: WRITE",
                                                             "direct: DONE"]
-    assert (folder.path / "notes" / "direct.md").read_text().startswith("## Input")  # the analysis, written by the model
+    assert (folder.path / "notes" / "direct.md").read_text() == ANALYSIS  # the plan the model answered
+    assert folder.read("votes/vote_1.json")["after"] == "plan" and folder.read("votes/vote_1.json")["decision"]  # write it directly
 
 
 def test_every_message_is_a_tool_or_the_answer_with_its_next_step(folder):
     llm = FakeLLM()
     Agent(folder, llm).solve()
-    options = llm.schemas[0]["anyOf"]
-    assert [o["properties"]["tool"]["const"] for o in options] == ["ls", "cat", "grep", "echo", "time", "clingo", "search_templates",
-                                                                   "read_skill", "think", "answer"]
-    assert all(o["required"][:2] == ["tool", "next_step"] for o in options)
-    assert options[-1]["required"] == ["tool", "next_step", "strategy", "code"] and "DECOMPOSE" in options[0]["properties"]["next_step"]["enum"]
+    analyze, plan, write = (llm.schemas[k]["anyOf"] for k in (0, 1, 2))
+    tools = ["ls", "cat", "grep", "echo", "time", "clingo", "search_templates", "read_skill", "think"]
+    assert [o["properties"]["tool"]["const"] for o in analyze] == tools  # ANALYZE: only commands
+    assert analyze[0]["properties"]["next_step"]["enum"] == ["ANALYZE", "PLAN"]
+    assert plan[-1]["required"] == ["tool", "next_step", "plan"] and plan[0]["properties"]["next_step"]["enum"] == ["PLAN"]
+    assert [o["properties"]["tool"]["const"] for o in write] == tools + ["answer"]
+    assert all(o["required"][:2] == ["tool", "next_step"] for o in write)
+    assert write[-1]["required"] == ["tool", "next_step", "strategy", "code"]
+    assert write[0]["properties"]["next_step"]["enum"] == ["WRITE", "FIX", "DEBUG", "GROUND", "DONE"]
     system = saved(folder, 1)[0]["content"]
     assert '"next_step"' in system and '- cat: Read a whole file' in system and '"path" (optional): a folder in it' in system
 
@@ -161,10 +167,10 @@ def test_once_the_plan_is_written_the_history_is_the_task_and_the_plan(folder):
     Agent(folder, FakeLLM()).solve()
     analysis = folder.read(str(next((folder.path / "conversations").glob("*_direct_plan.json")).relative_to(folder.path)))
     users = [m["content"] for m in analysis if m["role"] == "user"]
-    assert "This is the step ANALYZE" in users[0] and "This step writes the encoding" in users[0] and '"DECOMPOSE"' in users[0]
-    assert users[1].startswith("Result of echo:\nwritten notes/direct.md")
+    assert "This is the step ANALYZE" in users[0] and "This step writes the encoding" in users[0] and "DECOMPOSE" not in users[0]
+    assert users[1].startswith("Result of cat:\n") and "This is the step PLAN" in users[2]  # PLAN still has what was read
     write = saved(folder, 1)  # after the plan: the history starts again from the task and the plan
-    assert [m["role"] for m in write][:2] == ["system", "user"] and not any("Result of echo" in m["content"] for m in write)
+    assert [m["role"] for m in write][:2] == ["system", "user"] and not any("Result of cat" in m["content"] for m in write)
     assert "This step writes the encoding" in write[1]["content"] and "Your plan, written before" in write[1]["content"]
     assert ANALYSIS in write[1]["content"] and "Write the code now" in write[1]["content"]
     assert "Writing an encoding, step by step" in write[1]["content"] and folder.encoding_info(1)["state"] == "WRITE"
@@ -186,8 +192,8 @@ def test_after_the_plan_there_is_no_way_back_to_analyze(folder):
     assert any("Result of cat" in m["content"] for m in write)
     assert not any("This is the step ANALYZE" in m["content"] for m in write)  # it stayed in WRITE
     steps = [s["anyOf"][0]["properties"]["next_step"]["enum"] for s in llm.schemas]
-    assert steps[0] == ["ANALYZE", "WRITE", "DECOMPOSE"]
-    assert all("ANALYZE" not in e and "DECOMPOSE" not in e for e in steps[1:]) and "DONE" in steps[-1]
+    assert steps[:2] == [["ANALYZE", "PLAN"], ["PLAN"]]
+    assert all("ANALYZE" not in e and "PLAN" not in e for e in steps[2:]) and "DONE" in steps[-1]
 
 
 def test_every_text_field_has_a_max_length():
@@ -265,7 +271,7 @@ def test_the_vote_to_decompose_leads_to_templates_and_a_final_encoding(folder):
     llm = FakeLLM(codes=[WRONG, WRONG], keep_fixing=False)
     k = Agent(folder, llm).solve()
     assert k == 2 and folder.encoding_info(2)["phase"] == "final" and folder.run(2)["status"] == "correct"
-    assert folder.read("votes/vote_1.json")["decision"] is False
+    assert folder.read("votes/vote_1.json")["decision"] and folder.read("votes/vote_2.json")["decision"] is False
     assert [s.id for s in folder.decomposition().subtasks] == ["S1"] and folder.read("subtasks/chosen.json") == ["S1"]
     assert folder.read("templates/S1.json")["passed"] and folder.tests("S1")[0]["answers"] == [["reached(a)", "reached(b)"]]
     assert '__template__("tiger/S1")' in folder.templates()["tiger/S1"]
@@ -273,7 +279,7 @@ def test_the_vote_to_decompose_leads_to_templates_and_a_final_encoding(folder):
     assert any("Attempts done: 1. List of failures:\n- F1: encoding 1" in m for m in llm.asked)  # the vote got the failures
 
 
-def test_analyze_can_move_to_decompose_and_the_command_code_reuses_the_decomposition(folder):
+def test_the_vote_on_the_plan_can_decompose_and_the_command_code_reuses_the_decomposition(folder):
     agent = Agent(folder, FakeLLM(decompose=True))
     assert agent.solve() == 1 and folder.encoding_info(1)["phase"] == "final" and folder.run(1)["status"] == "correct"
     assert "direct: DECOMPOSE" in [e["text"] for e in events(folder, "state")]
@@ -651,24 +657,35 @@ def test_a_subtask_blamed_for_a_run_too_large_starts_in_ground(folder):
     assert [e["text"] for e in events(folder, "state")] == ["S1: GROUND", "S1: DONE"]
 
 
-class SamePlanLLM(FakeLLM):
-    """After the reset it goes back to ANALYZE at once and writes the same plan again, forever (gemma4, 2026-12-09)."""
+class AnalyzingLLM(FakeLLM):
+    """It stays in ANALYZE for three commands, then moves to PLAN; with stay, it never moves."""
+
+    def __init__(self, stay=False, **kw):
+        super().__init__(**kw)
+        self.stay = stay
 
     def agent(self, messages, fields):
-        last = messages[-1]["content"]
-        if messages[-1]["role"] == "user" and "Write the code now" in last:
-            return call("clingo", "ANALYZE", code=RIGHT, instance="i1")
-        if last == loop.LAST:
-            return answer(strategy="at the limit", code=RIGHT)
-        if "This is the step ANALYZE" in last or last.startswith("Result of clingo"):
-            return call("echo", "WRITE", path="notes/direct.md", text=ANALYSIS)
-        if last.startswith("Result of echo"):
-            return call("clingo", "ANALYZE", code=RIGHT, instance="i1")
+        if current(messages) == "ANALYZE":
+            reads = sum(m["content"].startswith("Result of") for m in messages if m["role"] == "user")
+            return call("cat", "ANALYZE" if self.stay or reads < 3 else "PLAN", path="problem.md")
         return super().agent(messages, fields)
 
 
-def test_the_same_plan_again_does_not_reset_the_history(folder, monkeypatch):
-    monkeypatch.setattr(loop, "TOOL_CALLS", 6)
-    assert Agent(folder, SamePlanLLM()).solve() == 1 and folder.encoding_info(1)["strategy"] == "at the limit"
-    resets = [e for e in events(folder, "state") if "reset" in e["text"]]
-    assert len(resets) == 1  # only the first plan resets the history; the moves after it keep it, and the calls count
+def test_analyze_stays_until_the_model_moves_to_plan(folder):
+    assert Agent(folder, AnalyzingLLM()).solve() == 1
+    plan = folder.read(str(next((folder.path / "conversations").glob("*_direct_plan.json")).relative_to(folder.path)))
+    assert sum(m["content"].startswith("Result of cat") for m in plan if m["role"] == "user") == 4
+    assert [e["text"] for e in events(folder, "state")][:2] == ["direct: ANALYZE", "direct: PLAN (the model moved)"]
+
+
+def test_after_tool_calls_in_analyze_the_code_moves_to_plan(folder, monkeypatch):
+    monkeypatch.setattr(loop, "TOOL_CALLS", 5)
+    assert Agent(folder, AnalyzingLLM(stay=True)).solve() == 1
+    assert "direct: PLAN (5 calls of analysis)" in [e["text"] for e in events(folder, "state")]
+
+
+def test_the_vote_on_the_plan_gets_the_problem_and_the_plan(folder):
+    llm = FakeLLM()
+    Agent(folder, llm).solve()
+    question = next(m for m in llm.asked if '"write_directly"' in m)
+    assert PROBLEM in question and ANALYSIS in question and "notes/direct.md" in question

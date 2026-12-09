@@ -4,10 +4,10 @@
 
 tigerASP prende il testo di un problema e produce un encoding ASP per clingo. Lo fa **un solo agente** (un LLM con dei tool) che lavora nella **cartella del problema**. Lo stato sta solo nei file: ogni passo parte con la lista dei file della cartella e il compito del passo, e tutto quello che l'agente produce viene salvato lì.
 
-**La v3 in breve.** Il codice è un solo ciclo: ogni messaggio del modello è un oggetto JSON, una chiamata a un tool o la risposta, con il campo `next_step`, il passo che vuole dopo (ANALYZE, WRITE, FIX, DEBUG, GROUND, DECOMPOSE, DONE).
-- **Il modello propone, il codice corregge.** Una chiamata con un altro passo sposta la conversazione su quel passo (DECOMPOSE la chiude e fa partire la decomposizione). La risposta chiude la conversazione: il suo codice gira, e la run decide il passo dopo. Se non gira va in FIX, se è giusto in DONE, se è sbagliato è un tentativo e va in DEBUG (in GROUND se è troppo grande o lento). Dopo un encoding diretto sbagliato decide il voto, tra correggere e DECOMPOSE.
-- **La history e il piano.** In ANALYZE la history si riempie con i file letti. Quando il modello ha scritto il piano (`notes/<pezzo>.md`) e passa oltre, la history si azzera: restano il compito e il piano, che rimane fino alla risposta e in ogni passo successivo sullo stesso codice. Solo un piano **nuovo** (diverso da quello di prima) azzera la history, e solo allora ricomincia il conto delle chiamate: il 9 dicembre gemma4, su un subtask di ball_sort, tornava in ANALYZE, riscriveva lo stesso piano e ripassava a WRITE, ritrovando la stessa history: 2.200 giri e 8.800 turni in 90 minuti.
-- **Dopo il piano non si torna indietro.** Dopo ANALYZE il modello procede con il codice (encoding diretto) o con la decomposizione, come ha deciso: lo schema di ogni turno ha solo i passi possibili (in ANALYZE: ANALYZE, WRITE e, per l'encoding diretto, DECOMPOSE; dopo: WRITE, FIX, DEBUG, GROUND, DONE), e il codice ignora comunque un ritorno ad ANALYZE. Motivo: tornando in ANALYZE, gemma4 riscriveva il piano di S1 ogni pochi minuti e non scriveva mai il codice.
+**La v3 in breve.** Il codice è un solo ciclo: ogni messaggio del modello è un oggetto JSON, una chiamata a un tool o la risposta, con il campo `next_step`, il passo che vuole dopo (ANALYZE, PLAN, WRITE, FIX, DEBUG, GROUND, DONE).
+- **Il modello propone, il codice corregge.** Una chiamata con un altro passo sposta la conversazione su quel passo. La risposta chiude la conversazione: il suo codice gira, e la run decide il passo dopo. Se non gira va in FIX, se è giusto in DONE, se è sbagliato è un tentativo e va in DEBUG (in GROUND se è troppo grande o lento). Dopo un encoding diretto sbagliato decide il voto, tra correggere e DECOMPOSE.
+- **Analisi, piano, voto.** In ANALYZE ogni messaggio è un comando (niente risposta) con `next_step` ANALYZE o PLAN: il modello resta in ANALYZE finché lo dice e passa a PLAN quando vuole (dopo `TOOL_CALLS` comandi lo sposta il codice). In ANALYZE la history si riempie con i file letti, e in PLAN c'è ancora. La risposta di PLAN è il piano (`{"tool": "answer", "next_step": "PLAN", "plan": ...}`), che il codice scrive in `notes/<pezzo>.md`. Per l'encoding diretto segue un voto, come quello dopo un encoding sbagliato: N risposte `{"write_directly": bool}` sul problema e sul piano; la maggioranza di true va in WRITE, altrimenti DECOMPOSE. Poi la history si azzera: ogni passo successivo sullo stesso codice parte dal compito e dal piano.
+- **Dopo il piano non si torna indietro.** Lo schema di ogni turno ha solo i passi possibili (ANALYZE: ANALYZE, PLAN; PLAN: PLAN; dopo: WRITE, FIX, DEBUG, GROUND, DONE), e il codice ignora comunque un ritorno ad ANALYZE. Motivo: il 9 dicembre gemma4, su un subtask di ball_sort, tornava in ANALYZE, riscriveva lo stesso piano e ripassava a WRITE (2.200 giri in 90 minuti); poi, con un piano nuovo ogni volta, riscriveva il piano di S1 ogni pochi minuti e non scriveva mai il codice.
 - **I fallimenti restano fino al nuovo piano.** Il compito elenca i tentativi falliti dall'ultimo piano in poi.
 - **La decomposizione parte dal piano.** Il decomposer riceve il piano dell'encoding diretto e i suoi fallimenti. Dopo, il piano è la decomposizione: la scelta dei subtask la riceve, e l'encoding finale la ha come piano (parte da WRITE).
 - **I file.** `agent.py` (il ciclo: classi delle chiamate, decide, esecuzione dei tool, loop, main); `core/decomposition.py` (decomposer e checker, scelta, test e implementazione dei subtask, encoding finale, colpa); `support/` (run sulle istanze, eventi per la pagina, worker); `baseline/` (agentic-asp-solver per il benchmark).
@@ -15,7 +15,7 @@ tigerASP prende il testo di un problema e produce un encoding ASP per clingo. Lo
 ## Il flusso
 
 ```
-ANALYZE (piano; next_step WRITE o DECOMPOSE) ─► A: encoding diretto ─► run sulle istanze ─► corretto: fine
+ANALYZE ─► PLAN ─► voto {"write_directly": bool} × N ─► A: encoding diretto ─► run sulle istanze ─► corretto: fine
               │  errori di clingo: corretti subito (max 3 di fila), non sono tentativi
               │  risultato sbagliato: tentativo F<n> ─► voto {"continue_fixing": bool} × N
               │         ├─ maggioranza true: un altro encoding diretto (con la lista dei fallimenti)
@@ -36,7 +36,7 @@ ANALYZE (piano; next_step WRITE o DECOMPOSE) ─► A: encoding diretto ─► r
 | file | cosa contiene |
 |---|---|
 | `problem.md`, `instances/<nome>.lp`, `instances/<nome>.expected` | il problema e le istanze; l'agente non può scriverli |
-| `notes/<pezzo>.md` | il piano di un pezzo di codice (`direct`, `S1`, `final`), scritto dal modello in ANALYZE |
+| `notes/<pezzo>.md` | il piano di un pezzo di codice (`direct`, `S1`, `final`): la risposta del modello in PLAN |
 | `encodings/encoding_K.lp` (+ `.json`) | gli encoding, numerati da 1; il json dice passo, fase, strategia e conversazione |
 | `runs/encoding_K.json` | come è andato l'encoding K su ogni istanza: esito, secondi di grounding e solving, regole ground divise per origine |
 | `runs/encoding_K.lp` | il programma che è girato: l'encoding con i template espansi com'erano in quel momento |
@@ -52,9 +52,9 @@ L'agente può scrivere file suoi (note, prove) ma non i file del framework: gli 
 
 ## I passi
 
-**Analisi.** L'agente legge il problema e le istanze, scrive il piano e sceglie con `next_step`: WRITE, l'encoding diretto (A), o DECOMPOSE, la decomposizione (B). Nella v2 questa scelta era un passo a parte con una risposta JSON `{"decompose": bool, "why": string}`. La scelta dei subtask e la colpa sono risposte del ciclo (`"implement": [...]`, `"subtask": "S2"`), senza ragionamento come ogni turno: il modello ragiona con `think`.
+**Analisi.** L'agente legge il problema e le istanze (ANALYZE), passa a PLAN quando vuole e risponde con il piano. Poi un voto sul problema e sul piano sceglie: WRITE, l'encoding diretto (A), o DECOMPOSE, la decomposizione (B). Nella v2 questa scelta era un passo a parte con una risposta JSON `{"decompose": bool, "why": string}`; nella prima v3 era il `next_step` del modello alla fine di ANALYZE. La scelta dei subtask e la colpa sono risposte del ciclo (`"implement": [...]`, `"subtask": "S2"`), senza ragionamento come ogni turno: il modello ragiona con `think`.
 
-**A: encoding diretto.** Prima l'analisi (stato ANALYZE, vedi i tool): l'agente cerca i template della libreria (`search_templates`, i k più vicini) e fa il piano. Poi, nella stessa conversazione, li applica e scrive il resto (WRITE), provando il codice con il tool `clingo`. L'encoding finale della risposta viene salvato e girato su tutte le istanze della cartella.
+**A: encoding diretto.** Prima l'analisi (stati ANALYZE e PLAN, vedi i tool): l'agente cerca i template della libreria (`search_templates`, i k più vicini) e fa il piano. Poi, in una conversazione nuova che parte dal piano, li applica e scrive il resto (WRITE), provando il codice con il tool `clingo`. L'encoding finale della risposta viene salvato e girato su tutte le istanze della cartella.
 - Un errore di clingo (sintassi, grounding) **non è un tentativo**: l'agente lo corregge subito, al massimo 3 volte di fila; poi l'encoding conta come tentativo fallito.
 - **Errori detti sull'encoding.** clingo indica righe del programma espanso, che l'agente non vede. Ogni posizione diventa la riga dell'encoding, oppure `in the rules of template tiger/S2 (applied at line 1)`. Se l'errore è in un template, il passo di correzione lo sa: può smettere di applicarlo, oppure leggerne le regole e scriverle nell'encoding, modificate, al posto della chiamata.
 - **Errori di dumbo-asp in chiaro.** Una chiamata `__apply_template__(...)` senza il punto finale si mangiava il resto del file, e l'errore di dumbo-asp mostrava tutto il file (qwen3.5:122b su ball_sort, 7 dicembre: 2 encoding). Ora l'errore dice le righe delle chiamate senza punto. Un template annidato (`no nesting=False`) è detto come tale.
@@ -139,14 +139,15 @@ Regole su `think`:
 
 | stato | quando | conversazione | procedura nel compito | tentativo |
 |---|---|---|---|---|
-| ANALYZE | quel pezzo di codice non ha ancora il piano (`notes/direct.md`, `notes/S1.md`; l'encoding finale ha la decomposizione); non ci si torna | nuova | nessuna: l'analisi in sezioni | no |
-| WRITE | il modello ci passa da ANALYZE; da solo, dal piano, se l'ultimo encoding non girava o non aveva codice | la stessa, azzerata al piano; altrimenti nuova | `write-encoding` (`apply-templates` per l'encoding finale) | no |
+| ANALYZE | quel pezzo di codice non ha ancora il piano (`notes/direct.md`, `notes/S1.md`; l'encoding finale ha la decomposizione); non ci si torna | nuova | nessuna | no |
+| PLAN | il modello ci passa da ANALYZE (o dopo `TOOL_CALLS` comandi) | la stessa | nessuna: le sezioni del piano | no |
+| WRITE | dopo il piano (per l'encoding diretto, dopo il voto); dal piano, se l'ultimo encoding non girava o non aveva codice | nuova, dal piano | `write-encoding` (`apply-templates` per l'encoding finale) | no |
 | FIX | errore di clingo o di dumbo-asp; un subtask che rompe la sua interfaccia | nuova | `fix-clingo-errors`; `apply-templates` per una chiamata a un template; nessuna per l'interfaccia | no (max 3 di fila) |
 | DEBUG | risultati sbagliati, test falliti, subtask incolpato | nuova | `debug-wrong-results` | sì |
 | GROUND | istanza o test troppo grande o lento, subtask incolpato per una run così | nuova | `reduce-grounding` | sì |
 | DONE | giusto, test passati | – | – | – |
 
-- **ANALYZE.** L'agente esplora la cartella (ls, cat, grep, clingo su un'istanza o sui fatti di un test, think) senza scrivere codice. Scrive l'analisi con `echo` in `notes/<pezzo>.md`, nelle sezioni `## Input`, `## Output`, `## Choices`, `## Derived`, `## Conditions`, `## Plan` (un'istruzione: il codice non le controlla), e passa oltre con `"next_step": "WRITE"` (o `"DECOMPOSE"`, solo per l'encoding diretto).
+- **ANALYZE e PLAN.** In ANALYZE l'agente esplora la cartella (ls, cat, grep, clingo su un'istanza o sui fatti di un test, think) senza scrivere codice, con soli comandi, e passa a PLAN con `"next_step": "PLAN"` quando vuole. In PLAN risponde con il piano, nelle sezioni `## Input`, `## Output`, `## Choices`, `## Derived`, `## Conditions`, `## Plan` (un'istruzione: il codice non le controlla); il codice lo scrive in `notes/<pezzo>.md`. Una risposta senza piano viene richiesta con un altro seed (al massimo 3 volte).
 - **FIX, DEBUG e GROUND** partono da una conversazione nuova. Hanno il compito del pezzo (con l'ultimo codice e la sua run, o l'errore), il piano ("Your plan, written before ...: follow it."), quello che chiede lo stato e la procedura.
 - **Il modello può cambiare passo** con il `next_step` di una chiamata: per esempio da WRITE a GROUND dopo una prova con `clingo`; il messaggio dopo è il compito del nuovo passo, con la sua procedura. `read_skill` resta, per una procedura che lo stato non dà.
 - **La pagina mostra gli stati.** Ogni transizione è un evento `stato` nella cronologia. Il nodo "in corso" mostra lo stato attuale, e ogni encoding mostra lo stato che l'ha scritto (`direct · DEBUG`).
@@ -235,7 +236,7 @@ Ogni ruolo ha una cartella in `core/prompts/`. `{nome}` dentro un testo viene so
 | | `agent/code.md`, `agent/search.md`, `agent/searched.md` | un encoding diretto; la richiesta di cercare i template, o le ricerche già fatte senza risultato |
 | | `agent/last.md` | dentro `code.md`/`final.md`: l'ultimo encoding sbagliato e la sua run |
 | | `agent/error.md`, `agent/from_template.md` | la correzione di un errore di clingo; quando l'errore è in un template |
-| | `agent/state_analyze.md`, `agent/decompose.md` | ANALYZE: le sezioni del piano e come passare oltre; DECOMPOSE come scelta (solo encoding diretto) |
+| | `agent/state_analyze.md`, `agent/state_plan.md`, `agent/vote_plan.md` | ANALYZE: leggere e passare a PLAN; PLAN: le sezioni del piano; il voto sul piano, diretto o decomposizione |
 | | `agent/plan.md`, `agent/earlier_plan.md` | il piano nella history; il piano dell'encoding diretto e i suoi fallimenti per il decomposer |
 | | `agent/state.md`, `agent/procedure.md` | WRITE, FIX, DEBUG, GROUND: cosa chiede lo stato, la procedura intera delle sue skill |
 | | `agent/answer_wrong_test.md`, `agent/answer_tests.md` | i campi `wrong_test` e `tests` della risposta di un subtask |

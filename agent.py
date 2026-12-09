@@ -5,13 +5,16 @@ below): the call of a tool or the answer, each with "next_step", the step the mo
 decide gives the model what to do in that step: its task and the whole procedure of its skills.
 
 The steps of a piece of code (the direct encoding, a subtask, the final encoding):
-    ANALYZE    read the folder, write the analysis in notes/<where>.md, then move to WRITE (or DECOMPOSE: direct only);
-               once out of it, never back
+    ANALYZE    read the folder: commands only, next_step ANALYZE to stay, PLAN to move on (the model decides;
+               after TOOL_CALLS calls the code moves it)
+    PLAN       answer the plan, which the code writes in notes/<where>.md; the history is then reset to the plan, and
+               never back to ANALYZE. For the direct encoding a vote then chooses: WRITE it, or DECOMPOSE
     WRITE      write the code (write-encoding; apply-templates for the final encoding)
     FIX        a clingo error (fix-clingo-errors, apply-templates): not an attempt (ERROR_FIXES in a row at most)
     DEBUG      wrong results (debug-wrong-results): an attempt
     GROUND     too large or too slow (reduce-grounding): an attempt
     DECOMPOSE  the decomposition (core/decomposition.py): the subtasks as tested templates, then the final encoding
+               (the plan of the final encoding is the decomposition: it starts in WRITE)
     DONE       right
 A tool call whose next_step is another step of work moves the conversation to it. An answer ends the conversation: its
 code runs, and the run corrects the step the model proposed: a code that does not run goes to FIX, a right one to
@@ -45,7 +48,7 @@ from core.templater import applied_templates, expand, located, unwrapped
 from core.vote import VOTES, vote
 from support.workers import Workers
 
-TOOL_CALLS = int(env("TOOL_CALLS", "12"))  # tool calls in one step; then only the answer can be written
+TOOL_CALLS = int(env("TOOL_CALLS", "12"))  # tool calls in one step (ANALYZE, PLAN, ...); then it moves on, or only the answer can be written
 MAX_ATTEMPTS = int(env("MAX_ATTEMPTS", "5"))  # attempts (runs with wrong results) of one piece of code
 ERROR_FIXES = int(env("ERROR_FIXES", "3"))  # fixes of clingo errors in a row; then the code counts as an attempt
 RESULT_CHARS = int(env("RESULT_CHARS", "6000"))  # a tool result longer than this is cut (not cat's)
@@ -55,7 +58,7 @@ TOOL_SOLVE = int(env("TOOL_SOLVE", "30"))  # seconds of solving of a run of the 
 MAX_CHARS = int(env("MAX_CHARS", "2048"))  # the most characters of a text field of a message (the schema's maxLength)
 MODELS, ATOMS = 3, 80  # answer sets shown by the tool clingo, atoms shown of each
 LIBRARY = ROOT / "core" / "library" / "templates.yaml"
-WORK = ("ANALYZE", "WRITE", "FIX", "DEBUG", "GROUND")  # the steps a tool call can move to (ANALYZE only before the plan)
+WORK = ("ANALYZE", "PLAN", "WRITE", "FIX", "DEBUG", "GROUND")  # the steps a tool call can move to (steps: which, where)
 ACT = {"WRITE": "Write the code now, following your analysis",  # what each step asks, before its procedure
        "FIX": "Fix the error, changing only what it needs",
        "DEBUG": "Find the rule at fault and fix it: the code must be right on every case",
@@ -74,7 +77,7 @@ INSTANCE = "the name of an instance (e.g. c1 for instances/c1.lp), or empty for 
 
 # ---------------------------------------------------------------- the tool calls
 
-Step = Literal["ANALYZE", "WRITE", "FIX", "DEBUG", "GROUND", "DECOMPOSE", "DONE"]
+Step = Literal["ANALYZE", "PLAN", "WRITE", "FIX", "DEBUG", "GROUND", "DONE"]
 
 
 class Call(BaseModel):
@@ -155,6 +158,11 @@ class Think(Call):
 class Answer(Call):
     """Your answer, which ends the step."""
     tool: Literal["answer"]
+
+
+class Planned(Answer):
+    """Your answer, which ends the step: the plan."""
+    plan: str = Field(description="your plan, in the sections the task asks for")
 
 
 class Code(Answer):
@@ -286,7 +294,13 @@ class Agent:
     # ------------------------------------------------------------ the main loop: the direct encoding
 
     def direct(self) -> int | None:
-        """The direct encoding, step after step, until it is right or the model (or the vote) chooses DECOMPOSE."""
+        """The direct encoding: its plan (ANALYZE, PLAN) and the vote on it, WRITE or DECOMPOSE; then step after step,
+        until it is right or the vote after a wrong one (or MAX_ATTEMPTS) chooses DECOMPOSE."""
+        if not self.plan("direct"):
+            self.planned("direct", self.subject("direct", "ANALYZE"))
+            if not self.write_directly():
+                self.state("direct", "DECOMPOSE")
+                return decomposition.decomposed(self)
         state = self.start_state("direct")
         while True:
             k, result, proposed = self.encoded("direct", state)
@@ -306,7 +320,10 @@ class Agent:
                 return decomposition.decomposed(self)
 
     def once(self, where: str) -> int | None:
-        """An encoding of where (direct, final) written once: until it runs, right or wrong."""
+        """An encoding of where (direct, final) written once, from its plan (made first when there is none, without
+        a vote): until it runs, right or wrong."""
+        if not self.plan(where):
+            self.planned(where, self.subject(where, "ANALYZE"))
         state = self.start_state(where)
         while True:
             k, result, proposed = self.encoded(where, state)
@@ -316,19 +333,17 @@ class Agent:
 
     def encoded(self, where: str, state: str) -> tuple[int | None, dict | None, str]:
         """One step on an encoding (direct, final): the conversation, then the code of its answer saved (encodings/)
-        and run on the instances (runs/). The encoding, its run and the step the model proposed (no encoding when it
-        moved to DECOMPOSE). After an answer without code, the step is asked with another seed (the seed + 100 n)."""
+        and run on the instances (runs/). The encoding, its run and the step the model proposed. After an answer
+        without code, the step is asked with another seed (the seed + 100 n)."""
         seed, n = self.llm.seed, self.empty.get(where, 0)
         self.llm.seed = seed + 100 * n
         try:
             answer, state, path = self.step(where, state, self.subject(where, state), Code)
         finally:
             self.llm.seed = seed
-        if answer is None and state == "DECOMPOSE":
-            return None, None, "DECOMPOSE"
         code = answer.code.strip() if answer else ""
         self.empty[where] = 0 if code else n + 1
-        wrote = "WRITE" if state == "ANALYZE" else state
+        wrote = state
         info = {"step": ("code" if where == "direct" else "final") + ("_error" if wrote == "FIX" else ""), "phase": where,
                 "state": wrote, "strategy": answer.strategy if answer else "", "conversation": path, "templates": applied_templates(code)}
         k = self.folder.add_encoding(code or f"% {NO_CODE}", info)
@@ -358,11 +373,41 @@ class Agent:
         return state_of(run_skills(result), "WRITE"), True
 
     def start_state(self, where: str) -> str:
-        """The step a piece of code starts in: ANALYZE without its plan (notes/; for the final encoding the
-        decomposition is its plan), else DEBUG or GROUND after a wrong run, else WRITE."""
-        if not self.plan(where):
-            return "ANALYZE"
+        """The step the code of a piece starts in, after its plan: DEBUG or GROUND after a wrong run, else WRITE."""
         return state_of(run_skills(self.last_run(where)), "WRITE")
+
+    def planned(self, where: str, subject: str, llm: LLM | None = None) -> str:
+        """ANALYZE and PLAN, one conversation: the model reads what it needs (the history fills with it), moves to
+        PLAN and answers its plan, which the code writes in notes/<where>.md: from then on every step on that code
+        starts from the plan, with a new history. An answer without a plan is asked again with another seed (the seed
+        + 100 n), ERROR_FIXES times at most. The failures shown from then on are those after this plan."""
+        llm = llm or self.llm
+        seed, plan = llm.seed, ""
+        for n in range(ERROR_FIXES + 1):
+            llm.seed = seed + 100 * n
+            try:
+                answer, _, _ = self.step(where, "ANALYZE", subject, Planned, llm)
+            finally:
+                llm.seed = seed
+            plan = answer.plan.strip() if answer else ""
+            if plan:
+                break
+            self.folder.event("error", f"{where}: the answer has no plan: asked again")
+        if plan:
+            self.folder.write(notes_of(where), plan)
+        self.since[where] = len(self.failures_of(where))
+        self.folder.event("step", f"{where}: " + (f"the plan is written in {notes_of(where)}" if plan else "no plan"))
+        return plan
+
+    def write_directly(self) -> bool:
+        """The vote on the plan of the direct encoding: write it directly (True) or decompose the problem."""
+        question = prompt("agent", "vote_plan", problem=self.folder.problem(), notes=notes_of("direct"),
+                          written_plan=self.plan("direct") or "(no plan)")
+        found = vote(self.llm, self.system(), question, "write_directly", self.votes)
+        n = self.folder.add_vote(found | {"after": "plan"})
+        self.folder.event("vote", f"vote {n}: write directly with probability {found['p']} ({found['answers']}): "
+                          f"{'write it directly' if found['decision'] else 'decompose'}", p=found["p"])
+        return found["decision"]
 
     def failed(self, k: int, result: dict, phase: str, subtask: str | None = None) -> None:
         """Record encoding k (wrong results, or clingo errors left) as a failed attempt."""
@@ -395,12 +440,14 @@ class Agent:
         return self.code_text(state) if where == "direct" else decomposition.final_text(self)
 
     def decide(self, where: str, state: str, skills_: list[str] | None = None, answer: dict | None = None) -> str:
-        """What the model does in a step: ANALYZE, the analysis to write in notes/ and where to move next; the other
-        steps, what they ask and the whole procedure of their skills (skills_, else those of the step: of the last
-        run for FIX, DEBUG and GROUND). answer: the fields of the answer of a subtask (answer_wrong_test, answer_tests)."""
-        notes = notes_of(where)
+        """What the model does in a step: ANALYZE, read and move to PLAN; PLAN, the plan to answer, in sections; the
+        other steps, what they ask and the whole procedure of their skills (skills_, else those of the step: of the
+        last run for FIX, DEBUG and GROUND). answer: the fields of the answer of a subtask (answer_wrong_test,
+        answer_tests)."""
         if state == "ANALYZE":
-            return prompt("agent", "state_analyze", notes=notes, decompose=where == "direct")
+            return prompt("agent", "state_analyze")
+        if state == "PLAN":
+            return prompt("agent", "state_plan", notes=notes_of(where))
         names = skills_ if skills_ is not None else self.skills_of(where, state)
         procedure = {"procedure": bool(names), "names": ", ".join(names), "text": procedure_text(names)}
         return prompt("agent", "state", act=ACT[state], **procedure, **(answer or ENCODING))
@@ -456,30 +503,32 @@ class Agent:
              skills_: list[str] | None = None, fields: dict | None = None) -> tuple[Answer | None, str | None, str]:
         """One conversation, on a piece of code (where) from a step (None: a decision, with no steps): the turns of the
         LLM until it answers, TOOL_CALLS tool calls at most in each step (then only the answer can be written). A tool
-        call whose next_step is another step of work moves the conversation to it (decide gives what it asks, with
-        the skills of that step; skills_ are those of the first). The history: in ANALYZE it fills with what the model
-        reads; when it moves on with a new plan written (notes/<where>.md, other than the one the step started from or
-        last reset to), the history is reset to the task and the plan, which stays until the answer, and the count of
-        the calls starts again. Once out of ANALYZE the model never goes back to it (steps: the schema has no ANALYZE
-        after it): it goes on with the code, or with the decomposition it chose in ANALYZE (on 2026-12-09, going back,
-        gemma4 rewrote its plan every few minutes and never wrote the code). A move without a new plan keeps the
-        history and the count. The failures of the code stay in the task of every step until the new plan
-        (attempts); DECOMPOSE (from ANALYZE, direct only) ends it. The answer (None when there is none), the step it ended in, the path of the
-        saved conversation."""
+        call whose next_step is another step of work it allows (steps) moves the conversation to it (decide gives what
+        it asks, with the skills of that step; skills_ are those of the first). In ANALYZE every message is a command
+        (no answer) whose next_step is ANALYZE or PLAN: the model stays in ANALYZE as long as it names it, and moves to
+        PLAN when it says so (after TOOL_CALLS calls the code moves it); PLAN counts its calls again. In ANALYZE and PLAN the
+        history fills with what the model reads; the plan they answer (planned) is the start of every later step on
+        that code, with a new history, and the model never goes back to ANALYZE (on 2026-12-09, going back, gemma4
+        rewrote its plan every few minutes and never wrote the code). The answer (None when there is none), the step
+        it ended in, the path of the saved conversation."""
         llm = llm or self.llm
         if state:
             self.state(where, state)
         messages = self.opening(where, state, subject, skills_, fields)
         done: dict[str, str] = {}  # the calls since the last echo: a call made again is not run
-        calls, before = 0, self.plan(where)  # before: the plan the step started from (a new plan differs from it)
+        calls = 0
         while True:
+            if calls >= TOOL_CALLS and state == "ANALYZE":  # enough reading: the plan
+                state, calls = "PLAN", 0
+                self.state(where, state, f"{TOOL_CALLS} calls of analysis")
+                messages.append({"role": "user", "content": self.decide(where, state)})
             last = calls >= TOOL_CALLS
             if last:
                 messages.append({"role": "user", "content": LAST})
-            call = self.turn(llm, messages, ([] if last else TOOLS) + [answer], "last (answer only)" if last else str(calls + 1),
-                             self.steps(where, state))
-            if isinstance(call, Answer) or (call is None and last):
-                return call, state, self.folder.save_conversation(where, messages)
+            classes = TOOLS if state == "ANALYZE" else ([] if last else TOOLS) + [answer]  # ANALYZE: only commands
+            call = self.turn(llm, messages, classes, "last (answer only)" if last else str(calls + 1), self.steps(where, state))
+            if isinstance(call, Answer) or (call is None and last):  # the conversation of a plan is saved apart
+                return call, state, self.folder.save_conversation(f"{where}_plan" if state == "PLAN" else where, messages)
             calls += 1
             if call is None:
                 messages.append({"role": "user", "content": UNREAD})
@@ -487,16 +536,8 @@ class Agent:
             result, kept = self.execute(call, llm, messages, done)
             messages.append({"role": "user", "content": f"Result of {call.tool}:\n{result}"} | kept)
             moved = self.moved(where, state, call.next_step)
-            if moved == "DECOMPOSE":
-                return None, moved, self.folder.save_conversation(where, messages)
-            if moved != state and state == "ANALYZE" and self.plan(where) and self.plan(where) != before:  # a new plan: reset
-                self.folder.save_conversation(f"{where}_plan", messages)
-                self.since[where] = len(self.failures_of(where))  # the failures stay until the new plan
-                state, calls, before = moved, 0, self.plan(where)
-                self.state(where, state, "the model moved; the history is reset to the plan")
-                messages = self.opening(where, state, subject, None, fields)
-            elif moved != state:  # on to another step of the code: the calls go on counting
-                state = moved
+            if moved != state:  # PLAN counts its calls again; the other moves go on counting
+                state, calls = moved, 0 if moved == "PLAN" else calls
                 self.state(where, state, "the model moved")
                 messages.append({"role": "user", "content": self.decide(where, state, None, fields)})
 
@@ -504,7 +545,7 @@ class Agent:
         """The history a step starts from: the system prompt and one message with the files of the folder, the subject
         of the step, the plan (notes/<where>.md, when written: it stays until the code is written) and what the step
         asks."""
-        plan = self.plan(where) if state and state != "ANALYZE" else ""
+        plan = self.plan(where) if state and state not in ("ANALYZE", "PLAN") else ""
         text = (f"The files of the problem folder (your memory):\n{self.folder.listing()}\n\n{subject}\n" +
                 (prompt("agent", "plan", notes=notes_of(where), written_plan=plan) if plan else "") +
                 (self.decide(where, state, skills_, fields) if state else ""))
@@ -529,23 +570,20 @@ class Agent:
         return decomposition.decomposition_text(found) if found else ""
 
     def steps(self, where: str, state: str | None) -> tuple[str, ...] | None:
-        """The steps a message can name in a step (the schema's enum): in ANALYZE, ANALYZE and WRITE, and DECOMPOSE for
-        the direct encoding; after it, the steps of the code and DONE: once the plan is written the model goes on with
-        the code, or with the decomposition, and never back. A decision has no steps (None: all)."""
+        """The steps a message can name in a step (the schema's enum): in ANALYZE, ANALYZE and PLAN; in PLAN, PLAN (its
+        answer ends it); after the plan, the steps of the code and DONE, never back. A decision has no steps (None)."""
         if state is None:
             return None
-        if state == "ANALYZE":
-            return ("ANALYZE", "WRITE") + (("DECOMPOSE",) if where == "direct" else ())
-        return tuple(s for s in WORK if s != "ANALYZE") + ("DONE",)
+        if state in ("ANALYZE", "PLAN"):
+            return ("ANALYZE", "PLAN") if state == "ANALYZE" else ("PLAN",)
+        return ("WRITE", "FIX", "DEBUG", "GROUND", "DONE")
 
     def moved(self, where: str, state: str | None, proposed: str) -> str | None:
-        """The step a tool call moves to: the one the model proposed among the steps of work it allows (steps; not back
-        to ANALYZE), or DECOMPOSE from ANALYZE for the direct encoding; DONE needs a right run, so a tool call does not
-        move to it. A decision has no steps."""
+        """The step a tool call moves to: the one the model proposed, when the step allows it (steps) and it is a step
+        of work; DONE needs a right run, so a tool call does not move to it. A decision has no steps."""
         if state is None:
             return None
-        allowed = self.steps(where, state)
-        return proposed if proposed in allowed and (proposed in WORK or proposed == "DECOMPOSE") else state
+        return proposed if proposed in self.steps(where, state) and proposed in WORK else state
 
     def turn(self, llm: LLM, messages: list[dict], classes: list[type[Call]], label: str,
              steps: tuple[str, ...] | None = None) -> Call | None:

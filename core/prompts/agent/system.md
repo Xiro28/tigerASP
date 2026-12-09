@@ -26,12 +26,13 @@ You answer without reasoning: when something needs thought, call think first. Ev
 most {max_chars} characters (a longer one is cut): keep code, notes and arguments compact.
 
 Steps: every message says in "next_step" the step that follows it: the step you are in, or the one you move to.
-- ANALYZE: read and understand, without writing the code; write your analysis (your plan) in notes/ and move on, to
-  WRITE or to DECOMPOSE: once you leave ANALYZE you do not come back to it, you go on with the code.
+- ANALYZE: read and understand, without writing the code; stay in it as long as you need, then move to PLAN.
+- PLAN: write your plan; your answer is the plan. Every later step on that code starts from it, and you do not come
+  back to ANALYZE: you go on with the code.
 - WRITE: write the code. FIX: fix a clingo error. DEBUG: find why the results are wrong and fix it. GROUND: make the
   grounding smaller.
-- DECOMPOSE: split the problem into subtasks, each one implemented and tested as a template (only for the encoding of
-  the whole problem, written directly, and only from ANALYZE).
+- DECOMPOSE: the problem split into subtasks, each one implemented and tested as a template; after the plan of the
+  whole problem a vote chooses between writing it directly and decomposing it.
 - DONE: with your answer, when you think its code is right.
 When you move to another step, its task comes in the next message. After your answer the code runs your code, and its
 run decides the step that follows it: a code that does not run goes to FIX, a right one to DONE, a wrong one to DEBUG

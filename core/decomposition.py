@@ -95,7 +95,7 @@ def choose(agent, found: Decomposition) -> list[str]:
 
 def implement(agent, subtask: Subtask, llm, blamed: dict | None = None, skills: list[str] = ()) -> bool:
     """A subtask implemented as a template on its tests, in the steps of agent.py: True when they pass. It starts in
-    ANALYZE (WRITE when its analysis exists); blamed (blamed_fields): the final encoding whose failure was put on it,
+    ANALYZE and PLAN (planned; WRITE when its plan exists); blamed (blamed_fields): the final encoding whose failure was put on it,
     and it starts in DEBUG or GROUND (skills: those of that run) from its last code, adding a test of its own for the
     case its tests miss. After each answer the code corrects the step: FIX when the code cannot be used (WRITE when it
     has none; ERROR_FIXES in a row), DEBUG or GROUND when its tests fail (an attempt, MAX_ATTEMPTS), DONE when they pass.
@@ -108,7 +108,9 @@ def implement(agent, subtask: Subtask, llm, blamed: dict | None = None, skills: 
     answer_class = code_answer(fields)
     problems, errors, attempts = "", 0, 0
     reading = list(skills or ["debug-wrong-results"]) if blamed else None
-    state = a.state_of(reading, "DEBUG") if blamed else ("WRITE" if (agent.folder.path / a.notes_of(subtask.id)).exists() else "ANALYZE")
+    if not blamed and not (agent.folder.path / a.notes_of(subtask.id)).exists():  # first its plan (ANALYZE, PLAN)
+        agent.planned(subtask.id, implement_text(agent, subtask, last, problems, blamed), llm)
+    state = a.state_of(reading, "DEBUG") if blamed else "WRITE"
     while True:
         answer, _, _ = agent.step(subtask.id, state, implement_text(agent, subtask, last, problems, blamed), answer_class, llm, reading, fields)
         strategy = (answer.strategy if answer else "") or "-"

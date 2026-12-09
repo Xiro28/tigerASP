@@ -267,21 +267,23 @@ WRITE    procedure write-encoding (apply-templates in the final encoding)
 The decomposition is a second file. The run on the instances, the events of the page and the workers moved to `support/`, and the baseline to `baseline/`.
 
 ### next_step: the model proposes, the code corrects
-- Every message says the step after it: ANALYZE, WRITE, FIX, DEBUG, GROUND, DECOMPOSE or DONE.
-- A tool call with another step moves the conversation to it. DECOMPOSE (direct encoding only, from ANALYZE) ends the conversation. DONE does not move.
-- After the plan the model goes on with the code or the decomposition, never back to ANALYZE: the schema of each turn has only the steps that can follow (ANALYZE: ANALYZE, WRITE, DECOMPOSE for direct; after: WRITE, FIX, DEBUG, GROUND, DONE).
+- Every message says the step after it: ANALYZE, PLAN, WRITE, FIX, DEBUG, GROUND or DONE.
+- A tool call with another step moves the conversation to it. DONE does not move.
+- ANALYZE: commands only, next_step ANALYZE or PLAN; the model moves to PLAN when it wants (after `TOOL_CALLS` the code moves it). PLAN: its answer is the plan, which the code writes in `notes/<where>.md`.
+- After the plan of the direct encoding, a vote (`write_directly`, N answers, majority) chooses WRITE or DECOMPOSE. Subtasks plan without a vote.
+- After the plan, never back to ANALYZE: the schema of each turn has only the steps that can follow (ANALYZE: ANALYZE, PLAN; PLAN: PLAN; after: WRITE, FIX, DEBUG, GROUND, DONE).
 - Every text field of the schema has `maxLength` `MAX_CHARS` (2048, characters taken as tokens): the grammar closes the string, so a message never runs on to the timeout.
 - The answer ends the conversation, and the run of its code decides the next step:
   - does not run: FIX (without code: WRITE), not an attempt, `ERROR_FIXES` in a row;
   - right: DONE;
   - wrong: an attempt, then DEBUG or GROUND;
   - after a wrong direct encoding, the vote chooses between fixing it and DECOMPOSE, as in v2; after `MAX_ATTEMPTS`, DECOMPOSE.
-- The analysis A/B is no longer a separate decision: it is the `next_step` with which ANALYZE ends (WRITE or DECOMPOSE).
+- The analysis A/B is the vote on the plan.
 - The choice of the subtasks and the blame are answers of the loop.
 
 ### The history and the plan
 - In ANALYZE the history fills with what the model reads.
-- The plan is the analysis the model writes in `notes/<where>.md`. When the model moves on with it, the history is reset to the task and the plan.
+- The plan is the answer of PLAN, written in `notes/<where>.md`. After it, the history is reset to the task and the plan.
 - The plan stays until the end of the writing step, and in every later step on that code.
 - No way back to ANALYZE after the plan (gemma4, going back, rewrote the plan of S1 every few minutes and never wrote its code). Only a new plan (other than the last one) resets the history, and only a reset starts the count of the tool calls again: gemma4 rewrote the same plan and moved back and forth 2,200 times.
 - The failures stay in the task until the new plan.

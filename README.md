@@ -5,7 +5,7 @@ tigerASP writes ASP encodings for clingo from the text of a combinatorial proble
 The specification is [docs/pipeline_v2_finale.md](docs/pipeline_v2_finale.md). The implementation, step by step with real excerpts, is [docs/pipeline.md](docs/pipeline.md); the same in Italian, for the web page, is [docs/come_funziona.md](docs/come_funziona.md). The diagram is `architecture.svg`.
 
 ```
-ANALYZE (the plan; next_step WRITE or DECOMPOSE) ─► A: direct encoding ─► run on the instances ─► correct: done
+ANALYZE ─► PLAN ─► vote write_directly ─► A: direct encoding ─► run on the instances ─► correct: done
                │ clingo error: fixed at once (ERROR_FIXES=3 in a row), not an attempt
                │ wrong: attempt F<n> ─► vote {"continue_fixing": bool} × VOTES (majority)
                │        ├─ true: another direct encoding, told "Attempts done: N. List of failures: - F1: ..."
@@ -21,11 +21,13 @@ ANALYZE (the plan; next_step WRITE or DECOMPOSE) ─► A: direct encoding ─�
 Each message of the agent is one JSON object under a schema the server enforces as a grammar: a tool call,
 `{"tool": "cat", "next_step": "ANALYZE", "path": ...}`, or the answer, `{"tool": "answer", "next_step": ..., "strategy":
 ..., "code": ...}` (the server's own tool calls are not used). `next_step` is the step the model wants next: ANALYZE,
-WRITE, FIX, DEBUG, GROUND, DECOMPOSE, DONE. A tool call moves the conversation to its step; the run of an answer's code
+PLAN, WRITE, FIX, DEBUG, GROUND, DONE. A tool call moves the conversation to its step; the run of an answer's code
 corrects it (does not run: FIX; right: DONE; wrong: DEBUG or GROUND, an attempt; after a wrong direct encoding, the
-vote or DECOMPOSE). The task of a step holds the whole procedure of its skill. In ANALYZE the model writes its plan in
-`notes/<where>.md`; then the history is reset to the task and the plan, which stays until the code is written; after the plan the model goes
-on with the code or the decomposition, never back to ANALYZE (the schema of each turn has only the steps that can follow).
+vote or DECOMPOSE). The task of a step holds the whole procedure of its skill. In ANALYZE the model reads (commands only,
+next_step ANALYZE or PLAN) and moves to PLAN when it wants; its answer in PLAN is the plan, written in `notes/<where>.md`.
+For the direct encoding a vote on the plan chooses WRITE or DECOMPOSE. Then the history is reset to the task and the
+plan, which stays until the code is written; never back to ANALYZE (the schema of each turn has only the steps that
+can follow).
 Every text field of a message is at most `MAX_CHARS` (2048) characters, a `maxLength` of the schema. The failures stay in the task until the new plan. The
 decomposer starts from the direct plan and its failures; then the decomposition is the plan of the final encoding.
 A subtask never defines what it reads (a state: `state/3` in, `next/3` out). A test the agent says is wrong

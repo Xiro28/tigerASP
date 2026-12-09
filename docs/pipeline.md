@@ -52,7 +52,7 @@ This step writes the encoding of the problem of problem.md.
 This is the step ANALYZE: do not write the code yet. ...
 ```
 
-**The loop and next_step.** Every message of the model, a tool call or the answer, holds `next_step`: one of `ANALYZE`, `WRITE`, `FIX`, `DEBUG`, `GROUND`, `DECOMPOSE`, `DONE`, the step that follows it. This is gemma4:31b on laia-3, 2026-12-09, at the first turn of ANALYZE:
+**The loop and next_step.** Every message of the model, a tool call or the answer, holds `next_step`: one of `ANALYZE`, `PLAN`, `WRITE`, `FIX`, `DEBUG`, `GROUND`, `DONE`, the step that follows it. This is gemma4:31b on laia-3, 2026-12-09, at the first turn of ANALYZE:
 
 ```
 {"tool": "cat", "next_step": "ANALYZE", "path": "problem.md"}
@@ -60,12 +60,20 @@ This is the step ANALYZE: do not write the code yet. ...
 
 The model proposes the step and the code corrects it:
 
-- **A tool call** whose `next_step` is another step of work moves the conversation to that step. The next message is the task of the new step, with its procedure. The schema of each turn allows only the steps that can follow: in `ANALYZE`, `ANALYZE` and `WRITE`, plus `DECOMPOSE` for the encoding of the whole problem; after it, `WRITE`, `FIX`, `DEBUG`, `GROUND` and `DONE`. So once the plan is written the model goes on with the code, or with the decomposition, and never back to `ANALYZE` (the code ignores such a move too). `DECOMPOSE` ends the conversation and starts the decomposition. `DONE` on a tool call does not move: only a right run is done.
+- **A tool call** whose `next_step` is another step of work moves the conversation to that step. The next message is the task of the new step, with its procedure. The schema of each turn allows only the steps that can follow:
+
+  | step | messages | `next_step` |
+  |---|---|---|
+  | `ANALYZE` | commands only (no answer) | `ANALYZE`, `PLAN` |
+  | `PLAN` | commands, or the answer with the plan | `PLAN` |
+  | `WRITE`, `FIX`, `DEBUG`, `GROUND` | commands, or the answer with the code | `WRITE`, `FIX`, `DEBUG`, `GROUND`, `DONE` |
+
+  The model stays in `ANALYZE` as long as it names it and moves to `PLAN` when it says so; after `TOOL_CALLS` (12) commands the code moves it. After the plan it never goes back to `ANALYZE` (the code ignores such a move too). `DONE` on a tool call does not move: only a right run is done. `DECOMPOSE` is never the model's move: a vote chooses it (below and §5).
 - **The answer** ends the conversation. Its code is saved and run, and the run decides the step that follows, whatever `next_step` says: a code that does not run goes to `FIX` (an answer without code to `WRITE`, with another seed); a right one to `DONE`; a wrong one is an attempt, and goes to `DEBUG`, or to `GROUND` when an instance is too large or too slow. After a wrong encoding of the whole problem, the vote chooses between fixing it and `DECOMPOSE` (§5); after `MAX_ATTEMPTS` (5) attempts it decomposes.
 
-Each step is an event; a move made by the model reads `direct: WRITE (the model moved; the history is reset to the plan)`.
+Each step is an event; a move made by the model reads `direct: PLAN (the model moved)`.
 
-**The history and the plan.** In ANALYZE the history fills with what the model reads. The analysis, the plan, is a file the model writes with `echo` in `notes/<where>.md`, before it moves on. When it moves out of ANALYZE with its plan written, the history is reset: the system prompt and one message with the files, the task of the step, the plan and what the new step asks. The plan stays in the history until the answer. Every later step on the same code starts the same way, with the plan:
+**The history and the plan.** ANALYZE and PLAN are one conversation. In ANALYZE the history fills with what the model reads, and in PLAN it is still there. The answer of PLAN is the plan, `{"tool": "answer", "next_step": "PLAN", "plan": "## Input\n..."}`, and the code writes it in `notes/<where>.md`. An answer without a plan is asked again with another seed, `ERROR_FIXES` (3) times at most. Then the history is reset: WRITE starts from the system prompt and one message with the files, the task of the step, the plan and what WRITE asks. The plan stays in the history until the answer. Every later step on the same code starts the same way, with the plan:
 
 ```
 Your plan, written before (it is in notes/direct.md when you wrote it): follow it.
@@ -73,9 +81,20 @@ Your plan, written before (it is in notes/direct.md when you wrote it): follow i
 ...
 ```
 
-After the plan there is no way back to ANALYZE: the model goes on with the code it planned, or with the decomposition it chose. The conversation of ANALYZE is saved apart, so the reset loses nothing on the page.
+**The vote on the plan.** For the encoding of the whole problem, the plan is followed by a vote (§5, the same mechanism as the vote after a wrong encoding): `VOTES` (3) independent answers to the problem and the plan, with the schema `{"write_directly": {"type": "boolean"}}`:
 
-Only a new plan resets the history: one that differs from the plan the step started from. The count of the tool calls starts again only at a reset, never at a move. Why: on 2026-12-09 gemma4:31b, implementing a subtask of ball_sort, ran clingo with `"next_step": "ANALYZE"` right after the reset, wrote the same plan again and moved to WRITE. The reset gave the same history as before, the cache gave the same answer, and the count started again at every move: 2,200 rounds and 8,800 turns in 90 minutes, until the run was stopped. With the reset only on a new plan, gemma4:31b went back to ANALYZE and wrote a new plan for subtask S1 every few minutes, and never wrote its code; from then on there is no way back.
+```
+Decide: write the encoding directly, when it can be written and checked in one piece, or decompose the problem into
+subtasks first, when it has several parts that are hard to get right together: each subtask then becomes a tested
+template, and the final encoding applies them. Answer in JSON: {"write_directly": true} to write it directly,
+{"write_directly": false} to decompose.
+```
+
+A majority of `true` goes to WRITE; otherwise to DECOMPOSE. A subtask, and the command `code`, plan without a vote.
+
+After the plan there is no way back to ANALYZE: the model goes on with the code. The conversation of ANALYZE and PLAN is saved apart (`<n>_direct_plan.json`), so the reset loses nothing on the page.
+
+Why: on 2026-12-09 gemma4:31b, implementing a subtask of ball_sort, ran clingo with `"next_step": "ANALYZE"` right after the reset, wrote the same plan again and moved to WRITE. The reset gave the same history as before, the cache gave the same answer, and the count started again at every move: 2,200 rounds and 8,800 turns in 90 minutes, until the run was stopped. With the reset only on a new plan, gemma4:31b went back to ANALYZE and wrote a new plan for subtask S1 every few minutes, and never wrote its code. The plan was then a file the model wrote with `echo` during ANALYZE, and the choice between WRITE and DECOMPOSE its own `next_step`; now the plan is an answer of its own step, and the choice a vote.
 
 **The failures stay until the new plan.** The task of every step lists the failed attempts of its code (`Attempts done: 2. List of failures since your last plan:`), those after the last plan. A new plan drops the failures before it.
 
@@ -96,7 +115,7 @@ The decomposition (subtasks/), output reach/1:
 - S1: the nodes reached from the origin. reached(X) for every node X on a path from origin(O) In: link/2, origin/1. Visible: reached/1.
 ```
 
-Each subtask writes its own plan in ANALYZE.
+Each subtask writes its own plan in ANALYZE and PLAN.
 
 **Tool turns.** Each message of the agent is one JSON object: the call of one tool, or its answer (below, "Tool calls as JSON"). The LLM calls tools until it writes the answer, for at most `TOOL_CALLS` (12) calls. Then one more turn is sent, with the message:
 
@@ -190,8 +209,9 @@ The system prompt lists the skills, one line each (`- fix-clingo-errors: when cl
 
 | state | when the code enters it | conversation | procedure in the task | counts as an attempt |
 |---|---|---|---|---|
-| ANALYZE | the piece of code (`direct`, `S1`, ...) has no plan yet; or the model moves to it | new; or the same | none: the analysis sections | no |
-| WRITE | the model moves to it from ANALYZE; or alone, from the plan, when the last encoding did not run or had no code | the same, reset to the plan; else new | `write-encoding` (`apply-templates` for the final encoding) | no |
+| ANALYZE | the piece of code (`direct`, `S1`, ...) has no plan yet | new | none | no |
+| PLAN | the model moves to it from ANALYZE (or `TOOL_CALLS` commands of ANALYZE) | the same | none: the plan's sections | no |
+| WRITE | after the plan (for the direct encoding, the vote); or from the plan, when the last encoding did not run or had no code | new, from the plan | `write-encoding` (`apply-templates` for the final encoding) | no |
 | FIX | clingo or dumbo-asp error; a subtask that breaks its interface | new | `fix-clingo-errors`; `apply-templates` for a template call; both for an error inside a template's rules; none for an interface | no (`ERROR_FIXES` in a row) |
 | DEBUG | wrong results; failing tests; a blamed subtask | new | `debug-wrong-results` | yes |
 | GROUND | an instance or a test too large or too slow; a subtask blamed for such a run | new | `reduce-grounding` (plus `debug-wrong-results` when other instances are wrong too) | yes |
@@ -201,17 +221,23 @@ ANALYZE ends its task with this message:
 
 ```
 This is the step ANALYZE: do not write the code yet. Read what you need (ls, cat, grep), run clingo on an instance or
-on the facts of a test to see them, and call think when something needs thought. Then write your analysis with echo
-in notes/direct.md, in these sections, each under its own heading:
+on the facts of a test to see them, and call think when something needs thought. Each message is one command: with
+"next_step": "ANALYZE" you stay in this step; when you know enough to plan the code, move on with "next_step": "PLAN".
+```
+
+When the model moves to PLAN, the next message is:
+
+```
+This is the step PLAN: write your plan of the code, in these sections, each under its own heading:
 ## Input
 ...
 ## Plan
 the rules in the order you will write them, the templates you will apply, and how you will check the code.
-With that echo, move on: "next_step": "WRITE", to write the code, or "DECOMPOSE", to decompose the problem into
-subtasks first. ...
+You can still read or run what you need. Then answer, with "tool": "answer", "next_step": "PLAN" and "plan": the
+sections. The plan is saved in notes/direct.md, and every later step on this code starts from it.
 ```
 
-The sections are an instruction: the code does not check them. When the model moves to WRITE, the history is reset to the task and the plan (above), followed by:
+The sections are an instruction: the code does not check them. WRITE starts from the task and the plan (above), followed by:
 
 ```
 Write the code now, following your analysis.
@@ -236,23 +262,23 @@ FIX, DEBUG and GROUND start a new conversation. Their task holds three things:
 | DEBUG | "Find the rule at fault and fix it: the code must be right on every case" |
 | GROUND | "Make its grounding smaller, and fix what is wrong: it must be right, and in time, on every case" |
 
-`notes/` stays the agent's own folder, which `echo` can write. The analysis is its note, and a later step may update it.
+`notes/` stays the agent's own folder, which `echo` can write. The plan is one of its notes, and a later step may update it.
 
 **The code chooses the first state from the folder.** For the direct and the final encoding:
-- ANALYZE when there is no plan (the final encoding has the decomposition);
+- ANALYZE and PLAN when there is no plan (the final encoding has the decomposition);
 - else DEBUG or GROUND when the last encoding of the phase ran with wrong results;
 - else WRITE.
 
-Inside a step, a clingo error leads to FIX, and an answer without code to WRITE again with another seed. A subtask starts in ANALYZE, or in WRITE when its notes exist. A blamed subtask starts in DEBUG, or in GROUND when the final run it was blamed for is too large or too slow. A subtask's FIX gets `fix-clingo-errors` only when the check names a clingo error (parse, syntax, unsafe). Failing tests lead to DEBUG, or to GROUND when a test "takes more than" its limit.
+Inside a step, a clingo error leads to FIX, and an answer without code to WRITE again with another seed. A subtask starts in ANALYZE, or in WRITE when its plan exists. A blamed subtask starts in DEBUG, or in GROUND when the final run it was blamed for is too large or too slow. A subtask's FIX gets `fix-clingo-errors` only when the check names a clingo error (parse, syntax, unsafe). Failing tests lead to DEBUG, or to GROUND when a test "takes more than" its limit.
 
-Each transition is an event `{"kind": "state", "text": "S1: WRITE (the model moved; the history is reset to the plan)", "state": "WRITE", "where": "S1"}`. Each encoding saves the state that wrote it, and an answer in ANALYZE saves as WRITE. The `read_skill` tool stays, for a procedure the state does not give.
+Each transition is an event `{"kind": "state", "text": "S1: PLAN (the model moved)", "state": "PLAN", "where": "S1"}`. Each encoding saves the state that wrote it. The `read_skill` tool stays, for a procedure the state does not give.
 
 **Tool calls as JSON.** The agent does not use the server's tool calls. Each turn is sent without tools and with a JSON schema as the response format (Ollama `format`), which the server enforces as a grammar. The schema is an `anyOf` with one object per tool, whose `tool` is a constant, then `next_step`, then the tool's arguments, plus the answer. Each object is the JSON schema of a class of the code (one per tool), so the code reads a message back into the class it matches:
 
 ```
 {"anyOf": [
-  {"type": "object", "properties": {"tool": {"const": "cat"}, "next_step": {"enum": ["ANALYZE", "WRITE", "FIX", "DEBUG",
-   "GROUND", "DECOMPOSE", "DONE"]}, "path": {"type": "string", ...}}, "required": ["tool", "next_step", "path"]},
+  {"type": "object", "properties": {"tool": {"const": "cat"}, "next_step": {"enum": ["WRITE", "FIX", "DEBUG", "GROUND",
+   "DONE"]}, "path": {"type": "string", "maxLength": 2048, ...}}, "required": ["tool", "next_step", "path"]},
   {"type": "object", "properties": {"tool": {"const": "clingo"}, "next_step": {...}, "code": {...}, "path": {...},
    "instance": {...}}, "required": ["tool", "next_step"]},
   ...
@@ -270,8 +296,9 @@ Each message of yours is one JSON object: the call of one tool, with its argumen
 - cat: Read a whole file of the problem folder (a file longer than 20000 characters is cut: read the rest with grep). Arguments: "path": its path in the folder.
 ...
 Steps: every message says in "next_step" the step that follows it: the step you are in, or the one you move to.
-- ANALYZE: read and understand, without writing the code; write your analysis (your plan) in notes/ and move on, to
-  WRITE or to DECOMPOSE: once you leave ANALYZE you do not come back to it, you go on with the code.
+- ANALYZE: read and understand, without writing the code; stay in it as long as you need, then move to PLAN.
+- PLAN: write your plan; your answer is the plan. Every later step on that code starts from it, and you do not come
+  back to ANALYZE: you go on with the code.
 ...
 ```
 
@@ -318,7 +345,7 @@ This is the second turn of the analysis of ball_sort, 2026-12-09: the same error
 
 ## 4. Analysis
 
-The first step on the problem is ANALYZE of the encoding of the whole problem. The model reads the problem and the instances, writes its plan, and chooses with `next_step`: `WRITE`, the encoding directly, when it can be written and checked in one piece; or `DECOMPOSE`, when the problem has several parts that are hard to get right together. In version 2 this choice was a separate step with a JSON answer `{"decompose": bool, "why": ...}`, and the analysis in sections a second one.
+The first steps on the problem are ANALYZE and PLAN of the encoding of the whole problem. The model reads the problem and the instances, moves to PLAN when it knows enough, and answers its plan. Then a vote on the problem and the plan chooses (§3, "The vote on the plan"): WRITE, the encoding directly, when it can be written and checked in one piece; or DECOMPOSE, when the problem has several parts that are hard to get right together. In version 2 this choice was a separate step with a JSON answer `{"decompose": bool, "why": ...}`; in the first version 3, the model's own `next_step` at the end of ANALYZE.
 
 ---
 
