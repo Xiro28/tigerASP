@@ -24,8 +24,9 @@ Each message of the agent is one JSON object under a schema the server enforces 
 WRITE, FIX, DEBUG, GROUND, DECOMPOSE, DONE. A tool call moves the conversation to its step; the run of an answer's code
 corrects it (does not run: FIX; right: DONE; wrong: DEBUG or GROUND, an attempt; after a wrong direct encoding, the
 vote or DECOMPOSE). The task of a step holds the whole procedure of its skill. In ANALYZE the model writes its plan in
-`notes/<where>.md`; then the history is reset to the task and the plan, which stays until the code is written (back in
-ANALYZE, the old plan and the results stay until the new plan). The failures stay in the task until the new plan. The
+`notes/<where>.md`; then the history is reset to the task and the plan, which stays until the code is written; after the plan the model goes
+on with the code or the decomposition, never back to ANALYZE (the schema of each turn has only the steps that can follow).
+Every text field of a message is at most `MAX_CHARS` (2048) characters, a `maxLength` of the schema. The failures stay in the task until the new plan. The
 decomposer starts from the direct plan and its failures; then the decomposition is the plan of the final encoding.
 A subtask never defines what it reads (a state: `state/3` in, `next/3` out). A test the agent says is wrong
 (`wrong_test`) is checked again by the template test generator.
@@ -116,7 +117,7 @@ python debugger.py            # http://0.0.0.0:8502, token WEB_TOKEN
 | what | variables |
 |---|---|
 | LLM | `PROVIDER`, `MODEL_NAME`, `PROVIDER_BASE_URL`, `PROVIDER_API_KEY`, `TEMPERATURE` (0.6), `TOP_P` (0.95), `TOP_K` (20), `SEED`, `THINK` (the agent reasons only with its `think` tool), `NUM_CTX` (0: the server's default), `LLM_TIMEOUT` |
-| agent | `TOOL_CALLS` (tool turns per step, 12), `DECOMPOSER_REVIEWS` (checker rounds, 3), `DECOMPOSER_RETRIES` (1) |
+| agent | `TOOL_CALLS` (tool turns per step, 12), `MAX_CHARS` (characters of a text field of a message, 2048), `DECOMPOSER_REVIEWS` (checker rounds, 3), `DECOMPOSER_RETRIES` (1) |
 | cache | `LLM_CACHE` (SQLite file, default `cache/llm.sqlite`; `off`: no cache) |
 | template search | `EMBED_MODEL` (default `qwen3-embedding:8b`), `EMBED_URL` (default: the LLM's server) |
 | baseline | `AGENTIC_DIR` (default `../agentic-asp-solver-main`), `AGENTIC_PYTHON`, `MAX_ITERATIONS` |

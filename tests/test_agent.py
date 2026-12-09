@@ -7,7 +7,7 @@ import re
 import pytest
 
 import agent as loop
-from agent import Agent
+from agent import Agent, Code, MAX_CHARS, TOOLS, schema_of
 from core import decomposition as decomposing
 from core.decomposer import Subtask
 from core.folder import Folder
@@ -171,26 +171,30 @@ def test_once_the_plan_is_written_the_history_is_the_task_and_the_plan(folder):
 
 
 class ReplanningLLM(FakeLLM):
-    """In WRITE it goes back to ANALYZE, and writes a new plan: the old plan and the results stay until then."""
+    """In WRITE it asks to go back to ANALYZE: the code keeps it in WRITE."""
 
     def agent(self, messages, fields):
-        last = messages[-1]["content"]
-        if last.startswith("Result of clingo") and not any("plan 2" in (m.get("content") or "") for m in messages) and \
-                not any("This is the step ANALYZE" in m["content"] for m in messages[2:] if m["role"] == "user"):
+        if "Write the code now" in messages[-1]["content"] and not any("Result of cat" in m["content"] for m in messages):
             return call("cat", "ANALYZE", path="problem.md")
-        if "This is the step ANALYZE" in last and "Result of clingo" in json.dumps(messages):
-            assert ANALYSIS in messages[1]["content"]  # the old plan is still there
-            return call("echo", "WRITE", path="notes/direct.md", text="plan 2")
         return super().agent(messages, fields)
 
 
-def test_back_to_analyze_the_old_plan_stays_until_the_new_one(folder):
-    assert Agent(folder, ReplanningLLM()).solve() == 1
+def test_after_the_plan_there_is_no_way_back_to_analyze(folder):
+    llm = ReplanningLLM()
+    assert Agent(folder, llm).solve() == 1
     write = saved(folder, 1)
-    assert "plan 2" in write[1]["content"] and ANALYSIS not in write[1]["content"]
-    assert not any("Result of cat" in m["content"] for m in write)  # reset again after the new plan
-    plans = sorted((folder.path / "conversations").glob("*_direct_plan.json"))
-    assert len(plans) == 2 and "Result of clingo" in plans[1].read_text()
+    assert any("Result of cat" in m["content"] for m in write)
+    assert not any("This is the step ANALYZE" in m["content"] for m in write)  # it stayed in WRITE
+    steps = [s["anyOf"][0]["properties"]["next_step"]["enum"] for s in llm.schemas]
+    assert steps[0] == ["ANALYZE", "WRITE", "DECOMPOSE"]
+    assert all("ANALYZE" not in e and "DECOMPOSE" not in e for e in steps[1:]) and "DONE" in steps[-1]
+
+
+def test_every_text_field_has_a_max_length():
+    schema = schema_of([Code, *TOOLS], ("WRITE", "DONE"))
+    code, cat = schema["anyOf"][0]["properties"], schema["anyOf"][2]["properties"]
+    assert code["code"]["maxLength"] == MAX_CHARS and cat["path"]["maxLength"] == MAX_CHARS
+    assert "maxLength" not in code["tool"] and code["next_step"]["enum"] == ["WRITE", "DONE"]
 
 
 def test_the_failures_stay_until_the_new_plan(folder):

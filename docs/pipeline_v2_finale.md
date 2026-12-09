@@ -268,7 +268,9 @@ The decomposition is a second file. The run on the instances, the events of the 
 
 ### next_step: the model proposes, the code corrects
 - Every message says the step after it: ANALYZE, WRITE, FIX, DEBUG, GROUND, DECOMPOSE or DONE.
-- A tool call with another step moves the conversation to it. DECOMPOSE (direct encoding only) ends the conversation. DONE does not move.
+- A tool call with another step moves the conversation to it. DECOMPOSE (direct encoding only, from ANALYZE) ends the conversation. DONE does not move.
+- After the plan the model goes on with the code or the decomposition, never back to ANALYZE: the schema of each turn has only the steps that can follow (ANALYZE: ANALYZE, WRITE, DECOMPOSE for direct; after: WRITE, FIX, DEBUG, GROUND, DONE).
+- Every text field of the schema has `maxLength` `MAX_CHARS` (2048, characters taken as tokens): the grammar closes the string, so a message never runs on to the timeout.
 - The answer ends the conversation, and the run of its code decides the next step:
   - does not run: FIX (without code: WRITE), not an attempt, `ERROR_FIXES` in a row;
   - right: DONE;
@@ -281,7 +283,7 @@ The decomposition is a second file. The run on the instances, the events of the 
 - In ANALYZE the history fills with what the model reads.
 - The plan is the analysis the model writes in `notes/<where>.md`. When the model moves on with it, the history is reset to the task and the plan.
 - The plan stays until the end of the writing step, and in every later step on that code.
-- Back in ANALYZE, the old plan and the results stay until the new plan; then the history is reset again. Only a new plan (other than the last one) resets it, and only a reset starts the count of the tool calls again: gemma4 rewrote the same plan and moved back and forth 2,200 times.
+- No way back to ANALYZE after the plan (gemma4, going back, rewrote the plan of S1 every few minutes and never wrote its code). Only a new plan (other than the last one) resets the history, and only a reset starts the count of the tool calls again: gemma4 rewrote the same plan and moved back and forth 2,200 times.
 - The failures stay in the task until the new plan.
 - The decomposer gets the direct plan and its failures. After the decomposition, the decomposition is the plan: the choice of the subtasks gets it, and the final encoding has it as its plan, so it starts in WRITE.
 

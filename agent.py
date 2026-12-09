@@ -5,7 +5,8 @@ below): the call of a tool or the answer, each with "next_step", the step the mo
 decide gives the model what to do in that step: its task and the whole procedure of its skills.
 
 The steps of a piece of code (the direct encoding, a subtask, the final encoding):
-    ANALYZE    read the folder, write the analysis in notes/<where>.md, then move to WRITE (or DECOMPOSE: direct only)
+    ANALYZE    read the folder, write the analysis in notes/<where>.md, then move to WRITE (or DECOMPOSE: direct only);
+               once out of it, never back
     WRITE      write the code (write-encoding; apply-templates for the final encoding)
     FIX        a clingo error (fix-clingo-errors, apply-templates): not an attempt (ERROR_FIXES in a row at most)
     DEBUG      wrong results (debug-wrong-results): an attempt
@@ -51,9 +52,10 @@ RESULT_CHARS = int(env("RESULT_CHARS", "6000"))  # a tool result longer than thi
 CAT_CHARS = int(env("CAT_CHARS", "20000"))  # cat gives a file whole up to this; the rest is read with grep
 TOOL_GROUND = int(env("TOOL_GROUND", "30"))  # seconds of grounding of a run of the tools
 TOOL_SOLVE = int(env("TOOL_SOLVE", "30"))  # seconds of solving of a run of the tools
+MAX_CHARS = int(env("MAX_CHARS", "2048"))  # the most characters of a text field of a message (the schema's maxLength)
 MODELS, ATOMS = 3, 80  # answer sets shown by the tool clingo, atoms shown of each
 LIBRARY = ROOT / "core" / "library" / "templates.yaml"
-WORK = ("ANALYZE", "WRITE", "FIX", "DEBUG", "GROUND")  # the steps a tool call can move to
+WORK = ("ANALYZE", "WRITE", "FIX", "DEBUG", "GROUND")  # the steps a tool call can move to (ANALYZE only before the plan)
 ACT = {"WRITE": "Write the code now, following your analysis",  # what each step asks, before its procedure
        "FIX": "Fix the error, changing only what it needs",
        "DEBUG": "Find the rule at fault and fix it: the code must be right on every case",
@@ -176,9 +178,22 @@ def name_of(call: type[Call]) -> str:
     return get_args(call.model_fields["tool"].annotation)[0]
 
 
-def schema_of(classes: list[type[Call]]) -> dict:
-    """The JSON schema of a message: one of the classes (anyOf), each an object with its "tool" constant."""
-    return {"anyOf": [inlined(c.model_json_schema()) for c in classes]}
+def schema_of(classes: list[type[Call]], steps: tuple[str, ...] | None = None) -> dict:
+    """The JSON schema of a message: one of the classes (anyOf), each an object with its "tool" constant; its
+    "next_step" one of the steps (all when None); every text field at most MAX_CHARS characters (a grammar cuts a
+    message that would run on, and closes it)."""
+    def limited(node):
+        if isinstance(node, dict):
+            node = {k: limited(v) for k, v in node.items()}
+            if node.get("type") == "string" and "const" not in node and "enum" not in node:
+                node["maxLength"] = MAX_CHARS
+            return node
+        return [limited(v) for v in node] if isinstance(node, list) else node
+    schemas = [limited(inlined(c.model_json_schema())) for c in classes]
+    if steps:
+        for schema in schemas:
+            schema["properties"]["next_step"]["enum"] = list(steps)
+    return {"anyOf": schemas}
 
 
 def inlined(schema: dict) -> dict:
@@ -433,7 +448,7 @@ class Agent:
 
     def system(self) -> str:
         """The system prompt, with the tools and their arguments."""
-        return prompt("agent", tools=listed(TOOLS))
+        return prompt("agent", tools=listed(TOOLS), max_chars=MAX_CHARS)
 
     # ------------------------------------------------------------ the conversation of a step
 
@@ -445,11 +460,11 @@ class Agent:
         the skills of that step; skills_ are those of the first). The history: in ANALYZE it fills with what the model
         reads; when it moves on with a new plan written (notes/<where>.md, other than the one the step started from or
         last reset to), the history is reset to the task and the plan, which stays until the answer, and the count of
-        the calls starts again; back in ANALYZE, the old plan and the results stay until the new plan, and then the
-        history is reset again. A move without a new plan keeps the history and the count: on 2026-12-09 gemma4 went
-        back to ANALYZE, wrote the same plan and moved to WRITE, whose reset gave the same history again, 2,200 times. The failures of the code stay in the task of every step until the new
-        plan (attempts);
-        DECOMPOSE (direct only) ends it. The answer (None when there is none), the step it ended in, the path of the
+        the calls starts again. Once out of ANALYZE the model never goes back to it (steps: the schema has no ANALYZE
+        after it): it goes on with the code, or with the decomposition it chose in ANALYZE (on 2026-12-09, going back,
+        gemma4 rewrote its plan every few minutes and never wrote the code). A move without a new plan keeps the
+        history and the count. The failures of the code stay in the task of every step until the new plan
+        (attempts); DECOMPOSE (from ANALYZE, direct only) ends it. The answer (None when there is none), the step it ended in, the path of the
         saved conversation."""
         llm = llm or self.llm
         if state:
@@ -461,7 +476,8 @@ class Agent:
             last = calls >= TOOL_CALLS
             if last:
                 messages.append({"role": "user", "content": LAST})
-            call = self.turn(llm, messages, ([] if last else TOOLS) + [answer], "last (answer only)" if last else str(calls + 1))
+            call = self.turn(llm, messages, ([] if last else TOOLS) + [answer], "last (answer only)" if last else str(calls + 1),
+                             self.steps(where, state))
             if isinstance(call, Answer) or (call is None and last):
                 return call, state, self.folder.save_conversation(where, messages)
             calls += 1
@@ -479,8 +495,8 @@ class Agent:
                 state, calls, before = moved, 0, self.plan(where)
                 self.state(where, state, "the model moved; the history is reset to the plan")
                 messages = self.opening(where, state, subject, None, fields)
-            elif moved != state:  # back to ANALYZE (the old plan and the results stay until the new plan), or on; the
-                state = moved   # calls go on counting: moving back and forth never resets them
+            elif moved != state:  # on to another step of the code: the calls go on counting
+                state = moved
                 self.state(where, state, "the model moved")
                 messages.append({"role": "user", "content": self.decide(where, state, None, fields)})
 
@@ -512,19 +528,33 @@ class Agent:
         found = self.folder.decomposition() if where == "final" else None
         return decomposition.decomposition_text(found) if found else ""
 
-    def moved(self, where: str, state: str | None, proposed: str) -> str | None:
-        """The step a tool call moves to: the one the model proposed among the steps of work, or DECOMPOSE for the
-        direct encoding; DONE needs a right run, so a tool call does not move to it. A decision has no steps."""
+    def steps(self, where: str, state: str | None) -> tuple[str, ...] | None:
+        """The steps a message can name in a step (the schema's enum): in ANALYZE, ANALYZE and WRITE, and DECOMPOSE for
+        the direct encoding; after it, the steps of the code and DONE: once the plan is written the model goes on with
+        the code, or with the decomposition, and never back. A decision has no steps (None: all)."""
         if state is None:
             return None
-        return proposed if proposed in WORK or (proposed == "DECOMPOSE" and where == "direct") else state
+        if state == "ANALYZE":
+            return ("ANALYZE", "WRITE") + (("DECOMPOSE",) if where == "direct" else ())
+        return tuple(s for s in WORK if s != "ANALYZE") + ("DONE",)
 
-    def turn(self, llm: LLM, messages: list[dict], classes: list[type[Call]], label: str) -> Call | None:
-        """One message of the LLM, under the schema of the classes, without reasoning: its call (None when unreadable)."""
+    def moved(self, where: str, state: str | None, proposed: str) -> str | None:
+        """The step a tool call moves to: the one the model proposed among the steps of work it allows (steps; not back
+        to ANALYZE), or DECOMPOSE from ANALYZE for the direct encoding; DONE needs a right run, so a tool call does not
+        move to it. A decision has no steps."""
+        if state is None:
+            return None
+        allowed = self.steps(where, state)
+        return proposed if proposed in allowed and (proposed in WORK or proposed == "DECOMPOSE") else state
+
+    def turn(self, llm: LLM, messages: list[dict], classes: list[type[Call]], label: str,
+             steps: tuple[str, ...] | None = None) -> Call | None:
+        """One message of the LLM, under the schema of the classes (its next_step one of the steps), without reasoning:
+        its call (None when unreadable)."""
         progress.step("llm", f"turn {label}: waiting for the LLM", status="waiting", turn=label)
         progress.bind()  # the events of the streamed answer (core/llm.py) are of this run
         start, tokens = time.time(), getattr(llm, "tokens", 0)
-        message = llm.chat(messages, [], think="false", schema=schema_of(classes))
+        message = llm.chat(messages, [], think="false", schema=schema_of(classes, steps))
         messages.append(message)
         call = read(message.get("content") or "", classes)
         progress.step("llm", f"turn {label}: answered ({call.tool if call else 'unreadable'}, next step {call.next_step if call else '-'})",

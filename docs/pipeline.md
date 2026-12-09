@@ -60,7 +60,7 @@ This is the step ANALYZE: do not write the code yet. ...
 
 The model proposes the step and the code corrects it:
 
-- **A tool call** whose `next_step` is another step of work (`ANALYZE`, `WRITE`, `FIX`, `DEBUG`, `GROUND`) moves the conversation to that step. The next message is the task of the new step, with its procedure. `DECOMPOSE` ends the conversation and starts the decomposition, for the encoding of the whole problem only. `DONE` on a tool call does not move: only a right run is done.
+- **A tool call** whose `next_step` is another step of work moves the conversation to that step. The next message is the task of the new step, with its procedure. The schema of each turn allows only the steps that can follow: in `ANALYZE`, `ANALYZE` and `WRITE`, plus `DECOMPOSE` for the encoding of the whole problem; after it, `WRITE`, `FIX`, `DEBUG`, `GROUND` and `DONE`. So once the plan is written the model goes on with the code, or with the decomposition, and never back to `ANALYZE` (the code ignores such a move too). `DECOMPOSE` ends the conversation and starts the decomposition. `DONE` on a tool call does not move: only a right run is done.
 - **The answer** ends the conversation. Its code is saved and run, and the run decides the step that follows, whatever `next_step` says: a code that does not run goes to `FIX` (an answer without code to `WRITE`, with another seed); a right one to `DONE`; a wrong one is an attempt, and goes to `DEBUG`, or to `GROUND` when an instance is too large or too slow. After a wrong encoding of the whole problem, the vote chooses between fixing it and `DECOMPOSE` (§5); after `MAX_ATTEMPTS` (5) attempts it decomposes.
 
 Each step is an event; a move made by the model reads `direct: WRITE (the model moved; the history is reset to the plan)`.
@@ -73,9 +73,9 @@ Your plan, written before (it is in notes/direct.md when you wrote it): follow i
 ...
 ```
 
-When the model goes back to ANALYZE from another step, the old plan and the results of the calls stay in the history until it writes the new plan; then the history is reset again, to the new plan. The conversation of each ANALYZE is saved apart, so the reset loses nothing on the page.
+After the plan there is no way back to ANALYZE: the model goes on with the code it planned, or with the decomposition it chose. The conversation of ANALYZE is saved apart, so the reset loses nothing on the page.
 
-Only a new plan resets the history: one that differs from the plan the step started from, or last reset to. The count of the tool calls starts again only at a reset, never at a move. Why: on 2026-12-09 gemma4:31b, implementing a subtask of ball_sort, ran clingo with `"next_step": "ANALYZE"` right after the reset, wrote the same plan again and moved to WRITE. The reset gave the same history as before, the cache gave the same answer, and the count started again at every move: 2,200 rounds and 8,800 turns in 90 minutes, until the run was stopped.
+Only a new plan resets the history: one that differs from the plan the step started from. The count of the tool calls starts again only at a reset, never at a move. Why: on 2026-12-09 gemma4:31b, implementing a subtask of ball_sort, ran clingo with `"next_step": "ANALYZE"` right after the reset, wrote the same plan again and moved to WRITE. The reset gave the same history as before, the cache gave the same answer, and the count started again at every move: 2,200 rounds and 8,800 turns in 90 minutes, until the run was stopped. With the reset only on a new plan, gemma4:31b went back to ANALYZE and wrote a new plan for subtask S1 every few minutes, and never wrote its code; from then on there is no way back.
 
 **The failures stay until the new plan.** The task of every step lists the failed attempts of its code (`Attempts done: 2. List of failures since your last plan:`), those after the last plan. A new plan drops the failures before it.
 
@@ -270,7 +270,8 @@ Each message of yours is one JSON object: the call of one tool, with its argumen
 - cat: Read a whole file of the problem folder (a file longer than 20000 characters is cut: read the rest with grep). Arguments: "path": its path in the folder.
 ...
 Steps: every message says in "next_step" the step that follows it: the step you are in, or the one you move to.
-- ANALYZE: read and understand, without writing the code; write your analysis in notes/ and move on.
+- ANALYZE: read and understand, without writing the code; write your analysis (your plan) in notes/ and move on, to
+  WRITE or to DECOMPOSE: once you leave ANALYZE you do not come back to it, you go on with the code.
 ...
 ```
 
@@ -283,7 +284,9 @@ turn 3: answered (think)  3,335 tokens   2.0 s
 {"tool": "think", "question": "How to solve the Ball Sort problem? Should I write the encoding directly or decompose it into subtasks?"}
 ```
 
-The grammar does not bound the length of a message. In the run of 2026-12-09 before version 3, qwen3.8:27b wrote one message of 59,564 tokens in 23 minutes on ball_sort, code inside a string that kept going, and gemma4:31b reasoned 38,944 tokens in one `think` (25 minutes); in 28 minutes neither wrote an encoding.
+Every text field of the schema has `"maxLength": 2048` (`MAX_CHARS`, characters taken as a bound on tokens), and the system prompt says so: "Every text field of a message holds at most 2048 characters (a longer one is cut): keep code, notes and arguments compact." The grammar closes a string at the limit, so a message always ends as one JSON object. On laia-3 a test with `maxLength` 200 gave a closed object of 265 characters in 5 s. For scale, of the encodings written before, the median is 603 characters and the 90th percentile 2,886; the plans are 1,685 characters at the median and 2,771 at most. A cut code fails to run and goes to `FIX`.
+
+Why: without a bound the grammar let a string run on. In the run of 2026-12-09 before version 3, qwen3.8:27b wrote one message of 59,564 tokens in 23 minutes on ball_sort, code inside a string that kept going, and gemma4:31b reasoned 38,944 tokens in one `think` (25 minutes); in 28 minutes neither wrote an encoding. In version 3 before the bound, about 5 of 8 hours of qwen3.8:27b went into messages cut by the 1800 s timeout.
 
 A message that is not one JSON object (cut by the 1800 s timeout) runs nothing. The next message says: "Your message could not be read as one JSON object (it was cut): nothing ran. Write it again, shorter." The turn counts among the `TOOL_CALLS`.
 
@@ -641,7 +644,8 @@ Results are given for all instances and for the hidden ones. The baseline (agent
 | `MAX_ATTEMPTS` | 5 | attempts of a phase (direct, a subtask, final) |
 | `ERROR_FIXES` | 3 | clingo-error fixes in a row |
 | `DECOMPOSER_REVIEWS` | 3 | checker rounds (0: no checker) |
-| `TOOL_CALLS` | 12 | tool calls in one step (a move to another step starts the count again) before only the answer can be written |
+| `TOOL_CALLS` | 12 | tool calls in one step (only a new plan starts the count again) before only the answer can be written |
+| `MAX_CHARS` | 2048 | the most characters of a text field of a message (`maxLength` in the schema) |
 | `RESULT_CHARS` / `CAT_CHARS` | 6000 / 20000 | a tool result is cut at this length / `cat` gives a file whole up to this |
 | `TOOL_GROUND` / `TOOL_SOLVE` | 30 / 30 | seconds of grounding / of solving of the tool `clingo` |
 | `THINK` / `TEMPERATURE` / `TOP_P` / `TOP_K` / `SEED` | `true` / 0.6 / 0.95 / 20 / 0 | reasoning of the decomposer, checker, test generator and votes (the agent reasons only with `think`); sampling |
