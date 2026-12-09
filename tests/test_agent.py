@@ -490,7 +490,8 @@ def test_a_vote_is_the_fraction_of_true_answers():
     class Voter:
         answers = iter(['{"continue_fixing": true}', '{"continue_fixing": false}', '{"continue_fixing": true}'])
 
-        def ask(self, system, question, schema=None):
+        def ask(self, system, question, think=None, schema=None):
+            assert think == "false"  # a vote does not reason
             assert schema["properties"] == {"continue_fixing": {"type": "boolean"}}
             return next(self.answers)
     found = vote(Voter(), "s", "q", "continue_fixing", 3)
@@ -738,7 +739,8 @@ def test_the_choice_is_the_option_with_most_votes_the_first_on_a_tie():
         def __init__(self, said):
             self.said = iter(said)
 
-        def ask(self, system, question, schema=None):
+        def ask(self, system, question, think=None, schema=None):
+            assert think == "false"  # a vote does not reason
             assert schema["properties"]["best"]["enum"] == [1, 2, 3]
             return next(self.said)
 

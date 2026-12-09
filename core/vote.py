@@ -5,7 +5,9 @@ than half: 2 of 3).
 The agent votes after a direct encoding ran with wrong results: {"continue_fixing": true} goes on fixing it,
 false decomposes the problem. A choice among options (choose) is a vote too: the answer is a number, 1..n, and the
 option with the most votes wins ({"best": 2}: the second of the plans of a piece of code). Each vote is a call of its own, with the seed of the LLM + its number, so that the
-answers can differ (with a temperature above 0) and each one can be found again in the cache.
+answers can differ (with a temperature above 0) and each one can be found again in the cache. A vote does not
+reason (think false): on 2026-12-09 gemma4 reasoned 10 minutes on the vote between writing directly and decomposing,
+two of its three answers were cut by MAX_TOKENS and came back empty, and the empty votes made it decompose.
 """
 
 import json
@@ -44,9 +46,9 @@ def choose(llm, system: str, question: str, field: str, options: int, votes: int
 
 
 def one_vote(llm, system: str, question: str, form: dict, k: int) -> str:
-    """One vote: the answer, under the schema form, with the seed of the LLM + k."""
+    """One vote: the answer, under the schema form, with the seed of the LLM + k, without reasoning."""
     voter = replace(llm, seed=llm.seed + k, tokens=0, calls=0, cached=0) if is_dataclass(llm) else llm
-    answer = voter.ask(system, question, schema=form)
+    answer = voter.ask(system, question, think="false", schema=form)
     if voter is not llm:  # its tokens and calls count for the LLM of the agent
         llm.tokens, llm.calls, llm.cached = llm.tokens + voter.tokens, llm.calls + voter.calls, llm.cached + voter.cached
     return answer

@@ -214,5 +214,5 @@
 <text x="842" y="950" font-family="DejaVu Sans Mono, Menlo, monospace" font-size="12" font-weight="normal" text-anchor="start" fill="#222">TOOL_CALLS 12 · MAX_ATTEMPTS 5 · ERROR_FIXES 3 · MAX_CHARS 2048 · VOTES 3</text>
 <text x="842" y="967" font-family="DejaVu Sans Mono, Menlo, monospace" font-size="12" font-weight="normal" text-anchor="start" fill="#222">PLANS 3 · MAX_TOKENS 8192 · RESULT_CHARS 6000 · CAT_CHARS 20000</text>
 <text x="842" y="984" font-family="DejaVu Sans Mono, Menlo, monospace" font-size="12" font-weight="normal" text-anchor="start" fill="#222">TOOL_GROUND / TOOL_SOLVE 30 s · MODEL_NAME · THINK · LLM_CACHE · LLM_TIMEOUT</text>
-<text x="842" y="1001" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="start" fill="#222">THINK: the reasoning of think, the votes and the other roles (decomposer + checker, test generator)</text>
+<text x="842" y="1001" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="start" fill="#222">THINK: the reasoning of think and of the other roles (decomposer + checker, test generator); votes: none</text>
 </svg>

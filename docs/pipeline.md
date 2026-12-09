@@ -168,7 +168,7 @@ In that turn the schema allows only the answer. A tool result is cut at 6,000 ch
 Why the limit: in the runs of 2026-12-09 (v3f, ball_sort), 95% of the calls stayed under 4,000 tokens, and fewer than 10 per problem went over 8,000. Those few took hours and gave nothing. gemma4:31b, writing the decomposition, repeated the same block ("Final check on the move condition ... (OK)", "I'm done. Wait, one more thing") for 48,551 tokens, until the 1800 s timeout, twice. qwen3.8:27b, in DEBUG, reasoned 92,005 characters in circles ("I'm completely stuck", then again), and never saw that its rule `{ move(K,f,t) : bottle(f), bottle(t), f != t }` names constants, not variables.
 - The reasoning is kept on the tool result in the saved conversation of the step, where the page shows it. It is never sent to the LLM again.
 
-The decomposer, its checker, the test generator and the votes reason as `THINK` says.
+The decomposer, its checker and the test generator reason as `THINK` says. The votes do not reason (`think: false`): on 2026-12-09 (v3j, ball_sort) gemma4:31b reasoned 10 minutes on the vote between writing directly and decomposing; two of its three answers were cut at 8192 tokens and came back empty, an empty vote counts as `false`, and the run decomposed on the one readable vote, `true`.
 
 Rules around `think`:
 
@@ -728,7 +728,7 @@ Results are given for all instances and for the hidden ones. The baseline (agent
 | `MAX_TOKENS` | 8192 | tokens of one LLM answer, reasoning included (0: no limit) |
 | `RESULT_CHARS` / `CAT_CHARS` | 6000 / 20000 | a tool result is cut at this length / `cat` gives a file whole up to this |
 | `TOOL_GROUND` / `TOOL_SOLVE` | 30 / 30 | seconds of grounding / of solving of the tool `clingo` |
-| `THINK` / `TEMPERATURE` / `TOP_P` / `TOP_K` / `SEED` | `true` / 0.6 / 0.95 / 20 / 0 | reasoning of the decomposer, checker, test generator and votes (the agent reasons only with `think`); sampling |
+| `THINK` / `TEMPERATURE` / `TOP_P` / `TOP_K` / `SEED` | `true` / 0.6 / 0.95 / 20 / 0 | reasoning of the decomposer, checker and test generator (the agent reasons only with `think`, the votes not at all); sampling |
 | `NUM_CTX` | 0 | context size; 0 uses the server's default |
 | `LLM_CACHE` | SQLite file | `off` disables the cache |
 | `LLM_TIMEOUT` | 600 | seconds per LLM call |

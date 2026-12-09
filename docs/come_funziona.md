@@ -120,7 +120,7 @@ Sono deterministici: il modello dà solo i contenuti (un percorso, un testo, del
 - Il ragionamento si salva sul risultato del tool, nella conversazione del passo: nella pagina si apre sotto "ragionamento". Non viene mai rimandato al LLM.
 - Motivo: nel bench del 6 dicembre, con il thinking sempre attivo, quasi tutti i passi su ball_sort finivano con una risposta vuota dopo 5–10 minuti di ragionamento.
 
-Decomposer, checker, template_test_generator, voti e la risposta JSON delle decisioni (analisi, scelta dei subtask, colpa) ragionano come dice `THINK`.
+Decomposer, checker e template_test_generator ragionano come dice `THINK`. I voti (piano migliore, diretto o decomposizione, continuare a correggere) non ragionano (`think: false`): il 9 dicembre (v3j, ball_sort) gemma4 ha ragionato 10 minuti sul voto tra diretto e decomposizione, due risposte su tre sono state tagliate a 8192 token e sono tornate vuote, un voto vuoto conta come `false`, e il run ha decomposto con l'unico voto leggibile che diceva `true`.
 
 Regole su `think`:
 

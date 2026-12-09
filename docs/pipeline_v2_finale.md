@@ -105,7 +105,7 @@ The agent reads the problem and the instances. It answers with JSON: **A**, the 
   - The agent's turns do not reason. It calls `think` when it needs to.
   - `think` is one call with reasoning on and no tools. It gets the conversation and the question. It returns its conclusions, and the end of the reasoning if the answer is empty.
   - The reasoning is saved for the UI and is never sent again.
-  - These calls reason as `THINK` says: the decisions' JSON answers (analysis, choice of subtasks, blame), the decomposer, the checker, the test generator and the votes.
+  - These calls reason as `THINK` says: the decomposer, the checker and the test generator. The votes do not reason (`think: false`): with reasoning, two of three votes of gemma4 were cut at 8192 tokens and the empty votes chose the decomposition.
   - Why: with reasoning on every turn, the steps often ended with an empty answer.
 - **Skills** are general procedures (kinds of work, never kinds of problem):
   - Each one is a file. The system prompt lists their names and one-line descriptions, and `read_skill` returns a whole one.
