@@ -465,7 +465,18 @@ __apply_template__(...). with the full stop after the ')'
 
 A template that holds another template's lines (`Error validating [no nesting=False]`) becomes "the code of tiger/S5 holds the lines of a template (__template__, __doc__ or __end__): a template cannot hold another one".
 
-These errors are fixed at most `ERROR_FIXES` (3) times in a row. After that, the last encoding counts as a failed attempt. An answer without code (an empty `code`, or JSON that cannot be read) counts as an error ("your answer has no code"), but it is not fixed like one: the step is asked its own task again, with another seed (§3, "A seed for each conversation"), since the same seed can give the same empty answer. The fix prompt only says that the encoding has no code, so the task was lost: on sudoku (gpt-oss:120b, 2026-12-06) the final step from the templates answered empty twice, and the fix rewrote from scratch the direct encoding that had already failed.
+These errors are fixed at most `ERROR_FIXES` (3) times in a row. After that, the last encoding counts as a failed attempt.
+
+**A repeated error.** When the error of the last encoding was already the error of earlier encodings of the same phase, in the same rule (the error without its positions, and the lines it names, are the same), the fix says so, with the rule:
+
+```
+This is the same error, in the same rule, as in 2 earlier encodings (encodings/encoding_7.lp, encodings/encoding_9.lp):
+node(X) :- entrance_chips(Ne), X < Ne.
+Writing the encoding again did not remove it: change this rule (see the clingo reminder in the system prompt), and
+check it with the clingo tool before you answer.
+```
+
+Why: on 2026-12-09 (v3k, centered_door) qwen3.8:27b wrote 18 final encodings in 11 minutes, 10 of them with the same unsafe rule `node(X) :- entrance_chips(Ne), X < Ne.`; each fix, and each final encoding written again, started as if the error were new. An answer without code (an empty `code`, or JSON that cannot be read) counts as an error ("your answer has no code"), but it is not fixed like one: the step is asked its own task again, with another seed (§3, "A seed for each conversation"), since the same seed can give the same empty answer. The fix prompt only says that the encoding has no code, so the task was lost: on sudoku (gpt-oss:120b, 2026-12-06) the final step from the templates answered empty twice, and the fix rewrote from scratch the direct encoding that had already failed.
 
 **Wrong results.** A wrong result is an attempt. The code records it as a failure:
 

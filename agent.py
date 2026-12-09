@@ -453,12 +453,17 @@ class Agent:
     # ------------------------------------------------------------ what the model does in a step
 
     def subject(self, where: str, state: str) -> str:
-        """What a step on an encoding is about: the error of the last one (FIX), else the task of the direct or of the
-        final encoding."""
+        """What a step on an encoding is about: the error of the last one (FIX), with the earlier encodings that had
+        the same error at the same line (repeated), else the task of the direct or of the final encoding."""
         if state == "FIX" and (run := self.last_run(where)):
             k = run["encoding"]
+            code = self.folder.encoding(k)
+            earlier = self.same_error(where, run)
             return prompt("agent", "error", path=f"encodings/encoding_{k}.lp", clingo_error=run["error"],
-                          from_template=bool(run.get("templates")), names=", ".join(run.get("templates", [])))
+                          from_template=bool(run.get("templates")), names=", ".join(run.get("templates", [])),
+                          repeated=bool(earlier), count=str(len(earlier)),
+                          earlier=", ".join(f"encodings/encoding_{e}.lp" for e in earlier[-3:]),
+                          lines="\n".join(error_lines(run["error"], code)) or "(the error names no line)")
         return self.code_text(state) if where == "direct" else decomposition.final_text(self)
 
     def decide(self, where: str, state: str, procedures: list[str] | None = None, answer: dict | None = None) -> str:
@@ -490,6 +495,18 @@ class Agent:
         keywords = self.searched("direct") if state != "ANALYZE" else []
         return prompt("agent", "code", attempts=self.attempts("direct"), search=state == "ANALYZE", searched=bool(keywords),
                       keywords="; ".join(keywords), **self.last_fields("direct"))
+
+    def same_error(self, where: str, run: dict) -> list[int]:
+        """The earlier encodings of a phase whose run had the same clingo error as run, at the same lines (error_key).
+        On 2026-12-09 (v3k, centered_door) qwen3.8 wrote 18 final encodings in 11 minutes, 10 of them with the same
+        unsafe rule, node(X) :- entrance_chips(Ne), X < Ne., each fix starting again as if it were new."""
+        key = error_key(run["error"], self.folder.encoding(run["encoding"]))
+        found = []
+        for k in self.written(where):
+            other = self.folder.run(k) if k != run["encoding"] else None
+            if other and other.get("status") == "error" and error_key(other.get("error", ""), self.folder.encoding(k)) == key:
+                found.append(k)
+        return found
 
     def written(self, where: str) -> list[int]:
         """The encodings of a phase (direct, final)."""
@@ -790,6 +807,19 @@ def seeded(llm: LLM, n: int):
 def procedure_text(names: list[str]) -> str:
     """The procedures of a step, written in its message: core/prompts/agent/step_<name>.md ("" for none)."""
     return "\n\n".join(prompt("agent", f"step_{n}").strip() for n in dict.fromkeys(names))
+
+
+def error_lines(error: str, code: str) -> list[str]:
+    """The lines of the code a clingo error names (line N), as they are written."""
+    lines = code.splitlines()
+    found = [int(n) for n in re.findall(r"line (\d+)", error)]
+    return list(dict.fromkeys(lines[n - 1].strip() for n in found if 0 < n <= len(lines)))
+
+
+def error_key(error: str, code: str) -> str:
+    """A clingo error without its positions, with the lines it names: two encodings with the same key have the same
+    error in the same rule, wherever it is."""
+    return re.sub(r"line \d+(:\d+(-\d+)?)?", "line", error).strip() + "\n" + "\n".join(error_lines(error, code))
 
 
 def notes_of(where: str) -> str:

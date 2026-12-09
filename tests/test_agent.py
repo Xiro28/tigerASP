@@ -775,3 +775,18 @@ def test_a_reasoning_cut_by_the_limit_of_tokens_says_so(folder):
     result, kept = Agent(folder, CutLLM()).think(CutLLM(), [{"role": "system", "content": "s"}], "why?")
     assert result.startswith("(your reasoning was cut at 8192 tokens") and result.endswith("first this, then that")
     assert kept == {"thinking": "first this, then that"}
+
+
+def test_a_clingo_error_made_before_in_the_same_rule_is_shown_as_repeated(folder):
+    agent = Agent(folder, FakeLLM())
+    unsafe = "node(X) :- size(N), X < N."
+    for k, code in enumerate(["reach(X) :- start(X).\n" + unsafe, unsafe, "% other\nreach(X) :- start(X).\n" + unsafe], 1):
+        n = folder.add_encoding(code, {"phase": "direct", "strategy": f"try {k}"})
+        line = code.splitlines().index(unsafe) + 1
+        folder.save_run(n, {"encoding": n, "status": "error", "error": f"line {line}: error: unsafe variables in: node(X)", "instances": {}})
+    text = agent.subject("direct", "FIX")
+    assert "This is the same error, in the same rule, as in 2 earlier encodings" in text
+    assert "encodings/encoding_1.lp, encodings/encoding_2.lp" in text and unsafe in text
+    other = folder.add_encoding("p(X) :- q(Y).", {"phase": "direct"})
+    folder.save_run(other, {"encoding": other, "status": "error", "error": "line 1: error: unsafe variables in: p(X)", "instances": {}})
+    assert "same error" not in agent.subject("direct", "FIX")  # another error: nothing repeated
