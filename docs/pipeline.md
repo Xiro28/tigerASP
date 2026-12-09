@@ -1,8 +1,8 @@
-# tigerASP v2: how the agent is implemented
+# tigerASP v3: how the agent is implemented
 
-This document follows one command of the agent from the problem text to a scored encoding, step by step. For each step it shows what the LLM receives, the exact form of its answer, and what the code derives, saves and checks. The excerpts come from real runs of `qwen3.8:27b` on 6 December 2026.
+This document follows one command of the agent from the problem text to a scored encoding, step by step. For each step it shows what the LLM receives, the exact form of its answer, and what the code derives, saves and checks. The excerpts come from real runs of `qwen3.8:27b` on 6 December 2026, unless dated otherwise.
 
-Version 1 was a fixed pipeline of modules: decomposer, writers, composer. In version 2 one agent does every step, and the modules it keeps are the decomposer with its checker and the test generator.
+Version 1 was a fixed pipeline of modules: decomposer, writers, composer. In version 2 one agent does every step, and the modules it keeps are the decomposer with its checker and the test generator. Version 3 (9 December 2026) keeps the steps of version 2 and writes them as one loop: every message of the model is a JSON call with the step it wants next (§3, "The loop and next_step").
 
 ---
 
@@ -11,7 +11,7 @@ Version 1 was a fixed pipeline of modules: decomposer, writers, composer. In ver
 - **One agent, one folder.** An LLM with tools works in the folder of one problem. The folder is its only state: every step starts a **new conversation** whose first user message is the list of the folder's files (with sizes) followed by the task of the step. Nothing is carried from one step to the next except files.
 - **Deterministic tools.** The model gives only contents: a path, a file's text, keywords, code. The code runs the commands, so there is no command line to get wrong.
 - **Failures are counted, errors are not.** A clingo error (syntax, unsafe variable, a grounding that never ends) is fixed at once and is not an attempt. An encoding that runs and gives wrong results is an attempt, and every later task is told the list of attempts.
-- **Decisions are structured.** Every choice (direct or decomposed, continue or decompose, which subtasks, which subtask failed) is a JSON answer constrained by a schema (structured output), never parsed from prose.
+- **Decisions are structured.** Every choice is a JSON object constrained by a schema, never parsed from prose: direct or decomposed is the `next_step` of the analysis, continue or decompose is a vote, and which subtasks and which subtask failed are answers of the loop.
 - **No composer and no adapters.** The final encoding applies the templates of the subtasks and adds its own rules. The agent writes the wiring itself, and no separate module rewires it.
 
 ---
@@ -23,7 +23,6 @@ The folder holds the inputs, which the agent can never write, and the artifacts,
 | artifact | form |
 |---|---|
 | problem text, instances, expected outputs | the input; an expected output is `UNSAT` or the atoms of the solution; in a benchmark folder the contest's checker judges instead |
-| analysis | `{"decompose": false, "why": "..."}` |
 | encodings | numbered from 1, each with its step, phase (`direct`, `final`), state (§3), strategy, conversation, templates applied |
 | runs | per encoding and instance: outcome, errors, seconds of grounding and of solving, ground rules, ground rules by origin |
 | failures | `[{"id": "F1", "phase": "direct", "encoding": 1, "subtask": null, "text": "encoding 1, <strategy> -> <what went wrong>"}]` |
@@ -48,8 +47,54 @@ instances/u1_size2.expected (5 bytes)
 instances/u1_size2.lp (9 bytes)
 problem.md (722 bytes)
 
-Read problem.md and look at the instances. Then choose how to solve the problem: ...
+This step writes the encoding of the problem of problem.md.
+...
+This is the step ANALYZE: do not write the code yet. ...
 ```
+
+**The loop and next_step.** Every message of the model, a tool call or the answer, holds `next_step`: one of `ANALYZE`, `WRITE`, `FIX`, `DEBUG`, `GROUND`, `DECOMPOSE`, `DONE`, the step that follows it. This is gemma4:31b on laia-3, 2026-12-09, at the first turn of ANALYZE:
+
+```
+{"tool": "cat", "next_step": "ANALYZE", "path": "problem.md"}
+```
+
+The model proposes the step and the code corrects it:
+
+- **A tool call** whose `next_step` is another step of work (`ANALYZE`, `WRITE`, `FIX`, `DEBUG`, `GROUND`) moves the conversation to that step. The next message is the task of the new step, with its procedure. `DECOMPOSE` ends the conversation and starts the decomposition, for the encoding of the whole problem only. `DONE` on a tool call does not move: only a right run is done.
+- **The answer** ends the conversation. Its code is saved and run, and the run decides the step that follows, whatever `next_step` says: a code that does not run goes to `FIX` (an answer without code to `WRITE`, with another seed); a right one to `DONE`; a wrong one is an attempt, and goes to `DEBUG`, or to `GROUND` when an instance is too large or too slow. After a wrong encoding of the whole problem, the vote chooses between fixing it and `DECOMPOSE` (§5); after `MAX_ATTEMPTS` (5) attempts it decomposes.
+
+Each step is an event; a move made by the model reads `direct: WRITE (the model moved; the history is reset to the plan)`.
+
+**The history and the plan.** In ANALYZE the history fills with what the model reads. The analysis, the plan, is a file the model writes with `echo` in `notes/<where>.md`, before it moves on. When it moves out of ANALYZE with its plan written, the history is reset: the system prompt and one message with the files, the task of the step, the plan and what the new step asks. The plan stays in the history until the answer. Every later step on the same code starts the same way, with the plan:
+
+```
+Your plan, written before (it is in notes/direct.md when you wrote it): follow it.
+## Input
+...
+```
+
+When the model goes back to ANALYZE from another step, the old plan and the results of the calls stay in the history until it writes the new plan; then the history is reset again, to the new plan. The conversation of each ANALYZE is saved apart, so the reset loses nothing on the page.
+
+**The failures stay until the new plan.** The task of every step lists the failed attempts of its code (`Attempts done: 2. List of failures since your last plan:`), those after the last plan. A new plan drops the failures before it.
+
+**The decomposition starts from the plan.** The decomposer gets the problem, the plan of the encoding written without a decomposition, and its failures:
+
+```
+The plan written before, for the encoding of the whole problem without a decomposition (notes/direct.md): start from
+what it had in mind.
+## Input
+...
+How the encodings written without a decomposition went: Attempts done: 1. List of failures: ...
+```
+
+After the decomposition, the decomposition takes the place of the plan. The choice of the subtasks gets it after its task. The final encoding has it as its plan, until the model writes one of its own, so the final encoding starts in WRITE:
+
+```
+The decomposition (subtasks/), output reach/1:
+- S1: the nodes reached from the origin. reached(X) for every node X on a path from origin(O) In: link/2, origin/1. Visible: reached/1.
+```
+
+Each subtask writes its own plan in ANALYZE.
 
 **Tool turns.** Each message of the agent is one JSON object: the call of one tool, or its answer (below, "Tool calls as JSON"). The LLM calls tools until it writes the answer, for at most `TOOL_CALLS` (12) calls. Then one more turn is sent, with the message:
 
@@ -143,8 +188,8 @@ The system prompt lists the skills, one line each (`- fix-clingo-errors: when cl
 
 | state | when the code enters it | conversation | procedure in the task | counts as an attempt |
 |---|---|---|---|---|
-| ANALYZE | the piece of code (`direct`, `final`, `S1`, ...) has no `notes/<where>.md` yet | new | none: the analysis sections | no |
-| WRITE | after ANALYZE; or alone, from the notes, when the last encoding did not run or had no code | same as ANALYZE; else new | `write-encoding` (`apply-templates` for the final encoding) | no |
+| ANALYZE | the piece of code (`direct`, `S1`, ...) has no plan yet; or the model moves to it | new; or the same | none: the analysis sections | no |
+| WRITE | the model moves to it from ANALYZE; or alone, from the plan, when the last encoding did not run or had no code | the same, reset to the plan; else new | `write-encoding` (`apply-templates` for the final encoding) | no |
 | FIX | clingo or dumbo-asp error; a subtask that breaks its interface | new | `fix-clingo-errors`; `apply-templates` for a template call; both for an error inside a template's rules; none for an interface | no (`ERROR_FIXES` in a row) |
 | DEBUG | wrong results; failing tests; a blamed subtask | new | `debug-wrong-results` | yes |
 | GROUND | an instance or a test too large or too slow; a subtask blamed for such a run | new | `reduce-grounding` (plus `debug-wrong-results` when other instances are wrong too) | yes |
@@ -153,17 +198,18 @@ The system prompt lists the skills, one line each (`- fix-clingo-errors: when cl
 ANALYZE ends its task with this message:
 
 ```
-This step has two parts, in this conversation. First the analysis: do not write the code yet. Read what you need (ls,
-cat, grep), run clingo on an instance or on the facts of a test to see them, and call think when something needs
-thought. Then answer with your analysis, in these sections, each under its own heading:
+This is the step ANALYZE: do not write the code yet. Read what you need (ls, cat, grep), run clingo on an instance or
+on the facts of a test to see them, and call think when something needs thought. Then write your analysis with echo
+in notes/direct.md, in these sections, each under its own heading:
 ## Input
 ...
 ## Plan
 the rules in the order you will write them, the templates you will apply, and how you will check the code.
-Your analysis is saved in notes/direct.md; the next message asks for the code.
+With that echo, move on: "next_step": "WRITE", to write the code, or "DECOMPOSE", to decompose the problem into
+subtasks first. ...
 ```
 
-The code checks the headings `Input`, `Output`, `Choices`, `Derived`, `Conditions`, `Plan`. When some are missing, it asks once more for the whole analysis. It then saves the answer in `notes/<where>.md` and sends WRITE in the same conversation:
+The sections are an instruction: the code does not check them. When the model moves to WRITE, the history is reset to the task and the plan (above), followed by:
 
 ```
 Write the code now, following your analysis.
@@ -171,13 +217,15 @@ Follow this procedure (write-encoding):
 Writing an encoding, step by step:
 1. Input: list the predicates the instance gives, ...
 ...
-Run your code with the tool clingo before you answer. When it is ready, answer in a few words: the next message asks
-for the whole encoding, in JSON.
+Run your code with the tool clingo before you answer. Then answer, with "tool": "answer" ("next_step": "DONE" when
+you think it is right):
+- "strategy": what your encoding does, in one line;
+- "code": the whole encoding, as clingo reads it (without ``` marks);
 ```
 
-The other states start a new conversation. Their task holds three things:
+FIX, DEBUG and GROUND start a new conversation. Their task holds three things:
 - what the step is about: the task of the direct encoding, of the subtask or of the final encoding, with the last code and its run, or the clingo error;
-- `Your analysis of this step is in notes/direct.md: read it first.`;
+- the plan;
 - what the state asks, before the same procedure block and answer format:
 
 | state | what it asks |
@@ -188,35 +236,39 @@ The other states start a new conversation. Their task holds three things:
 
 `notes/` stays the agent's own folder, which `echo` can write. The analysis is its note, and a later step may update it.
 
-**The code chooses the state from the folder.** For the direct and the final encoding:
-- ANALYZE when the notes are missing;
+**The code chooses the first state from the folder.** For the direct and the final encoding:
+- ANALYZE when there is no plan (the final encoding has the decomposition);
 - else DEBUG or GROUND when the last encoding of the phase ran with wrong results;
 - else WRITE.
 
 Inside a step, a clingo error leads to FIX, and an answer without code to WRITE again with another seed. A subtask starts in ANALYZE, or in WRITE when its notes exist. A blamed subtask starts in DEBUG, or in GROUND when the final run it was blamed for is too large or too slow. A subtask's FIX gets `fix-clingo-errors` only when the check names a clingo error (parse, syntax, unsafe). Failing tests lead to DEBUG, or to GROUND when a test "takes more than" its limit.
 
-Each transition is an event `{"kind": "state", "text": "S1: WRITE (analysis in notes/S1.md)", "state": "WRITE", "where": "S1"}`. Each encoding saves the state that wrote it, and ANALYZE+WRITE saves as WRITE. The decisions do not change: the analysis A/B, the vote, the choice of the subtasks, the blame and the kept encoding. The `read_skill` tool stays, for a procedure the state does not give.
+Each transition is an event `{"kind": "state", "text": "S1: WRITE (the model moved; the history is reset to the plan)", "state": "WRITE", "where": "S1"}`. Each encoding saves the state that wrote it, and an answer in ANALYZE saves as WRITE. The `read_skill` tool stays, for a procedure the state does not give.
 
-**Tool calls as JSON.** The agent does not use the server's tool calls. Each turn is sent without tools and with a JSON schema as the response format (Ollama `format`), which the server enforces as a grammar. The schema is an `anyOf` with one object per tool, whose `tool` is a constant and whose other fields are the tool's arguments, plus the answer:
+**Tool calls as JSON.** The agent does not use the server's tool calls. Each turn is sent without tools and with a JSON schema as the response format (Ollama `format`), which the server enforces as a grammar. The schema is an `anyOf` with one object per tool, whose `tool` is a constant, then `next_step`, then the tool's arguments, plus the answer. Each object is the JSON schema of a class of the code (one per tool), so the code reads a message back into the class it matches:
 
 ```
 {"anyOf": [
-  {"type": "object", "properties": {"tool": {"const": "cat"}, "path": {"type": "string", ...}}, "required": ["tool", "path"]},
-  {"type": "object", "properties": {"tool": {"const": "clingo"}, "code": {...}, "path": {...}, "instance": {...}},
-   "required": ["tool", "instance"]},
+  {"type": "object", "properties": {"tool": {"const": "cat"}, "next_step": {"enum": ["ANALYZE", "WRITE", "FIX", "DEBUG",
+   "GROUND", "DECOMPOSE", "DONE"]}, "path": {"type": "string", ...}}, "required": ["tool", "next_step", "path"]},
+  {"type": "object", "properties": {"tool": {"const": "clingo"}, "next_step": {...}, "code": {...}, "path": {...},
+   "instance": {...}}, "required": ["tool", "next_step"]},
   ...
-  {"type": "object", "properties": {"tool": {"const": "answer"}, "strategy": {"type": "string"}, "code": {"type": "string"}},
-   "required": ["tool", "strategy", "code"]}]}
+  {"type": "object", "properties": {"tool": {"const": "answer"}, "next_step": {...}, "strategy": {"type": "string"},
+   "code": {"type": "string"}}, "required": ["tool", "next_step", "strategy", "code"]}]}
 ```
 
-The answer has the fields of the step: `strategy` and `code` for a step that writes code (with `wrong_test` and `tests` for a subtask, below), and `text` for any other step. The system prompt says the format and lists the tools as text:
+The answer has the fields of the step: `strategy` and `code` for a step that writes code (with `wrong_test` and `tests` for a subtask, below), `implement` for the choice of the subtasks, `subtask` for the blame. The system prompt says the format and the steps, and lists the tools as text:
 
 ```
 Each message of yours is one JSON object: the call of one tool, with its arguments, for example
-{"tool": "cat", "path": "problem.md"}, whose result comes in the next message; or your answer, {"tool": "answer", ...},
-with the fields the task asks for ("text" when it asks for none), which ends the step. The tools:
+{"tool": "cat", "next_step": "ANALYZE", "path": "problem.md"}, whose result comes in the next message; or your answer,
+{"tool": "answer", "next_step": ..., ...}, with the fields the task asks for, which ends the step. The tools:
 - ls: List the files of the problem folder, with their size. Arguments: "path" (optional): a folder in it (default: all).
 - cat: Read a whole file of the problem folder (a file longer than 20000 characters is cut: read the rest with grep). Arguments: "path": its path in the folder.
+...
+Steps: every message says in "next_step" the step that follows it: the step you are in, or the one you move to.
+- ANALYZE: read and understand, without writing the code; write your analysis in notes/ and move on.
 ...
 ```
 
@@ -228,6 +280,8 @@ turn 2: answered (cat)    3,152 tokens   1.8 s
 turn 3: answered (think)  3,335 tokens   2.0 s
 {"tool": "think", "question": "How to solve the Ball Sort problem? Should I write the encoding directly or decompose it into subtasks?"}
 ```
+
+The grammar does not bound the length of a message. In the run of 2026-12-09 before version 3, qwen3.8:27b wrote one message of 59,564 tokens in 23 minutes on ball_sort, code inside a string that kept going, and gemma4:31b reasoned 38,944 tokens in one `think` (25 minutes); in 28 minutes neither wrote an encoding.
 
 A message that is not one JSON object (cut by the 1800 s timeout) runs nothing. The next message says: "Your message could not be read as one JSON object (it was cut): nothing ran. Write it again, shorter." The turn counts among the `TOOL_CALLS`.
 
@@ -253,25 +307,13 @@ The same holds when the error comes as the body of an HTTP error rather than in 
 
 This is the second turn of the analysis of ball_sort, 2026-12-09: the same error at 4 sends of the same request, about 2 minutes each, until the problem crashed (the same happened on 2026-12-07). Since 2026-12-09 it is read as a tool call the server cannot read: it has no `raw` to repair, so the model is told so (step 2) and the request changes.
 
-**Structured answers.** A step that decides ends with one more call, with no tools and a JSON schema as the response format (Ollama `format`, OpenAI `response_format: json_schema`). For example, the analysis:
-
-```
-schema: {"type": "object", "properties": {"decompose": {"type": "boolean"}, "why": {"type": "string"}},
-         "required": ["decompose", "why"]}
-answer: {"decompose": false, "why": "It's a single coherent constraint problem ..."}
-```
-
-An answer that is not a JSON object counts as no answer: the analysis then falls back to the direct encoding.
-
-This call reasons as `THINK` says, while the turns before it do not. The analysis, the choice of the subtasks and the blame decide the round, and gpt-oss reasons even with `think: false`. When these answers were also sent without reasoning, a gpt-oss run decided with reasoning and a Qwen run without it.
+**Decisions.** The choice of the subtasks and the blame are conversations of the loop whose answer has its own fields: `{"tool": "answer", "next_step": ..., "implement": ["S1", "S3"]}` and `{"tool": "answer", "next_step": ..., "subtask": "S2"}` (an id the decomposition does not have is ignored). Like every turn of the loop, they are written without reasoning; the model reasons with `think`. The vote is a call of its own, with a schema of one boolean (§5).
 
 ---
 
 ## 4. Analysis
 
-The task asks the agent to read the problem and the instances and to choose. It may write the encoding directly, when the encoding can be written and checked in one piece. Or it may decompose first, when the problem has several parts that are hard to get right together. The step only chooses: it writes no code.
-
-The task said this explicitly only after the first Hashi run. In that run the agent wrote and tested a whole encoding inside the analysis, in 8.5 minutes, and then answered: `{"decompose": false, "why": "Hashi is one coherent constraint set ... that I already wrote and verified correct on both small instances"}`.
+The first step on the problem is ANALYZE of the encoding of the whole problem. The model reads the problem and the instances, writes its plan, and chooses with `next_step`: `WRITE`, the encoding directly, when it can be written and checked in one piece; or `DECOMPOSE`, when the problem has several parts that are hard to get right together. In version 2 this choice was a separate step with a JSON answer `{"decompose": bool, "why": ...}`, and the analysis in sections a second one.
 
 ---
 
@@ -594,10 +636,12 @@ Results are given for all instances and for the hidden ones. The baseline (agent
 |---|---|---|
 | `--votes` | 3 | asks of a vote |
 | `--workers` | the LLM of the settings | servers and strategy |
-| `MAX_ATTEMPTS` (constant) | 5 | attempts of a phase (direct, a subtask, final) |
-| `ERROR_FIXES` (constant) | 3 | clingo-error fixes in a row |
+| `MAX_ATTEMPTS` | 5 | attempts of a phase (direct, a subtask, final) |
+| `ERROR_FIXES` | 3 | clingo-error fixes in a row |
 | `DECOMPOSER_REVIEWS` | 3 | checker rounds (0: no checker) |
-| `TOOL_CALLS` | 12 | tool turns before the answer is forced |
+| `TOOL_CALLS` | 12 | tool calls in one step (a move to another step starts the count again) before only the answer can be written |
+| `RESULT_CHARS` / `CAT_CHARS` | 6000 / 20000 | a tool result is cut at this length / `cat` gives a file whole up to this |
+| `TOOL_GROUND` / `TOOL_SOLVE` | 30 / 30 | seconds of grounding / of solving of the tool `clingo` |
 | `THINK` / `TEMPERATURE` / `TOP_P` / `TOP_K` / `SEED` | `true` / 0.6 / 0.95 / 20 / 0 | reasoning of the decomposer, checker, test generator and votes (the agent reasons only with `think`); sampling |
 | `NUM_CTX` | 0 | context size; 0 uses the server's default |
 | `LLM_CACHE` | SQLite file | `off` disables the cache |

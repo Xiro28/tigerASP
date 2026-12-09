@@ -248,3 +248,51 @@ WRITE    procedure write-encoding (apply-templates in the final encoding)
 | the code answer asked in JSON under a schema (a grammar) | answers empty after up to 70,000 tokens the server never sent, or without code (qwen3.8, gemma4, qwen3-coder) |
 | `cat` gives a whole file; no more blocks (`next_block`) | in 89 of 308 cut files the agent read only the first block, most often of its own notes |
 | tool calls as JSON messages under a schema, not the server's tool calls | empty answers, XML 500s and timeouts from Ollama's parser of tool calls (qwen3.8, gemma4) |
+
+---
+
+## 11. v3: one loop with next_step (2026-12-09, branch v3)
+
+### Why
+- The system had grown more complex than v1, which it was meant to simplify. Most of the growth was spent working around Ollama's own tool calls, which the JSON schema made useless.
+- v3 writes the same steps as one loop in one file. Everything configurable is an environment variable.
+
+### The file of the loop
+1. **Imports.**
+2. **The classes of the tool calls.** One per tool, plus the answer. Each has `tool`, `next_step` and its arguments, and its JSON schema is one option of the schema of every turn.
+3. **decide.** What the model does in a step: its task and the whole procedure of its skills.
+4. **The execution of a tool call.**
+5. **The loop and main.**
+
+The decomposition is a second file. The run on the instances, the events of the page and the workers moved to `support/`, and the baseline to `baseline/`.
+
+### next_step: the model proposes, the code corrects
+- Every message says the step after it: ANALYZE, WRITE, FIX, DEBUG, GROUND, DECOMPOSE or DONE.
+- A tool call with another step moves the conversation to it. DECOMPOSE (direct encoding only) ends the conversation. DONE does not move.
+- The answer ends the conversation, and the run of its code decides the next step:
+  - does not run: FIX (without code: WRITE), not an attempt, `ERROR_FIXES` in a row;
+  - right: DONE;
+  - wrong: an attempt, then DEBUG or GROUND;
+  - after a wrong direct encoding, the vote chooses between fixing it and DECOMPOSE, as in v2; after `MAX_ATTEMPTS`, DECOMPOSE.
+- The analysis A/B is no longer a separate decision: it is the `next_step` with which ANALYZE ends (WRITE or DECOMPOSE).
+- The choice of the subtasks and the blame are answers of the loop.
+
+### The history and the plan
+- In ANALYZE the history fills with what the model reads.
+- The plan is the analysis the model writes in `notes/<where>.md`. When the model moves on with it, the history is reset to the task and the plan.
+- The plan stays until the end of the writing step, and in every later step on that code.
+- Back in ANALYZE, the old plan and the results stay until the new plan; then the history is reset again.
+- The failures stay in the task until the new plan.
+- The decomposer gets the direct plan and its failures. After the decomposition, the decomposition is the plan: the choice of the subtasks gets it, and the final encoding has it as its plan, so it starts in WRITE.
+
+### Unchanged from v2
+- The decomposer and its checker.
+- The tests of a subtask (library, or the test generator) and the disputed tests.
+- The vote.
+- The blame by the ground rules, or by the agent.
+- The kept encoding.
+- The tools, `think`, the skills and the procedures of the steps.
+
+### Dropped
+- The check of the sections of the analysis, asked again once.
+- The separate JSON decision of the analysis.

@@ -1,11 +1,11 @@
 # tigerASP
 
-tigerASP writes ASP encodings for clingo from the text of a combinatorial problem. Version 2 (branch `main`) is **one agent**: an LLM with tools that works in the folder of a problem. The folder is its only state. Version 1, the fixed pipeline of decomposer, writers and composer, is in branch `v1`.
+tigerASP writes ASP encodings for clingo from the text of a combinatorial problem. Version 3 (branch `v3`) is **one agent** in one loop (`agent.py`): an LLM with tools that works in the folder of a problem, every message a JSON call with the step it wants next. The folder is its only state. Version 2, the same steps without the loop, is in branch `main`; version 1, the fixed pipeline of decomposer, writers and composer, in branch `v1`.
 
 The specification is [docs/pipeline_v2_finale.md](docs/pipeline_v2_finale.md). The implementation, step by step with real excerpts, is [docs/pipeline.md](docs/pipeline.md); the same in Italian, for the web page, is [docs/come_funziona.md](docs/come_funziona.md). The diagram is `architecture.svg`.
 
 ```
-analysis ─► A: direct encoding ─► run on the instances ─► correct: done
+ANALYZE (the plan; next_step WRITE or DECOMPOSE) ─► A: direct encoding ─► run on the instances ─► correct: done
                │ clingo error: fixed at once (ERROR_FIXES=3 in a row), not an attempt
                │ wrong: attempt F<n> ─► vote {"continue_fixing": bool} × VOTES (majority)
                │        ├─ true: another direct encoding, told "Attempts done: N. List of failures: - F1: ..."
@@ -18,13 +18,17 @@ analysis ─► A: direct encoding ─► run on the instances ─► correct: d
                   does not run: no subtask blamed, the final encoding is written again
 ```
 
-Every step that writes code is a state the code chooses: ANALYZE (the analysis in sections, saved in `notes/`), then
-WRITE in the same conversation; FIX after a clingo error, DEBUG after wrong results, GROUND after a run too large or too
-slow, each a new conversation. The task of a state holds the whole procedure of its skill. Each message of the agent
-is one JSON object under a schema the server enforces as a grammar: a tool call, `{"tool": "cat", "path": ...}`, or
-the answer, `{"tool": "answer", "strategy": ..., "code": ...}` (the server's own tool calls are not used).
+Each message of the agent is one JSON object under a schema the server enforces as a grammar: a tool call,
+`{"tool": "cat", "next_step": "ANALYZE", "path": ...}`, or the answer, `{"tool": "answer", "next_step": ..., "strategy":
+..., "code": ...}` (the server's own tool calls are not used). `next_step` is the step the model wants next: ANALYZE,
+WRITE, FIX, DEBUG, GROUND, DECOMPOSE, DONE. A tool call moves the conversation to its step; the run of an answer's code
+corrects it (does not run: FIX; right: DONE; wrong: DEBUG or GROUND, an attempt; after a wrong direct encoding, the
+vote or DECOMPOSE). The task of a step holds the whole procedure of its skill. In ANALYZE the model writes its plan in
+`notes/<where>.md`; then the history is reset to the task and the plan, which stays until the code is written (back in
+ANALYZE, the old plan and the results stay until the new plan). The failures stay in the task until the new plan. The
+decomposer starts from the direct plan and its failures; then the decomposition is the plan of the final encoding.
 A subtask never defines what it reads (a state: `state/3` in, `next/3` out). A test the agent says is wrong
-(`wrong_test`) is checked again by the template test generator. The JSON answers of the decisions reason as `THINK` says.
+(`wrong_test`) is checked again by the template test generator.
 
 ## Code
 
@@ -33,17 +37,19 @@ A subtask never defines what it reads (a state: `state/3` in, `next/3` out). A t
 | `run.py` | `python run.py FOLDER {solve,decompose,code,run} [--encoding-n K] [--votes N] [--workers FILE]` |
 | `bench.py` | the benchmark: a folder per problem (problem text, example, 2 seen instances), `solve`, scoring on every instance |
 | `debugger.py`, `debugger.html` | the web page: run graph, history, live view, terminal, "Come funziona" |
-| `core/agent.py` | the agent: analysis, direct encodings, vote, choice and implementation of subtasks, final encoding, blame |
+| `agent.py` | the loop: the classes of the tool calls (with `next_step`), decide (the task of a step), the execution of a call (`ls`, `cat`, `grep`, `echo`, `time`, `clingo`, `search_templates`, `read_skill`, `think`), the loop of a step and of the direct encoding, the correction by the runs, main (`python agent.py FOLDER`) |
+| `core/decomposition.py` | DECOMPOSE: decomposer and checker, the choice of the subtasks, their tests and implementation, the final encoding, the blame |
 | `core/folder.py` | the problem folder: its layout, encodings, runs, failures, votes, subtasks, templates, conversations, history |
-| `core/tools.py` | the tools: `ls`, `cat` (a whole file; a very long instance is cut, the rest read with grep), `grep`, `echo`, `time`, `clingo` (templates expanded), `search_templates`, `think` (reasoning: the agent answers without it and calls it when needed) |
-| `core/runner.py` | runs an encoding on the instances, checks the answers, counts the ground rules by origin and by rule of the encoding (AST, with lines); when it is UNSAT but must have answer sets, the constraints without which it has one |
+| `support/runner.py` | runs an encoding on the instances, checks the answers, counts the ground rules by origin and by rule of the encoding (AST, with lines); when it is UNSAT but must have answer sets, the constraints without which it has one |
+| `support/progress.py` | the progress events of a run (the page) |
 | `core/templater.py` | the template of a subtask; expansion of `__apply_template__` calls, one by one, with the origin of every predicate |
 | `core/vote.py` | a decision by vote: one boolean field, asked N times with a JSON schema |
-| `core/workers.py` | the LLM servers and the strategy (`multi-problem`, `subtasks`) from a JSON file |
+| `support/workers.py` | the LLM servers and the strategy (`multi-problem`, `subtasks`) from a JSON file |
+| `baseline/` | agentic-asp-solver for the benchmark (`baseline.py`, and `baseline_main.py` run with its code) |
 | `core/decomposer.py` | the decomposer and its checker (from v1, without renaming, adapters and reuse) |
 | `core/template_test_generator.py` | the tests of a subtask (the template designer of v1) |
 | `core/validate.py`, `core/asp.py` | clingo checks and runs with limits |
-| `core/llm.py`, `core/conversation.py` | LLM calls (Ollama or OpenAI-compatible, structured output, SQLite cache) and tool turns |
+| `core/llm.py`, `core/conversation.py` | LLM calls (Ollama or OpenAI-compatible, structured output, SQLite cache); the native tool turns of the decomposer and the test generator |
 | `core/template_search.py`, `core/library/` | the library of templates and its search by embeddings |
 | `core/prompts/<role>/` | the prompts: `agent/`, `decomposer/`, `decomposer_checker/`, `template_test_generator/`, `clingo.md` |
 
@@ -51,7 +57,7 @@ A subtask never defines what it reads (a state: `state/3` in, `next/3` out). A t
 
 ```
 problem.md, instances/<name>.lp, .expected  the inputs (never written by the agent)
-analysis.json                               {"decompose": bool, "why": str}
+notes/<where>.md                            the plan of each piece of code (direct, S1, final), written by the agent
 encodings/encoding_K.lp, encoding_K.json    the encodings, numbered from 1, and what each tried
 runs/encoding_K.json                        per instance: outcome, seconds, ground rules, by origin, the heaviest rules of the encoding; unsat: the constraints that make it UNSAT
 runs/encoding_K.lp                          the program that ran: the encoding with its templates expanded as they were then
