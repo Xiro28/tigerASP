@@ -76,7 +76,21 @@ Each step is an event; a move made by the model reads `direct: PLAN (the model m
 
 **The history and the plan.** ANALYZE and PLAN are one conversation. In ANALYZE the history fills with what the model reads, and in PLAN it is still there. The answer of PLAN is the plan, `{"tool": "answer", "next_step": "PLAN", "plan": "## Input\n..."}`.
 
-**Several plans from one analysis.** ANALYZE runs once. Its conversation stops at the message that asks the plan, and from there `PLANS` (3) plans go on, each in a conversation of its own with seed + 0, seed + 1, seed + 2 (with temperature 0.6 the plans differ). Each one can still read or run what it needs before it answers. An answer without a plan does not count, and another seed is asked, `PLANS + ERROR_FIXES` conversations at most. The conversations are saved as `<n>_<where>_plan_1.json`, `_plan_2.json`, ...; the second and third are the events `direct: PLAN (plan 2)`, `direct: PLAN (plan 3)`.
+**Several plans from one analysis.** ANALYZE runs once. Its conversation stops at the message that asks the plan, and from there `PLANS` (3) plans go on, each in a conversation of its own with seed + 0, seed + 1, seed + 2 (with temperature 0.6 the plans differ). Each plan after the first is given the plan before it (plan 2 sees plan 1, plan 3 sees plan 2) and asked for a different one:
+
+```
+A plan was already written, from the same analysis:
+
+## Input
+...
+
+Write a different plan: another way to solve the problem (another representation of what the solution chooses or of
+the state it tracks, another way to derive or to check it), not the same plan in other words.
+```
+
+Why: with the seed alone, the plans are written under the JSON grammar and come out almost the same. In the runs of 2026-12-09 two of the three plans of ball_sort were identical in every run (gemma4:31b and qwen3.8:27b, v3g to v3i), and all three in one (qwen3.8:27b, v3h). On laia-3, the same question asked with seeds 0 to 3 gave four different sentences without a schema, and the same sentence three times out of four with one.
+
+Each one can still read or run what it needs before it answers. An answer without a plan does not count, and another seed is asked, `PLANS + ERROR_FIXES` conversations at most. The conversations are saved as `<n>_<where>_plan_1.json`, `_plan_2.json`, ...; the second and third are the events `direct: PLAN (plan 2)`, `direct: PLAN (plan 3)`.
 
 With more than one plan, a vote chooses the best (§5, the same mechanism): `VOTES` (3) independent answers, ask *k* with seed + *k*, to the task (`problem.md` for the encoding of the whole problem, the task of the subtask for a subtask) and the plans, numbered `### Plan 1`, `### Plan 2`, ...; the schema is `{"best": {"type": "integer", "enum": [1, 2, 3]}}`:
 

@@ -25,7 +25,7 @@ PLAN, WRITE, FIX, DEBUG, GROUND, DONE. A tool call moves the conversation to its
 corrects it (does not run: FIX; right: DONE; wrong: DEBUG or GROUND, an attempt; after a wrong direct encoding, the
 vote or DECOMPOSE). The task of a step holds its procedure (no skills, no `read_skill`). In ANALYZE the model reads (commands only, no `think`,
 next_step ANALYZE or PLAN) and moves to PLAN when it wants; from that one analysis `PLANS` (3) plans are written, each
-with its seed, and a vote (`{"best": N}`) chooses the one written in `notes/<where>.md`. For the direct encoding a vote
+with its seed and each different from the one before it (it sees it), and a vote (`{"best": N}`) chooses the one written in `notes/<where>.md`. For the direct encoding a vote
 on the plan chooses WRITE or DECOMPOSE. Every conversation on the code has its own seed (the seed + the number of the
 earlier ones), so every fix is sampled anew. Then the history is reset to the task and the
 plan, which stays until the code is written; never back to ANALYZE (the schema of each turn has only the steps that
