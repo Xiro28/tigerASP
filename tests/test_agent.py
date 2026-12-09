@@ -153,7 +153,8 @@ def test_every_message_is_a_tool_or_the_answer_with_its_next_step(folder):
     Agent(folder, llm).solve()
     analyze, plan, write = (llm.schemas[k]["anyOf"] for k in (0, 1, 2))
     tools = ["ls", "cat", "grep", "echo", "time", "clingo", "search_templates", "think"]
-    assert [o["properties"]["tool"]["const"] for o in analyze] == tools  # ANALYZE: only commands
+    assert [o["properties"]["tool"]["const"] for o in analyze] == tools[:-1]  # ANALYZE: only commands, no think
+    assert any("think is not available in this step" in a for a in llm.asked)
     assert analyze[0]["properties"]["next_step"]["enum"] == ["ANALYZE", "PLAN"]
     assert plan[-1]["required"] == ["tool", "next_step", "plan"] and plan[0]["properties"]["next_step"]["enum"] == ["PLAN"]
     assert [o["properties"]["tool"]["const"] for o in write] == tools + ["answer"]

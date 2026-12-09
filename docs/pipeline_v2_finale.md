@@ -269,7 +269,7 @@ The decomposition is a second file. The run on the instances, the events of the 
 ### next_step: the model proposes, the code corrects
 - Every message says the step after it: ANALYZE, PLAN, WRITE, FIX, DEBUG, GROUND or DONE.
 - A tool call with another step moves the conversation to it. DONE does not move.
-- ANALYZE: commands only, next_step ANALYZE or PLAN; the model moves to PLAN when it wants (after `TOOL_CALLS` the code moves it). PLAN: its answer is the plan, which the code writes in `notes/<where>.md`.
+- ANALYZE: commands only, without `think`, next_step ANALYZE or PLAN; the model moves to PLAN when it wants (after `TOOL_CALLS` the code moves it). PLAN: its answer is the plan, which the code writes in `notes/<where>.md`.
 - ANALYZE runs once; from the message that asks the plan, `PLANS` (3) plans go on, each in its own conversation with seed + 0, 1, 2. With more than one plan, a vote (`best`, N answers, the number of the plan; most votes, the first on a tie) chooses the one written.
 - After the plan of the direct encoding, a vote (`write_directly`, N answers, majority) chooses WRITE or DECOMPOSE. Subtasks choose among their plans but have no vote on WRITE or DECOMPOSE.
 - After the plan, never back to ANALYZE: the schema of each turn has only the steps that can follow (ANALYZE: ANALYZE, PLAN; PLAN: PLAN; after: WRITE, FIX, DONE, plus DEBUG and GROUND once the code has a failed attempt or the step is one of them).

@@ -64,12 +64,12 @@ The model proposes the step and the code corrects it:
 
   | step | messages | `next_step` |
   |---|---|---|
-  | `ANALYZE` | commands only (no answer) | `ANALYZE`, `PLAN` |
+  | `ANALYZE` | commands only (no answer, no `think`) | `ANALYZE`, `PLAN` |
   | `PLAN` | commands, or the answer with the plan | `PLAN` |
   | `WRITE`, `FIX` (no failed attempt yet) | commands, or the answer with the code | `WRITE`, `FIX`, `DONE` |
   | `WRITE`, `FIX` (after a failed attempt), `DEBUG`, `GROUND` | commands, or the answer with the code | `WRITE`, `FIX`, `DEBUG`, `GROUND`, `DONE` |
 
-  The model stays in `ANALYZE` as long as it names it and moves to `PLAN` when it says so; after `TOOL_CALLS` (12) commands the code moves it. After the plan it never goes back to `ANALYZE` (the code ignores such a move too). `DONE` on a tool call does not move: only a right run is done. `DEBUG` and `GROUND` are offered only once the code has a failed attempt (or the step is one of them): before, there is nothing wrong to debug. Why: on 2026-12-09 (v3g, ball_sort) gemma4:31b moved WRITE → DEBUG → WRITE → DEBUG for minutes without writing an encoding. `DECOMPOSE` is never the model's move: a vote chooses it (below and §5).
+  The model stays in `ANALYZE` as long as it names it and moves to `PLAN` when it says so; after `TOOL_CALLS` (12) commands the code moves it. After the plan it never goes back to `ANALYZE` (the code ignores such a move too). In `ANALYZE` the tool `think` is not in the schema, and its message says so ("think is not available in this step: reason in PLAN"). Why: in the runs of 2026-12-09 without cache (v3h, ball_sort), both models still called `think` in ANALYZE and worked out the whole encoding there, cut at 8192 tokens (gemma4:31b once in 4 minutes, qwen3.8:27b twice), before any plan. `DONE` on a tool call does not move: only a right run is done. `DEBUG` and `GROUND` are offered only once the code has a failed attempt (or the step is one of them): before, there is nothing wrong to debug. Why: on 2026-12-09 (v3g, ball_sort) gemma4:31b moved WRITE → DEBUG → WRITE → DEBUG for minutes without writing an encoding. `DECOMPOSE` is never the model's move: a vote chooses it (below and §5).
 - **The answer** ends the conversation. Its code is saved and run, and the run decides the step that follows, whatever `next_step` says: a code that does not run goes to `FIX` (an answer without code to `WRITE`, with another seed); a right one to `DONE`; a wrong one is an attempt, and goes to `DEBUG`, or to `GROUND` when an instance is too large or too slow. After a wrong encoding of the whole problem, the vote chooses between fixing it and `DECOMPOSE` (§5); after `MAX_ATTEMPTS` (5) attempts it decomposes.
 
 Each step is an event; a move made by the model reads `direct: PLAN (the model moved)`.

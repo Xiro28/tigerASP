@@ -5,7 +5,7 @@ below): the call of a tool or the answer, each with "next_step", the step the mo
 decide gives the model what to do in that step: its task and its procedure, written in its message.
 
 The steps of a piece of code (the direct encoding, a subtask, the final encoding):
-    ANALYZE    read the folder: commands only, next_step ANALYZE to stay, PLAN to move on (the model decides;
+    ANALYZE    read the folder: commands only (no think), next_step ANALYZE to stay, PLAN to move on (the model decides;
                after TOOL_CALLS calls the code moves it)
     PLAN       answer the plan: PLANS plans go on from the one analysis, each with its seed, and a vote chooses the
                best, which the code writes in notes/<where>.md; the history is then reset to the plan, and never back
@@ -176,6 +176,8 @@ class Test(BaseModel):
 
 
 TOOLS = [Ls, Cat, Grep, Echo, Time, Clingo, SearchTemplates, Think]
+ANALYZE_TOOLS = [t for t in TOOLS if t is not Think]  # ANALYZE reads, without reasoning: on 2026-12-09 (v3h) both
+# models called think in ANALYZE and worked out the whole encoding in it, cut at MAX_TOKENS, before any plan
 
 
 def name_of(call: type[Call]) -> str:
@@ -554,7 +556,7 @@ class Agent:
             last = calls >= TOOL_CALLS
             if last:
                 messages.append({"role": "user", "content": LAST})
-            classes = TOOLS if state == "ANALYZE" else ([] if last else TOOLS) + [answer]  # ANALYZE: only commands
+            classes = ANALYZE_TOOLS if state == "ANALYZE" else ([] if last else TOOLS) + [answer]  # ANALYZE: commands, no think
             call = self.turn(llm, messages, classes, "last (answer only)" if last else str(calls + 1), self.steps(where, state))
             if isinstance(call, Answer) or (call is None and last):
                 return call, state

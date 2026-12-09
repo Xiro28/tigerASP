@@ -16,8 +16,8 @@
 <rect x="40" y="118" width="170" height="86" rx="8" fill="#e8f0fe" stroke="#3b6fd8" stroke-width="1.6"/>
 <text x="125.0" y="138" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" text-anchor="middle" fill="#3b6fd8">ANALYZE</text>
 <text x="125.0" y="156" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">reads, commands only</text>
-<text x="125.0" y="172" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">next: ANALYZE | PLAN</text>
-<text x="125.0" y="188" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">once</text>
+<text x="125.0" y="172" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">no think</text>
+<text x="125.0" y="188" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="middle" fill="#222">next: ANALYZE | PLAN</text>
 <rect x="238" y="108" width="160" height="86" rx="8" fill="#e8f0fe" stroke="#3b6fd8" stroke-width="1.2"/>
 <rect x="233" y="113" width="160" height="86" rx="8" fill="#e8f0fe" stroke="#3b6fd8" stroke-width="1.2"/>
 <rect x="228" y="118" width="160" height="86" rx="8" fill="#e8f0fe" stroke="#3b6fd8" stroke-width="1.6"/>
@@ -171,7 +171,7 @@
 <text x="1263" y="624" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="bold" text-anchor="start" fill="#222">next_step</text>
 <rect x="830" y="632" width="690" height="26" fill="#ffffff" stroke="#cfcfcf"/>
 <text x="838" y="650" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="start" fill="#222">ANALYZE</text>
-<text x="1033" y="650" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="start" fill="#222">commands only</text>
+<text x="1033" y="650" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="start" fill="#222">commands only, no think</text>
 <text x="1263" y="650" font-family="DejaVu Sans Mono, Menlo, monospace" font-size="12" font-weight="normal" text-anchor="start" fill="#222">ANALYZE, PLAN</text>
 <rect x="830" y="658" width="690" height="26" fill="#ffffff" stroke="#cfcfcf"/>
 <text x="838" y="676" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="start" fill="#222">PLAN</text>
