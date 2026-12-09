@@ -7,8 +7,8 @@ decide gives the model what to do in that step: its task and its procedure, writ
 The steps of a piece of code (the direct encoding, a subtask, the final encoding):
     ANALYZE    read the folder: commands only (no think), next_step ANALYZE to stay, PLAN to move on (the model decides;
                after TOOL_CALLS calls the code moves it)
-    PLAN       answer the plan: PLANS plans go on from the one analysis, each with its seed, and a vote chooses the
-               best, which the code writes in notes/<where>.md; the history is then reset to the plan, and never back
+    PLAN       answer the plan: PLANS plans go on from the one analysis, each with its seed and each different from
+               the one before it, and a vote chooses the best, which the code writes in notes/<where>.md; the history is then reset to the plan, and never back
                to ANALYZE. For the direct encoding a vote then chooses: WRITE it, or DECOMPOSE
     WRITE      write the code (write-encoding; apply-templates for the final encoding)
     FIX        a clingo error (fix-clingo-errors, apply-templates): not an attempt (ERROR_FIXES in a row at most)
@@ -372,8 +372,10 @@ class Agent:
 
     def planned(self, where: str, subject: str, llm: LLM | None = None) -> str:
         """ANALYZE once, then PLANS plans: the model reads what it needs (the history fills with it) and moves to PLAN;
-        from there each plan goes on in a conversation of its own (<where>_plan_<n>), with the seed + n - 1, so that
-        the plans differ. An answer without a plan does not count: another seed is asked, PLANS + ERROR_FIXES
+        from there each plan goes on in a conversation of its own (<where>_plan_<n>), with the seed + n - 1; each plan
+        after the first is given the plan before it and asked for a different one (plan_other): on 2026-12-09, with the
+        seed alone, under the JSON grammar two of the three plans came out the same in every run, and all three once.
+        An answer without a plan does not count: another seed is asked, PLANS + ERROR_FIXES
         conversations at most. With more than one plan a vote chooses the best (best_plan). The plan is written in
         notes/<where>.md: from then on every step on that code starts from it, with a new history. The failures shown
         from then on are those after this plan."""
@@ -384,6 +386,8 @@ class Agent:
             if n > 1:  # the first plan goes on in the PLAN the analysis moved to
                 self.state(where, "PLAN", f"plan {n}")
             messages = list(history)
+            if plans:  # the plan before, and a different one asked
+                messages.append({"role": "user", "content": prompt("agent", "plan_other", previous=plans[-1])})
             with seeded(llm, n - 1):
                 answer, _ = self.converse(where, "PLAN", messages, Planned, llm)
             self.folder.save_conversation(f"{where}_plan_{n}", messages)

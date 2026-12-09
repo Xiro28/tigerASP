@@ -702,7 +702,7 @@ class PlansLLM(FakeLLM):
     """Each plan says its seed; the vote among the plans chooses the second."""
 
     def agent(self, messages, fields):
-        if "This is the step PLAN" in messages[-1]["content"]:
+        if "This is the step PLAN" in messages[-1]["content"] or messages[-1]["content"].startswith("A plan was already written"):
             return answer("PLAN", plan=f"{ANALYSIS}\nseed {self.seed}")
         return super().agent(messages, fields)
 
@@ -721,6 +721,9 @@ def test_plans_go_on_from_one_analysis_and_a_vote_chooses_the_best(folder, monke
     plans = [folder.read(f"conversations/{p.name}") for p in sorted((folder.path / "conversations").glob("*_direct_plan_*.json"))]
     assert len(plans) == 3 and all(p[:4] == plans[0][:4] for p in plans)  # the same analysis, then each its plan
     assert [json.loads(p[-1]["content"])["plan"].split("seed ")[-1] for p in plans] == ["0", "1", "2"]
+    asks = [[m["content"] for m in p if m["role"] == "user" and m["content"].startswith("A plan was already written")] for p in plans]
+    assert asks[0] == [] and f"{ANALYSIS}\nseed 0" in asks[1][0] and "Write a different plan" in asks[1][0]
+    assert f"{ANALYSIS}\nseed 1" in asks[2][0] and "seed 0" not in asks[2][0]  # each plan sees the one before it
     assert sum("This is the step ANALYZE" in m for m in llm.asked) == 1  # one analysis
     best = folder.read("votes/vote_1.json")
     assert best["after"] == "plans" and best["decision"] == 2 and best["counts"] == {"1": 0, "2": 3, "3": 0}
