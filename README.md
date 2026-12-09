@@ -29,7 +29,7 @@ with its seed, and a vote (`{"best": N}`) chooses the one written in `notes/<whe
 on the plan chooses WRITE or DECOMPOSE. Every conversation on the code has its own seed (the seed + the number of the
 earlier ones), so every fix is sampled anew. Then the history is reset to the task and the
 plan, which stays until the code is written; never back to ANALYZE (the schema of each turn has only the steps that
-can follow).
+can follow; DEBUG and GROUND only after a failed attempt).
 Every text field of a message is at most `MAX_CHARS` (2048) characters, a `maxLength` of the schema, and every LLM
 call at most `MAX_TOKENS` (8192) tokens, reasoning included (a cut `think` returns the end of its reasoning). The failures stay in the task until the new plan. The
 decomposer starts from the direct plan and its failures; then the decomposition is the plan of the final encoding.

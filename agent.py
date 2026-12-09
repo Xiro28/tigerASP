@@ -602,12 +602,17 @@ class Agent:
 
     def steps(self, where: str, state: str | None) -> tuple[str, ...] | None:
         """The steps a message can name in a step (the schema's enum): in ANALYZE, ANALYZE and PLAN; in PLAN, PLAN (its
-        answer ends it); after the plan, the steps of the code and DONE, never back. A decision has no steps (None)."""
+        answer ends it); after the plan, the steps of the code and DONE, never back; DEBUG and GROUND only when the code
+        has a failed attempt (or the step is one of them): there is nothing wrong to debug before (on 2026-12-09
+        gemma4 moved WRITE -> DEBUG -> WRITE -> DEBUG on ball_sort without writing an encoding). A decision has no
+        steps (None)."""
         if state is None:
             return None
         if state in ("ANALYZE", "PLAN"):
             return ("ANALYZE", "PLAN") if state == "ANALYZE" else ("PLAN",)
-        return ("WRITE", "FIX", "DEBUG", "GROUND", "DONE")
+        if state in ("DEBUG", "GROUND") or self.failures_of(where):
+            return ("WRITE", "FIX", "DEBUG", "GROUND", "DONE")
+        return ("WRITE", "FIX", "DONE")
 
     def moved(self, where: str, state: str | None, proposed: str) -> str | None:
         """The step a tool call moves to: the one the model proposed, when the step allows it (steps) and it is a step

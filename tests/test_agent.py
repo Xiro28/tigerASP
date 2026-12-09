@@ -159,7 +159,7 @@ def test_every_message_is_a_tool_or_the_answer_with_its_next_step(folder):
     assert [o["properties"]["tool"]["const"] for o in write] == tools + ["answer"]
     assert all(o["required"][:2] == ["tool", "next_step"] for o in write)
     assert write[-1]["required"] == ["tool", "next_step", "strategy", "code"]
-    assert write[0]["properties"]["next_step"]["enum"] == ["WRITE", "FIX", "DEBUG", "GROUND", "DONE"]
+    assert write[0]["properties"]["next_step"]["enum"] == ["WRITE", "FIX", "DONE"]  # nothing wrong yet: no DEBUG, no GROUND
     system = saved(folder, 1)[0]["content"]
     assert '"next_step"' in system and '- cat: Read a whole file' in system and '"path" (optional): a folder in it' in system
 
@@ -251,21 +251,24 @@ def test_the_run_corrects_the_step_the_model_proposes(folder):
 
 
 class MovingLLM(FakeLLM):
-    """In WRITE, a clingo call with next_step GROUND: the conversation moves to GROUND, with its procedure."""
+    """After the first clingo result of a conversation, a clingo call with next_step GROUND."""
 
     def agent(self, messages, fields):
-        last = messages[-1]["content"]
-        if last.startswith("Result of clingo") and not any("Make its grounding smaller" in (m.get("content") or "") for m in messages):
+        results = [m for m in messages if m["role"] == "user" and m["content"].startswith("Result of clingo")]
+        if len(results) == 1 and messages[-1] is results[0]:
             return call("clingo", "GROUND", code=RIGHT, instance="")
         return super().agent(messages, fields)
 
 
 def test_a_tool_call_with_another_next_step_moves_the_conversation(folder):
-    assert Agent(folder, MovingLLM()).solve() == 1
-    assert "direct: GROUND (the model moved)" in [e["text"] for e in events(folder, "state")]
-    users = [m["content"] for m in saved(folder, 1) if m["role"] == "user"]
-    assert any(u.startswith("Make its grounding smaller") and "Shrinking the grounding, step by step" in u for u in users)
-    assert folder.encoding_info(1)["state"] == "GROUND"
+    llm = MovingLLM(codes=[WRONG, RIGHT], keep_fixing=True)
+    assert Agent(folder, llm).solve() == 2
+    assert [e["text"] for e in events(folder, "state")].count("direct: GROUND (the model moved)") == 1
+    assert folder.encoding_info(1)["state"] == "WRITE"  # before a failed attempt there is nothing to debug: it stays
+    assert "GROUND" not in llm.schemas[2]["anyOf"][0]["properties"]["next_step"]["enum"]
+    users = [m["content"] for m in saved(folder, 2) if m["role"] == "user"]  # after one, DEBUG moves to GROUND
+    assert any(u.startswith("Make its grounding smaller") for u in users)  # with the procedure of the wrong run
+    assert folder.encoding_info(2)["state"] == "GROUND"
 
 
 def test_the_vote_to_decompose_leads_to_templates_and_a_final_encoding(folder):

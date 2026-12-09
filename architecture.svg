@@ -178,33 +178,37 @@
 <text x="1033" y="676" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="start" fill="#222">commands, or the answer: the plan</text>
 <text x="1263" y="676" font-family="DejaVu Sans Mono, Menlo, monospace" font-size="12" font-weight="normal" text-anchor="start" fill="#222">PLAN</text>
 <rect x="830" y="684" width="690" height="26" fill="#ffffff" stroke="#cfcfcf"/>
-<text x="838" y="702" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="start" fill="#222">WRITE · FIX · DEBUG · GROUND</text>
+<text x="838" y="702" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="start" fill="#222">WRITE · FIX</text>
 <text x="1033" y="702" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="start" fill="#222">commands, or the answer: the code</text>
-<text x="1263" y="702" font-family="DejaVu Sans Mono, Menlo, monospace" font-size="12" font-weight="normal" text-anchor="start" fill="#222">WRITE, FIX, DEBUG, GROUND, DONE</text>
-<rect x="830" y="730" width="330" height="150" rx="8" fill="#eef7ee" stroke="#3e8e41" stroke-width="1.6"/>
-<text x="840" y="750" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" text-anchor="start" fill="#3e8e41">Tools</text>
-<text x="842" y="772" font-family="DejaVu Sans Mono, Menlo, monospace" font-size="12" font-weight="bold" text-anchor="start" fill="#222">ls · cat · grep</text>
-<text x="985" y="772" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="start" fill="#222">read the folder</text>
-<text x="842" y="793" font-family="DejaVu Sans Mono, Menlo, monospace" font-size="12" font-weight="bold" text-anchor="start" fill="#222">echo</text>
-<text x="985" y="793" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="start" fill="#222">write notes (never inputs)</text>
-<text x="842" y="814" font-family="DejaVu Sans Mono, Menlo, monospace" font-size="12" font-weight="bold" text-anchor="start" fill="#222">clingo · time</text>
-<text x="985" y="814" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="start" fill="#222">run code</text>
-<text x="842" y="835" font-family="DejaVu Sans Mono, Menlo, monospace" font-size="12" font-weight="bold" text-anchor="start" fill="#222">search_templates</text>
-<text x="985" y="835" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="start" fill="#222">the library, by embedding</text>
-<text x="842" y="856" font-family="DejaVu Sans Mono, Menlo, monospace" font-size="12" font-weight="bold" text-anchor="start" fill="#222">think</text>
-<text x="985" y="856" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="start" fill="#222">reasoning, ≤ 8192 tokens</text>
-<rect x="1190" y="730" width="330" height="150" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.6"/>
-<text x="1200" y="750" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" text-anchor="start" fill="#333">The folder (the only state)</text>
-<text x="1202" y="772" font-family="DejaVu Sans Mono, Menlo, monospace" font-size="12" font-weight="bold" text-anchor="start" fill="#222">problem.md, instances/</text>
-<text x="1370" y="772" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="start" fill="#222">the inputs</text>
-<text x="1202" y="793" font-family="DejaVu Sans Mono, Menlo, monospace" font-size="12" font-weight="bold" text-anchor="start" fill="#222">notes/</text>
-<text x="1370" y="793" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="start" fill="#222">the plans</text>
-<text x="1202" y="814" font-family="DejaVu Sans Mono, Menlo, monospace" font-size="12" font-weight="bold" text-anchor="start" fill="#222">encodings/, runs/</text>
-<text x="1370" y="814" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="start" fill="#222">the code and its runs</text>
-<text x="1202" y="835" font-family="DejaVu Sans Mono, Menlo, monospace" font-size="12" font-weight="bold" text-anchor="start" fill="#222">failures.json, votes/</text>
-<text x="1370" y="835" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="start" fill="#222">attempts, decisions</text>
-<text x="1202" y="856" font-family="DejaVu Sans Mono, Menlo, monospace" font-size="12" font-weight="bold" text-anchor="start" fill="#222">subtasks/, templates/</text>
-<text x="1370" y="856" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="start" fill="#222">the decomposition</text>
+<text x="1263" y="702" font-family="DejaVu Sans Mono, Menlo, monospace" font-size="12" font-weight="normal" text-anchor="start" fill="#222">WRITE, FIX, DONE</text>
+<rect x="830" y="710" width="690" height="26" fill="#ffffff" stroke="#cfcfcf"/>
+<text x="838" y="728" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="start" fill="#222">… after a failed attempt; DEBUG · GROUND</text>
+<text x="1033" y="728" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="start" fill="#222"></text>
+<text x="1263" y="728" font-family="DejaVu Sans Mono, Menlo, monospace" font-size="12" font-weight="normal" text-anchor="start" fill="#222">WRITE, FIX, DEBUG, GROUND, DONE</text>
+<rect x="830" y="752" width="330" height="146" rx="8" fill="#eef7ee" stroke="#3e8e41" stroke-width="1.6"/>
+<text x="840" y="772" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" text-anchor="start" fill="#3e8e41">Tools</text>
+<text x="842" y="794" font-family="DejaVu Sans Mono, Menlo, monospace" font-size="12" font-weight="bold" text-anchor="start" fill="#222">ls · cat · grep</text>
+<text x="985" y="794" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="start" fill="#222">read the folder</text>
+<text x="842" y="814" font-family="DejaVu Sans Mono, Menlo, monospace" font-size="12" font-weight="bold" text-anchor="start" fill="#222">echo</text>
+<text x="985" y="814" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="start" fill="#222">write notes (never inputs)</text>
+<text x="842" y="834" font-family="DejaVu Sans Mono, Menlo, monospace" font-size="12" font-weight="bold" text-anchor="start" fill="#222">clingo · time</text>
+<text x="985" y="834" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="start" fill="#222">run code</text>
+<text x="842" y="854" font-family="DejaVu Sans Mono, Menlo, monospace" font-size="12" font-weight="bold" text-anchor="start" fill="#222">search_templates</text>
+<text x="985" y="854" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="start" fill="#222">the library, by embedding</text>
+<text x="842" y="874" font-family="DejaVu Sans Mono, Menlo, monospace" font-size="12" font-weight="bold" text-anchor="start" fill="#222">think</text>
+<text x="985" y="874" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="start" fill="#222">reasoning, ≤ 8192 tokens</text>
+<rect x="1190" y="752" width="330" height="146" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.6"/>
+<text x="1200" y="772" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" text-anchor="start" fill="#333">The folder (the only state)</text>
+<text x="1202" y="794" font-family="DejaVu Sans Mono, Menlo, monospace" font-size="12" font-weight="bold" text-anchor="start" fill="#222">problem.md, instances/</text>
+<text x="1370" y="794" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="start" fill="#222">the inputs</text>
+<text x="1202" y="814" font-family="DejaVu Sans Mono, Menlo, monospace" font-size="12" font-weight="bold" text-anchor="start" fill="#222">notes/</text>
+<text x="1370" y="814" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="start" fill="#222">the plans</text>
+<text x="1202" y="834" font-family="DejaVu Sans Mono, Menlo, monospace" font-size="12" font-weight="bold" text-anchor="start" fill="#222">encodings/, runs/</text>
+<text x="1370" y="834" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="start" fill="#222">the code and its runs</text>
+<text x="1202" y="854" font-family="DejaVu Sans Mono, Menlo, monospace" font-size="12" font-weight="bold" text-anchor="start" fill="#222">failures.json, votes/</text>
+<text x="1370" y="854" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="start" fill="#222">attempts, decisions</text>
+<text x="1202" y="874" font-family="DejaVu Sans Mono, Menlo, monospace" font-size="12" font-weight="bold" text-anchor="start" fill="#222">subtasks/, templates/</text>
+<text x="1370" y="874" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="12" font-weight="normal" text-anchor="start" fill="#222">the decomposition</text>
 <rect x="830" y="908" width="690" height="118" rx="8" fill="#ffffff" stroke="#cfcfcf" stroke-width="1.6"/>
 <text x="842" y="930" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" text-anchor="start" fill="#222">Everything configurable is an environment variable</text>
 <text x="842" y="950" font-family="DejaVu Sans Mono, Menlo, monospace" font-size="12" font-weight="normal" text-anchor="start" fill="#222">TOOL_CALLS 12 · MAX_ATTEMPTS 5 · ERROR_FIXES 3 · MAX_CHARS 2048 · VOTES 3</text>
