@@ -42,11 +42,21 @@ REPAIRS = 3  # stray characters removed, at most, from the arguments of a tool c
 SERVER_RETRIES = (30, 120, 300)  # seconds waited before sending a call again after the server failed (laia-1 went down for minutes)
 
 
+UNREADABLE = ("error parsing tool call", "XML syntax error")  # Ollama could not read a tool call: gpt-oss's JSON, qwen's XML
+
+
+def unreadable(error: str) -> bool:
+    """True when an error of the server says it could not read a tool call of the LLM."""
+    return any(text in error for text in UNREADABLE)
+
+
 class RejectedToolCall(RuntimeError):
     """The server could not read a tool call of the LLM, so nothing ran (Ollama: "error parsing tool call: raw='...',
-    err=..."): raw, the arguments as the LLM wrote them; why, the server's reason; partial, the message streamed
-    before. Never sent again as it is: the same request gives the same broken call (gpt-oss:120b on ball_sort,
-    2026-12-07: the same JSON with a stray ] in 2 of its 4 sends, then the problem crashed)."""
+    err=..." for gpt-oss; a 500 with "XML syntax error on line 331: unexpected EOF" for qwen3.8, which wrote a call that
+    never closed): raw, the arguments as the LLM wrote them ("" when the server does not give them); why, the server's
+    reason; partial, the message streamed before. Never sent again as it is: the same request gives the same broken
+    call (gpt-oss:120b on ball_sort, 2026-12-07: the same JSON with a stray ] in 2 of its 4 sends, then the problem
+    crashed; qwen3.8:27b on ball_sort, 2026-12-09: the same XML error at each of its 4 sends)."""
 
     def __init__(self, error: str, partial: dict):
         super().__init__(f"the LLM server answered: {error}")
@@ -88,7 +98,7 @@ def unread_call(response) -> None:
         error = str(response.json().get("error", ""))
     except (ValueError, AttributeError):
         return
-    if "error parsing tool call" in error:
+    if unreadable(error):
         raise RejectedToolCall(error, {"role": "assistant", "content": ""})
 
 
@@ -407,7 +417,7 @@ class LLM:
                     response.raise_for_status()
                 for line in response.iter_lines():
                     chunk = json.loads(line) if line.strip() else {}
-                    if "error" in chunk and "error parsing tool call" in str(chunk["error"]):
+                    if "error" in chunk and unreadable(str(chunk["error"])):
                         partial = {"role": "assistant", "content": "".join(parts["content"])}
                         raise RejectedToolCall(str(chunk["error"]), partial | ({"thinking": "".join(parts["thinking"])} if parts["thinking"] else {}))
                     if "error" in chunk:

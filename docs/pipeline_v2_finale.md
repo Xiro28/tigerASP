@@ -111,7 +111,7 @@ The agent reads the problem and the instances. It answers with JSON: **A**, the 
   - Each one is a file. The system prompt lists their names and one-line descriptions, and `read_skill` returns a whole one.
   - The task of each state holds the whole procedure of its skills (section 10).
 
-- **A tool call the server cannot read** (Ollama: `error parsing tool call`) is never sent again as it is.
+- **A tool call the server cannot read** (Ollama: `error parsing tool call` for gpt-oss's JSON, a 500 with `XML syntax error` for qwen's XML) is never sent again as it is.
   - **Small faults are repaired, at most 3 times:** control characters, text after the object, a stray `]`, `}` or `,`. The call runs if its arguments fit exactly one tool.
   - **Otherwise the model is told** that nothing ran and why, and calls again.
 

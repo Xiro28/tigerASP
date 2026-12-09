@@ -145,7 +145,8 @@ Regole su `think`:
 
 **Chiamate a tool che il server non legge.** gpt-oss a volte scrive il JSON di una chiamata rotto, per esempio con una `]` in più dopo il codice. Ollama allora risponde `error parsing tool call: raw='...', err=...`. Rimandare la stessa richiesta ridava la stessa chiamata rotta: su ball_sort (7 dicembre), dopo 4 invii in 10 minuti, il problema è finito in crash. Adesso quella richiesta non si rimanda mai uguale:
 - se l'errore è piccolo (una `]`, `}` o `,` di troppo, caratteri di controllo in una stringa, testo dopo l'oggetto) gli argomenti vengono riparati, e se corrispondono a un solo tool la chiamata gira;
-- altrimenti il passo continua dicendo al modello che la sua chiamata non si leggeva e di rifarla con JSON valido, come fa OpenClaw.
+- altrimenti il passo continua dicendo al modello che la sua chiamata non si leggeva e di rifarla con argomenti validi, come fa OpenClaw.
+- qwen3.8 scrive le chiamate in XML: una chiamata che non si chiude torna come errore 500 con `{"error":"XML syntax error on line 331: unexpected EOF"}`. Su ball_sort (9 dicembre) la stessa richiesta ha dato lo stesso errore a ogni invio, fino al crash. Adesso anche questo errore vale come chiamata illeggibile: il modello viene avvisato e rifà la chiamata.
 
 Il risultato di un tool è tagliato a 6.000 caratteri; il `clingo` dei tool si ferma dopo 30 s di grounding e 30 s di solving. Dopo 12 turni con tool l'agente deve rispondere.
 

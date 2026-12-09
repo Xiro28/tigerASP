@@ -65,3 +65,18 @@ def test_an_unrepairable_rejected_call_is_asked_again_with_the_reason():
     told = llm.sent[1][-1]
     assert told["role"] == "user" and told["content"].startswith("Your last tool call could not be read, so nothing ran")
     assert "unexpected end of JSON input" in told["content"] and len(llm.sent) == 3
+
+
+def test_a_call_the_server_cannot_read_as_xml_is_not_sent_again_but_asked_again():
+    import httpx
+    from core.llm import unread_call
+    response = httpx.Response(500, json={"error": "XML syntax error on line 331: unexpected EOF"}, request=httpx.Request("POST", "http://x"))
+    try:
+        unread_call(response)
+        assert False, "not rejected"
+    except RejectedToolCall as error:
+        assert error.raw == "" and error.why.startswith("the LLM server answered") is False and "XML syntax error" in error.why
+    llm = Rejecting("XML syntax error on line 331: unexpected EOF", [{"role": "assistant", "content": "done"}])
+    answer, ran, messages = conversation(llm)
+    assert answer == "done" and not ran and len(llm.sent) == 2
+    assert "nothing ran (XML syntax error on line 331: unexpected EOF)" in llm.sent[1][-1]["content"]

@@ -92,8 +92,8 @@ def latest_call(messages: list[dict], start: int) -> None:
         del messages[start:calls[-1]]
 
 
-REJECTED = ("Your last tool call could not be read, so nothing ran: its arguments are not valid JSON ({why}). Call the "
-            "tool again with complete, valid JSON arguments (inside a string, write a newline as \\n and a quote as \\\"), or "
+REJECTED = ("Your last tool call could not be read, so nothing ran ({why}). Call the "
+            "tool again with complete, valid arguments (inside a string, write a newline as \\n and a quote as \\\"), or "
             "answer now. Do not repeat the tool calls that already ran, and do not start the task again.")
 PLAIN_EMPTY = "Your answer was empty: everything stayed in your reasoning. Answer now, in the required format."
 

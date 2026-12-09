@@ -201,9 +201,15 @@ err=invalid character ']' after object key:value pair
 This is gpt-oss:120b on ball_sort, 2026-12-07. The error was treated as a server failure and the same request was sent again after 30, 120 and 300 s. The same broken call came back, and ball_sort crashed after 701 s. Now this error is never sent again as it is:
 
 1. **Repair.** The arguments come from `raw`. They are read with control characters allowed inside strings and the text after the object ignored. A `]`, `}` or `,` where JSON does not allow one is removed, at most 3 times. The tool is the only one whose parameters fit the arguments: its required ones are all given, and no argument is one it does not have. `{"code", "instance"}` is `clingo` and `{"path", "text"}` is `echo`. `{"path"}` alone is not guessed, since it could be `cat` or `ls`. The repaired call runs like any other.
-2. **Otherwise** the step goes on from its conversation with a message, after OpenClaw's `REJECTED_TOOL_CALL_RETRY_INSTRUCTION`: "Your last tool call could not be read, so nothing ran: its arguments are not valid JSON (unexpected end of JSON input). Call the tool again with complete, valid JSON arguments (inside a string, write a newline as \n and a quote as \"), or answer now. Do not repeat the tool calls that already ran, and do not start the task again." The request is new, so the answer can differ. The turn counts among the step's `TOOL_CALLS`.
+2. **Otherwise** the step goes on from its conversation with a message, after OpenClaw's `REJECTED_TOOL_CALL_RETRY_INSTRUCTION`: "Your last tool call could not be read, so nothing ran (unexpected end of JSON input). Call the tool again with complete, valid arguments (inside a string, write a newline as \n and a quote as \"), or answer now. Do not repeat the tool calls that already ran, and do not start the task again." The request is new, so the answer can differ. The turn counts among the step's `TOOL_CALLS`.
 
-The same holds when the error comes as the body of an HTTP error rather than in the stream.
+The same holds when the error comes as the body of an HTTP error rather than in the stream. qwen3.8:27b writes its tool calls as XML, and a call that never closes comes back as a 500 whose body is:
+
+```
+{"error":"XML syntax error on line 331: unexpected EOF"}
+```
+
+This is the second turn of the analysis of ball_sort, 2026-12-09: the same error at 4 sends of the same request, about 2 minutes each, until the problem crashed (the same happened on 2026-12-07). Since 2026-12-09 it is read as a tool call the server cannot read: it has no `raw` to repair, so the model is told so (step 2) and the request changes.
 
 **Structured answers.** A step that decides ends with one more call, with no tools and a JSON schema as the response format (Ollama `format`, OpenAI `response_format: json_schema`). For example, the analysis:
 
