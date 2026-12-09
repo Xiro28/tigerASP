@@ -228,10 +228,14 @@ Until 2026-12-09 the procedures were skills: files with a one-line description, 
 ANALYZE ends its task with this message:
 
 ```
-This is the step ANALYZE: do not write the code yet. Read what you need (ls, cat, grep), run clingo on an instance or
-on the facts of a test to see them, and call think when something needs thought. Each message is one command: with
-"next_step": "ANALYZE" you stay in this step; when you know enough to plan the code, move on with "next_step": "PLAN".
+This is the step ANALYZE: do not write the code yet, and do not work out its rules here. Read what you need to
+understand the input and the output (ls, cat, grep; clingo on an instance or on the facts of a test to see them).
+Each message is one command: with "next_step": "ANALYZE" you stay in this step. As soon as you understand the input
+(its predicates and what they mean) and the output (what the solution must show), move on with "next_step": "PLAN":
+the rules are worked out in PLAN and in WRITE.
 ```
+
+Why "as soon as": in the runs of 2026-12-09, in ANALYZE, gemma4:31b and qwen3.8:27b called `think` and worked out the whole encoding in its reasoning (gemma4:31b 11,500 tokens in 7 minutes, qwen3.8:27b 17,800 tokens in 6 minutes) before any plan.
 
 When the model moves to PLAN, the next message is:
 
