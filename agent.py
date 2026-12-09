@@ -2,7 +2,7 @@
 encoding. Every message of the LLM is one JSON object under a schema the server enforces as a grammar (the classes
 below): the call of a tool or the answer, each with "next_step", the step the model wants next. The code runs the call
 (execute); the next step is the one the model proposed, corrected by the code when a run says otherwise (corrected);
-decide gives the model what to do in that step: its task and the whole procedure of its skills.
+decide gives the model what to do in that step: its task and its procedure, written in its message.
 
 The steps of a piece of code (the direct encoding, a subtask, the final encoding):
     ANALYZE    read the folder: commands only, next_step ANALYZE to stay, PLAN to move on (the model decides;
@@ -42,7 +42,7 @@ from support import progress, runner
 from core.asp import run_limited, shorten, strip_think
 from core.folder import FRAMEWORK, INPUTS, Folder
 from core.library import load_library
-from core.llm import LLM, ROOT, env, prompt, skills
+from core.llm import LLM, ROOT, env, prompt
 from core.template_search import DESCRIPTION as SEARCH, Search
 from core.templater import applied_templates, expand, located, unwrapped
 from core.vote import VOTES, vote
@@ -139,13 +139,6 @@ class SearchTemplates(Call):
 SearchTemplates.__doc__ = SEARCH
 
 
-class ReadSkill(Call):
-    """Read a skill of the list in your instructions: the procedure, step by step, for one kind of work in ASP. Read it
-    before you do that work, and follow it."""
-    tool: Literal["read_skill"]
-    skill: str = Field(description="the name of the skill, as the list gives it")
-
-
 class Think(Call):
     """Reason step by step on a question, with all the time you need: your answers are written without reasoning, so
     call this when something needs thought (the choice of a strategy, why an encoding fails, a hard rule). The result
@@ -178,7 +171,7 @@ class Test(BaseModel):
     answers: list[str]
 
 
-TOOLS = [Ls, Cat, Grep, Echo, Time, Clingo, SearchTemplates, ReadSkill, Think]
+TOOLS = [Ls, Cat, Grep, Echo, Time, Clingo, SearchTemplates, Think]
 
 
 def name_of(call: type[Call]) -> str:
@@ -370,11 +363,11 @@ class Agent:
                               " (not an attempt)", encoding=k)
             return ("WRITE" if no_code else "FIX"), False
         self.errors[where] = 0
-        return state_of(run_skills(result), "WRITE"), True
+        return state_of(run_procedures(result), "WRITE"), True
 
     def start_state(self, where: str) -> str:
         """The step the code of a piece starts in, after its plan: DEBUG or GROUND after a wrong run, else WRITE."""
-        return state_of(run_skills(self.last_run(where)), "WRITE")
+        return state_of(run_procedures(self.last_run(where)), "WRITE")
 
     def planned(self, where: str, subject: str, llm: LLM | None = None) -> str:
         """ANALYZE and PLAN, one conversation: the model reads what it needs (the history fills with it), moves to
@@ -439,28 +432,28 @@ class Agent:
                           from_template=bool(run.get("templates")), names=", ".join(run.get("templates", [])))
         return self.code_text(state) if where == "direct" else decomposition.final_text(self)
 
-    def decide(self, where: str, state: str, skills_: list[str] | None = None, answer: dict | None = None) -> str:
+    def decide(self, where: str, state: str, procedures: list[str] | None = None, answer: dict | None = None) -> str:
         """What the model does in a step: ANALYZE, read and move to PLAN; PLAN, the plan to answer, in sections; the
-        other steps, what they ask and the whole procedure of their skills (skills_, else those of the step: of the
-        last run for FIX, DEBUG and GROUND). answer: the fields of the answer of a subtask (answer_wrong_test,
-        answer_tests)."""
+        other steps, what they ask and their procedure, written in the message of the step (procedures, else those
+        of the step: of the last run for FIX, DEBUG and GROUND). answer: the fields of the answer of a subtask
+        (answer_wrong_test, answer_tests)."""
         if state == "ANALYZE":
             return prompt("agent", "state_analyze")
         if state == "PLAN":
             return prompt("agent", "state_plan", notes=notes_of(where))
-        names = skills_ if skills_ is not None else self.skills_of(where, state)
-        procedure = {"procedure": bool(names), "names": ", ".join(names), "text": procedure_text(names)}
+        names = procedures if procedures is not None else self.procedures_of(where, state)
+        procedure = {"procedure": bool(names), "text": procedure_text(names)}
         return prompt("agent", "state", act=ACT[state], **procedure, **(answer or ENCODING))
 
-    def skills_of(self, where: str, state: str) -> list[str]:
-        """The skills of a step: WRITE write-encoding (apply-templates for the final encoding); FIX those of the error
-        of the last run; DEBUG and GROUND those of the last run."""
+    def procedures_of(self, where: str, state: str) -> list[str]:
+        """The procedures of a step (core/prompts/agent/step_<name>.md): WRITE write (templates for the final
+        encoding); FIX those of the error of the last run; DEBUG and GROUND those of the last run."""
         if state == "WRITE":
-            return ["apply-templates" if where == "final" else "write-encoding"]
+            return ["templates" if where == "final" else "write"]
         run = self.last_run(where) or {}
         if state == "FIX":
-            return error_skills(run) if run.get("status") == "error" else ["fix-clingo-errors"]
-        return run_skills(run) or (["reduce-grounding"] if state == "GROUND" else ["debug-wrong-results"])
+            return error_procedures(run) if run.get("status") == "error" else ["fix"]
+        return run_procedures(run) or (["ground"] if state == "GROUND" else ["debug"])
 
     def code_text(self, state: str) -> str:
         """The task of the direct encoding: the attempts done, the last encoding when it ran with wrong results; ANALYZE
@@ -500,11 +493,11 @@ class Agent:
     # ------------------------------------------------------------ the conversation of a step
 
     def step(self, where: str, state: str | None, subject: str, answer: type[Answer], llm: LLM | None = None,
-             skills_: list[str] | None = None, fields: dict | None = None) -> tuple[Answer | None, str | None, str]:
+             procedures: list[str] | None = None, fields: dict | None = None) -> tuple[Answer | None, str | None, str]:
         """One conversation, on a piece of code (where) from a step (None: a decision, with no steps): the turns of the
         LLM until it answers, TOOL_CALLS tool calls at most in each step (then only the answer can be written). A tool
         call whose next_step is another step of work it allows (steps) moves the conversation to it (decide gives what
-        it asks, with the skills of that step; skills_ are those of the first). In ANALYZE every message is a command
+        it asks, with the procedure of that step; procedures are those of the first). In ANALYZE every message is a command
         (no answer) whose next_step is ANALYZE or PLAN: the model stays in ANALYZE as long as it names it, and moves to
         PLAN when it says so (after TOOL_CALLS calls the code moves it); PLAN counts its calls again. In ANALYZE and PLAN the
         history fills with what the model reads; the plan they answer (planned) is the start of every later step on
@@ -514,7 +507,7 @@ class Agent:
         llm = llm or self.llm
         if state:
             self.state(where, state)
-        messages = self.opening(where, state, subject, skills_, fields)
+        messages = self.opening(where, state, subject, procedures, fields)
         done: dict[str, str] = {}  # the calls since the last echo: a call made again is not run
         calls = 0
         while True:
@@ -541,14 +534,14 @@ class Agent:
                 self.state(where, state, "the model moved")
                 messages.append({"role": "user", "content": self.decide(where, state, None, fields)})
 
-    def opening(self, where: str, state: str | None, subject: str, skills_: list[str] | None, fields: dict | None) -> list[dict]:
+    def opening(self, where: str, state: str | None, subject: str, procedures: list[str] | None, fields: dict | None) -> list[dict]:
         """The history a step starts from: the system prompt and one message with the files of the folder, the subject
         of the step, the plan (notes/<where>.md, when written: it stays until the code is written) and what the step
         asks."""
         plan = self.plan(where) if state and state not in ("ANALYZE", "PLAN") else ""
         text = (f"The files of the problem folder (your memory):\n{self.folder.listing()}\n\n{subject}\n" +
                 (prompt("agent", "plan", notes=notes_of(where), written_plan=plan) if plan else "") +
-                (self.decide(where, state, skills_, fields) if state else ""))
+                (self.decide(where, state, procedures, fields) if state else ""))
         return [{"role": "system", "content": self.system()}, {"role": "user", "content": text}]
 
     def attempts(self, where: str) -> str:
@@ -722,23 +715,17 @@ class Agent:
         optimize = "#minimize" in program or "#maximize" in program or ":~" in program
         return run_limited(program + "\n" + facts, models=0 if optimize else MODELS, timeout=TOOL_SOLVE, ground_limit=TOOL_GROUND)
 
-    def tool_read_skill(self, skill: str) -> str:
-        found = skills()
-        key = skill.strip().removesuffix(".md")
-        return found[key][1] if key in found else f"there is no skill {skill} (the skills: {', '.join(found) or 'none'})"
-
     def tool_search_templates(self, keywords: str) -> str:
         found = self.search(keywords)
         return re.sub(r'^- "', '- "@dumbo/', found, flags=re.M) + ADAPT if found.startswith("- ") else found
 
 
-# ---------------------------------------------------------------- the skills of a run
+# ---------------------------------------------------------------- the procedures of a step
 
 
 def procedure_text(names: list[str]) -> str:
-    """The whole procedures of skills, for the task of a step ("" for none)."""
-    known = skills()
-    return "\n\n".join(known[n][1] for n in dict.fromkeys(names) if n in known)
+    """The procedures of a step, written in its message: core/prompts/agent/step_<name>.md ("" for none)."""
+    return "\n\n".join(prompt("agent", f"step_{n}").strip() for n in dict.fromkeys(names))
 
 
 def notes_of(where: str) -> str:
@@ -746,29 +733,29 @@ def notes_of(where: str) -> str:
     return f"notes/{where}.md"
 
 
-def state_of(skills_: list[str], otherwise: str) -> str:
-    """The step of the skills of a wrong run: GROUND when a run is too large or too slow, DEBUG when it is wrong
+def state_of(procedures: list[str], otherwise: str) -> str:
+    """The step of the procedures of a wrong run: GROUND when a run is too large or too slow, DEBUG when it is wrong
     otherwise, else otherwise."""
-    return "GROUND" if "reduce-grounding" in skills_ else "DEBUG" if "debug-wrong-results" in skills_ else otherwise
+    return "GROUND" if "ground" in procedures else "DEBUG" if "debug" in procedures else otherwise
 
 
-def run_skills(run: dict | None) -> list[str]:
-    """The skills of an encoding that ran with wrong results: reduce-grounding when an instance is too large or too
-    slow, debug-wrong-results when one is wrong otherwise; none for a run that is right or did not run."""
+def run_procedures(run: dict | None) -> list[str]:
+    """The procedures of an encoding that ran with wrong results: ground when an instance is too large or too slow,
+    debug when one is wrong otherwise; none for a run that is right or did not run."""
     if not run or run.get("status") != "wrong":
         return []
     errors = [e for i in run.get("instances", {}).values() for e in i.get("errors", [])]
     slow = [e for e in errors if "takes more than" in e]
-    return (["reduce-grounding"] if slow else []) + (["debug-wrong-results"] if len(slow) < len(errors) else [])
+    return (["ground"] if slow else []) + (["debug"] if len(slow) < len(errors) else [])
 
 
-def error_skills(result: dict) -> list[str]:
-    """The skills of an encoding that does not run: apply-templates for an error of a template call, else
-    fix-clingo-errors (and apply-templates when the error is in the rules of a template)."""
+def error_procedures(result: dict) -> list[str]:
+    """The procedures of an encoding that does not run: templates for an error of a template call, else fix (and
+    templates when the error is in the rules of a template)."""
     error = result.get("error", "")
     if re.search(r"dumbo-asp cannot expand|__apply_template__ calls are not ended|there is no template", error):
-        return ["apply-templates"]
-    return ["fix-clingo-errors"] + (["apply-templates"] if result.get("templates") else [])
+        return ["templates"]
+    return ["fix"] + (["templates"] if result.get("templates") else [])
 
 
 # ---------------------------------------------------------------- main

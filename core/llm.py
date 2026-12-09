@@ -138,25 +138,12 @@ def streaming(parts: dict, tokens: int, start: float) -> float:
 FIELD = re.compile(r"\{(\w+)\}")  # {name} in a prompt: another file of the role, a value given, or clingo
 
 
-def skills() -> dict[str, tuple[str, str]]:
-    """The skills: core/prompts/skills/<name>.md, each a procedure for one kind of work in ASP, which the agent reads
-    with the tool read_skill when its step needs it (the system prompt lists only names and descriptions, {skills});
-    name -> (description, procedure). A file starts with a header between --- lines holding "description: ..."."""
-    found = {}
-    for file in sorted((PROMPTS / "skills").glob("*.md")):
-        head, _, body = file.read_text(encoding="utf-8").removeprefix("---\n").partition("\n---\n")
-        fields = dict(line.split(":", 1) for line in head.splitlines() if ":" in line)
-        found[file.stem] = (" ".join(fields.get("description", "").split()), body.strip())
-    return found
-
-
 def prompt(role: str, part: str = "system", **fill) -> str:
     """A prompt of a role: core/prompts/<role>/<part>.md (system.md is the system prompt, the others are messages or
     pieces of it), read at every call so that it can be edited between runs. In the text, {name} becomes:
     - core/prompts/<role>/<name>.md when fill[name] is true (its own {fields} filled the same way), else nothing;
     - fill[name] when it is a value (text);
-    - core/prompts/clingo.md for {clingo};
-    - the list of the skills (skills(): "- name: description" each) for {skills}.
+    - core/prompts/clingo.md for {clingo}.
     Other braces are left as they are."""
     folder = PROMPTS / role
 
@@ -169,8 +156,6 @@ def prompt(role: str, part: str = "system", **fill) -> str:
                 return str(fill[name])
             if name == "clingo":
                 return (PROMPTS / "clingo.md").read_text(encoding="utf-8").strip()
-            if name == "skills":
-                return "\n".join(f"- {n}: {description}" for n, (description, _) in skills().items())
             return m.group(0)
         return FIELD.sub(one, text)
     return filled((folder / f"{part}.md").read_text(encoding="utf-8"))

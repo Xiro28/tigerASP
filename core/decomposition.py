@@ -93,10 +93,10 @@ def choose(agent, found: Decomposition) -> list[str]:
     return chosen
 
 
-def implement(agent, subtask: Subtask, llm, blamed: dict | None = None, skills: list[str] = ()) -> bool:
+def implement(agent, subtask: Subtask, llm, blamed: dict | None = None, procedures: list[str] = ()) -> bool:
     """A subtask implemented as a template on its tests, in the steps of agent.py: True when they pass. It starts in
     ANALYZE and PLAN (planned; WRITE when its plan exists); blamed (blamed_fields): the final encoding whose failure was put on it,
-    and it starts in DEBUG or GROUND (skills: those of that run) from its last code, adding a test of its own for the
+    and it starts in DEBUG or GROUND (procedures: those of that run) from its last code, adding a test of its own for the
     case its tests miss. After each answer the code corrects the step: FIX when the code cannot be used (WRITE when it
     has none; ERROR_FIXES in a row), DEBUG or GROUND when its tests fail (an attempt, MAX_ATTEMPTS), DONE when they pass.
     A test it says is wrong ("wrong_test") is checked again by the template test generator."""
@@ -107,7 +107,7 @@ def implement(agent, subtask: Subtask, llm, blamed: dict | None = None, skills: 
     fields = CODE | {"answer_wrong_test": not library_tests(agent, subtask), "answer_tests": bool(blamed)}
     answer_class = code_answer(fields)
     problems, errors, attempts = "", 0, 0
-    reading = list(skills or ["debug-wrong-results"]) if blamed else None
+    reading = list(procedures or ["debug"]) if blamed else None
     if not blamed and not (agent.folder.path / a.notes_of(subtask.id)).exists():  # first its plan (ANALYZE, PLAN)
         agent.planned(subtask.id, implement_text(agent, subtask, last, problems, blamed), llm)
     state = a.state_of(reading, "DEBUG") if blamed else "WRITE"
@@ -121,7 +121,7 @@ def implement(agent, subtask: Subtask, llm, blamed: dict | None = None, skills: 
         if found:  # it does not run or breaks its interface: FIX, not an attempt; no code: WRITE again
             errors += 1
             problems = "It cannot be used:\n" + "\n".join(f"- {e}" for e in found)
-            state, reading = ("WRITE", None) if found == [a.NO_CODE] else ("FIX", subtask_error_skills(found))
+            state, reading = ("WRITE", None) if found == [a.NO_CODE] else ("FIX", subtask_error_procedures(found))
             if errors > a.ERROR_FIXES:
                 agent.folder.add_failure(f"{strategy} -> it cannot be used: {found[0][:300]}", "subtask", None, subtask.id)
                 return done(agent, subtask, False)
@@ -138,8 +138,8 @@ def implement(agent, subtask: Subtask, llm, blamed: dict | None = None, skills: 
         if attempts >= a.MAX_ATTEMPTS:
             return done(agent, subtask, False)
         problems = f"Its tests fail: {failure}" + (f"\nYou said a test is wrong; {said}" if said else "")
-        reading = (["reduce-grounding"] if "takes more than" in failure else []) + \
-                  (["debug-wrong-results"] if re.search(r"the test fails|clingo error", failure) else [])
+        reading = (["ground"] if "takes more than" in failure else []) + \
+                  (["debug"] if re.search(r"the test fails|clingo error", failure) else [])
         state = a.state_of(reading, "DEBUG")
 
 
@@ -244,12 +244,12 @@ def done(agent, subtask: Subtask, passed: bool) -> bool:
     return passed
 
 
-def subtask_error_skills(found: list[str]) -> list[str]:
-    """The skills for the code of a subtask that cannot be used: fix-clingo-errors for a clingo error, apply-templates
+def subtask_error_procedures(found: list[str]) -> list[str]:
+    """The procedures for the code of a subtask that cannot be used: fix for a clingo error, templates
     for an error of a template call; none for a broken interface."""
     text = " ".join(found)
-    return ((["fix-clingo-errors"] if re.search(r"clingo|parse|unsafe|syntax", text) else []) +
-            (["apply-templates"] if re.search(r"dumbo-asp|__apply_template__|there is no template", text) else []))
+    return ((["fix"] if re.search(r"clingo|parse|unsafe|syntax", text) else []) +
+            (["templates"] if re.search(r"dumbo-asp|__apply_template__|there is no template", text) else []))
 
 
 # ---------------------------------------------------------------- the final encoding
@@ -278,7 +278,7 @@ def final(agent, found: Decomposition) -> int:
             return kept(agent, k)
         subtask = next((s for s in found.subtasks if s.id == blamed), None)
         if subtask:
-            implement(agent, subtask, agent.llm, blamed_fields(agent, k, result, subtask, why), a.run_skills(result))
+            implement(agent, subtask, agent.llm, blamed_fields(agent, k, result, subtask, why), a.run_procedures(result))
 
 
 def final_text(agent) -> str:

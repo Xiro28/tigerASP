@@ -173,7 +173,6 @@ Why: in the run of 2026-12-06 with reasoning on every turn, most steps of ball_s
 | `clingo` | code or a file, an optional instance | status, seconds, ground rules, clingo's messages, up to 3 answer sets (the optimal ones when the code optimizes) |
 | `search_templates` | keywords | the 8 library templates closest by embedding, prefixed `@dumbo/`, and how to adapt their arguments |
 | `think` | a question | the conclusions of a call with reasoning on the conversation so far |
-| `read_skill` | a skill's name | the skill: a procedure, step by step, for one kind of work in ASP |
 
 **Whole files.** `cat` gives a file whole, up to 20,000 characters (about 6,000 tokens). Only a large instance is longer: the largest of the benchmarks has 196,530 characters, the median 354. `cat` then gives its first lines, cut at a line, and says how long the file is:
 
@@ -188,12 +187,19 @@ Before 2026-12-09, `cat` gave a file in blocks of 80 lines and 3,000 characters,
 
 Before running, `clingo` and `time` expand every `__apply_template__` call with dumbo-asp: the templates of the folder's subtasks (`tiger/S1`, ...) and those of the library (`@dumbo/<name>`). A tool run stops after 30 s of grounding and 30 s of solving.
 
-**Skills.** A skill is a file holding a procedure for one kind of work in ASP. Its header gives a one-line description that says when to use it:
+**The procedures of the steps.** Each step that writes code has a procedure for its kind of work in ASP, written in the message of the step (not in the system prompt: a conversation can move from one step to another, and the message of the new step brings its procedure). There are five, all general (for any problem, never for one kind of problem):
+
+| procedure | step | what it holds |
+|---|---|---|
+| write | WRITE | the method from the text to the rules: input, output, choices, derived predicates, conditions, optimum, show, check |
+| templates | WRITE of the final encoding; FIX of an error in a template call | how to call a template, rename its predicates, convert their arguments, check it |
+| fix | FIX | each clingo message (unsafe variables, an aggregate added to, a disjunction in a body, `;` in an aggregate) with the wrong line and its rewrite |
+| debug | DEBUG | from the smallest wrong instance to the rule at fault |
+| ground | GROUND | from the run's heaviest rules to a smaller grounding |
+
+For example, the procedure of FIX:
 
 ```
----
-description: when clingo reports a syntax error or unsafe variables: what each message means and how to rewrite the line.
----
 Fixing a clingo error, step by step:
 1. Find the rule: the error gives its line in your encoding, or the template it is in. Read the whole rule.
 ...
@@ -203,18 +209,20 @@ to, and an aggregate cannot hold another one. Assign it to a variable first:
     size(S,Z) :- root(S), N = #count{ T : reach(S,T) }, Z = N + 1.
 ```
 
-The system prompt lists the skills, one line each (`- fix-clingo-errors: when clingo reports ...`), and says: "The task of a step gives the procedure to follow; read another one with read_skill when you need it". A procedure enters a conversation through the task of its state (below), or when the agent reads it, so the system prompt does not grow with every skill. The idea is OpenClaw's (`<available_skills>` with name and description, loaded with `skills_read`). There are five skills, all general (for any problem, never for one kind of problem): `write-encoding` (the method from the text to the rules: input, output, choices, derived predicates, conditions, optimum, show, check), `fix-clingo-errors`, `apply-templates`, `debug-wrong-results`, `reduce-grounding`. A first set also had `state-over-steps` and `graph-connectivity`, skills for one kind of problem: they were dropped, and their content is now a case of `write-encoding` (a sequence is one more argument of a choice; reachability is recursion on atoms). Their examples are the lines that failed in the runs of 2026-12-06 and 2026-12-07, each next to its rewrite. Every example was run with clingo: the wrong one gives the error the skill names, and the rewrite runs. In the gpt-oss runs, for example, centered_door tried `Size = 1 + #count{...}`, `#count{...} + 1` and `(#count{...})` in turn, and ball_sort wrote disjunctions `(A ; B)` in bodies.
+Their examples are the lines that failed in the runs of 2026-12-06 and 2026-12-07, each next to its rewrite. Every example was run with clingo: the wrong one gives the error the procedure names, and the rewrite runs. In the gpt-oss runs, for example, centered_door tried `Size = 1 + #count{...}`, `#count{...} + 1` and `(#count{...})` in turn, and ball_sort wrote disjunctions `(A ; B)` in bodies.
 
-**The state machine.** With the list alone, the first encoding steps of gpt-oss:120b and qwen3.5:122b on ball_sort read no skill (2026-12-07). Naming the skill in the task did not change gpt-oss, which wrote two encodings without reading it. So every step that writes code (the direct encoding, each subtask, the final encoding) is now a state that the code chooses, and the task holds the whole procedure of that state, not its name:
+Until 2026-12-09 the procedures were skills: files with a one-line description, listed in the system prompt, which the model could read with a tool `read_skill`, as in OpenClaw (`<available_skills>`, loaded with `skills_read`). The task of each step already held the whole procedure; the list and the tool were left over, and the model read in ANALYZE a procedure its step would give (gemma4:31b, `read_skill write-encoding`, 2026-12-09). Now the procedures are only in the steps. A first set also had procedures for one kind of problem (`state-over-steps`, `graph-connectivity`): they were dropped, and their content is now a case of the procedure of WRITE (a sequence is one more argument of a choice; reachability is recursion on atoms).
+
+**The state machine.** With the skills only listed, the first encoding steps of gpt-oss:120b and qwen3.5:122b on ball_sort read none (2026-12-07). Naming the skill in the task did not change gpt-oss, which wrote two encodings without reading it. So every step that writes code (the direct encoding, each subtask, the final encoding) is now a state that the code chooses, and the task holds the whole procedure of that state, not its name:
 
 | state | when the code enters it | conversation | procedure in the task | counts as an attempt |
 |---|---|---|---|---|
 | ANALYZE | the piece of code (`direct`, `S1`, ...) has no plan yet | new | none | no |
 | PLAN | the model moves to it from ANALYZE (or `TOOL_CALLS` commands of ANALYZE) | the same | none: the plan's sections | no |
-| WRITE | after the plan (for the direct encoding, the vote); or from the plan, when the last encoding did not run or had no code | new, from the plan | `write-encoding` (`apply-templates` for the final encoding) | no |
-| FIX | clingo or dumbo-asp error; a subtask that breaks its interface | new | `fix-clingo-errors`; `apply-templates` for a template call; both for an error inside a template's rules; none for an interface | no (`ERROR_FIXES` in a row) |
-| DEBUG | wrong results; failing tests; a blamed subtask | new | `debug-wrong-results` | yes |
-| GROUND | an instance or a test too large or too slow; a subtask blamed for such a run | new | `reduce-grounding` (plus `debug-wrong-results` when other instances are wrong too) | yes |
+| WRITE | after the plan (for the direct encoding, the vote); or from the plan, when the last encoding did not run or had no code | new, from the plan | write (templates for the final encoding) | no |
+| FIX | clingo or dumbo-asp error; a subtask that breaks its interface | new | fix; templates for a template call; both for an error inside a template's rules; none for an interface | no (`ERROR_FIXES` in a row) |
+| DEBUG | wrong results; failing tests; a blamed subtask | new | debug | yes |
+| GROUND | an instance or a test too large or too slow; a subtask blamed for such a run | new | ground (plus debug when other instances are wrong too) | yes |
 | DONE | right; tests pass | none | none | – |
 
 ANALYZE ends its task with this message:
@@ -241,7 +249,7 @@ The sections are an instruction: the code does not check them. WRITE starts from
 
 ```
 Write the code now, following your analysis.
-Follow this procedure (write-encoding):
+Follow this procedure:
 Writing an encoding, step by step:
 1. Input: list the predicates the instance gives, ...
 ...
@@ -269,9 +277,9 @@ FIX, DEBUG and GROUND start a new conversation. Their task holds three things:
 - else DEBUG or GROUND when the last encoding of the phase ran with wrong results;
 - else WRITE.
 
-Inside a step, a clingo error leads to FIX, and an answer without code to WRITE again with another seed. A subtask starts in ANALYZE, or in WRITE when its plan exists. A blamed subtask starts in DEBUG, or in GROUND when the final run it was blamed for is too large or too slow. A subtask's FIX gets `fix-clingo-errors` only when the check names a clingo error (parse, syntax, unsafe). Failing tests lead to DEBUG, or to GROUND when a test "takes more than" its limit.
+Inside a step, a clingo error leads to FIX, and an answer without code to WRITE again with another seed. A subtask starts in ANALYZE, or in WRITE when its plan exists. A blamed subtask starts in DEBUG, or in GROUND when the final run it was blamed for is too large or too slow. A subtask's FIX gets the procedure fix only when the check names a clingo error (parse, syntax, unsafe). Failing tests lead to DEBUG, or to GROUND when a test "takes more than" its limit.
 
-Each transition is an event `{"kind": "state", "text": "S1: PLAN (the model moved)", "state": "PLAN", "where": "S1"}`. Each encoding saves the state that wrote it. The `read_skill` tool stays, for a procedure the state does not give.
+Each transition is an event `{"kind": "state", "text": "S1: PLAN (the model moved)", "state": "PLAN", "where": "S1"}`. Each encoding saves the state that wrote it.
 
 **Tool calls as JSON.** The agent does not use the server's tool calls. Each turn is sent without tools and with a JSON schema as the response format (Ollama `format`), which the server enforces as a grammar. The schema is an `anyOf` with one object per tool, whose `tool` is a constant, then `next_step`, then the tool's arguments, plus the answer. Each object is the JSON schema of a class of the code (one per tool), so the code reads a message back into the class it matches:
 

@@ -1,6 +1,3 @@
----
-description: when clingo reports a syntax error or unsafe variables: what each message means and how to rewrite the line.
----
 Fixing a clingo error, step by step:
 1. Find the rule: the error gives its line in your encoding, or the template it is in. Read the whole rule.
 2. Match the message with a case below and rewrite the rule as shown. Change only that rule.

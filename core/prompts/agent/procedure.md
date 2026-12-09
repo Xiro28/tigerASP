@@ -1,2 +1,2 @@
-Follow this procedure ({names}):
+Follow this procedure:
 {text}

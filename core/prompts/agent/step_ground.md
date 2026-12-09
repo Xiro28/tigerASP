@@ -1,6 +1,3 @@
----
-description: when a run is too slow or grounds too much: how to find the rules that make the grounding and shrink them.
----
 Shrinking the grounding, step by step:
 1. Read the run (runs/encoding_K.json): per instance the seconds of grounding and solving, the ground rules by
    origin, and the rules of your encoding that make the most of them, with their lines. Start from the heaviest.

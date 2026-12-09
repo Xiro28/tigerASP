@@ -1,6 +1,3 @@
----
-description: when you apply a template (tiger/S1 or @dumbo/...): how to call it, rename its predicates, convert their arguments and check it.
----
 Applying a template, step by step:
 1. Read its interface: subtasks/S1.json (in and visible) and cat templates/S1.lp for a subtask; search_templates
    shows the predicates of a template of the library.

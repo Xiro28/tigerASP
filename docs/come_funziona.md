@@ -104,7 +104,6 @@ Sono deterministici: il modello dà solo i contenuti (un percorso, un testo, del
 | `clingo` | gira codice ASP su un'istanza, dopo aver espanso i template con dumbo-asp (`tiger/S<k>` della cartella e `@dumbo/...` della libreria) |
 | `search_templates` | i k template della libreria più vicini a delle parole chiave (embedding) |
 | `think` | ragiona su una domanda e restituisce le conclusioni |
-| `read_skill` | legge una skill: la procedura per un tipo di lavoro in ASP |
 
 **File interi.** `cat` dà il file intero, fino a 20.000 caratteri (circa 6.000 token). Solo un'istanza grande è più lunga (la più grande dei benchmark ha 196.530 caratteri, la mediana 354): allora `cat` dà le prime righe e dice quanto è lungo il file, e il resto si legge con `grep`.
 
@@ -133,23 +132,23 @@ Regole su `think`:
 
 **`clingo.md`.** La guida alla sintassi di clingo fa parte del system prompt dell'agente: la vedono ogni passo e ogni `think`.
 
-**Skill: le procedure.** L'idea della v2 è far seguire al modello delle procedure per un linguaggio che vede poco nel training. Ogni procedura è una skill, un file. Il system prompt ne ha solo l'elenco, con nome e una riga che dice quando usarla. La procedura entra nel compito dello stato (sotto), e il tool `read_skill` dà le altre. L'idea viene da OpenClaw. Le skill sono cinque, tutte generali, cioè valide per qualsiasi problema e mai per un tipo di problema: `write-encoding` (il metodo dal testo alle regole: input, output, scelte, predicati derivati, condizioni, ottimo, show, verifica), `fix-clingo-errors`, `apply-templates`, `debug-wrong-results`, `reduce-grounding`. Nella prima versione c'erano anche `state-over-steps` e `graph-connectivity`, legate a un tipo di problema: le ho tolte, e il loro contenuto ora è un caso di `write-encoding`. I loro esempi sono le righe che sono fallite nei run del 6 e 7 dicembre, ognuna accanto alla riscrittura giusta, e sono tutti provati con clingo.
+**Le procedure dei passi.** L'idea della v2 è far seguire al modello delle procedure per un linguaggio che vede poco nel training. Ogni passo che scrive codice ha la sua procedura, scritta direttamente nel messaggio del passo (non nel system prompt: una conversazione può passare da un passo all'altro, e il messaggio del nuovo passo porta la sua procedura). Sono cinque, tutte generali, cioè valide per qualsiasi problema e mai per un tipo di problema: write per WRITE (il metodo dal testo alle regole: input, output, scelte, predicati derivati, condizioni, ottimo, show, verifica), templates per WRITE dell'encoding finale e per FIX di una chiamata a un template, fix per FIX, debug per DEBUG, ground per GROUND. Fino al 9 dicembre erano skill: file con una descrizione, elencati nel system prompt e leggibili con il tool `read_skill` (idea di OpenClaw). Il compito di ogni passo conteneva già la procedura intera, e l'elenco e il tool erano rimasti in più: gemma4 in ANALYZE si leggeva `write-encoding`, che WRITE le avrebbe dato. Ora le procedure stanno solo nei passi. Nella prima versione c'erano anche procedure per un tipo di problema (`state-over-steps`, `graph-connectivity`): le ho tolte, e il loro contenuto ora è un caso della procedura di WRITE. I loro esempi sono le righe che sono fallite nei run del 6 e 7 dicembre, ognuna accanto alla riscrittura giusta, e sono tutti provati con clingo.
 
-**La macchina a stati.** Con il solo elenco nel system prompt le skill non venivano lette: su ball_sort (7 dicembre) i primi passi di encoding di gpt-oss:120b e di qwen3.5:122b non ne hanno letta nessuna. Anche con la skill nominata nel compito, gpt-oss ha scritto due encoding senza leggerla. Ora ogni passo che scrive codice (encoding diretto, ogni subtask, encoding finale) è uno stato, e lo stato lo sceglie il codice. Il compito contiene la procedura intera dello stato, non solo il suo nome:
+**La macchina a stati.** Con le skill solo elencate nel system prompt nessuno le leggeva: su ball_sort (7 dicembre) i primi passi di encoding di gpt-oss:120b e di qwen3.5:122b non ne hanno letta nessuna. Anche con la skill nominata nel compito, gpt-oss ha scritto due encoding senza leggerla. Ora ogni passo che scrive codice (encoding diretto, ogni subtask, encoding finale) è uno stato, e lo stato lo sceglie il codice. Il compito contiene la procedura intera dello stato, non solo il suo nome:
 
 | stato | quando | conversazione | procedura nel compito | tentativo |
 |---|---|---|---|---|
 | ANALYZE | quel pezzo di codice non ha ancora il piano (`notes/direct.md`, `notes/S1.md`; l'encoding finale ha la decomposizione); non ci si torna | nuova | nessuna | no |
 | PLAN | il modello ci passa da ANALYZE (o dopo `TOOL_CALLS` comandi) | la stessa | nessuna: le sezioni del piano | no |
-| WRITE | dopo il piano (per l'encoding diretto, dopo il voto); dal piano, se l'ultimo encoding non girava o non aveva codice | nuova, dal piano | `write-encoding` (`apply-templates` per l'encoding finale) | no |
-| FIX | errore di clingo o di dumbo-asp; un subtask che rompe la sua interfaccia | nuova | `fix-clingo-errors`; `apply-templates` per una chiamata a un template; nessuna per l'interfaccia | no (max 3 di fila) |
-| DEBUG | risultati sbagliati, test falliti, subtask incolpato | nuova | `debug-wrong-results` | sì |
-| GROUND | istanza o test troppo grande o lento, subtask incolpato per una run così | nuova | `reduce-grounding` | sì |
+| WRITE | dopo il piano (per l'encoding diretto, dopo il voto); dal piano, se l'ultimo encoding non girava o non aveva codice | nuova, dal piano | write (templates per l'encoding finale) | no |
+| FIX | errore di clingo o di dumbo-asp; un subtask che rompe la sua interfaccia | nuova | fix; templates per una chiamata a un template; nessuna per l'interfaccia | no (max 3 di fila) |
+| DEBUG | risultati sbagliati, test falliti, subtask incolpato | nuova | debug | sì |
+| GROUND | istanza o test troppo grande o lento, subtask incolpato per una run così | nuova | ground | sì |
 | DONE | giusto, test passati | – | – | – |
 
 - **ANALYZE e PLAN.** In ANALYZE l'agente esplora la cartella (ls, cat, grep, clingo su un'istanza o sui fatti di un test, think) senza scrivere codice, con soli comandi, e passa a PLAN con `"next_step": "PLAN"` quando vuole. In PLAN risponde con il piano, nelle sezioni `## Input`, `## Output`, `## Choices`, `## Derived`, `## Conditions`, `## Plan` (un'istruzione: il codice non le controlla); il codice lo scrive in `notes/<pezzo>.md`. Una risposta senza piano viene richiesta con un altro seed (al massimo 3 volte).
 - **FIX, DEBUG e GROUND** partono da una conversazione nuova. Hanno il compito del pezzo (con l'ultimo codice e la sua run, o l'errore), il piano ("Your plan, written before ...: follow it."), quello che chiede lo stato e la procedura.
-- **Il modello può cambiare passo** con il `next_step` di una chiamata: per esempio da WRITE a GROUND dopo una prova con `clingo`; il messaggio dopo è il compito del nuovo passo, con la sua procedura. `read_skill` resta, per una procedura che lo stato non dà.
+- **Il modello può cambiare passo** con il `next_step` di una chiamata: per esempio da WRITE a GROUND dopo una prova con `clingo`; il messaggio dopo è il compito del nuovo passo, con la sua procedura.
 - **La pagina mostra gli stati.** Ogni transizione è un evento `stato` nella cronologia. Il nodo "in corso" mostra lo stato attuale, e ogni encoding mostra lo stato che l'ha scritto (`direct · DEBUG`).
 
 **Chiamate ai tool in JSON.** L'agente non usa le chiamate ai tool del server (Ollama). Ogni turno parte senza tool e con uno schema JSON che il server impone come grammatica: un oggetto per tool, `{"tool": "cat", "next_step": "ANALYZE", "path": "problem.md"}`, più la risposta, `{"tool": "answer", "next_step": ..., ...}` con i campi del passo (`strategy` e `code` se scrive codice, `implement` per la scelta dei subtask, `subtask` per la colpa). Ogni oggetto è lo schema di una classe del codice, una per tool. Il prompt di sistema spiega il formato ed elenca i tool con i loro argomenti, come testo.
@@ -238,7 +237,7 @@ Ogni ruolo ha una cartella in `core/prompts/`. `{nome}` dentro un testo viene so
 | | `agent/error.md`, `agent/from_template.md` | la correzione di un errore di clingo; quando l'errore è in un template |
 | | `agent/state_analyze.md`, `agent/state_plan.md`, `agent/vote_plan.md` | ANALYZE: leggere e passare a PLAN; PLAN: le sezioni del piano; il voto sul piano, diretto o decomposizione |
 | | `agent/plan.md`, `agent/earlier_plan.md` | il piano nella history; il piano dell'encoding diretto e i suoi fallimenti per il decomposer |
-| | `agent/state.md`, `agent/procedure.md` | WRITE, FIX, DEBUG, GROUND: cosa chiede lo stato, la procedura intera delle sue skill |
+| | `agent/state.md`, `agent/procedure.md` | WRITE, FIX, DEBUG, GROUND: cosa chiede lo stato, la sua procedura |
 | | `agent/answer_wrong_test.md`, `agent/answer_tests.md` | i campi `wrong_test` e `tests` della risposta di un subtask |
 | | `agent/vote.md` | la domanda del voto |
 | | `agent/choose.md` | la scelta dei subtask da implementare |
@@ -250,4 +249,4 @@ Ogni ruolo ha una cartella in `core/prompts/`. `{nome}` dentro un testo viene so
 | checker | `decomposer_checker/system.md`, `decomposer_checker/whole.md` | un subtask da solo, poi l'insieme |
 | test | `template_test_generator/system.md`, `template_test_generator/recheck.md` | i test di un subtask senza test della libreria; il ricontrollo di un test contestato |
 | tutti | `clingo.md` | promemoria di clingo, dove c'è `{clingo}` |
-| agente | `skills/<nome>.md` | le skill: una procedura ciascuna, elencate nel system prompt (`{skills}`) e lette con `read_skill` |
+| agente | `agent/step_write.md`, `step_templates.md`, `step_fix.md`, `step_debug.md`, `step_ground.md` | le procedure dei passi, nel messaggio del passo |

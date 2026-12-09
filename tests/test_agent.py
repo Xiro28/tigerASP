@@ -151,7 +151,7 @@ def test_every_message_is_a_tool_or_the_answer_with_its_next_step(folder):
     llm = FakeLLM()
     Agent(folder, llm).solve()
     analyze, plan, write = (llm.schemas[k]["anyOf"] for k in (0, 1, 2))
-    tools = ["ls", "cat", "grep", "echo", "time", "clingo", "search_templates", "read_skill", "think"]
+    tools = ["ls", "cat", "grep", "echo", "time", "clingo", "search_templates", "think"]
     assert [o["properties"]["tool"]["const"] for o in analyze] == tools  # ANALYZE: only commands
     assert analyze[0]["properties"]["next_step"]["enum"] == ["ANALYZE", "PLAN"]
     assert plan[-1]["required"] == ["tool", "next_step", "plan"] and plan[0]["properties"]["next_step"]["enum"] == ["PLAN"]
@@ -442,29 +442,28 @@ def test_cat_gives_a_file_whole_and_cuts_only_a_very_long_one(folder):
     assert "the file has 5000 lines" in huge
 
 
-def test_the_skills_are_listed_in_the_system_prompt_and_read_with_a_tool(folder):
-    from core.llm import skills
-    found = skills()
-    assert "fix-clingo-errors" in found and all(description and text for description, text in found.values())
+def test_the_procedure_of_a_step_is_in_its_message_and_there_are_no_skills(folder):
     agent = Agent(folder, FakeLLM())
     system = agent.system()
-    assert all(f"- {name}: {description}" in system for name, (description, _) in found.items())
-    assert "Fixing a clingo error" not in system and "- read_skill:" in system
-    assert agent.tool("read_skill", {"skill": "fix-clingo-errors"}).startswith("Fixing a clingo error, step by step")
-    assert agent.tool("read_skill", {"skill": "nothing"}).startswith("there is no skill nothing (the skills: ")
+    assert "read_skill" not in system and "Skills" not in system and "Fixing a clingo error" not in system
+    assert agent.decide("direct", "WRITE").startswith("Write the code now") and "Writing an encoding, step by step" in agent.decide("direct", "WRITE")
+    assert "Applying a template, step by step" in agent.decide("final", "WRITE")
+    assert "Finding why an encoding is wrong" in agent.decide("direct", "DEBUG")
+    assert "Shrinking the grounding" in agent.decide("direct", "GROUND")
+    assert "Fixing a clingo error" in agent.decide("direct", "FIX")
 
 
-def test_the_skills_of_a_step(folder):
+def test_the_procedures_of_a_step(folder):
     slow = {"status": "wrong", "instances": {"a": {"errors": ["the grounding takes more than 30 s: ..."]}, "b": {"errors": ["wrong"]}}}
-    assert loop.run_skills(slow) == ["reduce-grounding", "debug-wrong-results"] and loop.run_skills({"status": "error"}) == []
-    assert loop.state_of(loop.run_skills(slow), "WRITE") == "GROUND" and loop.state_of(["debug-wrong-results"], "WRITE") == "DEBUG"
+    assert loop.run_procedures(slow) == ["ground", "debug"] and loop.run_procedures({"status": "error"}) == []
+    assert loop.state_of(loop.run_procedures(slow), "WRITE") == "GROUND" and loop.state_of(["debug"], "WRITE") == "DEBUG"
     assert loop.state_of([], "WRITE") == "WRITE"
-    assert loop.error_skills({"error": "line 3: error: unsafe variables in: ..."}) == ["fix-clingo-errors"]
-    assert loop.error_skills({"error": "x", "templates": ["tiger/S2"]}) == ["fix-clingo-errors", "apply-templates"]
-    assert loop.error_skills({"error": "these __apply_template__ calls are not ended by a full stop ..."}) == ["apply-templates"]
-    assert decomposing.subtask_error_skills(["you must define reached/1"]) == []
-    assert decomposing.subtask_error_skills(["the code does not parse: x"]) == ["fix-clingo-errors"]
-    assert loop.procedure_text(["nothing"]) == "" and loop.procedure_text(["write-encoding"]).startswith("Writing an encoding, step by step")
+    assert loop.error_procedures({"error": "line 3: error: unsafe variables in: ..."}) == ["fix"]
+    assert loop.error_procedures({"error": "x", "templates": ["tiger/S2"]}) == ["fix", "templates"]
+    assert loop.error_procedures({"error": "these __apply_template__ calls are not ended by a full stop ..."}) == ["templates"]
+    assert decomposing.subtask_error_procedures(["you must define reached/1"]) == []
+    assert decomposing.subtask_error_procedures(["the code does not parse: x"]) == ["fix"]
+    assert loop.procedure_text(["write"]).startswith("Writing an encoding, step by step") and loop.procedure_text([]) == ""
 
 
 def test_the_direct_task_does_not_ask_to_search_again_what_gave_nothing(folder):
@@ -651,7 +650,7 @@ def test_a_subtask_blamed_for_a_run_too_large_starts_in_ground(folder):
     k = folder.add_encoding(FINAL, {"phase": "final"})
     result = runner.run_encoding(folder, k)
     assert decomposing.implement(agent, s1, llm, decomposing.blamed_fields(agent, k, result, s1, "it makes most of the ground rules"),
-                                 ["reduce-grounding"])
+                                 ["ground"])
     assert "Shrinking the grounding, step by step" in json.dumps(folder.read(sorted(
         str(p.relative_to(folder.path)) for p in (folder.path / "conversations").glob("*S1*"))[-1]))
     assert [e["text"] for e in events(folder, "state")] == ["S1: GROUND", "S1: DONE"]

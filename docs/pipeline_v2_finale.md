@@ -260,7 +260,7 @@ WRITE    procedure write-encoding (apply-templates in the final encoding)
 ### The file of the loop
 1. **Imports.**
 2. **The classes of the tool calls.** One per tool, plus the answer. Each has `tool`, `next_step` and its arguments, and its JSON schema is one option of the schema of every turn.
-3. **decide.** What the model does in a step: its task and the whole procedure of its skills.
+3. **decide.** What the model does in a step: its task and its procedure.
 4. **The execution of a tool call.**
 5. **The loop and main.**
 
@@ -289,13 +289,17 @@ The decomposition is a second file. The run on the instances, the events of the 
 - The failures stay in the task until the new plan.
 - The decomposer gets the direct plan and its failures. After the decomposition, the decomposition is the plan: the choice of the subtasks gets it, and the final encoding has it as its plan, so it starts in WRITE.
 
+### The procedures are in the steps (2026-12-09)
+- No skills: no list in the system prompt, no `read_skill`. Each step that writes code has its procedure (write, templates, fix, debug, ground), written in the message of the step.
+- The code still chooses which: FIX by the error (templates for a template call), DEBUG and GROUND by the run (both when one instance is wrong and another too slow).
+
 ### Unchanged from v2
 - The decomposer and its checker.
 - The tests of a subtask (library, or the test generator) and the disputed tests.
 - The vote.
 - The blame by the ground rules, or by the agent.
 - The kept encoding.
-- The tools, `think`, the skills and the procedures of the steps.
+- The tools, `think`, and the procedures of the steps.
 
 ### Dropped
 - The check of the sections of the analysis, asked again once.

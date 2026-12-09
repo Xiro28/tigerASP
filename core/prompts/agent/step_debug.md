@@ -1,6 +1,3 @@
----
-description: when an encoding runs but gives wrong results (UNSAT, a wrong answer set, too many answer sets): how to find the rule at fault.
----
 Finding why an encoding is wrong, step by step:
 1. Take the smallest instance it gets wrong (the run's report says which) and what it must give
    (instances/<name>.expected).

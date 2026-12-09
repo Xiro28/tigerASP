@@ -34,13 +34,9 @@ Steps: every message says in "next_step" the step that follows it: the step you 
 - DECOMPOSE: the problem split into subtasks, each one implemented and tested as a template; after the plan of the
   whole problem a vote chooses between writing it directly and decomposing it.
 - DONE: with your answer, when you think its code is right.
-When you move to another step, its task comes in the next message. After your answer the code runs your code, and its
+When you move to another step, its task, with the procedure to follow, comes in the next message. After your answer the code runs your code, and its
 run decides the step that follows it: a code that does not run goes to FIX, a right one to DONE, a wrong one to DEBUG
 or GROUND.
-
-Skills: the procedures, step by step, for the kinds of work in ASP that most often go wrong. The task of a step gives
-the procedure to follow; read another one with read_skill when you need it:
-{skills}
 
 Templates: apply one with dumbo-asp, writing
     __apply_template__("name", (template_predicate, your_predicate), ...).

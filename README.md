@@ -23,7 +23,7 @@ Each message of the agent is one JSON object under a schema the server enforces 
 ..., "code": ...}` (the server's own tool calls are not used). `next_step` is the step the model wants next: ANALYZE,
 PLAN, WRITE, FIX, DEBUG, GROUND, DONE. A tool call moves the conversation to its step; the run of an answer's code
 corrects it (does not run: FIX; right: DONE; wrong: DEBUG or GROUND, an attempt; after a wrong direct encoding, the
-vote or DECOMPOSE). The task of a step holds the whole procedure of its skill. In ANALYZE the model reads (commands only,
+vote or DECOMPOSE). The task of a step holds its procedure (no skills, no `read_skill`). In ANALYZE the model reads (commands only,
 next_step ANALYZE or PLAN) and moves to PLAN when it wants; its answer in PLAN is the plan, written in `notes/<where>.md`.
 For the direct encoding a vote on the plan chooses WRITE or DECOMPOSE. Then the history is reset to the task and the
 plan, which stays until the code is written; never back to ANALYZE (the schema of each turn has only the steps that
@@ -40,7 +40,7 @@ A subtask never defines what it reads (a state: `state/3` in, `next/3` out). A t
 | `run.py` | `python run.py FOLDER {solve,decompose,code,run} [--encoding-n K] [--votes N] [--workers FILE]` |
 | `bench.py` | the benchmark: a folder per problem (problem text, example, 2 seen instances), `solve`, scoring on every instance |
 | `debugger.py`, `debugger.html` | the web page: run graph, history, live view, terminal, "Come funziona" |
-| `agent.py` | the loop: the classes of the tool calls (with `next_step`), decide (the task of a step), the execution of a call (`ls`, `cat`, `grep`, `echo`, `time`, `clingo`, `search_templates`, `read_skill`, `think`), the loop of a step and of the direct encoding, the correction by the runs, main (`python agent.py FOLDER`) |
+| `agent.py` | the loop: the classes of the tool calls (with `next_step`), decide (the task of a step), the execution of a call (`ls`, `cat`, `grep`, `echo`, `time`, `clingo`, `search_templates`, `think`), the loop of a step and of the direct encoding, the correction by the runs, main (`python agent.py FOLDER`) |
 | `core/decomposition.py` | DECOMPOSE: decomposer and checker, the choice of the subtasks, their tests and implementation, the final encoding, the blame |
 | `core/folder.py` | the problem folder: its layout, encodings, runs, failures, votes, subtasks, templates, conversations, history |
 | `support/runner.py` | runs an encoding on the instances, checks the answers, counts the ground rules by origin and by rule of the encoding (AST, with lines); when it is UNSAT but must have answer sets, the constraints without which it has one |

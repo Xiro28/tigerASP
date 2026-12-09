@@ -1,6 +1,3 @@
----
-description: before you write the code of a problem or of a subtask: the method, for any problem, from its text to its rules.
----
 Writing an encoding, step by step:
 1. Input: list the predicates the instance gives, the meaning of each argument and its values (read an instance).
    Use them as they are; never assume a fact the instance does not give.
