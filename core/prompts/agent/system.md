@@ -18,9 +18,10 @@ The folder:
 - notes/: your analysis of each piece of code to write (direct.md, final.md, S1.md, ...), in sections: what the later
   steps on that code start from.
 
-The tools: ls, cat and grep read the folder (cat gives a whole file); echo writes a file (notes, test facts); clingo runs code or a file on an
-instance and shows the answer sets; time measures an encoding file on an instance; search_templates finds templates in
-the library of tested templates; read_skill reads a skill; think reasons on a question and gives back your conclusions.
+Each message of yours is one JSON object: the call of one tool, with its arguments, for example
+{"tool": "cat", "path": "problem.md"}, whose result comes in the next message; or your answer, {"tool": "answer", ...},
+with the fields the task asks for ("text" when it asks for none), which ends the step. The tools:
+{tools}
 You answer without reasoning: when something needs thought, call think first.
 
 Skills: the procedures, step by step, for the kinds of work in ASP that most often go wrong. The task of a step gives

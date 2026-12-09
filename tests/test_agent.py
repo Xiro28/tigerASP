@@ -54,11 +54,29 @@ class FakeLLM:
         return "OK"  # the checker of the decomposition, on each subtask alone
 
     def chat(self, messages, tools, think=None, schema=None):
+        """A call of the agent (a schema of one of its tools or the answer) is scripted as with native tool calls:
+        the results ("Result of X:") come as tool messages, and the first tool call, or the text, becomes the JSON
+        message."""
+        if not (schema and "anyOf" in schema):
+            return self.reply(messages, tools, think, schema)
+        seen = [{"role": "tool", "tool_name": m["content"].split(":", 1)[0].removeprefix("Result of "),
+                 "content": m["content"].split(":\n", 1)[1]} | {k: v for k, v in m.items() if k not in ("role", "content")}
+                if m["role"] == "user" and m["content"].startswith("Result of ") else m for m in messages]
+        message = self.reply(seen, ["tools"], think, None)
+        if message.get("tool_calls"):
+            call = message["tool_calls"][0]["function"]
+            return {"role": "assistant", "content": json.dumps({"tool": call["name"]} | call["arguments"])}
+        said, fields = message.get("content") or "", schema["anyOf"][-1]["properties"]
+        if "code" not in fields:
+            return {"role": "assistant", "content": json.dumps({"tool": "answer", "text": said})}
+        found = {"tool": "answer", "strategy": tag(said, "strategy"), "code": extract_code(said) if "```" in said else ""}
+        found |= {"wrong_test": tag(said, "wrong_test")} if "wrong_test" in fields else {}
+        return {"role": "assistant", "content": json.dumps(found | ({"tests": json.loads(tag(said, "tests") or "[]")} if "tests" in fields else {}))}
+
+    def reply(self, messages, tools, think=None, schema=None):
         self.calls += 1
         system, last = messages[0]["content"], messages[-1]
         self.asked.append(last.get("content", ""))
-        if schema and "code" in schema["properties"]:
-            return {"role": "assistant", "content": json.dumps(self.coded(messages, schema))}
         if schema:
             return {"role": "assistant", "content": json.dumps(self.decided(schema))}
         if system.startswith("You split a problem"):
@@ -66,13 +84,6 @@ class FakeLLM:
         if system.startswith("You write the tests"):
             return {"role": "assistant", "content": TESTS}
         return self.agent(messages)
-
-    def coded(self, messages, schema):
-        """The answer of a step that writes code, in JSON: the code of its last answer in words (the scripted one)."""
-        said = next((m["content"] for m in reversed(messages) if m["role"] == "assistant" and "```" in (m.get("content") or "")), "")
-        found = {"strategy": tag(said, "strategy"), "code": extract_code(said) if said else ""}
-        found |= {"wrong_test": tag(said, "wrong_test")} if "wrong_test" in schema["properties"] else {}
-        return found | ({"tests": json.loads(tag(said, "tests") or "[]")} if "tests" in schema["properties"] else {})
 
     def decided(self, schema):
         """A structured answer: the choice of the analysis, the subtasks to implement, the subtask to blame."""
@@ -209,7 +220,7 @@ class ThinkingLLM(FakeLLM):
         super().__init__()
         self.thinks, self.sent = [], []
 
-    def chat(self, messages, tools, think=None, schema=None):
+    def reply(self, messages, tools, think=None, schema=None):
         from core.llm import without_old_reasoning
         self.thinks.append((think, messages[-1].get("content", "")))
         self.sent += [(think, m) for m in without_old_reasoning(messages)]
@@ -222,7 +233,7 @@ class ThinkingLLM(FakeLLM):
         if last["role"] == "tool" and last.get("tool_name") == "think":
             assert last["content"] == "Guess the colour of every node."
             return {"role": "assistant", "content": asp(RIGHT)}
-        return super().chat(messages, tools, think, schema)
+        return super().reply(messages, tools, think, schema)
 
 
 def test_the_agent_reasons_only_with_the_think_tool_and_in_its_decisions(folder):
@@ -232,7 +243,7 @@ def test_the_agent_reasons_only_with_the_think_tool_and_in_its_decisions(folder)
     assert len(reasoned) == 2 and reasoned[0].startswith("Answer now with your choice")  # the decision of the analysis
     assert reasoned[1].startswith("Reason on this question")
     saved = json.loads(sorted((folder.path / "conversations").glob("*_code.json"))[-1].read_text())
-    reply = next(m for m in saved if m.get("tool_name") == "think")
+    reply = next(m for m in saved if m["content"].startswith("Result of think:"))
     assert reply["thinking"] == "long reasoning"  # saved for the page
     sent = [m for _, m in llm.sent if m.get("tool_name") == "think"]
     assert sent and all("thinking" not in m for m in sent)  # never sent again
@@ -249,28 +260,29 @@ def test_a_run_ties_the_ground_rules_to_the_rules_of_the_encoding(folder):
 
 
 class RepeatingLLM(FakeLLM):
-    """Two thinks in one turn and a clingo call made twice, then the right encoding."""
+    """Two thinks and a clingo call made twice, then the right encoding."""
 
-    def chat(self, messages, tools, think=None, schema=None):
+    def reply(self, messages, tools, think=None, schema=None):
         last = messages[-1]
-        clingo = {"function": {"name": "clingo", "arguments": {"code": RIGHT, "instance": "i1"}}}
-        if last["role"] == "user" and "Write the code now" in last["content"]:
-            thinks = [{"function": {"name": "think", "arguments": {"question": q}}} for q in ("which guess?", "which check?")]
-            return {"role": "assistant", "content": "", "tool_calls": thinks + [clingo]}
+        results = [m.get("tool_name") for m in messages if m["role"] == "tool"]
+        script = [("think", {"question": "which guess?"}), ("think", {"question": "which check?"}),
+                  ("clingo", {"code": RIGHT, "instance": "i1"}), ("clingo", {"code": RIGHT, "instance": "i1"})]
         if last["role"] == "user" and last["content"].startswith("Reason on this question"):
             return {"role": "assistant", "content": "Guess the colour of every node."}
-        if last["role"] == "tool" and last.get("tool_name") == "clingo" and sum(m.get("tool_name") == "clingo" for m in messages) == 1:
-            return {"role": "assistant", "content": "", "tool_calls": [clingo]}
-        if last["role"] == "tool" and last.get("tool_name") == "clingo":
+        if any("Write the code now" in (m.get("content") or "") for m in messages) and not last.get("content", "").startswith("Reason"):
+            done = len(results)
+            if done < len(script):
+                name, arguments = script[done]
+                return {"role": "assistant", "content": "", "tool_calls": [{"function": {"name": name, "arguments": arguments}}]}
             return {"role": "assistant", "content": asp(RIGHT)}
-        return super().chat(messages, tools, think, schema)
+        return super().reply(messages, tools, think, schema)
 
 
 def test_a_repeated_call_is_not_run(folder):
     from core.agent import SAME
     assert Agent(folder, RepeatingLLM()).solve() == 1
     saved = json.loads(sorted((folder.path / "conversations").glob("*_code.json"))[-1].read_text())
-    results = [(m["tool_name"], m["content"]) for m in saved if m["role"] == "tool"]
+    results = [m["content"].removeprefix("Result of ").split(":\n", 1) for m in saved if m["content"].startswith("Result of ")]
     assert [c for n, c in results if n == "think"] == ["Guess the colour of every node."] * 2  # two thinks, both run
     clingo = [c for n, c in results if n == "clingo"]
     assert "status: SAT" in clingo[0] and clingo[1] == SAME
@@ -291,13 +303,13 @@ class SilentOnceLLM(FakeLLM):
 
     seeds: list
 
-    def chat(self, messages, tools, think=None, schema=None):
+    def reply(self, messages, tools, think=None, schema=None):
         self.seeds = getattr(self, "seeds", []) + [self.seed]
         last = messages[-1]
         if last["role"] == "tool" and not getattr(self, "silent", False):
             self.silent = True
             return {"role": "assistant", "content": "The encoding is ready."}
-        return super().chat(messages, tools, think, schema)
+        return super().reply(messages, tools, think, schema)
 
 
 def test_an_answer_without_code_gets_the_same_task_again(folder):
@@ -308,26 +320,25 @@ def test_an_answer_without_code_gets_the_same_task_again(folder):
     assert not any("does not run" in a for a in llm.asked) and 100 in llm.seeds and llm.seed == 0
 
 
-class EmptyThenJsonLLM(FakeLLM):
-    """The step that writes code ends with an empty answer; its answer in JSON holds the code."""
+class CutOnceLLM(FakeLLM):
+    """The first message of the step that writes code is cut (not one JSON object); then the step goes on."""
 
     def chat(self, messages, tools, think=None, schema=None):
-        if schema and "code" in schema["properties"]:
-            self.schema = schema
-            return {"role": "assistant", "content": json.dumps({"strategy": "in json", "code": RIGHT})}
-        if messages[-1]["role"] == "tool":
-            return {"role": "assistant", "content": ""}
+        if schema and "anyOf" in schema and "Write the code now" in messages[-1]["content"] and not getattr(self, "cut", False):
+            self.cut, self.schema = True, schema
+            return {"role": "assistant", "content": '{"tool": "clingo", "code": "reach(X) :- st'}
         return super().chat(messages, tools, think, schema)
 
 
-def test_the_code_is_asked_in_json_and_an_empty_answer_is_not_asked_again(folder):
-    llm = EmptyThenJsonLLM()
-    assert Agent(folder, llm).solve() == 1
-    assert folder.encoding_info(1)["strategy"] == "in json" and folder.run(1)["status"] == "correct"
-    assert llm.schema["required"] == ["strategy", "code"]
-    assert not any("Your answer was empty" in a for a in llm.asked)  # the JSON turn is the only one asked after it
+def test_a_cut_message_runs_nothing_and_is_asked_again(folder):
+    from core.agent import UNREAD
+    llm = CutOnceLLM()
+    assert Agent(folder, llm).solve() == 1 and folder.run(1)["status"] == "correct"
+    tools = [o["properties"]["tool"]["const"] for o in llm.schema["anyOf"]]
+    assert {"cat", "clingo", "think"} <= set(tools) and tools[-1] == "answer"
+    assert llm.schema["anyOf"][-1]["required"] == ["tool", "strategy", "code"]
     conversation = folder.read(folder.encoding_info(1)["conversation"])
-    assert "Answer now in JSON" in conversation[-2]["content"] and any("in a few words" in (m.get("content") or "") for m in conversation)
+    assert any(m["content"] == UNREAD for m in conversation if m["role"] == "user")
 
 
 def test_an_unsat_run_names_the_constraint_without_which_it_has_answer_sets(folder):
@@ -420,14 +431,14 @@ class BlamedLLM(FakeLLM):
         super().__init__()
         self.extra, self.tasks = extra, []
 
-    def chat(self, messages, tools, think=None, schema=None):
+    def reply(self, messages, tools, think=None, schema=None):
         last, task = messages[-1].get("content", ""), messages[1]["content"]
         if "This step implements subtask S1" in task and messages[-1]["role"] == "user" and "First the analysis" not in last and not schema:
             self.tasks.append(task)
             return {"role": "assistant", "content": asp(S1, "reachability") + self.extra}
         if messages[0]["content"].startswith("You write the tests") and "Its developer says" in last:
             return {"role": "assistant", "content": '<tests>[{"case": "fixed", "facts": "origin(a). link(a,b).", "answers": ["reached(a) reached(b)"]}]</tests>'}
-        return super().chat(messages, tools, think, schema)
+        return super().reply(messages, tools, think, schema)
 
 
 def test_a_blamed_subtask_starts_from_its_code_and_the_run_and_adds_the_case_its_tests_miss(folder):
@@ -456,8 +467,8 @@ def test_a_test_said_wrong_is_checked_again_by_the_test_generator(folder):
 def test_the_direct_task_does_not_ask_to_search_again_what_gave_nothing(folder):
     agent = Agent(folder, FakeLLM())
     assert "Find the templates you need with search_templates" in agent.code_text("ANALYZE")
-    call = {"function": {"name": "search_templates", "arguments": {"keywords": "graph, reachability"}}}
-    path = folder.save_conversation("code", [{"role": "assistant", "content": "", "tool_calls": [call]}])
+    call = {"tool": "search_templates", "keywords": "graph, reachability"}
+    path = folder.save_conversation("code", [{"role": "assistant", "content": json.dumps(call)}])
     folder.add_encoding(WRONG, {"phase": "direct", "conversation": path, "templates": []})
     task = agent.code_text("DEBUG")
     assert "Find the templates" not in task and "(keywords: graph, reachability)" in task

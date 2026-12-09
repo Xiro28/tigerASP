@@ -43,15 +43,14 @@ which the code chooses from the folder and the runs; each transition is an event
 FIX, DEBUG and GROUND are new conversations, from the code, its run and the notes.
 """
 
-import asyncio
+import time
 import json
 import re
 from dataclasses import dataclass, field
 from functools import cached_property
 
-from core import runner
+from core import progress, runner
 from core.asp import extract_code, run_limited, strip_think
-from core.conversation import asked, turns
 from core.decomposer import Decomposition, Subtask, decompose, tag
 from core.folder import Folder
 from core.library import load_library
@@ -66,8 +65,9 @@ from core.workers import Workers
 MAX_ATTEMPTS = 5  # attempts (runs with wrong results) of one phase before the agent moves on
 ERROR_FIXES = 3  # fixes of clingo errors in a row (they are not attempts); then the encoding counts as a failed attempt
 LIBRARY = ROOT / "core" / "library" / "templates.yaml"
-LAST = ("You reached the limit of tool calls: answer now, in the required format, with what you have.")
-EMPTY = "Your answer was empty: everything stayed in your reasoning. Answer now, in the required format."
+TOOL_CALLS = int(env("TOOL_CALLS", "12"))  # calls of tools in one part of a step; then only the answer can be written
+LAST = 'You reached the limit of tool calls: answer now, with "tool": "answer", with what you have.'
+UNREAD = "Your message could not be read as one JSON object (it was cut): nothing ran. Write it again, shorter."
 NO_CODE = "your answer has no code"
 SAME = ("Not run: you made this same call before (and no file changed since), so its result is the same as above. "
         "Change the code or the arguments, or answer.")
@@ -185,12 +185,9 @@ class Agent:
         found = []
         messages = [m for i in mine if i.get("conversation") for m in self.folder.read(i["conversation"]) or []]
         for m in messages:
-            for call in m.get("tool_calls") or []:
-                function = call.get("function", {})
-                args = function.get("arguments") or {}
-                args = json.loads(args) if isinstance(args, str) else args
-                if function.get("name") == "search_templates" and str(args.get("keywords", "")).strip():
-                    found.append(str(args["keywords"]).strip())
+            call = read_json(m.get("content") or "") if m.get("role") == "assistant" else None
+            if call and call.get("tool") == "search_templates" and str(call.get("keywords", "")).strip():
+                found.append(str(call["keywords"]).strip())
         return list(dict.fromkeys(found))
 
     def last_fields(self, phase: str) -> dict:
@@ -205,7 +202,7 @@ class Agent:
         """The vote after a wrong direct encoding: continue fixing it (True) or decompose."""
         question = prompt("agent", "vote", attempts=self.folder.attempts_text("direct"), path=f"encodings/encoding_{k}.lp",
                           report=runner.report(result), source=self.folder.encoding(k))
-        found = vote(self.llm, prompt("agent"), question, "continue_fixing", self.votes)
+        found = vote(self.llm, self.system(Tools(self.folder, self.llm, self.library)), question, "continue_fixing", self.votes)
         n = self.folder.add_vote(found | {"encoding": k})
         self.folder.event("vote", f"vote {n}: continue fixing with probability {found['p']} ({found['answers']}): "
                           f"{'continue fixing' if found['decision'] else 'decompose'}", p=found["p"])
@@ -558,25 +555,25 @@ class Agent:
         self.folder.event("state", f"{where}: {state}" + (f" ({why})" if why else ""), state=state, where=where)
 
     def talk(self, name: str, task: str, llm: LLM, then=None, answer: dict | None = None) -> tuple[str, list[dict]]:
-        """The conversation of a step, until the LLM answers without tool calls; then(answer), when given, can give
-        the next message of the same conversation and whether it opens its last part (ANALYZE, then WRITE), and the
-        conversation goes on. answer (a step that writes code): its last part ends without asking again (at the limit
-        of tool calls, or on an empty answer), and the answer is asked in the form of a JSON schema (answered)."""
+        """The conversation of a step: each message of the LLM is one JSON object, a call of a tool or the answer
+        (calls). then(answer), when given, can give the next message of the same conversation and whether it opens its
+        last part (ANALYZE, then WRITE), and the conversation goes on. answer (a step that writes code): what the answer
+        of its last part holds (answer_fields); every other answer is a text."""
         self.folder.event("step", f"{name}: started")
         tools = Tools(self.folder, llm, self.library)
         text = f"The files of the problem folder (your memory):\n{self.folder.listing()}\n\n{task}"
-        messages = [{"role": "system", "content": prompt("agent")}, {"role": "user", "content": text}]
+        messages = [{"role": "system", "content": self.system(tools)}, {"role": "user", "content": text}]
 
         done: dict[str, str] = {}  # the calls since the last echo, and their results: a call made again is not run
 
-        async def use(tool: str, args: dict) -> str:
+        def use(tool: str, args: dict) -> str | tuple[str, dict]:
             key = f"{tool} {json.dumps(args, sort_keys=True)}"
             if key in done:
                 result = SAME
             elif tool == "think":
-                result = await asyncio.to_thread(self.think, llm, messages, str(args.get("question") or ""))
+                result = self.think(llm, messages[:-1], str(args.get("question") or ""))
             else:
-                result = await asyncio.to_thread(tools, tool, args)
+                result = tools(tool, args)
             if tool == "echo":
                 done.clear()  # a file changed: the same call may give another result
             elif result != SAME:
@@ -584,46 +581,64 @@ class Agent:
             text = result[0] if isinstance(result, tuple) else result
             self.folder.event("tool", f"{tool} {json.dumps(args, ensure_ascii=False)[:300]}", tool=tool, result=text[:500], echo=False)
             return result
-        final = answer is not None and then is None
-        text = asyncio.run(turns(llm, use, messages, tools.specs(), *((None, None) if final else (LAST, EMPTY)), think="false"))
+        final = then is None
+        text = self.calls(llm, use, messages, tools.specs(), answer if answer is not None and final else None)
         while then and (more := then(text)):
             message, final = more
             messages.append({"role": "user", "content": message})
-            text = asyncio.run(turns(llm, use, messages, tools.specs(), *((None, None) if final and answer is not None else (LAST, EMPTY)), think="false"))
-        if answer is not None:
-            text = self.answered(llm, messages, answer)
+            text = self.calls(llm, use, messages, tools.specs(), answer if answer is not None and final else None)
         self.folder.event("step", f"{name}: answered ({len(text)} characters)")
         return text, messages
 
-    def answered(self, llm: LLM, messages: list[dict], answer: dict) -> str:
-        """The answer of a step that writes code, asked in a turn without tools and without reasoning, in the form of a
-        JSON schema that the server enforces as a grammar: the strategy and the code, and for a subtask the test it
-        says is wrong and the tests it adds (blamed). Without it, models (qwen3.8, gemma4) left the answer empty after
-        thousands of tokens, or wrote no code block. Given back as the text the steps read: <strategy>, the code in an
-        ```asp block, <wrong_test>, <tests>; "" when the JSON cannot be read."""
-        fields = {"strategy": {"type": "string"}, "code": {"type": "string"}}
-        fields |= {"wrong_test": {"type": "string"}} if answer.get("answer_wrong_test") else {}
-        fields |= {"tests": {"type": "array", "items": TEST}} if answer.get("answer_tests") else {}
-        schema = {"type": "object", "properties": fields, "required": list(fields)}
-        messages.append({"role": "user", "content": prompt("agent", "answer", **answer)})
-        message = asyncio.run(asked(llm, messages, [], "answer (JSON)", think="false", schema=schema))
-        messages.append(message)
-        try:
-            found = json.loads(strip_think(message.get("content") or "").strip().strip("`").removeprefix("json"))
-        except json.JSONDecodeError:
-            return ""
-        if not isinstance(found, dict):
-            return ""
-        text = f"<strategy>{found.get('strategy') or ''}</strategy>\n```asp\n{found.get('code') or ''}\n```"
-        text += f"\n<wrong_test>{found['wrong_test']}</wrong_test>" if str(found.get("wrong_test") or "").strip() else ""
-        return text + (f"\n<tests>{json.dumps(found['tests'])}</tests>" if found.get("tests") else "")
+    def system(self, tools: Tools) -> str:
+        """The system prompt of the agent, with its tools and their arguments."""
+        listed = "\n".join(f"- {t['function']['name']}: {t['function']['description']} Arguments: " +
+                            (", ".join(f'"{k}"{"" if k in t["function"]["parameters"]["required"] else " (optional)"}: {v["description"]}'
+                                       for k, v in t["function"]["parameters"]["properties"].items()) or "none") + "."
+                            for t in tools.specs())
+        return prompt("agent", tools=listed)
 
-    def think(self, llm: LLM, messages: list[dict], question: str) -> tuple[str, dict]:
-        """The think tool: the conversation so far (up to the call of think) and the question, in a call with reasoning
-        and without tools; its answer, the conclusions (the end of its reasoning when it gave none), is the result of
+    def calls(self, llm: LLM, use, messages: list[dict], specs: list[dict], answer: dict | None) -> str:
+        """The turns of the LLM until it answers: each message is one JSON object under a schema the server enforces
+        as a grammar (calls_schema), so it is never a tool call the server cannot read, never empty, and it streams as
+        it comes. Without it, Ollama read the tool calls itself, and a call that never closed came back empty after up
+        to 70,000 tokens (qwen3.8, gemma4) or as a server error (qwen3.8: "XML syntax error"; gpt-oss: "error parsing
+        tool call"). A call runs and its result comes in the next message; after TOOL_CALLS calls only the answer can
+        be written. The answer as the steps read it (answer_text)."""
+        fields = answer_fields(answer)
+        for turn in range(1, TOOL_CALLS + 2):
+            last = turn > TOOL_CALLS
+            if last:
+                messages.append({"role": "user", "content": LAST})
+            label = "last (answer only)" if last else str(turn)
+            progress.step("llm", f"turn {label}: waiting for the LLM", status="waiting", turn=label)
+            progress.bind()  # the events of the streamed answer (core/llm.py) are of this run
+            start, tokens = time.time(), getattr(llm, "tokens", 0)
+            message = llm.chat(messages, [], think="false", schema=calls_schema([] if last else specs, fields))
+            messages.append(message)
+            found = read_json(message.get("content") or "")
+            tool = found.pop("tool", None) if found else None
+            progress.step("llm", f"turn {label}: answered ({tool or 'unreadable'})", status="answered", turn=label,
+                          tokens=getattr(llm, "tokens", 0) - tokens, seconds=progress.since(start))
+            if tool == "answer":
+                return answer_text(found, answer)
+            if tool is None:
+                if last:
+                    return ""
+                messages.append({"role": "user", "content": UNREAD})
+                continue
+            progress.step("tool", f"{tool}: {found.get('code', '') or found.get('keywords', '') or json.dumps(found)}", tool=tool)
+            result = use(tool, found)
+            result, kept = result if isinstance(result, tuple) else (result, {})  # kept: saved, never sent (the reasoning of think)
+            progress.step("result", f"{tool}: {result}", tool=tool)
+            messages.append({"role": "user", "content": f"Result of {tool}:\n{result}"} | kept)
+        return ""
+
+    def think(self, llm: LLM, before: list[dict], question: str) -> tuple[str, dict]:
+        """The think tool: the conversation before the call of think, and the question, in a call with reasoning and
+        without a schema; its answer, the conclusions (the end of its reasoning when it gave none), is the result of
         the tool. The reasoning is kept on the result in the saved conversation (the page shows it), never sent again."""
-        call = max(i for i, m in enumerate(messages) if m.get("role") == "assistant" and m.get("tool_calls"))
-        asked = messages[:call] + [{"role": "user", "content": prompt("agent", "think", question=question)}]
+        asked = before + [{"role": "user", "content": prompt("agent", "think", question=question)}]
         level = getattr(llm, "think", "")  # THINK=false: no reasoning at all; low/medium/high: that level
         reply = llm.chat(asked, [], think=level if level in ("false", "low", "medium", "high") else "true")
         conclusions = strip_think(reply.get("content") or "").strip()
@@ -647,6 +662,45 @@ class Agent:
         except json.JSONDecodeError:
             return None
         return found if isinstance(found, dict) else None
+
+
+def answer_fields(answer: dict | None) -> dict:
+    """The fields of the answer of a step: the strategy and the code of a step that writes code (answer: it, whole;
+    answer_wrong_test, answer_tests for a subtask: the test it says is wrong, the tests it adds when blamed), else a
+    text."""
+    if answer is None:
+        return {"text": {"type": "string"}}
+    fields = {"strategy": {"type": "string"}, "code": {"type": "string"}}
+    fields |= {"wrong_test": {"type": "string"}} if answer.get("answer_wrong_test") else {}
+    return fields | ({"tests": {"type": "array", "items": TEST}} if answer.get("answer_tests") else {})
+
+
+def calls_schema(specs: list[dict], fields: dict) -> dict:
+    """The schema of a message of the agent: one of the tools, {"tool": name, its arguments}, or the answer,
+    {"tool": "answer", its fields}."""
+    options = [{"type": "object", "properties": {"tool": {"const": t["function"]["name"]}} | t["function"]["parameters"]["properties"],
+                "required": ["tool", *t["function"]["parameters"]["required"]]} for t in specs]
+    options.append({"type": "object", "properties": {"tool": {"const": "answer"}} | fields, "required": ["tool", *fields]})
+    return {"anyOf": options}
+
+
+def read_json(text: str) -> dict | None:
+    """The JSON object of a message; None when it cannot be read (a call cut by the timeout)."""
+    try:
+        found = json.loads(strip_think(text).strip().strip("`").removeprefix("json"))
+    except json.JSONDecodeError:
+        return None
+    return found if isinstance(found, dict) else None
+
+
+def answer_text(found: dict, answer: dict | None) -> str:
+    """The answer as the steps read it: its text; for code, <strategy>, the code in an ```asp block, <wrong_test>,
+    <tests>."""
+    if answer is None:
+        return str(found.get("text") or "")
+    text = f"<strategy>{found.get('strategy') or ''}</strategy>\n```asp\n{found.get('code') or ''}\n```"
+    text += f"\n<wrong_test>{found['wrong_test']}</wrong_test>" if str(found.get("wrong_test") or "").strip() else ""
+    return text + (f"\n<tests>{json.dumps(found['tests'])}</tests>" if found.get("tests") else "")
 
 
 def procedure_text(names: list[str]) -> str:

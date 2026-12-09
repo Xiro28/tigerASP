@@ -1,4 +1,6 @@
 {from_notes}{act}.
 {procedure}
-Run your code with the tool clingo before you answer. When it is ready, answer in a few words: the next message asks
-for {whole}, in JSON.
+Run your code with the tool clingo before you answer. Then answer, with "tool": "answer":
+- "strategy": what {it} does, in one line;
+- "code": {whole}, as clingo reads it (without ``` marks);
+{answer_wrong_test}{answer_tests}
