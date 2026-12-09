@@ -2,9 +2,9 @@
 the text of a file, keywords) and the framework does the rest, so there is no command to get wrong.
 
     ls                list the files of the folder (or of a folder in it)
-    cat               read a file; a long one in blocks (BLOCK_LINES lines, BLOCK_CHARS characters at most); a template
-                      of templates/ without its wrapping (__template__, __doc__, __end__), which the framework adds
-    next_block        the next block of the file read with cat
+    cat               read a file, whole up to CAT_CHARS characters (a longer one is cut: the rest is read with grep);
+                      a template of templates/ without its wrapping (__template__, __doc__, __end__), which the
+                      framework adds
     grep              search the files for a regular expression (a template without its wrapping, as cat shows it)
     echo              write a file (never problem.md or instances/)
     time              measure a run of an encoding file on an instance: seconds of grounding and solving, ground rules
@@ -25,9 +25,8 @@ from core.folder import FRAMEWORK, INPUTS, Folder
 from core.templater import expand, located, unwrapped
 from core.template_search import DESCRIPTION as SEARCH, Search
 
-RESULT_CHARS = 6000  # a result longer than this is cut
-BLOCK_LINES = 80  # lines of a block of a file read with cat
-BLOCK_CHARS = 3000  # characters of a block of a file read with cat
+RESULT_CHARS = 6000  # a result longer than this is cut (not cat's)
+CAT_CHARS = 20000  # cat gives a file whole up to this; a longer one (a large instance) is cut, the rest read with grep
 ADAPT = ("\n\nA template whose predicates have other arguments than yours (a pair (R,C) where you have R,C, a size where "
          "you have another number) still applies: rename its predicates to predicates of your own and write rules around "
          "the application that convert, before it (given((R,C),V) :- clue(R,C,V).) and after it (out(R,C,V) :- "
@@ -50,30 +49,18 @@ def spec(name: str, description: str, **params: str) -> dict:
                                              "parameters": {"type": "object", "properties": properties, "required": required}}}
 
 
-def block(lines: list[str], start: int) -> tuple[str, int]:
-    """A block of a file read with cat or next_block: from line start (counted from 0), at most BLOCK_LINES lines and
-    BLOCK_CHARS characters (a longer line comes alone, cut); its text and where the next block starts."""
-    end, size = start, 0
-    while end < len(lines) and end - start < BLOCK_LINES and (end == start or size + len(lines[end]) + 1 <= BLOCK_CHARS):
-        size += len(lines[end]) + 1
-        end += 1
-    return "\n".join(lines[start:end])[:BLOCK_CHARS], end
-
-
 class Tools:
     """The tools of the agent on one folder."""
 
     def __init__(self, folder: Folder, llm, templates: list):
         self.folder, self.search = folder, Search(templates, llm)
-        self.reading: tuple[list[str], int] | None = None  # the file read in blocks: its lines, where its next block starts
 
     def specs(self) -> list[dict]:
         """The tools, as the LLM gets them."""
         instance = "the name of an instance (e.g. c1 for instances/c1.lp), or empty for none"
         return [spec("ls", "List the files of the problem folder, with their size.", **{"path?": "a folder in it (default: all)"}),
-                spec("cat", f"Read a file of the problem folder. A file longer than {BLOCK_LINES} lines or {BLOCK_CHARS} "
-                     "characters comes in blocks: this gives the first one, next_block the next.", path="its path in the folder"),
-                spec("next_block", "The next block of the file you are reading with cat."),
+                spec("cat", f"Read a whole file of the problem folder (a file longer than {CAT_CHARS} characters is cut: "
+                     "read the rest with grep).", path="its path in the folder"),
                 spec("grep", "Search the files of the folder for a regular expression; the matching lines.", pattern="a Python regular expression",
                      **{"path?": "a file or folder in it (default: all)"}),
                 spec("echo", "Write a file in the folder (created or replaced): notes, facts to try. Never problem.md, instances/ or "
@@ -92,8 +79,7 @@ class Tools:
     def __call__(self, name: str, args: dict) -> str:
         """The text result of a tool call; errors are results too."""
         tools = {"ls": self.ls, "cat": self.cat, "grep": self.grep, "echo": self.echo, "time": self.time,
-                 "clingo": self.clingo, "search_templates": self.search_templates, "next_block": self.next_block,
-                 "read_skill": self.read_skill}
+                 "clingo": self.clingo, "search_templates": self.search_templates, "read_skill": self.read_skill}
         if name not in tools:
             return f"unknown tool {name}: use one of {', '.join(tools)}"
         try:
@@ -102,7 +88,7 @@ class Tools:
             return f"wrong arguments for {name}: {e}"
         except (OSError, ValueError, re.error) as e:
             return f"error: {e}"
-        return text if len(text) <= RESULT_CHARS else text[:RESULT_CHARS] + "\n... (cut)"
+        return text if len(text) <= RESULT_CHARS or name == "cat" else text[:RESULT_CHARS] + "\n... (cut)"
 
     def ls(self, path: str = "") -> str:
         lines = self.folder.listing().splitlines()
@@ -120,20 +106,11 @@ class Tools:
         if not file.is_file() or not self.folder.visible(file):
             return f"there is no file {path} (see ls)"
         text = self.shown(file)
-        lines = text.splitlines()
-        if len(lines) <= BLOCK_LINES and len(text) <= BLOCK_CHARS:
-            self.reading = None
+        if len(text) <= CAT_CHARS:
             return text
-        self.reading = (lines, 0)
-        return self.next_block()
-
-    def next_block(self) -> str:
-        if self.reading is None:
-            return "no file is being read in blocks: read one with cat"
-        lines, start = self.reading
-        text, end = block(lines, start)
-        self.reading = (lines, end) if end < len(lines) else None
-        return text + ("\n... (more of this file: call next_block)" if self.reading else "\n... (the end of the file)")
+        shown = text[:CAT_CHARS].rpartition("\n")[0] or text[:CAT_CHARS]
+        return (f"{shown}\n... (cut: the file has {len(text.splitlines())} lines and {len(text)} characters, these are the "
+                f"first {len(shown.splitlines())}; read the rest with grep)")
 
     def grep(self, pattern: str, path: str = "") -> str:
         found, regex = [], re.compile(pattern)

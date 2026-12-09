@@ -276,17 +276,14 @@ def test_a_repeated_call_is_not_run(folder):
     assert "status: SAT" in clingo[0] and clingo[1] == SAME
 
 
-def test_cat_gives_a_long_file_in_blocks(folder):
-    from core.tools import BLOCK_LINES
+def test_cat_gives_a_file_whole_and_cuts_only_a_very_long_one(folder):
     tools = Tools(folder, FakeLLM(), [])
-    tools("echo", {"path": "notes/long.lp", "text": "\n".join(f"p({i})." for i in range(1, 201))})
-    first = tools("cat", {"path": "notes/long.lp"})
-    assert first.startswith("p(1).") and f"p({BLOCK_LINES})." in first and f"p({BLOCK_LINES + 1})." not in first
-    assert first.endswith("... (more of this file: call next_block)")
-    assert tools("next_block", {}).startswith(f"p({BLOCK_LINES + 1}).")
-    last = tools("next_block", {})
-    assert last.startswith(f"p({2 * BLOCK_LINES + 1}).") and last.endswith("p(200).\n... (the end of the file)")
-    assert tools("next_block", {}).startswith("no file is being read")
+    tools("echo", {"path": "notes/long.lp", "text": "\n".join(f"p({i})." for i in range(1, 1001))})
+    assert tools("cat", {"path": "notes/long.lp"}).endswith("p(1000).")  # 1000 lines, about 9,000 characters: whole
+    tools("echo", {"path": "notes/huge.lp", "text": "\n".join(f"p({i})." for i in range(1, 5001))})
+    huge = tools("cat", {"path": "notes/huge.lp"})
+    assert huge.startswith("p(1).") and "p(5000)." not in huge and huge.endswith("read the rest with grep)")
+    assert "the file has 5000 lines" in huge and "next_block" not in str(tools.specs())
 
 
 class SilentOnceLLM(FakeLLM):
