@@ -3,7 +3,7 @@ its system prompt (a small RAG).
 
 The decomposer calls search_templates with keywords of the piece it needs ("graph, reachability, acyclic"); the
 keywords are embedded by the embedding model of the Ollama server (EMBED_MODEL, default qwen3-embedding:8b, the best
-of studies/embedder.md; EMBED_URL, default the LLM's server) and compared (cosine) with the embedding of every template
+in a study of 2026-11-30 on the library; EMBED_URL, default the LLM's server) and compared (cosine) with the embedding of every template
 (its name, description and predicates, computed once per process); the tool answers with the TOP (8) closest
 templates, in the format of the catalogue, closest first. The decomposer then names one or more of them in a
 subtask ("templates": [...]).
@@ -18,7 +18,7 @@ from core.asp import forms
 from core.llm import LLM, env
 
 TOP = 8  # templates returned by one search
-EMBED_MODEL = "qwen3-embedding:8b"  # the default embedder (studies/embedder.md: it finds the right template best)
+EMBED_MODEL = "qwen3-embedding:8b"  # the default embedder (it found the right template best, 2026-11-30)
 EMBED_CTX = 2048  # tokens of context of the embedder: a template is at most ~150 (Ollama's default, 40960, takes 11 GB)
 INSTRUCTION = ("Instruct: Given keywords of a piece of a combinatorial problem, retrieve the Answer Set Programming "
                "template that implements it\nQuery: ")  # what qwen3-embedding puts before a query (none before a document)

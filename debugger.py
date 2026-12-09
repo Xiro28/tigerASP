@@ -386,7 +386,6 @@ def bench(given: dict) -> dict:
 def how(_: dict) -> list[dict]:
     """What the "Come funziona" tab lists: the description, then every prompt."""
     docs = [{"id": "doc:how", "group": "Descrizione", "title": "Come funziona (attuale)"},
-            {"id": "doc:arch", "group": "Descrizione", "title": "Architettura"},
             {"id": "doc:pipeline", "group": "Descrizione", "title": "The agent, step by step (English)"},
             {"id": "doc:spec", "group": "Descrizione", "title": "Specifica della v2"}]
     prompts = [{"id": f"prompt:{f.relative_to(PROMPTS)}", "group": "Prompt (core/prompts)", "title": str(f.relative_to(PROMPTS))}
@@ -396,7 +395,7 @@ def how(_: dict) -> list[dict]:
 
 def how_file(given: dict) -> dict:
     """The text of one item of how()."""
-    files = {"doc:how": HOW, "doc:arch": ROOT / "architecture.svg", "doc:pipeline": ROOT / "docs" / "pipeline.md",
+    files = {"doc:how": HOW, "doc:pipeline": ROOT / "docs" / "pipeline.md",
              "doc:spec": ROOT / "docs" / "pipeline_v2_finale.md"}
     files |= {f"prompt:{f.relative_to(PROMPTS)}": f for f in PROMPTS.rglob("*.md")}
     if given.get("id") not in files:

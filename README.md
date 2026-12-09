@@ -2,7 +2,7 @@
 
 tigerASP writes ASP encodings for clingo from the text of a combinatorial problem. Version 3 (branch `v3`) is **one agent** in one loop (`agent.py`): an LLM with tools that works in the folder of a problem, every message a JSON call with the step it wants next. The folder is its only state. Version 2, the same steps without the loop, is in branch `main`; version 1, the fixed pipeline of decomposer, writers and composer, in branch `v1`.
 
-The specification is [docs/pipeline_v2_finale.md](docs/pipeline_v2_finale.md). The implementation, step by step with real excerpts, is [docs/pipeline.md](docs/pipeline.md); the same in Italian, for the web page, is [docs/come_funziona.md](docs/come_funziona.md). The diagram is `architecture.svg`.
+The specification is [docs/pipeline_v2_finale.md](docs/pipeline_v2_finale.md). The implementation, step by step with real excerpts, is [docs/pipeline.md](docs/pipeline.md); the same in Italian, for the web page, is [docs/come_funziona.md](docs/come_funziona.md).
 
 ```
 ANALYZE ─► PLAN ─► vote write_directly ─► A: direct encoding ─► run on the instances ─► correct: done
@@ -97,8 +97,6 @@ The current benchmarks: gpt-oss:120b on laia-1 with its advised sampling (the co
 MODEL_NAME=gpt-oss:120b TEMPERATURE=1.0 TOP_P=1.0 TOP_K=0 python bench.py -c agent --label v2-gptoss120 \
   -p ball_sort,buttons_and_scissors,centered_door,crazy_frog,slant,strawberry_vanilla,hot_pots,minizinc_derby,water_sort
 ```
-
-`bench_models.sh` runs the 9 problems with one model after the other, unattended (`screen -dmS bench_models ./bench_models.sh`): now gpt-oss:20b, then qwen3.5:35b without reasoning (its advised sampling 0.7 / 0.8 / 20). `results/bench/bench_models.log` says when each starts and ends.
 
 `workers.example.json` shows the workers file. A token written `"$LAIA_API_KEY"` is read from the environment. Results go to `results/bench/<time>-<label>/`: `summary.md`, `runs.jsonl`, and the folder of every run, which the page opens like any other. Never run two benchmarks on the same server: they slow each other down and the times are no longer comparable.
 

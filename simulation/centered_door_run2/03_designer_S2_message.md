@@ -1,4 +1,0 @@
-Subtask: Compute the largest total length of a set of edges that can be removed together from a connected weighted undirected graph so that it stays connected.
-Description: nodes(N): the graph has the nodes 0..N-1 (2 <= N <= 100000). wedge(A,B,L): an undirected edge of length L (0 <= L <= 100000) between nodes A and B, one fact per edge, in one direction only; two facts with the same A and B but different L are two different edges. The graph is connected (up to 200000 edges). removable(W): W is the largest sum of the lengths of a set of edges whose removal leaves the graph (all its N nodes) connected; W = 0 when no edge can be removed (the graph is already a tree). One removable/1 atom, in a single answer set: the code must not enumerate the possible sets as answer sets, and must stay small to ground at 100000 nodes and 200000 edges.
-In: nodes/1, wedge/3
-Visible: removable/1
