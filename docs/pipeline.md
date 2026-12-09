@@ -51,7 +51,7 @@ problem.md (722 bytes)
 Read problem.md and look at the instances. Then choose how to solve the problem: ...
 ```
 
-**Tool turns.** The LLM calls tools until it answers without tool calls, for at most `TOOL_CALLS` (12) turns. After the last turn it is told to answer now, without tools. A tool result is cut at 6,000 characters. An empty answer is asked again once.
+**Tool turns.** The LLM calls tools until it answers without tool calls, for at most `TOOL_CALLS` (12) turns. After the last turn it is told to answer now, without tools. A tool result is cut at 6,000 characters. An empty answer is asked again once. A step that writes code ends differently: at the limit, or on an empty answer, nothing is asked again, and its answer is asked in JSON (below).
 
 **Reasoning is a tool.** Every turn of the agent is sent with reasoning off (`think: false`). The exception is the structured answer that ends a deciding step (below), which reasons as `THINK` says. Otherwise the agent reasons only when it calls `think`:
 
@@ -169,8 +169,8 @@ Follow this procedure (write-encoding):
 Writing an encoding, step by step:
 1. Input: list the predicates the instance gives, ...
 ...
-Run your code with the tool clingo before you answer.
-Answer with what your encoding does, in one line, inside <strategy> ... </strategy>, then with the whole encoding in one ```asp block.
+Run your code with the tool clingo before you answer. When it is ready, answer in a few words: the next message asks
+for the whole encoding, in JSON.
 ```
 
 The other states start a new conversation. Their task holds three things:
@@ -242,16 +242,25 @@ move, puzzle, state, action) and applied none of what it gave: do not search for
 
 These are the searches of gpt-oss:20b on ball_sort (2026-12-06). In the runs of 2026-12-06 and 2026-12-07, the direct phases of ball_sort, sudoku, centered_door and buttons_and_scissors searched and then applied nothing.
 
-The answer must hold the strategy and the code:
+**The answer is asked in JSON.** When the agent answers without tool calls (or answers empty, or reaches the limit of tool calls), the code sends one more message, in a turn without tools and without reasoning:
 
 ```
-<strategy>One choice rule assigns each cell exactly one ordered pair (A,B); clues are forced; constraints
-enforce that A is Latin (once per row/column), B is Latin (once per row/column), and every ordered pair
-(A,B) appears exactly once.</strategy>
-```asp
-...
+Answer now in JSON, with what you have:
+- "strategy": what your encoding does, in one line;
+- "code": the whole encoding, as clingo reads it (without ``` marks);
 ```
+
+The request carries a JSON schema (Ollama `format`, OpenAI `response_format`), which the server turns into a grammar: the model can only write an object with these fields, all required, all strings. A subtask adds `wrong_test` (a string, `""` when every test is right) unless its tests come from the library, and `tests` (a list of `{case, facts, answers}`) when it is blamed. This is gemma4:31b on a short task (2026-12-09, outside a run), 85 tokens in 5 s:
+
 ```
+{"strategy": "Assign exactly one of three colors to each node and constrain adjacent nodes to have different colors.",
+ "code": "{ color(X, C) : C = 1..3 } = 1 :- node(X).\n:- edge(X, Y), color(X, C), color(Y, C).",
+ "wrong_test": ""}
+```
+
+The code turns the object back into the text the steps read: `<strategy>`, the code in an ```asp block, `<wrong_test>`, `<tests>`.
+
+Why: in the runs of 2026-12-07 and 2026-12-08, the answer that should hold the code often came empty or without code. qwen3.8:27b and gemma4:31b generated up to 70,000 tokens in one turn that the server never sent (0 characters of text or reasoning), or the call ran into the 1800 s timeout; qwen3-coder:30b answered in words, without the code block, in 14 of the 16 encodings of ball_sort. Under the grammar, no tool call can start, and the answer is text the server streams as it comes.
 
 **What the code does with the answer:**
 
@@ -288,7 +297,7 @@ __apply_template__(...). with the full stop after the ')'
 
 A template that holds another template's lines (`Error validating [no nesting=False]`) becomes "the code of tiger/S5 holds the lines of a template (__template__, __doc__ or __end__): a template cannot hold another one".
 
-These errors are fixed at most `ERROR_FIXES` (3) times in a row. After that, the last encoding counts as a failed attempt. An answer without an `asp` block counts as an error ("your answer has no ```asp block with the code"), but it is not fixed like one: the step is asked its own task again, with another seed (the seed + 100 per try), since the same seed can give the same empty answer. The fix prompt only says that the encoding has no code, so the task was lost: on sudoku (gpt-oss:120b, 2026-12-06) the final step from the templates answered empty twice, and the fix rewrote from scratch the direct encoding that had already failed.
+These errors are fixed at most `ERROR_FIXES` (3) times in a row. After that, the last encoding counts as a failed attempt. An answer without code (an empty `code`, or JSON that cannot be read) counts as an error ("your answer has no code"), but it is not fixed like one: the step is asked its own task again, with another seed (the seed + 100 per try), since the same seed can give the same empty answer. The fix prompt only says that the encoding has no code, so the task was lost: on sudoku (gpt-oss:120b, 2026-12-06) the final step from the templates answered empty twice, and the fix rewrote from scratch the direct encoding that had already failed.
 
 **Wrong results.** A wrong result is an attempt. The code records it as a failure:
 
@@ -369,15 +378,16 @@ The agent sees the folder at this point, including the failed direct encodings a
 
 A test that cannot be used (atoms outside the interface, facts that do not parse, a repeated fact) is sent back once with the reason.
 
-**A wrong test can be disputed.** The test generator works out the answer sets by hand and can be wrong. On ball_sort (2026-12-06) a test of S7 gave bottle `a` with red at position 1 and blue at position 2, and red as its top ball. Its expected destination bottle was in reverse order. The implementing step's task says that a test can be wrong, and how to say so: write the code the description asks for, and after it
+**A wrong test can be disputed.** The test generator works out the answer sets by hand and can be wrong. On ball_sort (2026-12-06) a test of S7 gave bottle `a` with red at position 1 and blue at position 2, and red as its top ball. Its expected destination bottle was in reverse order. The implementing step's task says that a test can be wrong, and how to say so: write the code the description asks for, and name the test in the `wrong_test` field of the JSON answer:
 
 ```
-<wrong_test>the case: why it is wrong, shown on its facts</wrong_test>
+- "wrong_test": "" when every test is right; else the test that is wrong: its case, and why it is wrong, shown on its
+  facts;
 ```
 
-When the tests fail and the answer has this tag, the test generator gets the subtask, its tests and the objection, in a conversation of its own with reasoning. It must check that test again by hand, against the description only. It then answers with all the tests corrected, or with `<keep>why it is right</keep>`. Corrected tests replace the saved ones, and the code is run on them at once. The implementing step reads what the test generator said in its next task ("You said a test is wrong; the test generator checked it and keeps the tests: ..."). A dispute does not stop the count: if the tests still fail, it is an attempt. Tests that come from a library template cannot be disputed.
+When the tests fail and this field is not empty, the test generator gets the subtask, its tests and the objection, in a conversation of its own with reasoning. It must check that test again by hand, against the description only. It then answers with all the tests corrected, or with `<keep>why it is right</keep>`. Corrected tests replace the saved ones, and the code is run on them at once. The implementing step reads what the test generator said in its next task ("You said a test is wrong; the test generator checked it and keeps the tests: ..."). A dispute does not stop the count: if the tests still fail, it is an attempt. Tests that come from a library template cannot be disputed.
 
-**The code.** The agent's task holds the subtask (goal, description, in, visible), the library templates it names, and the attempts of this subtask with its last code. The answer must have the same strategy-and-code form as a direct encoding. The code then:
+**The code.** The agent's task holds the subtask (goal, description, in, visible), the library templates it names, and the attempts of this subtask with its last code. The answer is asked in JSON as for a direct encoding, with the fields of a subtask. The code then:
 
 1. checks the subtask's code: it must parse, define its `visible` and read only its `in` (the interface), keep in the tuple of a `#sum` or weak constraint every variable of its condition, and ground;
 2. runs every test: it enumerates up to 50 answer sets (the optimal ones when the code optimizes), projects them on `visible`, and compares them as a set with the expected answer sets;
@@ -468,12 +478,11 @@ The final encoding encodings/encoding_1.lp applied this template with __apply_te
 reading the run, put it on this subtask):
 Outcome: wrong, 0/1 instances right; ...
 Its tests above pass, so the case it gets wrong is one they do not cover. Find that case from the run, on the
-predicates of this subtask (its In and Visible, as the call renames them), and write it as a test, after the code:
-<tests>[{"case": "...", "facts": "facts of its In", "answers": ["every answer set on its Visible"]}]</tests>. Then
-fix the code so that it passes all its tests.
+predicates of this subtask (its In and Visible, as the call renames them), and write it as a test: your answer
+gives it with the code ("tests"). Then fix the code so that it passes all its tests.
 ```
 
-The usable tests of that block are added to the subtask's tests, and the code must pass them all. Before, S3 of ball_sort (gpt-oss:120b, 2026-12-06) was implemented again blind. Its task had "Attempts done: 0", because the failures of the final phase are not those of the subtask, and it had no code and no reason, against tests it already passed. A final encoding that does not run is fixed like a direct one (§5) and is not an attempt. After `MAX_ATTEMPTS` (5) final attempts, the encoding kept is the last one that runs (with wrong results); the very last one only when none before it runs. It is saved as `{"encoding": K}` and scored as it ran: every run saves its program with the templates expanded as they were then, since a subtask implemented again later changes its template. On ball_sort (2026-12-06) the last of 22 encodings did not expand (a dumbo-asp error), while encoding 14 ran and gave answer sets.
+Its JSON answer then has the field `"tests": [{"case": "...", "facts": "facts of its In", "answers": ["every answer set on its Visible"]}]`. The usable tests of that field are added to the subtask's tests, and the code must pass them all. Before, S3 of ball_sort (gpt-oss:120b, 2026-12-06) was implemented again blind. Its task had "Attempts done: 0", because the failures of the final phase are not those of the subtask, and it had no code and no reason, against tests it already passed. A final encoding that does not run is fixed like a direct one (§5) and is not an attempt. After `MAX_ATTEMPTS` (5) final attempts, the encoding kept is the last one that runs (with wrong results); the very last one only when none before it runs. It is saved as `{"encoding": K}` and scored as it ran: every run saves its program with the templates expanded as they were then, since a subtask implemented again later changes its template. On ball_sort (2026-12-06) the last of 22 encodings did not expand (a dumbo-asp error), while encoding 14 ran and gave answer sets.
 
 ---
 

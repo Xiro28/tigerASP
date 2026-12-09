@@ -1,4 +1,4 @@
 {from_notes}{act}.
 {procedure}
-Run your code with the tool clingo before you answer.
-Answer with what {it} does, in one line, inside <strategy> ... </strategy>, then with {whole} in one ```asp block.
+Run your code with the tool clingo before you answer. When it is ready, answer in a few words: the next message asks
+for {whole}, in JSON.

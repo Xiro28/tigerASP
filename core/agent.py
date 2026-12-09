@@ -51,7 +51,7 @@ from functools import cached_property
 
 from core import runner
 from core.asp import extract_code, run_limited, strip_think
-from core.conversation import turns
+from core.conversation import asked, turns
 from core.decomposer import Decomposition, Subtask, decompose, tag
 from core.folder import Folder
 from core.library import load_library
@@ -68,7 +68,7 @@ ERROR_FIXES = 3  # fixes of clingo errors in a row (they are not attempts); then
 LIBRARY = ROOT / "core" / "library" / "templates.yaml"
 LAST = ("You reached the limit of tool calls: answer now, in the required format, with what you have.")
 EMPTY = "Your answer was empty: everything stayed in your reasoning. Answer now, in the required format."
-NO_CODE = "your answer has no ```asp block with the code"
+NO_CODE = "your answer has no code"
 SAME = ("Not run: you made this same call before (and no file changed since), so its result is the same as above. "
         "Change the code or the arguments, or answer.")
 SECTIONS = ("Input", "Output", "Choices", "Derived", "Conditions", "Plan")  # of the analysis (ANALYZE), saved in notes/
@@ -78,6 +78,9 @@ ACT = {"WRITE": "Write the code now, following your analysis",  # what each stat
        "GROUND": "Make its grounding smaller, and fix what is wrong: it must be right, and in time, on every case"}
 ENCODING = {"it": "your encoding", "whole": "the whole encoding"}  # the answer of a step that writes an encoding
 CODE = {"it": "your code", "whole": "the code"}  # the answer of a step that implements a subtask
+TEST = {"type": "object", "properties": {"case": {"type": "string"}, "facts": {"type": "string"},
+                                         "answers": {"type": "array", "items": {"type": "string"}}},
+        "required": ["case", "facts", "answers"]}
 
 
 @dataclass
@@ -332,7 +335,7 @@ class Agent:
             state = "WRITE" if (self.folder.path / notes_of(subtask.id)).exists() else "ANALYZE"
         while True:
             answer, _ = self.coded(f"implement_{subtask.id}", subtask.id, state, self.implement_text(subtask, last, problems, blamed),
-                                   reading, CODE, llm)
+                                   reading, CODE | {"answer_wrong_test": not self.library_tests(subtask), "answer_tests": bool(blamed)}, llm)
             strategy = tag(strip_think(answer), "strategy") or "-"
             if blamed:
                 self.added_tests(subtask, answer)
@@ -522,45 +525,43 @@ class Agent:
         one conversation (the analysis checked for its SECTIONS, asked once more when some lack, and saved in notes/),
         or one other state (WRITE from the analysis, FIX, DEBUG, GROUND) in a new conversation. The task is the subject
         of the step and what the state asks (state.md), with the whole procedure of its skills: in the task, the
-        procedure no longer depends on the model reading it (gpt-oss read none of the skills its tasks named). The
-        answer and the path of the saved conversation."""
+        procedure no longer depends on the model reading it (gpt-oss read none of the skills its tasks named). answer:
+        what the answer holds (it, whole; answer_wrong_test, answer_tests: its fields for a subtask), asked at the end
+        in the form of a JSON schema (answered). The answer and the path of the saved conversation."""
         llm, notes = llm or self.llm, notes_of(where)
         procedure = {"procedure": bool(skills), "names": ", ".join(skills), "text": procedure_text(skills)}
         write = prompt("agent", "state", act=ACT["WRITE" if state == "ANALYZE" else state], notes=notes,
                        from_notes=state != "ANALYZE" and (self.folder.path / notes).exists(), **procedure, **answer)
         self.state(where, state)
         if state != "ANALYZE":
-            return self.step(name, f"{subject}\n{write}", llm)
+            answer_text, messages = self.talk(name, f"{subject}\n{write}", llm, answer=answer)
+            return answer_text, self.folder.save_conversation(name, messages)
         asked = []
 
-        def then(reply: str) -> str | None:  # after the analysis: its sections checked, saved; then WRITE
+        def then(reply: str) -> tuple[str, bool] | None:  # after the analysis: its sections checked, saved; then WRITE (the last part)
             if "WRITE" in asked:
                 return None
             missing = [s for s in SECTIONS if not re.search(rf"^\s*#+\s*{s}\b", reply, re.M | re.I)]
             if missing and not asked:
                 asked.append("again")
                 self.folder.event("state", f"{where}: ANALYZE, the analysis lacks {', '.join(missing)}: asked again", state="ANALYZE", where=where)
-                return prompt("agent", "sections", missing=", ".join(missing))
+                return prompt("agent", "sections", missing=", ".join(missing)), False
             self.folder.write(notes, reply.strip() + "\n")
             asked.append("WRITE")
             self.state(where, "WRITE", f"analysis in {notes}" + (f", without {', '.join(missing)}" if missing else ""))
-            return write
-        answer_text, messages = self.talk(name, f"{subject}\n{prompt('agent', 'state_analyze', notes=notes)}", llm, then)
+            return write, True
+        answer_text, messages = self.talk(name, f"{subject}\n{prompt('agent', 'state_analyze', notes=notes)}", llm, then, answer)
         return answer_text, self.folder.save_conversation(name, messages)
 
     def state(self, where: str, state: str, why: str = "") -> None:
         """A transition of the state machine: an event (the page shows the state of each step live)."""
         self.folder.event("state", f"{where}: {state}" + (f" ({why})" if why else ""), state=state, where=where)
 
-    def step(self, name: str, task: str, llm: LLM | None = None) -> tuple[str, str]:
-        """One step: a new conversation (the folder's files, then the task) with the tools; the final answer and the
-        path of the saved conversation."""
-        answer, messages = self.talk(name, task, llm or self.llm)
-        return answer, self.folder.save_conversation(name, messages)
-
-    def talk(self, name: str, task: str, llm: LLM, then=None) -> tuple[str, list[dict]]:
+    def talk(self, name: str, task: str, llm: LLM, then=None, answer: dict | None = None) -> tuple[str, list[dict]]:
         """The conversation of a step, until the LLM answers without tool calls; then(answer), when given, can give
-        the next message of the same conversation (ANALYZE, then WRITE), and the conversation goes on."""
+        the next message of the same conversation and whether it opens its last part (ANALYZE, then WRITE), and the
+        conversation goes on. answer (a step that writes code): its last part ends without asking again (at the limit
+        of tool calls, or on an empty answer), and the answer is asked in the form of a JSON schema (answered)."""
         self.folder.event("step", f"{name}: started")
         tools = Tools(self.folder, llm, self.library)
         text = f"The files of the problem folder (your memory):\n{self.folder.listing()}\n\n{task}"
@@ -583,12 +584,39 @@ class Agent:
             text = result[0] if isinstance(result, tuple) else result
             self.folder.event("tool", f"{tool} {json.dumps(args, ensure_ascii=False)[:300]}", tool=tool, result=text[:500], echo=False)
             return result
-        answer = asyncio.run(turns(llm, use, messages, tools.specs(), LAST, EMPTY, think="false"))
-        while then and (more := then(answer)):
-            messages.append({"role": "user", "content": more})
-            answer = asyncio.run(turns(llm, use, messages, tools.specs(), LAST, EMPTY, think="false"))
-        self.folder.event("step", f"{name}: answered ({len(answer)} characters)")
-        return answer, messages
+        final = answer is not None and then is None
+        text = asyncio.run(turns(llm, use, messages, tools.specs(), *((None, None) if final else (LAST, EMPTY)), think="false"))
+        while then and (more := then(text)):
+            message, final = more
+            messages.append({"role": "user", "content": message})
+            text = asyncio.run(turns(llm, use, messages, tools.specs(), *((None, None) if final and answer is not None else (LAST, EMPTY)), think="false"))
+        if answer is not None:
+            text = self.answered(llm, messages, answer)
+        self.folder.event("step", f"{name}: answered ({len(text)} characters)")
+        return text, messages
+
+    def answered(self, llm: LLM, messages: list[dict], answer: dict) -> str:
+        """The answer of a step that writes code, asked in a turn without tools and without reasoning, in the form of a
+        JSON schema that the server enforces as a grammar: the strategy and the code, and for a subtask the test it
+        says is wrong and the tests it adds (blamed). Without it, models (qwen3.8, gemma4) left the answer empty after
+        thousands of tokens, or wrote no code block. Given back as the text the steps read: <strategy>, the code in an
+        ```asp block, <wrong_test>, <tests>; "" when the JSON cannot be read."""
+        fields = {"strategy": {"type": "string"}, "code": {"type": "string"}}
+        fields |= {"wrong_test": {"type": "string"}} if answer.get("answer_wrong_test") else {}
+        fields |= {"tests": {"type": "array", "items": TEST}} if answer.get("answer_tests") else {}
+        schema = {"type": "object", "properties": fields, "required": list(fields)}
+        messages.append({"role": "user", "content": prompt("agent", "answer", **answer)})
+        message = asyncio.run(asked(llm, messages, [], "answer (JSON)", think="false", schema=schema))
+        messages.append(message)
+        try:
+            found = json.loads(strip_think(message.get("content") or "").strip().strip("`").removeprefix("json"))
+        except json.JSONDecodeError:
+            return ""
+        if not isinstance(found, dict):
+            return ""
+        text = f"<strategy>{found.get('strategy') or ''}</strategy>\n```asp\n{found.get('code') or ''}\n```"
+        text += f"\n<wrong_test>{found['wrong_test']}</wrong_test>" if str(found.get("wrong_test") or "").strip() else ""
+        return text + (f"\n<tests>{json.dumps(found['tests'])}</tests>" if found.get("tests") else "")
 
     def think(self, llm: LLM, messages: list[dict], question: str) -> tuple[str, dict]:
         """The think tool: the conversation so far (up to the call of think) and the question, in a call with reasoning

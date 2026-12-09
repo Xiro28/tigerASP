@@ -74,7 +74,7 @@ The agent reads the problem and the instances. It answers with JSON: **A**, the 
    - Its tests come from its library template, when it applies exactly one that has tests. Otherwise the **template test generator** writes them (v1's `template_designer`, renamed).
    - Failing tests count as attempts of that subtask.
    - Time and ground rules are measured.
-4. **A test can be disputed.** The agent names it in `<wrong_test>` and says why. The test generator checks it again, with reasoning, and either fixes it or keeps it and explains. A dispute is still an attempt. Tests of library templates cannot be disputed.
+4. **A test can be disputed.** The agent names it in the `wrong_test` field of its answer and says why. The test generator checks it again, with reasoning, and either fixes it or keeps it and explains. A dispute is still an attempt. Tests of library templates cannot be disputed.
 
 ### 2.5 Final encoding
 - The agent chooses which templates to apply (all of them or some) and writes the rest. The failed direct encoding, if any, is in the folder.
@@ -207,6 +207,7 @@ WRITE    procedure write-encoding (apply-templates in the final encoding)
 - WRITE alone, from `notes/`, when the last encoding did not run or had no code.
 - A subtask: ANALYZE then WRITE; FIX for its check; DEBUG for failing tests (GROUND when a test is too slow).
 - A blamed subtask starts in DEBUG, or in GROUND when the final run is too large or too slow.
+- Every state that writes code ends with its answer asked in JSON, in a turn without tools, under a schema the server enforces as a grammar: `strategy` and `code`, and for a subtask `wrong_test` and (blamed) `tests`. An empty answer or the limit of tool calls leads straight to it.
 - Every transition is an event, and the page shows the current state.
 - It applies wherever code is written: the direct encoding, each subtask and the final encoding.
 - **Unchanged:** the analysis A/B, the attempts, the vote, the decomposition and its tests, the blame, the encoding kept, the tools.
@@ -235,3 +236,4 @@ WRITE    procedure write-encoding (apply-templates in the final encoding)
 | unreadable tool calls repaired or asked again | gpt-oss crashed a problem on a stray `]` |
 | skills named in the task | the same mistakes in every model |
 | the state machine: analysis in sections, procedures in full in the task | gpt-oss did not read the skills its task named |
+| the code answer asked in JSON under a schema (a grammar) | answers empty after up to 70,000 tokens the server never sent, or without code (qwen3.8, gemma4, qwen3-coder) |

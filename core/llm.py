@@ -92,6 +92,16 @@ def unread_call(response) -> None:
         raise RejectedToolCall(error, {"role": "assistant", "content": ""})
 
 
+def server_said(error: Exception) -> str:
+    """The text the server sent with an error answer (its body, at most 1000 characters); empty when there is none."""
+    if not isinstance(error, httpx.HTTPStatusError):
+        return ""
+    try:
+        return " ".join(error.response.text.split())[:1000]
+    except (httpx.ResponseNotRead, UnicodeDecodeError):
+        return ""
+
+
 def server_failed(error: Exception) -> bool:
     """The error comes from the server, not from the call: the connection was lost or refused, the server answered
     5xx (502 from the proxy of laia-1), or it broke off its answer with an error (EOF)."""
@@ -374,10 +384,13 @@ class LLM:
             except RejectedToolCall:
                 raise  # not a fault of the server: sent again, the same call comes back broken
             except (httpx.TransportError, httpx.HTTPStatusError, RuntimeError) as e:
+                said = server_said(e)
                 if wait is None or not server_failed(e):
+                    if said:
+                        log.error("the LLM server failed, it said: %s", said)
                     raise
-                log.warning("the LLM server failed (%s): asked again in %d s", str(e)[:200], wait)
-                progress.step("llm", f"the LLM server failed ({str(e)[:120]}): asked again in {wait} s", status="waiting")
+                log.warning("the LLM server failed (%s)%s: asked again in %d s", str(e)[:200], f", it said: {said}" if said else "", wait)
+                progress.step("llm", f"the LLM server failed ({str(e)[:120]}){f', it said: {said[:300]}' if said else ''}: asked again in {wait} s", status="waiting")
                 time.sleep(wait)
 
     def _stream(self, url: str, body: dict) -> dict | None:

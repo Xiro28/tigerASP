@@ -161,7 +161,9 @@ async def turns(llm: LLM, run_tool, messages: list[dict], tools: list[dict], las
     """Ask, run the tools the LLM calls and give it their results, until it answers without tool calls (at most
     TOOL_CALLS turns with tool calls; then last is sent and it answers without tools). latest (the writers, with
     CONVERSATION=last): before each call only the last tool call of this turn and its results are kept. think: the
-    reasoning of every call ("false" for the agent of v2, which reasons only with its think tool; None: as THINK says)."""
+    reasoning of every call ("false" for the agent of v2, which reasons only with its think tool; None: as THINK says).
+    last and empty None (a step of the agent that writes code, which then asks its answer in the form of a JSON
+    schema): at the limit of tool calls, or on an empty answer, "" without asking again."""
     start = len(messages)
     for turn in range(1, int(env("TOOL_CALLS", "12")) + 1):
         if latest and env("CONVERSATION", "last") != "all":
@@ -175,13 +177,16 @@ async def turns(llm: LLM, run_tool, messages: list[dict], tools: list[dict], las
             continue
         messages.append(message)
         if not (calls := llm.tool_calls(message)):
-            return strip_think(message.get("content") or "") or await not_empty(llm, messages, message, empty)
+            text = strip_think(message.get("content") or "")
+            return text or (await not_empty(llm, messages, message, empty) if empty is not None else "")
         for i, name, args in calls:
             progress.step("tool", f"{name}: {args.get('code', '') or args.get('keywords', '') or json.dumps(args)}", tool=name)
             result = await run_tool(name, args)
             result, kept = result if isinstance(result, tuple) else (result, {})  # kept: fields saved, not sent (the reasoning of think)
             progress.step("result", f"{name}: {result}", tool=name)
             messages.append(llm.tool_reply(i, name, result) | kept)
+    if last is None:
+        return ""
     messages.append({"role": "user", "content": last})
     messages.append(await asked(llm, messages, [], "last (no tools)", planned(latest, 2) or think))
     return strip_think(messages[-1].get("content") or "") or await not_empty(llm, messages, messages[-1], empty)
@@ -205,12 +210,16 @@ async def not_empty(llm: LLM, messages: list[dict], message: dict, empty: str = 
     return strip_think(messages[-1].get("content") or "")
 
 
-async def asked(llm: LLM, messages: list[dict], tools: list[dict], turn, think: str | None = None) -> dict:
-    """One turn of the LLM, with the progress events: waiting, then answered (tokens, seconds, tool calls)."""
+async def asked(llm: LLM, messages: list[dict], tools: list[dict], turn, think: str | None = None, schema: dict | None = None) -> dict:
+    """One turn of the LLM, with the progress events: waiting, then answered (tokens, seconds, tool calls); schema:
+    the JSON schema the answer must follow (a turn without tools)."""
     progress.step("llm", f"turn {turn}: waiting for the LLM", status="waiting", turn=turn)
     progress.bind()  # the events of the streamed answer (core/llm.py), in the thread of to_thread, are of this run
     start, tokens = time.time(), getattr(llm, "tokens", 0)
-    message = await asyncio.to_thread(llm.chat, messages, tools, think) if think else await asyncio.to_thread(llm.chat, messages, tools)
+    if schema:
+        message = await asyncio.to_thread(llm.chat, messages, tools, think, schema)
+    else:
+        message = await asyncio.to_thread(llm.chat, messages, tools, think) if think else await asyncio.to_thread(llm.chat, messages, tools)
     called = ", ".join(name for _, name, _ in llm.tool_calls(message)) or "final answer"
     progress.step("llm", f"turn {turn}: answered ({called})", status="answered", turn=turn,
                   tokens=getattr(llm, "tokens", 0) - tokens, seconds=progress.since(start))

@@ -7,7 +7,8 @@ import pytest
 from core.agent import Agent
 from core.folder import Folder
 from core.templater import expand, template_text
-from core.decomposer import Subtask
+from core.asp import extract_code
+from core.decomposer import Subtask, tag
 from core.tools import Tools
 from core.vote import read_boolean, vote
 
@@ -56,6 +57,8 @@ class FakeLLM:
         self.calls += 1
         system, last = messages[0]["content"], messages[-1]
         self.asked.append(last.get("content", ""))
+        if schema and "code" in schema["properties"]:
+            return {"role": "assistant", "content": json.dumps(self.coded(messages, schema))}
         if schema:
             return {"role": "assistant", "content": json.dumps(self.decided(schema))}
         if system.startswith("You split a problem"):
@@ -63,6 +66,13 @@ class FakeLLM:
         if system.startswith("You write the tests"):
             return {"role": "assistant", "content": TESTS}
         return self.agent(messages)
+
+    def coded(self, messages, schema):
+        """The answer of a step that writes code, in JSON: the code of its last answer in words (the scripted one)."""
+        said = next((m["content"] for m in reversed(messages) if m["role"] == "assistant" and "```" in (m.get("content") or "")), "")
+        found = {"strategy": tag(said, "strategy"), "code": extract_code(said) if said else ""}
+        found |= {"wrong_test": tag(said, "wrong_test")} if "wrong_test" in schema["properties"] else {}
+        return found | ({"tests": json.loads(tag(said, "tests") or "[]")} if "tests" in schema["properties"] else {})
 
     def decided(self, schema):
         """A structured answer: the choice of the analysis, the subtasks to implement, the subtask to blame."""
@@ -296,9 +306,31 @@ class SilentOnceLLM(FakeLLM):
 def test_an_answer_without_code_gets_the_same_task_again(folder):
     llm = SilentOnceLLM()
     assert Agent(folder, llm).solve() == 2
-    assert folder.run(1)["error"] == "your answer has no ```asp block with the code" and folder.run(2)["status"] == "correct"
+    assert folder.run(1)["error"] == "your answer has no code" and folder.run(2)["status"] == "correct"
     assert folder.encoding_info(2)["step"] == "code" and not folder.failures()  # the task of the step, not the fix of an error
     assert not any("does not run" in a for a in llm.asked) and 100 in llm.seeds and llm.seed == 0
+
+
+class EmptyThenJsonLLM(FakeLLM):
+    """The step that writes code ends with an empty answer; its answer in JSON holds the code."""
+
+    def chat(self, messages, tools, think=None, schema=None):
+        if schema and "code" in schema["properties"]:
+            self.schema = schema
+            return {"role": "assistant", "content": json.dumps({"strategy": "in json", "code": RIGHT})}
+        if messages[-1]["role"] == "tool":
+            return {"role": "assistant", "content": ""}
+        return super().chat(messages, tools, think, schema)
+
+
+def test_the_code_is_asked_in_json_and_an_empty_answer_is_not_asked_again(folder):
+    llm = EmptyThenJsonLLM()
+    assert Agent(folder, llm).solve() == 1
+    assert folder.encoding_info(1)["strategy"] == "in json" and folder.run(1)["status"] == "correct"
+    assert llm.schema["required"] == ["strategy", "code"]
+    assert not any("Your answer was empty" in a for a in llm.asked)  # the JSON turn is the only one asked after it
+    conversation = folder.read(folder.encoding_info(1)["conversation"])
+    assert "Answer now in JSON" in conversation[-2]["content"] and any("in a few words" in (m.get("content") or "") for m in conversation)
 
 
 def test_an_unsat_run_names_the_constraint_without_which_it_has_answer_sets(folder):
@@ -393,7 +425,7 @@ class BlamedLLM(FakeLLM):
 
     def chat(self, messages, tools, think=None, schema=None):
         last, task = messages[-1].get("content", ""), messages[1]["content"]
-        if "This step implements subtask S1" in task and messages[-1]["role"] == "user" and "First the analysis" not in last:
+        if "This step implements subtask S1" in task and messages[-1]["role"] == "user" and "First the analysis" not in last and not schema:
             self.tasks.append(task)
             return {"role": "assistant", "content": asp(S1, "reachability") + self.extra}
         if messages[0]["content"].startswith("You write the tests") and "Its developer says" in last:
@@ -419,7 +451,7 @@ def test_a_test_said_wrong_is_checked_again_by_the_test_generator(folder):
     _, s1 = decomposed_folder(folder, [{"case": "wrong", "facts": "origin(a). link(a,b).", "answers": ["reached(a)"]}])
     llm = BlamedLLM("\n<wrong_test>wrong: b is reached from a</wrong_test>")
     assert Agent(folder, llm).implement(s1, llm)
-    assert "<wrong_test>" in llm.tasks[0]
+    assert '("wrong_test")' in llm.tasks[0]
     assert folder.tests("S1")[0]["answers"] == [["reached(a)", "reached(b)"]] and not folder.failures()
     assert list((folder.path / "conversations").glob("*_tests_S1_check.json"))
 
