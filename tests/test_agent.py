@@ -285,6 +285,8 @@ def test_the_vote_to_decompose_leads_to_templates_and_a_final_encoding(folder):
     assert [s.id for s in folder.decomposition().subtasks] == ["S1"] and folder.read("subtasks/chosen.json") == ["S1"]
     assert folder.read("templates/S1.json")["passed"] and folder.tests("S1")[0]["answers"] == [["reached(a)", "reached(b)"]]
     assert '__template__("tiger/S1")' in folder.templates()["tiger/S1"]
+    task = saved(folder, 2)[1]["content"]  # the final encoding gets the form of each predicate of the template's interface
+    assert "- tiger/S1: in link/2 as link(X,Y), origin/1 as origin(X); visible reached/1 as reached(X)" in task and "you adapt your input to it" in task
     assert "S1" in folder.run(2)["instances"]["i1"]["by_origin"]  # the ground rules of the template, by origin
     assert any("Attempts done: 1. List of failures:\n- F1: encoding 1" in m for m in llm.asked)  # the vote got the failures
 
@@ -610,7 +612,7 @@ def test_a_subtask_without_a_template_leaves_the_templates_to_use(folder):
     assert folder.read("subtasks/chosen.json") == ["S1"]
     decomposing.done(agent, s1, False)  # its tests fail, but its template is there: it stays
     assert folder.read("subtasks/chosen.json") == ["S1"]
-    assert "The templates there are: tiger/S1." in decomposing.final_text(agent)
+    assert "its code writes them:\n- tiger/S1\nApply only these" in decomposing.final_text(agent)  # no decomposition: no interface
 
 
 def test_a_final_encoding_that_does_not_run_is_put_on_no_subtask(folder, monkeypatch):

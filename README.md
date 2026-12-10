@@ -12,7 +12,8 @@ ANALYZE ─► PLAN ─► vote write_directly ─► A: direct encoding ─► 
                │        └─ false, or MAX_ATTEMPTS=5: decomposition
            └─► B: decomposer + checker (v1) ─► subtasks/ ─► the agent chooses which to implement
                   each one: tests (library or template_test_generator) ─► code ─► template tiger/S<k> + measurements
-                  final encoding: the agent applies the templates it wants and adds its own rules
+                  final encoding: the agent applies the templates it wants, adapting its input to each
+                  (same arity and form; the template's code never changes), and adds its own rules
                   wrong: blamed on a subtask (ground rules by origin, else the agent's JSON choice) ─► reimplemented
                          from its last code, with the run and a test of its own for the case its tests miss
                   does not run: no subtask blamed, the final encoding is written again

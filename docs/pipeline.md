@@ -593,13 +593,40 @@ Its `in` and `visible` predicates are its interface. Every other predicate gets 
 
 ## 8. The final encoding
 
-**Only the templates that exist.** A subtask whose implementation ends without a template (its code could never be used) leaves the templates to use: it is removed from the chosen subtasks. The task of the final encoding names the templates there are ("The templates there are: tiger/S5, tiger/S8. Apply only these: a subtask whose template could not be written has none."). On ball_sort (gpt-oss:120b, 2026-12-06) S7 never had usable code, so it has no template; the final step read a note the agent had written while implementing S7 (`__template__("tiger/S7")`) and applied `tiger/S7` in 3 encodings, each one the error "there is no template tiger/S7".
+**Only the templates that exist.** A subtask whose implementation ends without a template (its code could never be used) leaves the templates to use: it is removed from the chosen subtasks. The task of the final encoding names the templates there are, then "Apply only these: a subtask whose template could not be written has none.". On ball_sort (gpt-oss:120b, 2026-12-06) S7 never had usable code, so it has no template; the final step read a note the agent had written while implementing S7 (`__template__("tiger/S7")`) and applied `tiger/S7` in 3 encodings, each one the error "there is no template tiger/S7".
 
 **The task** points to the templates, their tests and measurements, and the failed direct encodings ("look at them to avoid their mistakes"). It also gives the attempts of the final phase and, after a wrong one, the last final encoding with its run. The agent chooses which templates to apply, renames their interface onto the problem's predicates, and adds rules of its own:
 
 ```
 __apply_template__("tiger/S1", (link, edge), (origin, start), (reached, reach)).
 ```
+
+**Input adapted to the template.** The code of a template never changes; the final encoding adapts its own input to it. The task lists each template with its in and visible predicates, their arity and their form as the template's code writes them (ball_sort, v3m):
+
+```
+The templates there are, each with its in and visible predicates as its code writes them:
+- tiger/S1: in state/3 as state(C,P,V), action/2 as action(C,T); visible next/3 as next(C,P,V)
+- tiger/S2: in state/3 as state(C,P,V), action/2 as action(S,T), capacity/1 as capacity(K); visible none
+```
+
+and asks, as each call is written, for the rules before it that give the template its in predicates with that arity and form, from the encoding's predicates and those of the instance, and, when needed, the rules after it that bring its visible predicates back. An argument the template does not have (a step `T`) goes into a tuple with one of its arguments, so one call works for every step, when the template never relates two values of that argument:
+
+```
+s1_in((T,X),Y) :- p(T,X,Y).
+__apply_template__("tiger/S1", (in, s1_in), (out, s1_out)).
+q(T,X,Z) :- s1_out((T,X),Z).
+```
+
+The procedure of the templates says the same for every call (also of the library): each predicate passed has the template's arity and form, adapted as the call is written.
+
+Why: in v3m (qwen3.8:27b, 2026-12-10) no correct final encoding of the 8 decomposed runs used a template. The final encodings of ball_sort (6) and water_sort (5) passed `state/4`, with a step, to templates of `state/3`, and `move/3` for `action/2`:
+
+```
+state(0,B,P,X) :- ball(B,P,X).
+__apply_template__("tiger/S1", (state, state), (action, move), (next, next)).
+```
+
+The template's rules never fired, clingo said nothing, and every fix changed the encoding's own rules. On hashi the templates read `node/3`, the instances have `island/3`, and no rule connected them: the encoding's rules grounded nothing, five times.
 
 **Expansion, call by call.** Each `__apply_template__` call is expanded alone, from the template's text and the call, by dumbo-asp without registering anything. Each call's `__` helpers get a UUID of their own. The encoding's own rules are appended unchanged. From the same expansion the code records the origin of every predicate:
 

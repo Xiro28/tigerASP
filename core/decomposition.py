@@ -13,7 +13,7 @@ import re
 from pydantic import Field, create_model
 
 from support import runner
-from core.asp import run_limited
+from core.asp import forms, run_limited
 from core.decomposer import Decomposition, Subtask, decompose as split
 from core.llm import env, prompt
 from core.template_test_generator import generate, read_answer, recheck as checked_again
@@ -292,10 +292,25 @@ def final(agent, found: Decomposition) -> int:
 
 
 def final_text(agent) -> str:
-    """The task of the final encoding: the templates there are, the direct encoding that failed, the attempts, the last
-    final encoding."""
-    return prompt("agent", "final", templates=", ".join(agent.folder.templates()) or "none", attempts=agent.attempts("final"),
+    """The task of the final encoding: the templates there are (interfaces), the direct encoding that failed, the
+    attempts, the last final encoding."""
+    return prompt("agent", "final", templates=interfaces(agent), attempts=agent.attempts("final"),
                   **direct_fields(agent), **agent.last_fields("final"))
+
+
+def interfaces(agent) -> str:
+    """The templates of the folder, each with its in and visible predicates as its code writes them (state/3 as state(C,P,V)):
+    the arity and the form the encoding adapts its own predicates to before the call. On 2026-12-10 (v3m) the final
+    encodings of ball_sort and water_sort passed state/4 (a step more) to templates of state/3: their rules never
+    fired, and no error said so."""
+    found = agent.folder.decomposition()
+    subtasks = {s.id: s for s in found.subtasks} if found else {}
+    lines = []
+    for name, text in agent.folder.templates().items():
+        subtask, written = subtasks.get(name.removeprefix("tiger/")), forms(unwrapped(text))
+        shown = lambda signatures: ", ".join(f"{s} as {written[s]}" if s in written else s for s in signatures) or "none"
+        lines.append(f"- {name}: in {shown(subtask.inputs)}; visible {shown(subtask.outputs)}" if subtask else f"- {name}")
+    return "\n".join(lines) or "none"
 
 
 def direct_fields(agent) -> dict:
