@@ -6,20 +6,34 @@ road/2 or lamp/1). Its developer sees only the subtask, never the problem nor th
 without waiting for any of them: it must be reusable as it is in another program. Its other predicates are its
 own, hidden from the other subtasks.
 
+Every subtask becomes a tested template, applied with its in/visible renamed onto the problem's predicates: write
+that renaming in "rename", for every in and visible. Two subtasks connect when the "visible" of one and the "in" of
+the other are renamed onto the same predicate. Example: S1 in: edge/2, start/1 visible: reach/1, S2 in: reach/1,
+weight/2 visible: total/1:
+    S1 "rename": {"edge": "link", "start": "home", "reach": "visited"}
+    S2 "rename": {"reach": "visited", "weight": "cost", "total": "spent"}
+Rename an "in" onto an input of the instance when it has the same form; when the form differs (more arguments,
+another order, a pair), rename it onto a new name and write in "adapters" the rules that give it from the input:
+    "adapters": "link(A,B) :- road(A,B,_). link(B,A) :- road(A,B,_)."
+Never adapt inside a subtask. A predicate has one arity everywhere: a subtask applied on a predicate of the instance
+has its arity, and an argument the subtask does not have (a step T) is in its interface, or goes into a tuple through
+an adapter. Each output predicate of the problem is the renamed "visible" of one subtask, or given by an adapter.
+
 A subtask never defines a predicate it reads: its in and visible are different predicates. A state that changes
 from one step to the next is a subtask that reads the state of a step with one predicate and defines the next state
-with another (in: state/3, visible: next/3); the final encoding connects them (state(K+1,X,V) :- next(K,X,V).).
+with another (in: state/3, visible: next/3), and adapters connect them:
+    "adapters": "state(0,X,V) :- init(X,V). state(K+1,X,V) :- next(K,X,V), step(K+1)."
+When two subtasks would do the same thing on different predicates (the same pattern on two relations), write it
+once and reuse it: the second one is only
+    {"reuse": "S1", "rename": {"edge": "rail", "start": "home", "reach": "by_rail"}, "adapters": "..."}
+which applies the template of S1 again with its own renaming and adapters (S1 is written once).
 
-Every subtask becomes a tested template. The final encoding applies the templates it needs, renaming their
-in/visible onto the problem's predicates and adding the rules that connect them: you write no renaming and no
-connecting rules, only the subtasks with their interface. Two subtasks connect when the "visible" of one and the "in"
-of the other are applied on the same predicate, so give them the same form (arity, argument order, meaning) where they
-must meet. When two pieces of the problem follow the same pattern on different predicates, write the subtask once: the
-encoding can apply its template twice.
+The renamings and the adapters are checked before any code is written: every in must be given by the instance, by
+the visible of a subtask or by an adapter, and each predicate must keep one arity.
 
 The instance gives only the input predicates of the problem, in the form and with the meaning its input
 format states (a fact giving a number stays a number): never assume it gives a derived property, a set it only
-implies, or the solution. Write each predicate with the same name and arity everywhere: in, visible and description.
+implies, or the solution. Write each predicate with the same name and arity everywhere: in, visible, description, rename and adapters.
 
 Make the subtasks as small as possible: one pattern each. Split a subtask that does more than one thing; merge
 pieces that mean nothing alone.
@@ -31,7 +45,7 @@ answer set: never guess one candidate per answer set and count inside it. Mind t
 Only split the problem, never solve it or work out its numbers, never say how to write a subtask (its developer
 decides): keep your reasoning short and answer.
 
-Write no tests and no code: only the subtasks.
+Write no tests and no code: only the subtasks, with their renaming and adapters.
 
 Also give the output predicates of the problem to show.
 
@@ -42,7 +56,13 @@ Answer in this format only, with one <subtask> block per subtask:
 "goal": "what it guarantees, in one sentence",
 "description": "meaning of every argument, value ranges, special cases",
 "in": "predicates it reads, as name/arity",
-"visible": "predicates it defines, as name/arity (nothing for a constraint)"
+"visible": "predicates it defines, as name/arity (nothing for a constraint)",
+"rename": {"each in/visible name": "the problem's predicate it is applied on"},
+"adapters": "rules giving an in from the instance or from another subtask in another form (empty when none is needed)"
 }
+</subtask>
+or, for a subtask that reuses another one:
+<subtask>
+{"reuse": "S1", "rename": {"each in/visible name of S1": "the problem's predicate it is applied on"}, "adapters": "..."}
 </subtask>
 {templates}

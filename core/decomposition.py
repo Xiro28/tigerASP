@@ -2,7 +2,9 @@
 of tigerASP v1 with its checker (core/decomposer.py); the agent chooses the subtasks worth a template; each one gets
 its tests (those of its library template, else the template test generator) and is implemented in the steps of
 agent.py on its tests: its check and the tests correct the step the model proposed (an error that keeps it from being
-used: FIX; failing tests: an attempt, DEBUG or GROUND; passing: DONE). Then the final encoding applies the templates;
+used: FIX; failing tests: an attempt, DEBUG or GROUND; passing: DONE). Then the final encoding: it starts with the
+wiring the decomposer wrote and the code checked (each subtask's adapters and the call of its template, renamed onto
+the problem's predicates; wiring), put there by the framework, and the model writes the rest;
 when it runs with wrong results the failure is put on a subtask (the one that makes most of the ground rules of a run
 too large or too slow, else the one the agent names), which is implemented again from its last code with that run and
 a test of its own for the case its tests miss, and the final encoding is written again: MAX_ATTEMPTS attempts, then
@@ -13,14 +15,16 @@ import re
 from pydantic import Field, create_model
 
 from support import runner
-from core.asp import forms, run_limited
-from core.decomposer import Decomposition, Subtask, decompose as split
+from core.asp import analyze, run_limited
+from core.decomposer import Decomposition, Subtask, decompose as split, target
 from core.llm import env, prompt
 from core.template_test_generator import generate, read_answer, recheck as checked_again
 from core.templater import CALL, applied_templates, expand, template_text, unwrapped
 from core.validate import check_subtask, declared, run_test, runnable_tests, test_text
 
 CODE = {"it": "your code", "whole": "the code"}  # the answer of a step that implements a subtask
+WIRING = "% the wiring of the decomposition (the framework writes it)"
+END_WIRING = "% end of the wiring"
 
 
 def decompose(agent) -> Decomposition:
@@ -28,12 +32,20 @@ def decompose(agent) -> Decomposition:
     agent.folder.event("step", "decompose: the problem split into subtasks (decomposer and its checker)")
     retries, reviews = int(env("DECOMPOSER_RETRIES", "1")), int(env("DECOMPOSER_REVIEWS", "3"))
     with agent.llm.tagged(where="decompose", state="DECOMPOSE"):
-        found = split(agent.llm.ask, agent.folder.problem() + earlier_plan(agent), retries, reviews, tools=agent.llm, templates=agent.library)
+        found = split(agent.llm.ask, agent.folder.problem() + earlier_plan(agent), retries, reviews, tools=agent.llm,
+                      templates=agent.library, instance=instance_predicates(agent))
     agent.folder.save_decomposition(found)
     agent.folder.save_conversation("decompose", found.exchanges)
     agent.folder.event("decomposition", f"{len(found.subtasks)} subtasks: " + "; ".join(f"{s.id} {s.goal}" for s in found.subtasks),
-                       reviews=found.reviews)
+                       reviews=found.reviews, issues=found.issues or None)
+    if found.issues:
+        agent.folder.event("error", "the wiring still has issues: " + "; ".join(found.issues)[:600])
     return found
+
+
+def instance_predicates(agent) -> list[str]:
+    """The predicates the instances of the folder give (name/arity): what the wiring of the decomposition starts from."""
+    return sorted(set().union(*(analyze(facts).heads for facts in agent.folder.instances().values())))
 
 
 def earlier_plan(agent) -> str:
@@ -50,8 +62,11 @@ def decomposition_text(found: Decomposition) -> str:
     subtasks, the final encoding)."""
     lines = [f"The decomposition (subtasks/), output {', '.join(found.output) or '-'}:"]
     for s in found.subtasks:
-        lines.append(f"- {s.id}: {s.goal}. {s.description} In: {', '.join(s.inputs) or 'none'}. Visible: {', '.join(s.outputs) or 'none'}." +
-                     (f" Library templates: {', '.join(s.templates)}." if s.templates else ""))
+        applied = ", ".join(f"{sig} -> {target(s, sig)}" for sig in s.inputs + s.outputs) or "none"
+        head = f"- {s.id}: applies the template of {s.reuse} again." if s.reuse else \
+            f"- {s.id}: {s.goal}. {s.description} In: {', '.join(s.inputs) or 'none'}. Visible: {', '.join(s.outputs) or 'none'}."
+        lines.append(head + f" Applied on: {applied}." + (f" Adapters: {' '.join(s.adapters.split())}" if s.adapters else "") +
+                     (f" Library templates: {', '.join(s.templates)}." if s.templates and not s.reuse else ""))
     return "\n".join(lines)
 
 
@@ -73,7 +88,7 @@ def implement_chosen(agent, found: Decomposition, only_missing: bool = False) ->
     without a template), implemented: on all the workers at once with their strategy subtasks."""
     chosen = agent.folder.read("subtasks/chosen.json") if only_missing else None
     chosen = chosen if chosen is not None else choose(agent, found)
-    todo = [s for s in found.subtasks if s.id in chosen and not (only_missing and f"tiger/{s.id}" in agent.folder.templates())]
+    todo = [s for s in found.subtasks if s.id in chosen and not s.reuse and not (only_missing and f"tiger/{s.id}" in agent.folder.templates())]
     if agent.workers.strategy == "subtasks" and len(agent.workers.llms) > 1 and len(todo) > 1:
         agent.folder.event("step", f"implementing {', '.join(s.id for s in todo)} on {len(agent.workers.llms)} workers")
         agent.workers.map(todo, lambda s, llm: implement(agent, s, llm))
@@ -83,8 +98,9 @@ def implement_chosen(agent, found: Decomposition, only_missing: bool = False) ->
 
 
 def choose(agent, found: Decomposition) -> list[str]:
-    """The subtasks the agent chooses to implement as templates (its answer: "implement", their ids)."""
-    ids = [s.id for s in found.subtasks]
+    """The subtasks the agent chooses to implement as templates (its answer: "implement", their ids); a subtask that
+    reuses another one is never implemented (its template is the other's)."""
+    ids = [s.id for s in found.subtasks if not s.reuse]
     Chosen = create_model("Chosen", __base__=agent_module().Answer, __doc__="Your answer, which ends the step.",
                           implement=(list[str], Field(description="the ids of the subtasks to implement as templates")))
     answer, _, _ = agent.step("choose", None, prompt("agent", "choose", **direct_fields(agent)) + "\n" + decomposition_text(found), Chosen)
@@ -292,25 +308,58 @@ def final(agent, found: Decomposition) -> int:
 
 
 def final_text(agent) -> str:
-    """The task of the final encoding: the templates there are (interfaces), the direct encoding that failed, the
-    attempts, the last final encoding."""
-    return prompt("agent", "final", templates=interfaces(agent), attempts=agent.attempts("final"),
-                  **direct_fields(agent), **agent.last_fields("final"))
+    """The task of the final encoding: the wiring the framework puts at its head, the subtasks it must write itself
+    (without a template whose tests pass), the direct encoding that failed, the attempts, the last final encoding."""
+    return prompt("agent", "final", wiring=wiring(agent) or "(none)", missing=missing(agent) or "none",
+                  attempts=agent.attempts("final"), **direct_fields(agent), **agent.last_fields("final"))
 
 
-def interfaces(agent) -> str:
-    """The templates of the folder, each with its in and visible predicates as its code writes them (state/3 as state(C,P,V)):
-    the arity and the form the encoding adapts its own predicates to before the call. On 2026-12-10 (v3m) the final
-    encodings of ball_sort and water_sort passed state/4 (a step more) to templates of state/3: their rules never
-    fired, and no error said so."""
+def wired_template(agent, s: Subtask) -> str | None:
+    """The template a subtask's wiring applies (its own, or that of the subtask it reuses), when its tests pass."""
+    sid = s.reuse or s.id
+    report = agent.folder.read(f"templates/{sid}.json") or {}
+    return f"tiger/{sid}" if f"tiger/{sid}" in agent.folder.templates() and report.get("passed") else None
+
+
+def wiring(agent) -> str:
+    """The wiring of the decomposition, as it heads every final encoding: for each subtask its adapters, then the call of
+    its template with every in and visible renamed as the decomposer wrote (only for a template whose tests pass; the
+    adapters of the others are kept: the encoding writes their rules on the same predicates). "" without a
+    decomposition."""
     found = agent.folder.decomposition()
-    subtasks = {s.id: s for s in found.subtasks} if found else {}
+    if not found:
+        return ""
+    lines = [WIRING]
+    for s in found.subtasks:
+        template = wired_template(agent, s)
+        lines.append(f"% {s.id}: {' '.join(s.goal.split())}" + ("" if template else " (no template: the encoding writes its rules)"))
+        lines += [s.adapters.strip()] if s.adapters.strip() else []
+        if template:
+            pairs = ", ".join(f"({name}, {s.rename.get(name, name)})" for name in dict.fromkeys(sig.rsplit("/", 1)[0] for sig in s.inputs + s.outputs))
+            lines.append(f'__apply_template__("{template}"{", " + pairs if pairs else ""}).')
+    return "\n".join(lines + [END_WIRING])
+
+
+def missing(agent) -> str:
+    """The subtasks the final encoding writes itself (no template whose tests pass), on the predicates of the wiring."""
+    found = agent.folder.decomposition()
     lines = []
-    for name, text in agent.folder.templates().items():
-        subtask, written = subtasks.get(name.removeprefix("tiger/")), forms(unwrapped(text))
-        shown = lambda signatures: ", ".join(f"{s} as {written[s]}" if s in written else s for s in signatures) or "none"
-        lines.append(f"- {name}: in {shown(subtask.inputs)}; visible {shown(subtask.outputs)}" if subtask else f"- {name}")
-    return "\n".join(lines) or "none"
+    for s in (found.subtasks if found else []):
+        if not wired_template(agent, s):
+            reads = ", ".join(target(s, i) for i in s.inputs) or "nothing"
+            defines = ", ".join(target(s, o) for o in s.outputs) or "nothing (a constraint)"
+            lines.append(f"- {s.id}: {' '.join(s.goal.split())} It reads {reads}; it defines {defines}.")
+    return "\n".join(lines)
+
+
+def wired(agent, code: str) -> str:
+    """A final encoding with the wiring at its head: a wiring block the model wrote again is dropped, the framework's
+    is put first."""
+    block = wiring(agent)
+    if not block or not code.strip():
+        return code
+    pattern = re.compile(re.escape(WIRING) + r".*?" + re.escape(END_WIRING) + r"[ \t]*\n?", re.S)
+    return block + "\n\n" + pattern.sub("", code).strip() + "\n"
 
 
 def direct_fields(agent) -> dict:

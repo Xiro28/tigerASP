@@ -332,12 +332,14 @@ class Agent:
 
     def encoded(self, where: str, state: str) -> tuple[int | None, dict | None, str]:
         """One step on an encoding (direct, final): the conversation, then the code of its answer saved (encodings/)
-        and run on the instances (runs/). The encoding, its run and the step the model proposed. Each conversation
+        and run on the instances (runs/); a final encoding starts with the wiring of the decomposition
+        (core/decomposition.py wired). The encoding, its run and the step the model proposed. Each conversation
         has a seed of its own, the seed + the number of the encodings of where written before (an answer without
         code is one too): every fix, and an answer asked again, is sampled anew."""
         with seeded(self.llm, len(self.written(where))):
             answer, state, path = self.step(where, state, self.subject(where, state), Code)
         code = answer.code.strip() if answer else ""
+        code = decomposition.wired(self, code) if where == "final" else code  # the decomposer's wiring at its head
         wrote = state
         info = {"step": ("code" if where == "direct" else "final") + ("_error" if wrote == "FIX" else ""), "phase": where,
                 "state": wrote, "strategy": answer.strategy if answer else "", "conversation": path, "templates": applied_templates(code)}

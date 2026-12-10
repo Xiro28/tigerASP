@@ -14,6 +14,7 @@ from core.folder import Folder
 from core.llm import LLM
 from support import runner, stats
 from support.heat import heats
+from core.asp import run_limited
 from core.templater import expand, template_text
 from core.vote import choose, read_boolean, vote
 
@@ -26,7 +27,7 @@ BROKEN = "reach(X) :- start(X)"
 DECOMPOSITION = """<output>reach/1</output>
 <subtask>
 {"goal": "the nodes reached from the origin", "description": "reached(X) for every node X on a path from origin(O)",
- "in": "link/2, origin/1", "visible": "reached/1"}
+ "in": "link/2, origin/1", "visible": "reached/1", "rename": {"link": "edge", "origin": "start", "reached": "reach"}}
 </subtask>"""
 TESTS = """<tests>[{"case": "a path", "facts": "origin(a). link(a,b). link(c,a).", "answers": ["reached(a) reached(b)"]}]</tests>"""
 S1 = "reached(X) :- origin(X).\nreached(Y) :- reached(X), step(X,Y).\nstep(X,Y) :- link(X,Y)."
@@ -286,8 +287,9 @@ def test_the_vote_to_decompose_leads_to_templates_and_a_final_encoding(folder):
     assert [s.id for s in folder.decomposition().subtasks] == ["S1"] and folder.read("subtasks/chosen.json") == ["S1"]
     assert folder.read("templates/S1.json")["passed"] and folder.tests("S1")[0]["answers"] == [["reached(a)", "reached(b)"]]
     assert '__template__("tiger/S1")' in folder.templates()["tiger/S1"]
-    task = saved(folder, 2)[1]["content"]  # the final encoding gets the form of each predicate of the template's interface
-    assert "- tiger/S1: in link/2 as link(X,Y), origin/1 as origin(X); visible reached/1 as reached(X)" in task and "you adapt your input to it" in task
+    task = saved(folder, 2)[1]["content"]  # the final encoding gets the wiring of the decomposer, at the head of its code
+    assert '% S1: the nodes reached from the origin\n__apply_template__("tiger/S1", (link, edge), (origin, start), (reached, reach)).' in task
+    assert folder.encoding(2).startswith(decomposing.WIRING) and folder.encoding(2).count(decomposing.WIRING) == 1
     assert "S1" in folder.run(2)["instances"]["i1"]["by_origin"]  # the ground rules of the template, by origin
     assert any("Attempts done: 1. List of failures:\n- F1: encoding 1" in m for m in llm.asked)  # the vote got the failures
 
@@ -602,6 +604,47 @@ def test_a_clingo_error_is_said_on_the_lines_of_the_encoding_and_names_its_templ
 # ---------------------------------------------------------------- the decomposition
 
 
+def test_the_wiring_of_a_decomposition_is_checked_in_code():
+    from core.decomposer import Decomposition, connection_issues, parse
+    step = Subtask("S2", "one step", "", ["pos/2", "action/1"], ["next_pos/2"], rename={"pos": "pos", "action": "act", "next_pos": "moved"})
+    found = Decomposition([step], ["moved/2"])  # robeep, v3n: a template of one step applied on pos/3 of every step
+    issues = connection_issues(found, ["pos/3", "act/2"])
+    assert any(i.startswith("pos is used with different arities") for i in issues) and any(i.startswith("act is used") for i in issues)
+    assert connection_issues(Decomposition([Subtask("S1", "g", "", ["link/2"], ["reached/1"])], ["reach/1"]), ["edge/2"]) == [
+        '"rename" has no link: rename every in and visible onto the predicate of the problem it is applied on'.join(["S1: ", ""]),
+        '"rename" has no reached: rename every in and visible onto the predicate of the problem it is applied on'.join(["S1: ", ""]),
+        "S1: its in link/2 is renamed onto link/2, which nothing gives: not the instance (edge/2), no subtask, no adapter. "
+        "Rename it onto one of them, or write the adapter that gives it",
+        "no subtask defines the output reach/1: rename the visible of the subtask that gives it onto reach, or write the adapter that gives it"]
+    adapted = Subtask("S1", "g", "", ["link/2"], ["reached/1"], rename={"link": "link", "reached": "reach"}, adapters="link(A,B) :- road(A,B,_).")
+    assert connection_issues(Decomposition([adapted], ["reach/1"]), ["road/3"]) == []  # the adapter gives link/2 from road/3
+    unsafe = Subtask("S1", "g", "", ["link/2"], ["reached/1"], rename={"link": "link", "reached": "reach"}, adapters="link(A,B) :- road(A,_,_).")
+    assert any("its adapters do not run in clingo" in i for i in connection_issues(Decomposition([unsafe], ["reach/1"]), ["road/3"]))
+    two = parse(DECOMPOSITION.replace("</subtask>", """</subtask>
+<subtask>{"reuse": "S1", "rename": {"link": "rail", "origin": "start", "reached": "by_rail"}}</subtask>"""))
+    assert [s.reuse for s in two.subtasks] == ["", "S1"] and two.subtasks[1].inputs == ["link/2", "origin/1"]
+    assert connection_issues(two, ["edge/2", "start/1", "rail/2"]) == []
+
+
+def test_the_final_encoding_starts_with_the_wiring(folder):
+    from core.decomposer import Decomposition
+    agent = Agent(folder, FakeLLM(codes=[]))
+    s1 = Subtask("S1", "the nodes reached from the origin", "", ["link/2", "origin/1"], ["reached/1"], code=S1,
+                 rename={"link": "road", "origin": "start", "reached": "reach"}, adapters="road(A,B) :- edge(A,B).")
+    s2 = Subtask("S2", "no cycle", "", ["reached/1"], [], rename={"reached": "reach"})
+    folder.save_decomposition(Decomposition([s1, s2], ["reach/1"]))
+    folder.save_template(s1, template_text(s1), {"passed": True})
+    block = decomposing.wiring(agent)
+    assert block.splitlines()[1:4] == ["% S1: the nodes reached from the origin", "road(A,B) :- edge(A,B).",
+                                       '__apply_template__("tiger/S1", (link, road), (origin, start), (reached, reach)).']
+    assert "% S2: no cycle (no template: the encoding writes its rules)" in block
+    assert decomposing.missing(agent) == "- S2: no cycle It reads reach/1; it defines nothing (a constraint)."
+    written = decomposing.wired(agent, block + "\n#show reach/1.")  # the wiring written again is dropped
+    assert written.count(decomposing.WIRING) == 1 and written.endswith("#show reach/1.\n")
+    program, error, _ = expand(written, folder.templates())
+    assert not error and run_limited(program + "\n" + FACTS, models=1)["answers"][0] == ["reach(a)", "reach(b)", "reach(c)"]
+
+
 def decomposed_folder(folder, tests):
     """The folder with a decomposition of one subtask, S1, its template and its tests."""
     from core.decomposer import Decomposition
@@ -639,7 +682,7 @@ def test_a_subtask_without_a_template_leaves_the_templates_to_use(folder):
     assert folder.read("subtasks/chosen.json") == ["S1"]
     decomposing.done(agent, s1, False)  # its tests fail, but its template is there: it stays
     assert folder.read("subtasks/chosen.json") == ["S1"]
-    assert "its code writes them:\n- tiger/S1\nApply only these" in decomposing.final_text(agent)  # no decomposition: no interface
+    assert "fixed: never write it again, nor call these templates again for the same subtask:\n(none)" in decomposing.final_text(agent)  # no decomposition: no wiring
 
 
 def test_a_final_encoding_that_does_not_run_is_put_on_no_subtask(folder, monkeypatch):

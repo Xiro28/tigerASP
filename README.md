@@ -12,8 +12,8 @@ ANALYZE ─► PLAN ─► vote write_directly ─► A: direct encoding ─► 
                │        └─ false, or DIRECT_ATTEMPTS=3: decomposition
            └─► B: decomposer + checker (v1) ─► subtasks/ ─► the agent chooses which to implement
                   each one: tests (library or template_test_generator) ─► code ─► template tiger/S<k> + measurements
-                  final encoding: the agent applies the templates it wants, adapting its input to each
-                  (same arity and form; the template's code never changes), and adds its own rules
+                  the decomposer also wires them (rename + adapters, as in v1), checked in code before any code
+                  final encoding: the wiring at its head (adapters + template calls), the agent writes the rest
                   wrong: blamed on a subtask (ground rules by origin, else the agent's JSON choice) ─► reimplemented
                          from its last code, with the run and a test of its own for the case its tests miss
                   does not run: no subtask blamed, the final encoding is written again
@@ -55,7 +55,7 @@ A subtask never defines what it reads (a state: `state/3` in, `next/3` out). A t
 | `support/stats.py` | the statistics of a run of the benchmark: tokens read and generated, context pressure, seconds per step, direct or decomposed, subtasks done again |
 | `support/workers.py` | the LLM servers and the strategy (`multi-problem`, `subtasks`) from a JSON file |
 | `baseline/` | agentic-asp-solver for the benchmark (`baseline.py`, and `baseline_main.py` run with its code) |
-| `core/decomposer.py` | the decomposer and its checker (from v1, without renaming, adapters and reuse) |
+| `core/decomposer.py` | the decomposer and its checker (from v1, with renaming, adapters and reuse) and the check of the wiring |
 | `core/template_test_generator.py` | the tests of a subtask (the template designer of v1) |
 | `core/validate.py`, `core/asp.py` | clingo checks and runs with limits |
 | `core/llm.py`, `core/conversation.py` | LLM calls (Ollama or OpenAI-compatible, structured output, SQLite cache); the native tool turns of the decomposer and the test generator |

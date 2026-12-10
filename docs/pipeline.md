@@ -12,7 +12,7 @@ Version 1 was a fixed pipeline of modules: decomposer, writers, composer. In ver
 - **Deterministic tools.** The model gives only contents: a path, a file's text, keywords, code. The code runs the commands, so there is no command line to get wrong.
 - **Failures are counted, errors are not.** A clingo error (syntax, unsafe variable, a grounding that never ends) is fixed at once and is not an attempt. An encoding that runs and gives wrong results is an attempt, and every later task is told the list of attempts.
 - **Decisions are structured.** Every choice is a JSON object constrained by a schema, never parsed from prose: direct or decomposed is the `next_step` of the analysis, continue or decompose is a vote, and which subtasks and which subtask failed are answers of the loop.
-- **No composer and no adapters.** The final encoding applies the templates of the subtasks and adds its own rules. The agent writes the wiring itself, and no separate module rewires it.
+- **The decomposer wires, the code checks.** As in version 1, the decomposer writes with each subtask its wiring: the renaming of its in and visible onto the problem's predicates and the adapters that give its in from the instance. The code checks that the wiring connects before any code is written, and the framework puts it at the head of every final encoding. There is no composer: the final encoding writes only the rest.
 
 ---
 
@@ -506,7 +506,7 @@ When the vote says "continue", another direct encoding is written. When it says 
 
 ## 6. Branch B: the decomposition
 
-**The decomposer** is the one from version 1, with its tool `search_templates` and its checker. Only its format changed. It writes no renaming, no adapters and no reuse, because the final encoding applies the templates itself:
+**The decomposer** is the one from version 1, with its tool `search_templates` and its checker. As in version 1, it also wires the subtasks, before any code: `rename` maps every in and visible onto a predicate of the problem, `adapters` are rules that give an in from the instance in another form (a pair, another order, a step more) or connect two subtasks, and a subtask with the pattern of another one only reuses it, with its own wiring:
 
 ```
 <output>name/arity</output>
@@ -515,10 +515,41 @@ When the vote says "continue", another direct encoding is written. When it says 
 "goal": "what it guarantees, in one sentence",
 "description": "meaning of every argument, value ranges, special cases",
 "in": "predicates it reads, as name/arity",
-"visible": "predicates it defines, as name/arity (nothing for a constraint)"
+"visible": "predicates it defines, as name/arity (nothing for a constraint)",
+"rename": {"each in/visible name": "the problem's predicate it is applied on"},
+"adapters": "rules giving an in from the instance or from another subtask in another form (empty when none is needed)"
 }
 </subtask>
+<subtask>
+{"reuse": "S1", "rename": {"each in/visible name of S1": "the problem's predicate it is applied on"}, "adapters": "..."}
+</subtask>
 ```
+
+Two subtasks connect when the visible of one and the in of the other are renamed onto the same predicate. A state carried from one step to the next is read with one predicate and its next value defined with another, and adapters connect them:
+
+```
+"adapters": "state(0,X,V) :- init(X,V). state(K+1,X,V) :- next(K,X,V), step(K+1)."
+```
+
+**The wiring is checked in code** before the checker and before any implementation, as in version 1 (`connection_issues`). An answer with issues is asked again with them (`DECOMPOSER_RETRIES`), and a correction of the checker with issues is not used. The issues:
+
+- an in or visible that `rename` does not map, or maps onto something that is not a predicate name;
+- two subtasks that define the same predicate, or a subtask whose in is renamed onto what it defines;
+- a reuse of a subtask that is not written in the decomposition;
+- adapters that do not parse, do not run in clingo (unsafe variables), or define what a subtask defines or what the instance gives;
+- an in that nothing gives: not the instance (the predicates of the folder's instances), not the visible of a subtask, not an adapter;
+- an output of the problem that no subtask and no adapter defines;
+- a predicate used with different arities by the instance, the renamed in/visible and the adapters.
+
+On robeep (v3n, qwen3.8:27b, 2026-12-10) the decomposer gave the template of one step of the robot, `pos/2, dir/1, action/1 -> next_pos/2, next_dir/1`, and the final encoding passed it the position at every step: `s2_pos(T,R,C)`, three arguments, then read an `s2_next_pos/3` that the call never renamed. Every instance was UNSAT, four DEBUG steps changed other rules, and the score went from 10/10 (v3m) to 0/10. The same S2 wired as that final encoding wired it (`pos` onto `pos`, adapters `pos(0,R,C) :- start(R,C,_). pos(T,R,C) :- next_pos(T,R,C).`) gives, among the issues of the check:
+
+```
+- S2: its in pos/2 is renamed onto pos/2, which nothing gives: not the instance (bulb/2, grid_size/2, height/3, main_size/1, start/3, sub_size/1), no subtask, no adapter. Rename it onto one of them, or write the adapter that gives it
+- pos is used with different arities: S2 adapters pos/3; S2 pos/2 -> pos/2: rename onto predicates of the same form, or write adapters that reshape them
+- next_pos is used with different arities: S2 adapters next_pos/3; S2 next_pos/2 -> next_pos/2: rename onto predicates of the same form, or write adapters that reshape them
+```
+
+before any template is written: the decomposer has to give the step its own argument. In version 1 (v52) robeep was 10/10 with the wiring written by the decomposer.
 
 The decomposer can name library templates that fit a subtask, from its searches. The checker reviews the decomposition in up to `DECOMPOSER_REVIEWS` (3) rounds:
 
@@ -532,7 +563,7 @@ S7: propagate the whole configuration from step K-1 to step K according to the p
    in: move/3, height_prev/3, top_prev/3, stack_prev/4, step/1   visible: height_prev/3, top_prev/3, stack_prev/4
 ```
 
-The message said only "a subtask never defines what it reads", so the second answer had the same S7 and was kept. The interface check then refused every implementation ("do not define height_prev/3: it is an input of this subtask"), and S7 never had a template. Now the decomposer's prompt, the checker's prompt and the message say how to write such a subtask: the state of a step is read with one predicate (`state/3`) and the next one is defined with another (`next/3`), and the final encoding connects them (`state(K+1,X,V) :- next(K,X,V).`).
+The message said only "a subtask never defines what it reads", so the second answer had the same S7 and was kept. The interface check then refused every implementation ("do not define height_prev/3: it is an input of this subtask"), and S7 never had a template. Now the decomposer's prompt, the checker's prompt and the message say how to write such a subtask: the state of a step is read with one predicate (`state/3`) and the next one is defined with another (`next/3`), and adapters connect them (`state(K+1,X,V) :- next(K,X,V).`).
 
 **Size.** The checker's whole-decomposition prompt said "reduce the subtasks further where you can". It now asks for one thing worth a tested template per subtask: split two independent things, merge a single rule or constraint. It also says that each subtask costs tests and an implementation. With gpt-oss:120b the decompositions had 8–10 subtasks (centered_door 10, ball_sort 8, buttons_and_scissors 8).
 
@@ -595,31 +626,20 @@ Its `in` and `visible` predicates are its interface. Every other predicate gets 
 
 **Only the templates that exist.** A subtask whose implementation ends without a template (its code could never be used) leaves the templates to use: it is removed from the chosen subtasks. The task of the final encoding names the templates there are, then "Apply only these: a subtask whose template could not be written has none.". On ball_sort (gpt-oss:120b, 2026-12-06) S7 never had usable code, so it has no template; the final step read a note the agent had written while implementing S7 (`__template__("tiger/S7")`) and applied `tiger/S7` in 3 encodings, each one the error "there is no template tiger/S7".
 
-**The task** points to the templates, their tests and measurements, and the failed direct encodings ("look at them to avoid their mistakes"). It also gives the attempts of the final phase and, after a wrong one, the last final encoding with its run. The agent chooses which templates to apply, renames their interface onto the problem's predicates, and adds rules of its own:
+**The wiring at the head.** The framework writes the wiring of the decomposition at the head of every final encoding: for each subtask its adapters, then the call of its template with every in and visible renamed as the decomposer wrote. Only a template whose tests pass is called; the adapters of the other subtasks stay, and the encoding writes their rules on the same predicates. The block is fixed: when the model writes it again in its encoding, its copy is dropped and the framework's is put first.
 
 ```
-__apply_template__("tiger/S1", (link, edge), (origin, start), (reached, reach)).
+% the wiring of the decomposition (the framework writes it)
+% S1: the nodes reached from the origin
+road(A,B) :- edge(A,B).
+__apply_template__("tiger/S1", (link, road), (origin, start), (reached, reach)).
+% S2: no cycle (no template: the encoding writes its rules)
+% end of the wiring
 ```
 
-**Input adapted to the template.** The code of a template never changes; the final encoding adapts its own input to it. The task lists each template with its in and visible predicates, their arity and their form as the template's code writes them (ball_sort, v3m):
+**The task** gives this wiring, then the subtasks without a template whose tests pass, each with the predicates it reads and defines in the wiring (`- S2: no cycle It reads reach/1; it defines nothing (a constraint).`), and asks for the rest: their rules and the `#show` of the output. It points to the templates, their tests and measurements, and the failed direct encodings ("look at them to avoid their mistakes"). It also gives the attempts of the final phase and, after a wrong one, the last final encoding with its run. A template whose tests fail is not in the wiring; the model may read its code and use what is right in it.
 
-```
-The templates there are, each with its in and visible predicates as its code writes them:
-- tiger/S1: in state/3 as state(C,P,V), action/2 as action(C,T); visible next/3 as next(C,P,V)
-- tiger/S2: in state/3 as state(C,P,V), action/2 as action(S,T), capacity/1 as capacity(K); visible none
-```
-
-and asks, as each call is written, for the rules before it that give the template its in predicates with that arity and form, from the encoding's predicates and those of the instance, and, when needed, the rules after it that bring its visible predicates back. An argument the template does not have (a step `T`) goes into a tuple with one of its arguments, so one call works for every step, when the template never relates two values of that argument:
-
-```
-s1_in((T,X),Y) :- p(T,X,Y).
-__apply_template__("tiger/S1", (in, s1_in), (out, s1_out)).
-q(T,X,Z) :- s1_out((T,X),Z).
-```
-
-The procedure of the templates says the same for every call (also of the library): each predicate passed has the template's arity and form, adapted as the call is written.
-
-Why: in v3m (qwen3.8:27b, 2026-12-10) no correct final encoding of the 8 decomposed runs used a template. The final encodings of ball_sort (6) and water_sort (5) passed `state/4`, with a step, to templates of `state/3`, and `move/3` for `action/2`:
+Why: until 2026-12-10 the final encoding wrote the wiring itself, after the templates, adapting its input to each call (the task listed each template's in and visible with their form). In v3n robeep passed `pos/3` to a template of `pos/2` and never renamed its `next_pos` (§6). Before, in v3m (qwen3.8:27b, 2026-12-10) no correct final encoding of the 8 decomposed runs used a template. The final encodings of ball_sort (6) and water_sort (5) passed `state/4`, with a step, to templates of `state/3`, and `move/3` for `action/2`:
 
 ```
 state(0,B,P,X) :- ball(B,P,X).
