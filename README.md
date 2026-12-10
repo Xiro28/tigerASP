@@ -9,7 +9,7 @@ ANALYZE ─► PLAN ─► vote write_directly ─► A: direct encoding ─► 
                │ clingo error: fixed at once (ERROR_FIXES=3 in a row), not an attempt
                │ wrong: attempt F<n> ─► vote {"continue_fixing": bool} × VOTES (majority)
                │        ├─ true: another direct encoding, told "Attempts done: N. List of failures: - F1: ..."
-               │        └─ false, or MAX_ATTEMPTS=5: decomposition
+               │        └─ false, or DIRECT_ATTEMPTS=3: decomposition
            └─► B: decomposer + checker (v1) ─► subtasks/ ─► the agent chooses which to implement
                   each one: tests (library or template_test_generator) ─► code ─► template tiger/S<k> + measurements
                   final encoding: the agent applies the templates it wants, adapting its input to each
@@ -122,7 +122,7 @@ python debugger.py            # http://0.0.0.0:8502, token WEB_TOKEN
 | what | variables |
 |---|---|
 | LLM | `PROVIDER`, `MODEL_NAME`, `PROVIDER_BASE_URL`, `PROVIDER_API_KEY`, `TEMPERATURE` (0.6), `TOP_P` (0.95), `TOP_K` (20), `SEED`, `THINK` (the agent reasons only with its `think` tool; the votes do not reason), `NUM_CTX` (0: the server's default), `LLM_TIMEOUT`, `MAX_TOKENS` (tokens of an answer, reasoning included, 8192; 0: no limit) |
-| agent | `TOOL_CALLS` (tool turns per step, 12), `MAX_CHARS` (characters of a text field of a message, 2048), `PLANS` (plans from one analysis, 3), `DECOMPOSER_REVIEWS` (checker rounds, 3), `DECOMPOSER_RETRIES` (1) |
+| agent | `TOOL_CALLS` (tool turns per step, 12), `MAX_CHARS` (characters of a text field of a message, 2048), `PLANS` (plans from one analysis, 3), `DIRECT_ATTEMPTS` (direct attempts before decomposing, 3), `MAX_ATTEMPTS` (attempts of a subtask and of the final encoding, 5), `DECOMPOSER_REVIEWS` (checker rounds, 3), `DECOMPOSER_RETRIES` (1) |
 | cache | `LLM_CACHE` (SQLite file, default `cache/llm.sqlite`; `off`: no cache) |
 | template search | `EMBED_MODEL` (default `qwen3-embedding:8b`), `EMBED_URL` (default: the LLM's server) |
 | baseline | `AGENTIC_DIR` (default `../agentic-asp-solver-main`), `AGENTIC_PYTHON`, `MAX_ITERATIONS` |

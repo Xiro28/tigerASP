@@ -19,7 +19,7 @@ ANALYZE ─► PLAN × 3 ─► voto {"best"} ─► voto {"write_directly": boo
               │  errori di clingo: corretti subito (max 3 di fila), non sono tentativi
               │  risultato sbagliato: tentativo F<n> ─► voto {"continue_fixing": bool} × N
               │         ├─ maggioranza true: un altro encoding diretto (con la lista dei fallimenti)
-              │         └─ false, o 5 tentativi: decomposizione
+              │         └─ false, o 3 tentativi: decomposizione
           └─► B: decomposizione (decomposer + checker della v1) ─► subtasks/
                      │  l'agente sceglie quali subtask implementare ─► subtasks/chosen.json
                      │  per ogni subtask scelto: test (libreria o template_test_generator) ─► codice ─► template tiger/S<k>
@@ -60,7 +60,7 @@ L'agente può scrivere file suoi (note, prove) ma non i file del framework: gli 
 - **Errori di dumbo-asp in chiaro.** Una chiamata `__apply_template__(...)` senza il punto finale si mangiava il resto del file, e l'errore di dumbo-asp mostrava tutto il file (qwen3.5:122b su ball_sort, 7 dicembre: 2 encoding). Ora l'errore dice le righe delle chiamate senza punto. Un template annidato (`no nesting=False`) è detto come tale.
 - **Niente ricerche ripetute a vuoto.** Se i passi precedenti dell'encoding diretto hanno cercato nella libreria e nessun encoding ha applicato un suo template, il compito non chiede più di cercare: dice le parole chiave già cercate e di non cercarle di nuovo.
 - Un risultato sbagliato **è un tentativo**. Ogni nuovo compito comincia con `Attempts done: N. List of failures:` e la lista `- F1: encoding 1, <strategia> -> <cosa è andato storto>`.
-- Dopo ogni tentativo fallito decide un **voto**: la stessa domanda viene fatta N volte (default 3, `--votes`) con lo schema `{"continue_fixing": bool}`. Con la maggioranza (≥ 2 su 3) si continua a correggere, altrimenti si decompone. Dopo 5 tentativi si decompone comunque.
+- Dopo ogni tentativo fallito decide un **voto**: la stessa domanda viene fatta N volte (default 3, `--votes`) con lo schema `{"continue_fixing": bool}`. Con la maggioranza (≥ 2 su 3) si continua a correggere, altrimenti si decompone. Dopo 3 tentativi diretti (`DIRECT_ATTEMPTS`) si decompone comunque: in v3m (10 dicembre), con il limite a 5, il voto ha detto "continua" ogni volta in 4 run, che hanno passato 3,5 ore di GPU in tentativi diretti prima di decomporre.
 
 **B: decomposizione.** Il decomposer della v1, con il suo checker, scrive i subtask in `subtasks/` (goal, description, in, visible, template della libreria che lo implementano). Non scrive più renaming né adapter: li sceglie l'agente quando applica i template.
 - **Un subtask non definisce quello che legge.** Uno stato che cambia da un passo all'altro si legge con un predicato (`state/3`) e si definisce il successivo con un altro (`next/3`); l'encoding finale li collega. Lo dicono il decomposer, il checker e il messaggio del controllo. Su ball_sort (6 dicembre) S7 leggeva e definiva `height_prev/3`: il controllo lo rifiutava senza dire come correggerlo, la decomposizione è rimasta così e S7 non ha mai avuto un template.

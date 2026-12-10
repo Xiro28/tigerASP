@@ -20,7 +20,7 @@ The steps of a piece of code (the direct encoding, a subtask, the final encoding
 A tool call whose next_step is another step of work moves the conversation to it. An answer ends the conversation: its
 code runs, and the run corrects the step the model proposed: a code that does not run goes to FIX, a right one to
 DONE, a wrong one (an attempt) to DEBUG or GROUND; after a wrong direct encoding a vote chooses between fixing it and
-DECOMPOSE (after MAX_ATTEMPTS attempts, DECOMPOSE). FIX, DEBUG and GROUND start a new conversation from the folder,
+DECOMPOSE (after DIRECT_ATTEMPTS attempts, DECOMPOSE). FIX, DEBUG and GROUND start a new conversation from the folder,
 each with a seed of its own (the seed + the number of the code's earlier conversations).
 
 Everything configurable is an environment variable (the LLM: core/llm.py).
@@ -52,7 +52,8 @@ from core.vote import VOTES, choose, vote
 from support.workers import Workers
 
 TOOL_CALLS = int(env("TOOL_CALLS", "12"))  # tool calls in one step (ANALYZE, PLAN, ...); then it moves on, or only the answer can be written
-MAX_ATTEMPTS = int(env("MAX_ATTEMPTS", "5"))  # attempts (runs with wrong results) of one piece of code
+MAX_ATTEMPTS = int(env("MAX_ATTEMPTS", "5"))  # attempts (runs with wrong results) of a subtask and of the final encoding
+DIRECT_ATTEMPTS = int(env("DIRECT_ATTEMPTS", "3"))  # attempts of the direct encoding, then DECOMPOSE (v3m: 4 runs spent 3.5 h on 5)
 ERROR_FIXES = int(env("ERROR_FIXES", "3"))  # fixes of clingo errors in a row; then the code counts as an attempt
 RESULT_CHARS = int(env("RESULT_CHARS", "6000"))  # a tool result longer than this is cut (not cat's)
 CAT_CHARS = int(env("CAT_CHARS", "20000"))  # cat gives a file whole up to this; the rest is read with grep
@@ -293,7 +294,7 @@ class Agent:
 
     def direct(self) -> int | None:
         """The direct encoding: its plan (ANALYZE, PLAN) and the vote on it, WRITE or DECOMPOSE; then step after step,
-        until it is right or the vote after a wrong one (or MAX_ATTEMPTS) chooses DECOMPOSE."""
+        until it is right or the vote after a wrong one (or DIRECT_ATTEMPTS) chooses DECOMPOSE."""
         if not self.plan("direct"):
             self.planned("direct", self.subject("direct", "ANALYZE"))
             if not self.write_directly():
@@ -305,8 +306,8 @@ class Agent:
             state, attempt = self.corrected("direct", proposed, k, result)
             if attempt:
                 self.failed(k, result, "direct")
-                if len(self.folder.failures("direct")) >= MAX_ATTEMPTS:
-                    self.folder.event("decision", f"{MAX_ATTEMPTS} attempts failed: decompose")
+                if len(self.folder.failures("direct")) >= DIRECT_ATTEMPTS:
+                    self.folder.event("decision", f"{DIRECT_ATTEMPTS} attempts failed: decompose")
                     state = "DECOMPOSE"
                 elif not self.keep_fixing(k, result):
                     state = "DECOMPOSE"

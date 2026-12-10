@@ -283,7 +283,7 @@ The decomposition is a second file. The run on the instances, the events of the 
   - does not run: FIX (without code: WRITE), not an attempt, `ERROR_FIXES` in a row;
   - right: DONE;
   - wrong: an attempt, then DEBUG or GROUND;
-  - after a wrong direct encoding, the vote chooses between fixing it and DECOMPOSE, as in v2; after `MAX_ATTEMPTS`, DECOMPOSE.
+  - after a wrong direct encoding, the vote chooses between fixing it and DECOMPOSE, as in v2; after `DIRECT_ATTEMPTS` (3), DECOMPOSE (v3m: with 5, the vote said continue every time in 4 runs, 3.5 h of GPU before decomposing).
 - The analysis A/B is the vote on the plan.
 - The choice of the subtasks and the blame are answers of the loop.
 

@@ -70,7 +70,7 @@ The model proposes the step and the code corrects it:
   | `WRITE`, `FIX` (after a failed attempt), `DEBUG`, `GROUND` | commands, or the answer with the code | `WRITE`, `FIX`, `DEBUG`, `GROUND`, `DONE` |
 
   The model stays in `ANALYZE` as long as it names it and moves to `PLAN` when it says so; after `TOOL_CALLS` (12) commands the code moves it. After the plan it never goes back to `ANALYZE` (the code ignores such a move too). In `ANALYZE` the tool `think` is not in the schema, and its message says so ("think is not available in this step: reason in PLAN"). Why: in the runs of 2026-12-09 without cache (v3h, ball_sort), both models still called `think` in ANALYZE and worked out the whole encoding there, cut at 8192 tokens (gemma4:31b once in 4 minutes, qwen3.8:27b twice), before any plan. `DONE` on a tool call does not move: only a right run is done. `DEBUG` and `GROUND` are offered only once the code has a failed attempt (or the step is one of them): before, there is nothing wrong to debug. Why: on 2026-12-09 (v3g, ball_sort) gemma4:31b moved WRITE → DEBUG → WRITE → DEBUG for minutes without writing an encoding. `DECOMPOSE` is never the model's move: a vote chooses it (below and §5).
-- **The answer** ends the conversation. Its code is saved and run, and the run decides the step that follows, whatever `next_step` says: a code that does not run goes to `FIX` (an answer without code to `WRITE`, with another seed); a right one to `DONE`; a wrong one is an attempt, and goes to `DEBUG`, or to `GROUND` when an instance is too large or too slow. After a wrong encoding of the whole problem, the vote chooses between fixing it and `DECOMPOSE` (§5); after `MAX_ATTEMPTS` (5) attempts it decomposes.
+- **The answer** ends the conversation. Its code is saved and run, and the run decides the step that follows, whatever `next_step` says: a code that does not run goes to `FIX` (an answer without code to `WRITE`, with another seed); a right one to `DONE`; a wrong one is an attempt, and goes to `DEBUG`, or to `GROUND` when an instance is too large or too slow. After a wrong encoding of the whole problem, the vote chooses between fixing it and `DECOMPOSE` (§5); after `DIRECT_ATTEMPTS` (3) attempts it decomposes.
 
 Each step is an event; a move made by the model reads `direct: PLAN (the model moved)`.
 
@@ -500,7 +500,7 @@ The task also shows the last wrong encoding with its run, and asks for a fix tha
 vote 1: continue fixing with probability 0.0 ([False, False, False]): decompose
 ```
 
-When the vote says "continue", another direct encoding is written. When it says "decompose", or after `MAX_ATTEMPTS` (5) direct attempts, the agent moves to branch B.
+When the vote says "continue", another direct encoding is written. When it says "decompose", or after `DIRECT_ATTEMPTS` (3) direct attempts, the agent moves to branch B. Why 3: in v3m (qwen3.8:27b, 2026-12-10), with 5, the vote said "continue" after every wrong encoding in 4 runs (centered_door, crazy_frog, hashi, slant), which spent 38 to 66 minutes each, 3.5 hours in all, on direct attempts before decomposing.
 
 ---
 
@@ -780,7 +780,8 @@ Why: the run v3l (qwen3.8:27b, 2026-12-09) was stopped for its cost (ball_sort 2
 |---|---|---|
 | `--votes` | 3 | asks of a vote |
 | `--workers` | the LLM of the settings | servers and strategy |
-| `MAX_ATTEMPTS` | 5 | attempts of a phase (direct, a subtask, final) |
+| `DIRECT_ATTEMPTS` | 3 | attempts of the direct encoding, then the decomposition |
+| `MAX_ATTEMPTS` | 5 | attempts of a subtask and of the final encoding |
 | `ERROR_FIXES` | 3 | clingo-error fixes in a row |
 | `DECOMPOSER_REVIEWS` | 3 | checker rounds (0: no checker) |
 | `TOOL_CALLS` | 12 | tool calls in one step (only a new plan starts the count again) before only the answer can be written |
