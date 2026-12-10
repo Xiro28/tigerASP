@@ -88,3 +88,24 @@ def test_a_call_the_server_cannot_read_as_xml_is_not_sent_again_but_asked_again(
     answer, ran, messages = conversation(llm)
     assert answer == "done" and not ran and len(llm.sent) == 2
     assert "nothing ran (XML syntax error on line 331: unexpected EOF)" in llm.sent[1][-1]["content"]
+
+
+def test_every_call_is_in_the_usage_with_its_tag_and_its_tokens():
+    class Counting(LLM):
+        def _send(self, url, body):
+            return {"message": {"role": "assistant", "content": "" if self.calls else "ok"}, "done_reason": "length" if self.calls else "stop",
+                    "prompt_eval_count": 700, "eval_count": 30}
+
+        def _stream(self, url, body):
+            return self._send(url, body)
+    llm = Counting(cache="off", max_tokens=30)
+    with llm.tagged(where="direct", state="WRITE"):
+        llm.chat([{"role": "user", "content": "x"}], [], think="false")
+        llm.calls += 1
+        with llm.tagged(state="FIX"), llm.timed("run"):
+            llm.ask("s", "u", think="low")
+    first, second, run = llm.usage
+    assert first | {"seconds": 0} == {"where": "direct", "state": "WRITE", "kind": "llm", "seconds": 0, "reasoning": False, "read": 700,
+                                      "generated": 30, "cut": False, "empty": False}
+    assert second["state"] == "FIX" and second["reasoning"] and second["cut"] and second["empty"]
+    assert run["kind"] == "run" and run["state"] == "FIX" and llm.tag == {} and llm.tokens == 1460

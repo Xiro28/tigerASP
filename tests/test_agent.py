@@ -11,6 +11,8 @@ from agent import Agent, Code, MAX_CHARS, TOOLS, schema_of
 from core import decomposition as decomposing
 from core.decomposer import Subtask
 from core.folder import Folder
+from core.llm import LLM
+from support import stats
 from core.templater import expand, template_text
 from core.vote import choose, read_boolean, vote
 
@@ -62,8 +64,11 @@ class FakeLLM:
     def _headers(self):
         return {}
 
+    tagged, timed, note = LLM.tagged, LLM.timed, LLM.note  # the usage, as the real one (support/stats.py)
+
     def __init__(self, decompose=False, codes=(RIGHT,), keep_fixing=False):
         self.decompose, self.codes, self.keep_fixing, self.asked, self.schemas = decompose, list(codes), keep_fixing, [], []
+        self.tag, self.usage = {}, []
 
     def ask(self, system, user, think=None, schema=None):
         self.calls += 1
@@ -282,6 +287,23 @@ def test_the_vote_to_decompose_leads_to_templates_and_a_final_encoding(folder):
     assert '__template__("tiger/S1")' in folder.templates()["tiger/S1"]
     assert "S1" in folder.run(2)["instances"]["i1"]["by_origin"]  # the ground rules of the template, by origin
     assert any("Attempts done: 1. List of failures:\n- F1: encoding 1" in m for m in llm.asked)  # the vote got the failures
+
+
+def test_the_usage_is_tagged_and_the_statistics_say_what_the_agent_did(folder):
+    llm = FakeLLM(codes=[WRONG, WRONG], keep_fixing=False)
+    Agent(folder, llm).solve()
+    runs = [(u["where"], u["state"]) for u in llm.usage if u["kind"] == "run"]
+    assert runs[0] == ("direct", "WRITE") and ("final", "WRITE") in runs and any(w == "S1" for w, _ in runs)  # tests of S1
+    assert {(u["where"], u["state"], u["tool"]) for u in llm.usage if u["kind"] == "tool"} >= {("direct", "ANALYZE", "cat")}
+    found = stats.run_stats(folder, llm.usage + [{"kind": "llm", "where": "direct", "state": "PLAN", "seconds": 2.0, "read": 900,
+                                                  "generated": 50, "cut": True, "empty": True}], 1000)
+    assert found["start"] == "direct" and found["decomposed_after"] == 1 and found["continue_votes"] == [False]
+    assert found["direct_encodings"] == 1 and found["final_encodings"] == 1 and found["subtasks_implemented"] == 1
+    assert found["subtasks_again"] == 0 and found["subtasks_passed"] == 1 and found["subtask_conversations"] == 1
+    assert found["read"] == 900 and found["max_window"] == 0.9 and found["over_half"] == 1 and found["cut"] == found["empty"] == 1
+    assert found["steps"]["PLAN"]["llm_s"] == 2.0 and found["pieces"]["subtask"]["run_s"] >= 0 and found["tools"]["cat"] >= 1
+    table = "\n".join(stats.tables([{"config": "agent", "problem": "p", "run": 1, "llm_calls": 1, "stats": found}]))
+    assert "| p | 1 | direct | 1 attempts | 1 | 1 | 1 | 0 | 1 |" in table and "| PLAN | 1 | 900 | 50 | 900 | 2 | 2 | 0 | 0 | 1 | 1 |" in table
 
 
 def test_the_vote_on_the_plan_can_decompose_and_the_command_code_reuses_the_decomposition(folder):

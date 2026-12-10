@@ -276,6 +276,7 @@ The decomposition is a second file. The run on the instances, the events of the 
 - Every text field of the schema has `maxLength` `MAX_CHARS` (2048, characters taken as tokens): the grammar closes the string, so a message never runs on to the timeout.
 - Every LLM call has at most `MAX_TOKENS` (8192) tokens, reasoning included. A `think` cut by it returns the end of its reasoning and says it was cut (gemma4 repeated one block for 48k tokens to the timeout; qwen3.8 reasoned 92k characters in circles).
 - A clingo error already made in an earlier encoding of the phase, in the same rule, is shown as repeated in the fix, with the rule (qwen3.8 wrote the same unsafe rule in 10 of 18 final encodings).
+- Statistics in the benchmark (2026-12-10): every LLM call, tool and run of code is recorded with its piece of code and step (`usage.jsonl` per run). `summary.md` gives tokens read and generated, the largest prompt against the context window, the seconds per step, direct or decomposed, and the subtasks done again (v3l was stopped for its cost, and the summary had one total per run).
 - Every conversation on the code has its own seed: the seed + the number of the earlier encodings of the phase (for a subtask, of its earlier conversations), so each fix is sampled anew.
 - The answer ends the conversation, and the run of its code decides the next step:
   - does not run: FIX (without code: WRITE), not an attempt, `ERROR_FIXES` in a row;

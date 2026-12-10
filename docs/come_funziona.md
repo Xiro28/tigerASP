@@ -10,7 +10,7 @@ tigerASP prende il testo di un problema e produce un encoding ASP per clingo. Lo
 - **Dopo il piano non si torna indietro.** Lo schema di ogni turno ha solo i passi possibili (ANALYZE: ANALYZE, PLAN; PLAN: PLAN; dopo: WRITE, FIX, DONE, più DEBUG e GROUND solo quando il codice ha già un tentativo fallito o il passo è uno dei due), e il codice ignora comunque un ritorno ad ANALYZE. DEBUG e GROUND prima di un tentativo fallito non hanno niente da correggere: il 9 dicembre (v3g, ball_sort) gemma4 passava WRITE → DEBUG → WRITE → DEBUG senza scrivere un encoding. Motivo: il 9 dicembre gemma4, su un subtask di ball_sort, tornava in ANALYZE, riscriveva lo stesso piano e ripassava a WRITE (2.200 giri in 90 minuti); poi, con un piano nuovo ogni volta, riscriveva il piano di S1 ogni pochi minuti e non scriveva mai il codice.
 - **I fallimenti restano fino al nuovo piano.** Il compito elenca i tentativi falliti dall'ultimo piano in poi.
 - **La decomposizione parte dal piano.** Il decomposer riceve il piano dell'encoding diretto e i suoi fallimenti. Dopo, il piano è la decomposizione: la scelta dei subtask la riceve, e l'encoding finale la ha come piano (parte da WRITE).
-- **I file.** `agent.py` (il ciclo: classi delle chiamate, decide, esecuzione dei tool, loop, main); `core/decomposition.py` (decomposer e checker, scelta, test e implementazione dei subtask, encoding finale, colpa); `support/` (run sulle istanze, eventi per la pagina, worker); `baseline/` (agentic-asp-solver per il benchmark).
+- **I file.** `agent.py` (il ciclo: classi delle chiamate, decide, esecuzione dei tool, loop, main); `core/decomposition.py` (decomposer e checker, scelta, test e implementazione dei subtask, encoding finale, colpa); `support/` (run sulle istanze, eventi per la pagina, worker, statistiche del benchmark); `baseline/` (agentic-asp-solver per il benchmark).
 
 ## Il flusso
 
@@ -220,6 +220,21 @@ I server LLM e la strategia si danno con un file JSON (`--workers`, come `worker
 - `subtasks`: i problemi uno alla volta, e i subtask di un problema distribuiti sui worker.
 
 Il bench (`bench.py`) prepara per ogni problema una cartella con il testo, l'esempio e le 2 istanze viste (la più piccola e la più grande), lancia `solve` e dà il punteggio all'encoding con cui il giro finisce (l'ultimo, o quello tenuto dopo 5 encoding finali falliti, com'è girato con i template di allora) su tutte le istanze, con le stesse regole della v1 (riferimento, soluzione ufficiale, checker del contest). Le altre istanze restano **nascoste**. La baseline (`agentic-asp-solver`, branch main, con i suoi prompt) non vede nessuna istanza. I testi dei problemi contengono solo la definizione.
+
+**Statistiche.** Ogni chiamata che arriva al server LLM aggiunge un record all'uso della run. Il record dice:
+- per quale pezzo di codice era (`direct`, `final`, un subtask, `decompose`, `choose`, `blame`) e in quale passo (`ANALYZE`, `PLAN`, `VOTE`, `WRITE`, `FIX`, `DEBUG`, `GROUND`, `DECOMPOSE`, `TESTS`, `DECIDE`);
+- i token letti (il prompt, cioè tutta la conversazione rimandata a ogni chiamata) e quelli generati (ragionamento compreso);
+- i secondi, se ha ragionato, e se è stata tagliata da `MAX_TOKENS`, vuota, in timeout o illeggibile per il server.
+
+L'agente cronometra anche i tool e le run del codice (gli encoding sulle istanze, i test di un subtask) con le stesse etichette. Ogni run tiene i record in `usage.jsonl`. `summary.md` finisce con la sezione "Statistics", calcolata da questi record e dalla cartella della run:
+- le decisioni: in quante run il voto dopo il piano ha scritto direttamente o decomposto, e dopo quanti tentativi diretti falliti si è decomposto;
+- i subtask: implementati, reimplementati dopo che il fallimento di un encoding finale è stato attribuito a loro, le conversazioni sul loro codice, i tentativi falliti, i test ricontrollati, quanti passano e quanti no;
+- le risposte tagliate da `MAX_TOKENS`, quelle vuote, i timeout, le chiamate a tool che il server non sa leggere;
+- una riga per run: token letti e generati, il prompt medio e il più grande, il più grande come quota della finestra di contesto (`NUM_CTX`, oppure il massimo del modello secondo `/api/show` di Ollama: 262.144 per qwen3.8:27b), le chiamate oltre metà finestra;
+- per passo e per pezzo di codice: chiamate, token, prompt più grande e secondi (LLM, tool, run);
+- le chiamate ai tool, per tool.
+
+Motivo: la run v3l (qwen3.8:27b, 9 dicembre) è stata fermata per il costo (ball_sort 2,2 M token, centered_door 1,8 M), e il riepilogo dava solo un totale di token e secondi per run: non diceva quale passo li spendeva, se erano letti o generati, né quanto i prompt si avvicinavano alla finestra.
 
 ## Modello e server
 

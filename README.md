@@ -50,6 +50,7 @@ A subtask never defines what it reads (a state: `state/3` in, `next/3` out). A t
 | `support/progress.py` | the progress events of a run (the page) |
 | `core/templater.py` | the template of a subtask; expansion of `__apply_template__` calls, one by one, with the origin of every predicate |
 | `core/vote.py` | a decision by vote: one boolean field, asked N times with a JSON schema |
+| `support/stats.py` | the statistics of a run of the benchmark: tokens read and generated, context pressure, seconds per step, direct or decomposed, subtasks done again |
 | `support/workers.py` | the LLM servers and the strategy (`multi-problem`, `subtasks`) from a JSON file |
 | `baseline/` | agentic-asp-solver for the benchmark (`baseline.py`, and `baseline_main.py` run with its code) |
 | `core/decomposer.py` | the decomposer and its checker (from v1, without renaming, adapters and reuse) |
@@ -101,7 +102,7 @@ MODEL_NAME=gpt-oss:120b TEMPERATURE=1.0 TOP_P=1.0 TOP_K=0 python bench.py -c age
   -p ball_sort,buttons_and_scissors,centered_door,crazy_frog,slant,strawberry_vanilla,hot_pots,minizinc_derby,water_sort
 ```
 
-`workers.example.json` shows the workers file. A token written `"$LAIA_API_KEY"` is read from the environment. Results go to `results/bench/<time>-<label>/`: `summary.md`, `runs.jsonl`, and the folder of every run, which the page opens like any other. Never run two benchmarks on the same server: they slow each other down and the times are no longer comparable.
+`workers.example.json` shows the workers file. A token written `"$LAIA_API_KEY"` is read from the environment. Results go to `results/bench/<time>-<label>/`: `summary.md`, `runs.jsonl`, and the folder of every run, which the page opens like any other. Each run folder has `usage.jsonl`: one record per LLM call, tool and run of code, tagged with its piece of code and step. `summary.md` ends with "Statistics": tokens read and generated, the largest prompt against the context window, the seconds of each step, direct or decomposed, and the subtasks done again. Never run two benchmarks on the same server: they slow each other down and the times are no longer comparable.
 
 ## Web page
 

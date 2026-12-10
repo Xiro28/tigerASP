@@ -711,6 +711,29 @@ The encoding the round ends with is scored on **every** instance, with 60 s of g
 
 Results are given for all instances and for the hidden ones. The baseline (agentic-asp-solver, unchanged, with its own prompts) sees no instance.
 
+**Statistics.** Every call that reaches the LLM server adds a record to the usage of the run. The record carries:
+- the piece of code it was for (`direct`, `final`, a subtask, `decompose`, `choose`, `blame`) and the step (`ANALYZE`, `PLAN`, `VOTE`, `WRITE`, `FIX`, `DEBUG`, `GROUND`, `DECOMPOSE`, `TESTS`, `DECIDE`);
+- the tokens read (`prompt_eval_count`: the whole conversation, sent again at every call) and generated (`eval_count`, reasoning included);
+- the seconds, whether it reasoned, and whether it was cut by `MAX_TOKENS`, empty, timed out or not readable by the server.
+
+The agent also times its tools and the runs of its code (the encodings on the instances, the tests of a subtask) under the same tags. Each run keeps its records in `usage.jsonl`, one JSON object per line:
+
+```
+{"where": "direct", "state": "WRITE", "kind": "llm", "seconds": 41.2, "reasoning": false, "read": 9393, "generated": 612, "cut": false, "empty": false}
+{"where": "direct", "state": "WRITE", "kind": "tool", "seconds": 3.1, "tool": "clingo"}
+{"where": "direct", "state": "WRITE", "kind": "run", "seconds": 12.4}
+```
+
+`summary.md` ends with a section "Statistics", summed from them and from the folder of each run:
+- what was decided: how many runs the vote after the plan wrote directly or decomposed, and after how many failed direct attempts a run decomposed;
+- the subtasks: implemented, implemented again after the failure of a final encoding was put on them (blamed), their conversations on the code, their failed attempts, the tests checked again, passed and failed;
+- the answers cut by `MAX_TOKENS`, the empty ones, the timeouts, the tool calls the server could not read;
+- one row per run: tokens read and generated, the mean and the largest prompt, the largest as a share of the context window (`NUM_CTX`, or the model's maximum as Ollama's `/api/show` gives it: 262,144 for qwen3.8:27b), the calls over half of it;
+- per step and per piece of code: LLM calls, tokens, the largest prompt, and the seconds (LLM, tools, runs);
+- the tool calls by tool.
+
+Why: the run v3l (qwen3.8:27b, 2026-12-09) was stopped for its cost (ball_sort 2.2 M tokens, centered_door 1.8 M), and the summary gave one total of tokens and seconds per run. It could not say which step spent them, whether they were read or generated, or how close the prompts came to the window.
+
 ---
 
 ## 12. The LLM layer

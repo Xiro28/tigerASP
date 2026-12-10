@@ -343,7 +343,8 @@ class Agent:
         k = self.folder.add_encoding(code or f"% {NO_CODE}", info)
         self.folder.event("encoding", f"encoding {k} ({where}, {wrote}): {info['strategy'] or '-'}", encoding=k, phase=where, state=wrote)
         if code:
-            return k, runner.run_encoding(self.folder, k), answer.next_step
+            with self.llm.tagged(where=where, state=wrote), self.llm.timed("run"):
+                return k, runner.run_encoding(self.folder, k), answer.next_step
         result = {"encoding": k, "status": "error", "error": NO_CODE, "instances": {}, "by_origin": {}}
         self.folder.save_run(k, result)
         return k, result, answer.next_step if answer else state
@@ -416,7 +417,8 @@ class Agent:
         task = self.folder.problem() if where == "direct" else subject
         shown = "\n\n".join(f"### Plan {i}\n{p}" for i, p in enumerate(plans, 1))
         question = prompt("agent", "vote_best_plan", task=task, count=str(len(plans)), plans=shown)
-        found = choose(llm, self.system(), question, "best", len(plans), self.votes)
+        with llm.tagged(where=where, state="VOTE"):
+            found = choose(llm, self.system(), question, "best", len(plans), self.votes)
         n = self.folder.add_vote(found | {"after": "plans", "where": where, "plans": plans})
         self.folder.event("vote", f"vote {n}: {where}, plan {found['decision']} of {len(plans)} ({found['answers']})")
         return plans[found["decision"] - 1]
@@ -425,7 +427,8 @@ class Agent:
         """The vote on the plan of the direct encoding: write it directly (True) or decompose the problem."""
         question = prompt("agent", "vote_plan", problem=self.folder.problem(), notes=notes_of("direct"),
                           written_plan=self.plan("direct") or "(no plan)")
-        found = vote(self.llm, self.system(), question, "write_directly", self.votes)
+        with self.llm.tagged(where="direct", state="VOTE"):
+            found = vote(self.llm, self.system(), question, "write_directly", self.votes)
         n = self.folder.add_vote(found | {"after": "plan"})
         self.folder.event("vote", f"vote {n}: write directly with probability {found['p']} ({found['answers']}): "
                           f"{'write it directly' if found['decision'] else 'decompose'}", p=found["p"])
@@ -440,7 +443,8 @@ class Agent:
         """The vote after a wrong direct encoding: continue fixing it (True) or decompose."""
         question = prompt("agent", "vote", attempts=self.folder.attempts_text("direct"), path=f"encodings/encoding_{k}.lp",
                           report=runner.report(result), source=self.folder.encoding(k))
-        found = vote(self.llm, self.system(), question, "continue_fixing", self.votes)
+        with self.llm.tagged(where="direct", state="VOTE"):
+            found = vote(self.llm, self.system(), question, "continue_fixing", self.votes)
         n = self.folder.add_vote(found | {"encoding": k})
         self.folder.event("vote", f"vote {n}: continue fixing with probability {found['p']} ({found['answers']}): "
                           f"{'continue fixing' if found['decision'] else 'decompose'}", p=found["p"])
@@ -578,14 +582,16 @@ class Agent:
             if last:
                 messages.append({"role": "user", "content": LAST})
             classes = ANALYZE_TOOLS if state == "ANALYZE" else ([] if last else TOOLS) + [answer]  # ANALYZE: commands, no think
-            call = self.turn(llm, messages, classes, "last (answer only)" if last else str(calls + 1), self.steps(where, state))
+            with llm.tagged(where=where, state=state or "DECIDE"):  # the usage of the turn (support/stats.py)
+                call = self.turn(llm, messages, classes, "last (answer only)" if last else str(calls + 1), self.steps(where, state))
             if isinstance(call, Answer) or (call is None and last):
                 return call, state
             calls += 1
             if call is None:
                 messages.append({"role": "user", "content": UNREAD})
                 continue
-            result, kept = self.execute(call, llm, messages, done)
+            with llm.tagged(where=where, state=state or "DECIDE"):
+                result, kept = self.execute(call, llm, messages, done)
             messages.append({"role": "user", "content": f"Result of {call.tool}:\n{result}"} | kept)
             moved = self.moved(where, state, call.next_step)
             if moved != state:  # PLAN counts its calls again; the other moves go on counting
@@ -672,7 +678,8 @@ class Agent:
         elif isinstance(call, Think):
             result, kept = self.think(llm, messages[:-1], call.question)
         else:
-            result = self.tool(call.tool, args)
+            with llm.timed("tool", tool=call.tool):
+                result = self.tool(call.tool, args)
         if isinstance(call, Echo):
             done.clear()  # a file changed: the same call may give another result
         elif result != SAME:

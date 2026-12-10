@@ -27,7 +27,8 @@ def decompose(agent) -> Decomposition:
     """The decomposition of problem.md (decomposer and checker), saved in subtasks/."""
     agent.folder.event("step", "decompose: the problem split into subtasks (decomposer and its checker)")
     retries, reviews = int(env("DECOMPOSER_RETRIES", "1")), int(env("DECOMPOSER_REVIEWS", "3"))
-    found = split(agent.llm.ask, agent.folder.problem() + earlier_plan(agent), retries, reviews, tools=agent.llm, templates=agent.library)
+    with agent.llm.tagged(where="decompose", state="DECOMPOSE"):
+        found = split(agent.llm.ask, agent.folder.problem() + earlier_plan(agent), retries, reviews, tools=agent.llm, templates=agent.library)
     agent.folder.save_decomposition(found)
     agent.folder.save_conversation("decompose", found.exchanges)
     agent.folder.event("decomposition", f"{len(found.subtasks)} subtasks: " + "; ".join(f"{s.id} {s.goal}" for s in found.subtasks),
@@ -129,11 +130,15 @@ def implement(agent, subtask: Subtask, llm, blamed: dict | None = None, procedur
                 agent.folder.add_failure(f"{strategy} -> it cannot be used: {found[0][:300]}", "subtask", None, subtask.id)
                 return done(agent, subtask, False)
             continue
-        errors, failure, said = 0, run_test(subtask), ""
+        with llm.tagged(where=subtask.id, state=state), llm.timed("run"):
+            errors, failure, said = 0, run_test(subtask), ""
         if failure and not library_tests(agent, subtask) and (objection := getattr(answer, "wrong_test", "").strip()):
             said = recheck(agent, subtask, objection, llm)
-            failure = run_test(subtask)  # on the tests as they are now
-        agent.folder.save_template(subtask, template_text(subtask), report(subtask, strategy, failure))
+            with llm.tagged(where=subtask.id, state=state), llm.timed("run"):
+                failure = run_test(subtask)  # on the tests as they are now
+        with llm.tagged(where=subtask.id, state=state), llm.timed("run"):
+            measured = report(subtask, strategy, failure)
+        agent.folder.save_template(subtask, template_text(subtask), measured)
         if not failure:
             return done(agent, subtask, True)
         attempts += 1
@@ -187,7 +192,8 @@ def tests_of(agent, subtask: Subtask, llm) -> list[dict]:
         subtask.tests = next(t for t in agent.library if t.name in subtask.templates).tests
     else:
         agent.folder.event("step", f"{subtask.id}: the template test generator writes its tests", subtask=subtask.id)
-        subtask.tests, conversation = generate(llm.ask, subtask, llm)
+        with llm.tagged(where=subtask.id, state="TESTS"):
+            subtask.tests, conversation = generate(llm.ask, subtask, llm)
         agent.folder.save_conversation(f"tests_{subtask.id}", conversation)
     agent.folder.save_tests(subtask)
     return subtask.tests
@@ -203,7 +209,8 @@ def recheck(agent, subtask: Subtask, objection: str, llm) -> str:
     """A test the implementer says is wrong, checked again by the template test generator, which corrects the tests or
     keeps them; what it said, as the implementer reads it."""
     agent.folder.event("step", f"{subtask.id}: a test is said to be wrong, the template test generator checks it", subtask=subtask.id)
-    tests, conversation, said = checked_again(llm.ask, subtask, objection, llm)
+    with llm.tagged(where=subtask.id, state="TESTS"):
+        tests, conversation, said = checked_again(llm.ask, subtask, objection, llm)
     agent.folder.save_conversation(f"tests_{subtask.id}_check", conversation)
     if tests is not subtask.tests:
         subtask.tests = tests

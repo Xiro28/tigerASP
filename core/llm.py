@@ -6,6 +6,10 @@ setting (think) and prompt (system and user message, or the messages and tools o
 JSON. The same call with the same key returns the saved answer without asking the LLM. Empty answers (timeouts) are not
 saved. To look inside: sqlite3 cache/llm.sqlite "select model, kind, tokens, seconds, saved from calls limit 10".
 
+Usage: every call that reaches the server adds a record to LLM.usage (the tag the caller set, the tokens read and
+generated, the seconds, whether it was cut or came back empty); the caller adds its own times there too (timed: the
+tools and the runs of the agent). Copies of an LLM (dataclasses.replace) share the list: support/stats.py sums it.
+
 prompt(role, part, **fill) reads a prompt of a role (core/prompts/<role>/<part>.md, one folder per role); call(ask, system, text)
 asks and returns the answer with the exchange to record {system, sent, answer, result}, the format of llm_calls.txt.
 """
@@ -17,8 +21,8 @@ import os
 import re
 import sqlite3
 import time
-from contextlib import closing
-from dataclasses import dataclass
+from contextlib import closing, contextmanager
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import httpx
@@ -225,6 +229,9 @@ class LLM:
     calls: int = 0
     cached: int = 0  # answers taken from the cache (not counted in calls and tokens)
     cut: bool = False  # the last answer was cut by MAX_TOKENS (or by the server), reasoning included
+    tag: dict = field(default_factory=dict)  # what the calls are for now ({"where": "direct", "state": "WRITE"}), in their usage
+    usage: list = field(default_factory=list)  # a record per call and per timed work (note), shared by the copies
+    counted: dict = field(default_factory=dict)  # the tokens of the last answer, read and generated (_message)
 
     @classmethod
     def from_env(cls) -> "LLM":
@@ -244,7 +251,9 @@ class LLM:
             return saved
         tokens, start = self.tokens, time.time()
         progress.step("llm", "waiting for the LLM", status="waiting")
+        self.counted = {"timeout": True}
         answer = self._ask(system, user, think, schema)
+        self.note("llm", time.time() - start, reasoning=think not in ("", "false"), **self.counted)
         progress.step("llm", f"answered{'' if answer else ' (empty)'}", status="answered", tokens=self.tokens - tokens,
                       seconds=progress.since(start))
         if key and answer:
@@ -311,11 +320,14 @@ class LLM:
         if saved is not None:
             return saved
         tokens, start = self.tokens, time.time()
+        self.counted = {"timeout": True}
         try:
             data = self._send(self._url("/api/chat", "/chat/completions"), self._body(messages, think) | ({"tools": tools} if tools else {}) | self._format(schema))
         except RejectedToolCall as e:
+            self.note("llm", time.time() - start, reasoning=think not in ("", "false"), rejected=True)
             return self._rejected(e, tools)
         message = self._message(data) if data else {"role": "assistant", "content": ""}
+        self.note("llm", time.time() - start, reasoning=think not in ("", "false"), **self.counted)
         if key and (message.get("content") or message.get("tool_calls")):
             self._save(key, "message", call | {"message": message} | spent(self.tokens - tokens, start))
         return message
@@ -455,17 +467,44 @@ class LLM:
     def _message(self, data: dict) -> dict:
         """The assistant message of an answer; counts its tokens and warns when it was cut."""
         ollama = self.provider == "ollama"
-        self.tokens += data.get("prompt_eval_count", 0) + data.get("eval_count", 0) if ollama else data.get("usage", {}).get("total_tokens", 0)
+        used = data.get("usage") or {}
+        read, generated = (data.get("prompt_eval_count", 0), data.get("eval_count", 0)) if ollama else (used.get("prompt_tokens", 0), used.get("completion_tokens", 0))
+        self.tokens += read + generated if ollama else used.get("total_tokens", read + generated)
         message, reason = (data["message"], data.get("done_reason")) if ollama else (data["choices"][0]["message"], data["choices"][0].get("finish_reason"))
         self.cut = reason == "length"
+        empty = not (message.get("content") or "").strip() and not message.get("tool_calls")
+        self.counted = {"read": read, "generated": generated, "cut": self.cut, "empty": empty}
         if self.cut:
             limit = f"MAX_TOKENS={self.max_tokens}" if self.max_tokens else "the server limit or a full context (NUM_CTX)"
             log.warning("the LLM answer was cut by %s, reasoning included", limit)
-        if not (message.get("content") or "").strip() and not message.get("tool_calls"):
+        if empty:
             log.warning("empty LLM answer: done_reason %s, %s tokens generated, %s of prompt, %d characters of reasoning, "
                         "stream ended %s", reason, data.get("eval_count"), data.get("prompt_eval_count"),
                         len(message.get("thinking") or message.get("reasoning_content") or ""), "with done" if data.get("done") else "without done")
         return message
+
+    def note(self, kind: str, seconds: float, **found) -> None:
+        """A record of usage: a call of the LLM (kind llm) or work the caller timed (a tool, a run), with the tag."""
+        self.usage.append(self.tag | {"kind": kind, "seconds": round(seconds, 2)} | found)
+
+    @contextmanager
+    def timed(self, kind: str, **found):
+        """Time a piece of work of the caller (note) under the tag of now."""
+        start = time.time()
+        try:
+            yield
+        finally:
+            self.note(kind, time.time() - start, **found)
+
+    @contextmanager
+    def tagged(self, **tag):
+        """The calls of a while under tag (added to the tag of now), then the tag before."""
+        before = self.tag
+        self.tag = before | tag
+        try:
+            yield self
+        finally:
+            self.tag = before
 
     def _sampling(self) -> dict:
         """top_p and top_k, for the cache key and record."""

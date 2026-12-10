@@ -31,7 +31,10 @@ derby (minizinc_derby: every answer set an order with the official entertainment
 no facts: only the problem and the input/output format; instances/example.lp is not scored, unless meta.yaml says
 score_example: true.
 
-Results in results/bench/<time>/: summary.md, runs.jsonl, bench.log, progress.jsonl and the folder of every run.
+Results in results/bench/<time>/: summary.md, runs.jsonl, bench.log, progress.jsonl and the folder of every run (with
+usage.jsonl: a record per LLM call, tool and run of the agent). summary.md ends with the statistics of the agent's runs
+(support/stats.py): tokens read and generated, the pressure on the context window, the seconds of each step, direct or
+decomposed, the subtasks done again.
 """
 
 import argparse
@@ -47,13 +50,13 @@ import sys
 import tempfile
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import yaml
 
 from baseline import baseline
-from support import progress
+from support import progress, stats
 from core.asp import extract_code, names, run_limited
 from core.folder import Folder
 from core.llm import LLM, ROOT
@@ -142,13 +145,15 @@ def run_job(item: tuple[str, int, str], problems: dict, llm: LLM, workers: Worke
         return baseline_run(name, problems[name], k, config, llm, args, out)
     start, folder = time.time(), prepare_folder(problems[name], out / name / f"run{k}" / config)
     progress.step("component", f"{name} run {k} (agent)", node="run", status="running")
-    mine = Workers([llm] + [w for w in workers.llms if w.base_url != llm.base_url], "subtasks") if workers.strategy == "subtasks" else Workers([llm], workers.strategy)
+    others = [replace(w, usage=llm.usage, tag={}) for w in workers.llms if w.base_url != llm.base_url]  # their usage is the run's
+    mine = Workers([llm] + others, "subtasks") if workers.strategy == "subtasks" else Workers([llm], workers.strategy)
     try:
         execute(folder, "solve", llm, mine, args.votes)
         fields, scores = agent_fields(folder), score(final_program(folder), problems[name])
     except Exception as e:  # noqa: BLE001 - a crashed run is a result of the benchmark
         log.exception("run failed")
         fields, scores = crashed(problems[name], e)
+    fields |= {"stats": run_stats(folder, llm)}
     record = base_record(name, config, k, llm, args) | {"criterion": criterion_of(problems[name]), "seen": problems[name]["seen"],
                                                          "folder": str(folder.path.relative_to(out))}
     return finished(record | fields, scores, llm, start)
@@ -156,9 +161,18 @@ def run_job(item: tuple[str, int, str], problems: dict, llm: LLM, workers: Worke
 
 def with_seed(llm: LLM, k: int) -> LLM:
     """The LLM of a run: the seed is SEED + the run number, so that the runs differ when the temperature is above 0
-    and each run can be repeated (and found in the cache)."""
-    from dataclasses import replace
-    return replace(llm, seed=llm.seed + k, tokens=0, calls=0, cached=0)
+    and each run can be repeated (and found in the cache); its usage of its own."""
+    return replace(llm, seed=llm.seed + k, tokens=0, calls=0, cached=0, usage=[], tag={})
+
+
+def run_stats(folder: Folder, llm: LLM) -> dict:
+    """The statistics of a run (support/stats.py), its usage saved in usage.jsonl; {} when they cannot be made."""
+    (folder.path / "usage.jsonl").write_text("".join(json.dumps(u) + "\n" for u in llm.usage), encoding="utf-8")
+    try:
+        return stats.run_stats(folder, llm.usage, stats.window(llm))
+    except Exception:  # noqa: BLE001 - the statistics must not lose the run
+        log.exception("the statistics of the run could not be made")
+        return {}
 
 
 def prepare_folder(problem: dict, path: Path) -> Folder:
@@ -449,7 +463,7 @@ def summary(records: list[dict], configs: list[str], problems: list[str]) -> str
             "Cells: correct instances / scored instances, summed over the runs. These are development results: the "
             "framework was built looking at the scores of these instances.", ""]
     return "\n".join(head + correct_table(records, configs, problems) + criteria_table(records, configs) + agent_table(records)
-                     + runs_table(records, configs)) + "\n"
+                     + stats.tables(records) + runs_table(records, configs)) + "\n"
 
 
 def criteria_table(records: list[dict], configs: list[str]) -> list[str]:
