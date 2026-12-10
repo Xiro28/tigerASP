@@ -152,14 +152,14 @@ class Folder:
         if found is None:
             return None
         subtasks = [Subtask(**self.read(f"subtasks/{sid}.json")) for sid in found["subtasks"]]
-        return Decomposition(subtasks, found["output"], reviews=found.get("reviews", []))
+        return Decomposition(subtasks, found["output"], reviews=found.get("reviews", []), issues=found.get("issues", []))
 
     def save_decomposition(self, decomposition: Decomposition) -> None:
         """Save the decomposition: one json per subtask, and the list with the output predicates."""
         for s in decomposition.subtasks:
             self.save_subtask(s)
         self.write_json("subtasks/decomposition.json", {"output": decomposition.output, "reviews": decomposition.reviews,
-                                                        "subtasks": [s.id for s in decomposition.subtasks]})
+                                                        "issues": decomposition.issues, "subtasks": [s.id for s in decomposition.subtasks]})
 
     def save_subtask(self, subtask: Subtask) -> None:
         """Save a subtask (its decomposer fields; its code goes into its template)."""

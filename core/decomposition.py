@@ -30,7 +30,7 @@ END_WIRING = "% end of the wiring"
 def decompose(agent) -> Decomposition:
     """The decomposition of problem.md (decomposer and checker), saved in subtasks/."""
     agent.folder.event("step", "decompose: the problem split into subtasks (decomposer and its checker)")
-    retries, reviews = int(env("DECOMPOSER_RETRIES", "1")), int(env("DECOMPOSER_REVIEWS", "3"))
+    retries, reviews = int(env("DECOMPOSER_RETRIES", "3")), int(env("DECOMPOSER_REVIEWS", "3"))
     with agent.llm.tagged(where="decompose", state="DECOMPOSE"):
         found = split(agent.llm.ask, agent.folder.problem() + earlier_plan(agent), retries, reviews, tools=agent.llm,
                       templates=agent.library, instance=instance_predicates(agent))
@@ -39,8 +39,17 @@ def decompose(agent) -> Decomposition:
     agent.folder.event("decomposition", f"{len(found.subtasks)} subtasks: " + "; ".join(f"{s.id} {s.goal}" for s in found.subtasks),
                        reviews=found.reviews, issues=found.issues or None)
     if found.issues:
-        agent.folder.event("error", "the wiring still has issues: " + "; ".join(found.issues)[:600])
+        agent.folder.event("error", f"the wiring still has issues after {retries} retries; the wiring of {', '.join(broken(found)) or 'no subtask'} "
+                           "is left to the final encoding: " + "; ".join(found.issues)[:600])
     return found
+
+
+def broken(found: Decomposition) -> list[str]:
+    """The subtasks named by the issues of the wiring left after the decomposer's retries: their wiring is not put at
+    the head of the final encoding, which applies them itself (on 2026-12-10, v3o, hashi kept adapters with unsafe
+    variables after its one retry, and every final encoding had them)."""
+    named = {m for issue in found.issues for m in re.findall(r"\bS\d+\b", issue)}
+    return [s.id for s in found.subtasks if s.id in named or s.reuse in named]
 
 
 def instance_predicates(agent) -> list[str]:
@@ -309,9 +318,10 @@ def final(agent, found: Decomposition) -> int:
 
 def final_text(agent) -> str:
     """The task of the final encoding: the wiring the framework puts at its head, the subtasks it must write itself
-    (without a template whose tests pass), the direct encoding that failed, the attempts, the last final encoding."""
+    (without a template whose tests pass), those it wires itself (their wiring has issues), the direct encoding that
+    failed, the attempts, the last final encoding."""
     return prompt("agent", "final", wiring=wiring(agent) or "(none)", missing=missing(agent) or "none",
-                  attempts=agent.attempts("final"), **direct_fields(agent), **agent.last_fields("final"))
+                  unwired=unwired(agent), attempts=agent.attempts("final"), **direct_fields(agent), **agent.last_fields("final"))
 
 
 def wired_template(agent, s: Subtask) -> str | None:
@@ -324,13 +334,15 @@ def wired_template(agent, s: Subtask) -> str | None:
 def wiring(agent) -> str:
     """The wiring of the decomposition, as it heads every final encoding: for each subtask its adapters, then the call of
     its template with every in and visible renamed as the decomposer wrote (only for a template whose tests pass; the
-    adapters of the others are kept: the encoding writes their rules on the same predicates). "" without a
-    decomposition."""
+    adapters of the others are kept: the encoding writes their rules on the same predicates). A subtask whose wiring
+    still has issues (broken) is left out: the encoding wires it. "" without a decomposition."""
     found = agent.folder.decomposition()
     if not found:
         return ""
-    lines = [WIRING]
+    lines, left = [WIRING], set(broken(found))
     for s in found.subtasks:
+        if s.id in left:
+            continue
         template = wired_template(agent, s)
         lines.append(f"% {s.id}: {' '.join(s.goal.split())}" + ("" if template else " (no template: the encoding writes its rules)"))
         lines += [s.adapters.strip()] if s.adapters.strip() else []
@@ -343,13 +355,59 @@ def wiring(agent) -> str:
 def missing(agent) -> str:
     """The subtasks the final encoding writes itself (no template whose tests pass), on the predicates of the wiring."""
     found = agent.folder.decomposition()
-    lines = []
+    lines, left = [], set(broken(found)) if found else set()
     for s in (found.subtasks if found else []):
-        if not wired_template(agent, s):
+        if not wired_template(agent, s) and s.id not in left:
             reads = ", ".join(target(s, i) for i in s.inputs) or "nothing"
             defines = ", ".join(target(s, o) for o in s.outputs) or "nothing (a constraint)"
             lines.append(f"- {s.id}: {' '.join(s.goal.split())} It reads {reads}; it defines {defines}.")
     return "\n".join(lines)
+
+
+def unwired(agent) -> str:
+    """The subtasks whose wiring still has issues, which the final encoding wires itself: the issues, and for each one
+    its template (when its tests pass) and the renaming and adapters the decomposer meant ("" when there are none)."""
+    found = agent.folder.decomposition()
+    left = broken(found) if found else []
+    if not left:
+        return ""
+    lines = ["The wiring of these subtasks has issues the decomposer did not fix, so it is not in the wiring above: you "
+             "apply them yourself, with __apply_template__ and the rules that adapt your predicates to their in and visible:"]
+    for s in (x for x in found.subtasks if x.id in left):
+        template = wired_template(agent, s)
+        meant = ", ".join(f"{sig} -> {target(s, sig)}" for sig in s.inputs + s.outputs) or "none"
+        lines.append(f"- {s.id}: {' '.join(s.goal.split())} " + (f"Template {template}." if template else "No template whose tests pass: write its rules.") +
+                     f" Meant: {meant}." + (f" Adapters meant: {' '.join(s.adapters.split())}" if s.adapters else ""))
+    return "\n".join(lines + ["The issues:"] + [f"- {i}" for i in found.issues])
+
+
+def defined_by_wiring(agent) -> dict[str, str]:
+    """The predicates the wiring defines (name/arity -> what defines it): the renamed visible of each template it applies
+    and the heads of its adapters."""
+    found = agent.folder.decomposition()
+    if not found:
+        return {}
+    defined, left = {}, set(broken(found))
+    for s in (x for x in found.subtasks if x.id not in left):
+        if s.adapters.strip():
+            defined |= {h: f"the adapters of {s.id}" for h in analyze(s.adapters).heads}
+        if wired_template(agent, s):
+            defined |= {target(s, o): f"the template of {s.id}" for o in s.outputs}
+    return defined
+
+
+def redefined(agent, code: str) -> str:
+    """Why the model's own rules of a final encoding cannot be used ("" when they can): they define a predicate that
+    the wiring defines (on 2026-12-10, v3o, crazy_frog's final encodings wrote the whole solution again under the
+    wiring, with jump/3 defined by the template and by their own rules). code: the encoding as the model wrote it."""
+    pattern = re.compile(re.escape(WIRING) + r".*?" + re.escape(END_WIRING), re.S)
+    own, wired_ones = analyze(pattern.sub("", code)), defined_by_wiring(agent)
+    clash = sorted(h for h in own.heads if h in wired_ones)
+    if own.error or not clash:
+        return ""
+    return ("your rules define " + "; ".join(f"{h}, defined by {wired_ones[h]} in the wiring" for h in clash) +
+            ". The wiring at the head of the encoding is fixed: never define its predicates again, read them. Drop "
+            "those rules (and what only they need) and write only what the wiring does not give.")
 
 
 def wired(agent, code: str) -> str:

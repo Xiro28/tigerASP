@@ -531,7 +531,7 @@ Two subtasks connect when the visible of one and the in of the other are renamed
 "adapters": "state(0,X,V) :- init(X,V). state(K+1,X,V) :- next(K,X,V), step(K+1)."
 ```
 
-**The wiring is checked in code** before the checker and before any implementation, as in version 1 (`connection_issues`). An answer with issues is asked again with them (`DECOMPOSER_RETRIES`), and a correction of the checker with issues is not used. The issues:
+**The wiring is checked in code** before the checker and before any implementation, as in version 1 (`connection_issues`). An answer with issues is asked again with them, up to `DECOMPOSER_RETRIES` (3) times, and a correction of the checker with issues is not used. The issues:
 
 - an in or visible that `rename` does not map, or maps onto something that is not a predicate name;
 - two subtasks that define the same predicate, or a subtask whose in is renamed onto what it defines;
@@ -549,7 +549,9 @@ On robeep (v3n, qwen3.8:27b, 2026-12-10) the decomposer gave the template of one
 - next_pos is used with different arities: S2 adapters next_pos/3; S2 next_pos/2 -> next_pos/2: rename onto predicates of the same form, or write adapters that reshape them
 ```
 
-before any template is written: the decomposer has to give the step its own argument. In version 1 (v52) robeep was 10/10 with the wiring written by the decomposer.
+before any template is written: the decomposer has to give the step its own argument.
+
+**A wiring still broken is not fixed.** The subtasks named by the issues left after the retries are left out of the wiring at the head of the final encoding. The task of the final encoding lists them with their template, the renaming and adapters the decomposer meant, and the issues, and the model applies them itself. On hashi (v3o, 2026-12-10, with one retry) the adapters `between_h(R,C1,C2) :- island(R,C,_), C<C2, C1<C.` kept their unsafe variables, and every final encoding had them at its head. In version 1 (v52) robeep was 10/10 with the wiring written by the decomposer.
 
 The decomposer can name library templates that fit a subtask, from its searches. The checker reviews the decomposition in up to `DECOMPOSER_REVIEWS` (3) rounds:
 
@@ -636,6 +638,14 @@ __apply_template__("tiger/S1", (link, road), (origin, start), (reached, reach)).
 % S2: no cycle (no template: the encoding writes its rules)
 % end of the wiring
 ```
+
+**The wiring is not defined again.** The model's own rules may not define a predicate that the wiring defines: the renamed visible of a template it applies, or the head of an adapter. Such an encoding is not run; it is an error to fix, like a clingo error:
+
+```
+your rules define free/2, defined by the adapters of S1 in the wiring; jump/3, defined by the template of S1 in the wiring; num/1, defined by the adapters of S1 in the wiring. The wiring at the head of the encoding is fixed: never define its predicates again, read them. Drop those rules (and what only they need) and write only what the wiring does not give.
+```
+
+That is the message for crazy_frog's final encoding 8 of v3o (2026-12-10): under a right wiring of S1, whose tests passed, the model wrote the whole solution again, with a choice `cell(K,I,J)` of its own and `jump(K,I,J) :- cell(K,I,J).` beside the template's `jump/3`. The encoding kept grounded too much on the seen instances (6/10 on the hidden ones).
 
 **The task** gives this wiring, then the subtasks without a template whose tests pass, each with the predicates it reads and defines in the wiring (`- S2: no cycle It reads reach/1; it defines nothing (a constraint).`), and asks for the rest: their rules and the `#show` of the output. It points to the templates, their tests and measurements, and the failed direct encodings ("look at them to avoid their mistakes"). It also gives the attempts of the final phase and, after a wrong one, the last final encoding with its run. A template whose tests fail is not in the wiring; the model may read its code and use what is right in it.
 
@@ -824,6 +834,7 @@ Why: the run v3l (qwen3.8:27b, 2026-12-09) was stopped for its cost (ball_sort 2
 | `--workers` | the LLM of the settings | servers and strategy |
 | `DIRECT_ATTEMPTS` | 3 | attempts of the direct encoding, then the decomposition |
 | `MAX_ATTEMPTS` | 5 | attempts of a subtask and of the final encoding |
+| `DECOMPOSER_RETRIES` | 3 | decompositions asked again when one cannot be read or its wiring has issues |
 | `ERROR_FIXES` | 3 | clingo-error fixes in a row |
 | `DECOMPOSER_REVIEWS` | 3 | checker rounds (0: no checker) |
 | `TOOL_CALLS` | 12 | tool calls in one step (only a new plan starts the count again) before only the answer can be written |

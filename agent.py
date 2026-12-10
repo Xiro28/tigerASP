@@ -333,22 +333,24 @@ class Agent:
     def encoded(self, where: str, state: str) -> tuple[int | None, dict | None, str]:
         """One step on an encoding (direct, final): the conversation, then the code of its answer saved (encodings/)
         and run on the instances (runs/); a final encoding starts with the wiring of the decomposition
-        (core/decomposition.py wired). The encoding, its run and the step the model proposed. Each conversation
+        (core/decomposition.py wired), and one whose own rules define again what the wiring defines is not run: it
+        is an error to fix (redefined). The encoding, its run and the step the model proposed. Each conversation
         has a seed of its own, the seed + the number of the encodings of where written before (an answer without
         code is one too): every fix, and an answer asked again, is sampled anew."""
         with seeded(self.llm, len(self.written(where))):
             answer, state, path = self.step(where, state, self.subject(where, state), Code)
         code = answer.code.strip() if answer else ""
+        clash = decomposition.redefined(self, code) if where == "final" and code else ""
         code = decomposition.wired(self, code) if where == "final" else code  # the decomposer's wiring at its head
         wrote = state
         info = {"step": ("code" if where == "direct" else "final") + ("_error" if wrote == "FIX" else ""), "phase": where,
                 "state": wrote, "strategy": answer.strategy if answer else "", "conversation": path, "templates": applied_templates(code)}
         k = self.folder.add_encoding(code or f"% {NO_CODE}", info)
         self.folder.event("encoding", f"encoding {k} ({where}, {wrote}): {info['strategy'] or '-'}", encoding=k, phase=where, state=wrote)
-        if code:
+        if code and not clash:
             with self.llm.tagged(where=where, state=wrote), self.llm.timed("run"):
                 return k, runner.run_encoding(self.folder, k), answer.next_step
-        result = {"encoding": k, "status": "error", "error": NO_CODE, "instances": {}, "by_origin": {}}
+        result = {"encoding": k, "status": "error", "error": clash or NO_CODE, "instances": {}, "by_origin": {}}
         self.folder.save_run(k, result)
         return k, result, answer.next_step if answer else state
 

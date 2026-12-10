@@ -643,6 +643,23 @@ def test_the_final_encoding_starts_with_the_wiring(folder):
     assert written.count(decomposing.WIRING) == 1 and written.endswith("#show reach/1.\n")
     program, error, _ = expand(written, folder.templates())
     assert not error and run_limited(program + "\n" + FACTS, models=1)["answers"][0] == ["reach(a)", "reach(b)", "reach(c)"]
+    assert "reach/1, defined by the template of S1 in the wiring" in decomposing.redefined(agent, "reach(X) :- start(X).")
+    assert "road/2, defined by the adapters of S1" in decomposing.redefined(agent, block + "\nroad(A,B) :- edge(B,A).")
+    assert decomposing.redefined(agent, block + "\n:- reach(X), not start(X), not edge(_,X).\n#show reach/1.") == ""
+
+
+def test_a_wiring_left_with_issues_is_written_by_the_final_encoding(folder):
+    from core.decomposer import Decomposition
+    agent = Agent(folder, FakeLLM(codes=[]))
+    s1 = Subtask("S1", "the nodes reached from the origin", "", ["link/2", "origin/1"], ["reached/1"], code=S1,
+                 rename={"link": "road", "origin": "start", "reached": "reach"}, adapters="road(A,B) :- edge(A,_).")
+    issue = "S1: its adapters do not run in clingo: unsafe variables in: road(A,B):-edge(A,#Anon0)."
+    folder.save_decomposition(Decomposition([s1], ["reach/1"], issues=[issue]))
+    folder.save_template(s1, template_text(s1), {"passed": True})
+    assert decomposing.broken(folder.decomposition()) == ["S1"] and "tiger/S1" not in decomposing.wiring(agent)
+    task = decomposing.final_text(agent)
+    assert "- S1: the nodes reached from the origin Template tiger/S1. Meant: link/2 -> road/2" in task and issue in task
+    assert decomposing.redefined(agent, "reach(X) :- start(X).") == ""  # its predicates are the encoding's to define
 
 
 def decomposed_folder(folder, tests):
@@ -682,7 +699,7 @@ def test_a_subtask_without_a_template_leaves_the_templates_to_use(folder):
     assert folder.read("subtasks/chosen.json") == ["S1"]
     decomposing.done(agent, s1, False)  # its tests fail, but its template is there: it stays
     assert folder.read("subtasks/chosen.json") == ["S1"]
-    assert "fixed: never write it again, nor call these templates again for the same subtask:\n(none)" in decomposing.final_text(agent)  # no decomposition: no wiring
+    assert "nor call these templates again for the same subtask:\n(none)" in decomposing.final_text(agent)  # no decomposition: no wiring
 
 
 def test_a_final_encoding_that_does_not_run_is_put_on_no_subtask(folder, monkeypatch):
