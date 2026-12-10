@@ -419,6 +419,14 @@ const codeBox = (code, tall = false) => `<pre class="code${tall ? " tall" : ""}"
 const pre = text => `<pre class="code">${esc(text) || '<span class="muted">(vuoto)</span>'}</pre>`;
 // The heat of an encoding: each line of its code on a red as strong as the changes of its part (the rules of the same
 // predicates) in the encodings of its phase before it, with the number on the left; the hottest parts listed first.
+// A vote as the page says it: the best of the plans ({"best": N}), write directly or decompose ({"write_directly"}),
+// continue fixing or decompose ({"continue_fixing"}).
+function voteDecision(v) {
+  if (v.field === "best") return `piano ${v.decision} di ${(v.plans || []).length || "?"}${v.where ? ` (${v.where})` : ""}`;
+  if (v.field === "write_directly") return `${v.decision ? "scrivere direttamente" : "decomporre"} (p = ${fmt(v.p)})`;
+  return `${v.decision ? "continuare a correggere" : "decomporre"} (p = ${fmt(v.p)})`;
+}
+const voteAnswer = a => a === true ? "sì" : a === false ? "no" : a == null ? "?" : String(a);
 function heatView(n) {
   const h = n.heat;
   if (!h || !h.compared) return `<p class="muted">Nessun encoding precedente della stessa fase da confrontare.</p>` + codeBox(n.code, true);
@@ -631,7 +639,7 @@ function nodeView(n) {
     return { color: COLOR[n.status] || COLOR.idle, lines: [`${info.phase || info.step || ""}${info.state ? " · " + info.state : ""}${info.strategy ? ": " + info.strategy : ""}`,
              `${st}${n.right ? ` · ${n.right[0]}/${n.right[1]} istanze` : ""}${n.failures.length ? " · " + n.failures.map(f => f.id).join(" ") : ""}`] };
   }
-  if (n.kind === "vote") { const v = n.vote; return { color: COLOR.decision, lines: [`${v.decision ? "continuare a correggere" : "decomporre"} (p = ${fmt(v.p)})`, `risposte: ${(v.answers || []).map(a => a === true ? "sì" : a === false ? "no" : "?").join(" ")}`] }; }
+  if (n.kind === "vote") { const v = n.vote; return { color: COLOR.decision, lines: [voteDecision(v), `risposte: ${(v.answers || []).map(voteAnswer).join(" ")}`] }; }
   if (n.kind === "decomposition") { const subs = S.graph.nodes.filter(x => x.kind === "subtask"); return { color: COLOR.decision, lines: [`${subs.length} subtask · output ${n.output.join(", ")}`, `scelti: ${(n.chosen || []).join(", ") || "–"}`] }; }
   if (n.kind === "subtask") {
     const r = n.report, st = !n.chosen ? "idle" : !r ? "not run" : r.passed ? "passed" : "failed";
@@ -770,7 +778,14 @@ async function bodyOf(n, tab) {
     if (tab === "Tentativo") return kv([["passo", esc(info.step || "")], ["fase", esc(info.phase || "")], ["strategia", esc(info.strategy || "")], info.fixes != null && ["correzioni", fmt(info.fixes)]]) + failuresList(n.failures);
     return conversation(info.conversation);
   }
-  if (n.kind === "vote") { const v = n.vote; return kv([["campo", `<span class="mono">${esc(v.field)}</span>`], ["risposte", (v.answers || []).map(a => `<span class="badge ${a === true ? "ok" : a === false ? "bad" : ""}">${a === true ? "true" : a === false ? "false" : "nulla"}</span>`).join(" ")], ["p", fmt(v.p)], ["decisione", v.decision ? "continuare a correggere" : "decomporre"]]) + `<div class="small muted">domanda:</div><div class="md">${md(v.question || "")}</div>`; }
+  if (n.kind === "vote") {
+    const v = n.vote, best = v.field === "best";
+    const answers = (v.answers || []).map(a => `<span class="badge ${a === true || (best && a === v.decision) ? "ok" : a === false ? "bad" : ""}">${a === true ? "true" : a === false ? "false" : a == null ? "nulla" : esc(String(a))}</span>`).join(" ");
+    const plans = best && v.plans ? `<h4>Piani votati</h4>${v.plans.map((p, i) => `<details${i + 1 === v.decision ? " open" : ""}><summary>Piano ${i + 1}${i + 1 === v.decision ? " (scelto)" : ""}</summary><div class="md">${md(p)}</div></details>`).join("")}` : "";
+    return kv([["campo", `<span class="mono">${esc(v.field)}</span>`], v.where && ["pezzo", esc(v.where)], ["risposte", answers],
+      best ? ["voti per piano", Object.entries(v.counts || {}).map(([k, c]) => `${k}: ${c}`).join(", ")] : ["p", fmt(v.p)], ["decisione", voteDecision(v)]]) +
+      plans + `<div class="small muted">domanda:</div><div class="md">${md(v.question || "")}</div>`;
+  }
   if (n.kind === "decomposition") {
     if (tab === "Conversazione") return conversation(n.conversation);
     return kv([["output", n.output.map(o => `<span class="badge tout">${esc(o)}</span>`).join(" ")], ["scelti", (n.chosen || []).join(", ") || "–"]]) +
