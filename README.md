@@ -51,6 +51,7 @@ A subtask never defines what it reads (a state: `state/3` in, `next/3` out). A t
 | `support/progress.py` | the progress events of a run (the page) |
 | `core/templater.py` | the template of a subtask; expansion of `__apply_template__` calls, one by one, with the origin of every predicate |
 | `core/vote.py` | a decision by vote: one boolean field, asked N times with a JSON schema |
+| `support/heat.py` | the heat of an encoding: how many times each part changed in the encodings of its phase before it (AST) |
 | `support/stats.py` | the statistics of a run of the benchmark: tokens read and generated, context pressure, seconds per step, direct or decomposed, subtasks done again |
 | `support/workers.py` | the LLM servers and the strategy (`multi-problem`, `subtasks`) from a JSON file |
 | `baseline/` | agentic-asp-solver for the benchmark (`baseline.py`, and `baseline_main.py` run with its code) |
@@ -67,7 +68,7 @@ A subtask never defines what it reads (a state: `state/3` in, `next/3` out). A t
 problem.md, instances/<name>.lp, .expected  the inputs (never written by the agent)
 notes/<where>.md                            the plan of each piece of code (direct, S1, final), written by the agent
 encodings/encoding_K.lp, encoding_K.json    the encodings, numbered from 1, and what each tried
-runs/encoding_K.json                        per instance: outcome, seconds, ground rules, by origin, the heaviest rules of the encoding; unsat: the constraints that make it UNSAT
+runs/encoding_K.json                        per instance: outcome, seconds, ground rules, by origin, the heaviest rules of the encoding and of its templates (line in templates/S<k>.lp); unsat: the constraints that make it UNSAT
 runs/encoding_K.lp                          the program that ran: the encoding with its templates expanded as they were then
 kept.json                                   {"encoding": K}: the encoding the round ends with after 5 failed final encodings
 failures.json                               [{"id": "F1", "phase", "encoding", "subtask", "text"}]
@@ -112,7 +113,7 @@ python debugger.py            # http://0.0.0.0:8502, token WEB_TOKEN
 ```
 
 - The option bar chooses the collection (single runs or a benchmark) and the run, shows the benchmark's summary, and makes a new folder.
-- The graph shows what the agent did in order: problem, analysis, encodings, votes, decomposition, and the subtasks under it, with dashed lines to the encodings that apply their template. A click opens a node: code, per-instance run with ground rules by origin, attempts, conversations.
+- The graph shows what the agent did in order: problem, analysis, encodings, votes, decomposition, and the subtasks under it, with dashed lines to the encodings that apply their template. A click opens a node: code, its heatmap (how many times each part changed in the encodings of its phase before it, through the AST), per-instance run with ground rules by origin, attempts, conversations.
 - The left column is the live history of commands and actions, with what the LLM is doing now.
 - Under the graph is a terminal: `solve`, `decompose`, `code`, `run --encoding-n=K`, `stop`, `help`, `clear`.
 - A command runs `run.py` with the page's environment. Extra options can be given with `DEBUGGER_RUN_OPTIONS`, e.g. `--workers workers.json --votes 5`.

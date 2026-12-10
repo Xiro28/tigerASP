@@ -57,6 +57,7 @@ The agent reads the problem and the instances. It answers with JSON: **A**, the 
   - **dumbo-asp errors are rephrased:** a call without its final full stop, or a template that holds another one.
 - **Run reports:**
   - per instance, the encoding's rules that make the most ground rules, found with the AST;
+  - per instance, the rules of the templates that make the most ground rules, with their line in the template, indexed from the template itself; a template's constraint that makes the program UNSAT, with its line there (2026-12-10);
   - when a program is UNSAT on an instance that has an answer set, the constraints without which it has one. They are found by removing them one at a time, on the smallest such instance.
 - **Blame after a decomposition:**
   - A final encoding that runs with wrong results is put on one subtask. If the run is too large or too slow, it is the subtask whose rules make at least half of the ground rules. Otherwise the agent names it.
@@ -277,6 +278,7 @@ The decomposition is a second file. The run on the instances, the events of the 
 - Every LLM call has at most `MAX_TOKENS` (8192) tokens, reasoning included. A `think` cut by it returns the end of its reasoning and says it was cut (gemma4 repeated one block for 48k tokens to the timeout; qwen3.8 reasoned 92k characters in circles).
 - A clingo error already made in an earlier encoding of the phase, in the same rule, is shown as repeated in the fix, with the rule (qwen3.8 wrote the same unsafe rule in 10 of 18 final encodings).
 - The final encoding adapts its input to each template, whose code never changes (2026-12-10). The task lists each template's in and visible predicates with arity and form (`state/3 as state(C,P,V)`); rules before the call give the template its input in that form, rules after it bring the visible back; a step goes into a tuple (`s1_in((T,X),Y) :- p(T,X,Y).`). In v3m ball_sort and water_sort passed `state/4` to templates of `state/3`, whose rules never fired.
+- The page shows the heat of every encoding: how many times each part (the rules of the same predicates) changed in the encodings of its phase before it, compared through the AST with the variables renamed (2026-12-10).
 - Statistics in the benchmark (2026-12-10): every LLM call, tool and run of code is recorded with its piece of code and step (`usage.jsonl` per run). `summary.md` gives tokens read and generated, the largest prompt against the context window, the seconds per step, direct or decomposed, and the subtasks done again (v3l was stopped for its cost, and the summary had one total per run).
 - Every conversation on the code has its own seed: the seed + the number of the earlier encodings of the phase (for a subtask, of its earlier conversations), so each fix is sampled anew.
 - The answer ends the conversation, and the run of its code decides the next step:

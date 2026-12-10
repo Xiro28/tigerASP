@@ -652,6 +652,22 @@ top (lines 20, 42, 44, 46: top(0,B,X) :- content(0,B,P,X); cnt(0,B,C); P = C.): 
 
 A choice rule with a bound is printed by clingo as `#delayed(n) <=> ...`, with no head predicate, so its ground rules are not counted under any key.
 
+**Inside the templates.** The rules of the folder's templates are indexed from the template itself, as `cat` shows it (`templates/S1.lp` without its wrapping): each rule with its line there and its text. Its keys are put in the names of the run with the call's renamings (`(in, s1_in)`); a local predicate keeps the template's name, and the run's counts and rules are read without the suffix dumbo-asp gives it at each expansion (`__comp_01f9862e_...` is `__comp`). A call of a library template inside the template stands for the predicates it renames. The report adds, per instance, the 5 rules of the templates with the most ground rules; strawberry_vanilla, final encoding 6, on c3 (1,228,996 ground rules):
+
+```
+the templates' rules with most ground rules: S4 line 2 of templates/S4.lp (comp_value(ID,V) :- scc(ID); in_scc((R,C),ID); assign((R,C),V).): 14762;
+S4 line 1 of templates/S4.lp (comp_size(ID,S) :- scc(ID); S = #count { R,C: in_scc((R,C),ID) }.): 7501; ...
+```
+
+A constraint of a template that makes the program UNSAT is given with its line in the template and the template's text. slant, final encoding 13 (v3m), which gave the template of "the graph is a forest" its edges in both directions:
+
+```
+On example, its constraints removed one at a time (2 of 2): without one of these it has an answer set: in the template S4, line 3 of
+templates/S4.lp: #false :- node(C); edge(C,A); edge(C,B); A != B; __comp(A,B); __comp(B,A).
+```
+
+The report reaches the agent in DEBUG and GROUND, in the vote, and in the task of a blamed subtask, which so gets the rule of its template to look at. Before, it got the template's name and the total of its ground rules (`S4 782331`): in v3m S4 of strawberry_vanilla was blamed and written again 4 times, its tests passing each time, with no rule named.
+
 **Why a program is UNSAT.** When the program is UNSAT on an instance that must have an answer set, the run takes the smallest such instance and removes the program's constraints one at a time (rules with an empty head, from the AST of the program with its templates expanded; at most 30, each run with 10 s of grounding and 10 s of solving). The report says without which constraints the program has an answer set: an own constraint with its line in the encoding, a template's constraint with the template's name. If no constraint alone does it, the report says so: the cause is in the rules or the choices, not in one constraint. On sudoku, encoding 6 counted over every block at once, because `B` occurs only inside the `#count`:
 
 ```
@@ -700,6 +716,12 @@ Its JSON answer then has the field `"tests": [{"case": "...", "facts": "facts of
 | `decompose` | only the decomposition and its review |
 | `code` | with a decomposition: implement the chosen subtasks that have no template yet, then the final encoding; without one: one direct encoding, with no vote |
 | `run --encoding-n=K` | run encoding K on the instances again (default: the last one) |
+
+**The heat of an encoding.** The page shows, for each encoding, how many times each part of it changed in the encodings of its phase (direct, final) before it. The encodings are compared in order through their AST: a rule belongs to the predicates its head defines, a constraint to the predicates of its body, a call to its template; a part changed when its rules, with their variables renamed in order (`V1`, `V2`, ...: renaming a variable is not a change), are not the same set as in the encoding before. An encoding that does not parse is skipped. The tab "Heatmap" colours each line by the changes of its part and lists the hottest parts; crazy_frog, final encoding 27 of v3m, against the 18 before it that parse:
+
+```
+pos 8 (line 5), free 6 (line 3), seq 5 (line 6), jump 4 (line 14), constraint on seq 3 (line 7), row_at 3 (lines 8, 10), ...
+```
 
 Attempts are counted from the folder, so they add up across commands on the same folder. Each command writes a "running" marker (its process, command and start time) and streams the LLM's progress events to a live log. The web page reads both.
 

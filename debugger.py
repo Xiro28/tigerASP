@@ -8,7 +8,8 @@ What the page asks (behind the token):
 - collections: where the folders are: the single runs (results/agent/) and every benchmark (results/bench/<time>/), with
   its summary; folders: the problem folders of a collection; live: the folders where a command runs now;
 - graph: one folder as a graph: problem -> analysis -> encodings and votes -> decomposition -> subtasks -> final
-  encodings, with everything the agent saved (code, runs, failures, votes, tests, measurements);
+  encodings, with everything the agent saved (code, runs, failures, votes, tests, measurements), and the heat of every
+  encoding (support/heat.py: how many times each part of it changed in the encodings of its phase before it);
 - history: the commands and actions of a folder (history.jsonl) and what its LLM is doing now (live.jsonl);
 - file: a file of a folder (a conversation); terminal: the output of the commands run from the page;
 - command: run a command of run.py on a folder (solve, decompose, code, run --encoding-n=K), in the background, its output
@@ -35,6 +36,7 @@ from dotenv import load_dotenv
 
 from core.folder import Folder
 from core.templater import applied_templates
+from support.heat import folder_heats
 from run import COMMANDS, env_file, parser_with
 
 ROOT = Path(__file__).parent
@@ -189,12 +191,13 @@ def chain_nodes(folder: Folder, decomposition) -> list[dict]:
     if (analysis := folder.read("analysis.json")) is not None:
         nodes.append({"id": "analysis", "kind": "analysis", "title": "Analisi", "time": mtime(files / "analysis.json"), "choice": analysis,
                       "conversation": conversation_of(folder, "analyze")})
+    heat = folder_heats(folder)  # how many times each part changed in the encodings of its phase (support/heat.py)
     for k in folder.encodings():
         info, run = folder.encoding_info(k), folder.run(k)
         nodes.append({"id": f"enc:{k}", "kind": "encoding", "title": f"Encoding {k}", "k": k, "time": info.get("time", 0),
                       "info": info, "code": folder.encoding(k), "run": run, "status": (run or {}).get("status", "not run"),
                       "right": right_of(run), "templates": applied_templates(folder.encoding(k)),
-                      "failures": [f for f in folder.failures() if f.get("encoding") == k]})
+                      "failures": [f for f in folder.failures() if f.get("encoding") == k], "heat": heat.get(k)})
     for f in sorted((files / "votes").glob("vote_*.json")):
         vote = json.loads(f.read_text(encoding="utf-8"))
         nodes.append({"id": f"vote:{vote['vote']}", "kind": "vote", "title": f"Voto {vote['vote']}", "time": vote.get("time", 0), "vote": vote})

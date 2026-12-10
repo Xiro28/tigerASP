@@ -12,7 +12,8 @@ from core import decomposition as decomposing
 from core.decomposer import Subtask
 from core.folder import Folder
 from core.llm import LLM
-from support import stats
+from support import runner, stats
+from support.heat import heats
 from core.templater import expand, template_text
 from core.vote import choose, read_boolean, vote
 
@@ -306,6 +307,32 @@ def test_the_usage_is_tagged_and_the_statistics_say_what_the_agent_did(folder):
     assert found["steps"]["PLAN"]["llm_s"] == 2.0 and found["pieces"]["subtask"]["run_s"] >= 0 and found["tools"]["cat"] >= 1
     table = "\n".join(stats.tables([{"config": "agent", "problem": "p", "run": 1, "llm_calls": 1, "stats": found}]))
     assert "| p | 1 | direct | 1 attempts | 1 | 1 | 1 | 0 | 1 |" in table and "| PLAN | 1 | 900 | 50 | 900 | 2 | 2 | 0 | 0 | 1 | 1 |" in table
+
+
+def test_the_rules_of_a_template_are_tied_to_their_line_in_it(folder):
+    Agent(folder, FakeLLM(codes=[WRONG, WRONG], keep_fixing=False)).solve()
+    inside = runner.template_rules(FINAL, folder.templates())
+    assert [(e["template"], e["line"]) for e in inside] == [("S1", 1), ("S1", 2), ("S1", 3)]
+    assert inside[0]["keys"] == {"reach"} and inside[1]["rule"] == "reached(Y) :- reached(X); __step(X,Y)."  # the template's own text
+    assert inside[2]["keys"] == {"__step"} and inside[2]["applied"] == "__step(X,Y) :- edge(X,Y)."  # with the call's renamings
+    step = "__step_6763378d_28d0_4585_ba72_6475e9e079b0"  # as the ground counts name it
+    heavy = runner.heaviest_inside(runner.Counter({"reach": 7, step: 3}), inside)
+    assert heavy[0] == {"template": "S1", "line": 1, "rule": "reached(X) :- origin(X).", "ground": 7} and heavy[-1]["ground"] == 3
+    assert "S1 line 3 of templates/S1.lp (__step(X,Y) :- link(X,Y).): 3" in runner.inside_text(heavy)
+    said = runner.unsat_text({"instance": "c1", "tried": 1, "of": 1, "found": [{"rule": "x", "line": None, "template": "S1",
+                                                                              "template_line": 2, "template_rule": "y."}]})
+    assert said.endswith("in the template S1, line 2 of templates/S1.lp: y.")
+
+
+def test_the_heat_counts_the_changes_of_each_part_through_the_ast():
+    first = "p(X) :- q(X).\n:- p(X), r(X)."
+    renamed = "p(Y) :- q(Y).\n:- p(Y), r(Y)."  # only the variables: no change
+    changed = "p(X) :- q(X), s(X).\n:- p(X), r(X).\nt(1)."
+    again = "p(X) :- q(X).\n:- p(X), r(X).\nt(1).\n%broken\nu(X :- ."  # does not parse: skipped
+    found = heats([first, renamed, changed, again, "p(X) :- q(X).\n:- p(X), r(X).\nt(2)."])
+    assert found[1]["lines"] == {} and found[2]["lines"] == {1: 1, 3: 1} and found[3] == {"lines": {}, "hottest": [], "compared": 3}
+    assert found[4]["lines"] == {1: 2, 3: 2} and [h["part"] for h in found[4]["hottest"]] == ["p", "t"]
+    assert all(h["changes"] == 2 for h in found[4]["hottest"]) and found[4]["compared"] == 4
 
 
 def test_the_vote_on_the_plan_can_decompose_and_the_command_code_reuses_the_decomposition(folder):
