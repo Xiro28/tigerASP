@@ -1,0 +1,26 @@
+[tool.poetry]
+name = "tigerasp"
+version = "4.0.0"
+description = "An LLM agent that writes ASP encodings for clingo from the text of a combinatorial problem."
+authors = ["grillo"]
+package-mode = false  # plain scripts (chat.py, run.py, bench.py, debugger.py), not an installed package
+
+[tool.poetry.dependencies]
+python = "^3.12"
+clingo = "^5.8"
+dumbo-asp = "~0.3.17"  # core/dumbo.py overrides its parser as 0.3.17 writes it
+httpx = "^0.28"
+mcp = "^1.19"
+numpy = "^2.0"
+pydantic = "^2.0"
+python-dotenv = "^1.2"
+pyyaml = "^6.0"
+ollama = "^0.6"  # main.py
+
+[tool.poetry.group.bench.dependencies]  # the contest checkers of some benchmark problems
+igraph = "^0.11"
+sympy = "^1.14"
+
+[tool.poetry.group.dev.dependencies]
+pytest = "^9.0"
+pyflakes = "^4.0"

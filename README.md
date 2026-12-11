@@ -87,6 +87,15 @@ conversations/NNN_step.json                 every conversation (not shown to the
 history.jsonl, live.jsonl, running.json     commands and actions, LLM progress, the running command (for the page)
 ```
 
+## Install
+
+```bash
+poetry install --with bench,dev   # the dependencies (pyproject.toml); bench: the contest checkers, dev: the tests
+poetry shell                      # or prefix each command with: poetry run
+```
+
+The baseline runs agentic-asp-solver from its own clone and venv (`AGENTIC_DIR`, `AGENTIC_PYTHON`).
+
 ## Run
 
 ```bash
