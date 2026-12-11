@@ -513,7 +513,7 @@ When the vote says "continue", another direct encoding is written. When it says 
 <subtask>
 {
 "goal": "what it guarantees, in one sentence",
-"description": "meaning of every argument, value ranges, special cases",
+"description": "meaning of every argument, its values as the instance gives them (ranges, first index, constants), special cases",
 "in": "predicates it reads, as name/arity",
 "visible": "predicates it defines, as name/arity (nothing for a constraint)",
 "rename": {"each in/visible name": "the problem's predicate it is applied on"},
@@ -524,6 +524,8 @@ When the vote says "continue", another direct encoding is written. When it says 
 {"reuse": "S1", "rename": {"each in/visible name of S1": "the problem's predicate it is applied on"}, "adapters": "..."}
 </subtask>
 ```
+
+**Values as the instance gives them** (2026-12-11). The description of a subtask states the range of every argument and the constants it reads as they come where it is applied: positions 1..4 when the instance numbers them so, never 0..3; the constants of the problem, or "any constant, compared only with others of its argument". The checker asks for it under clarity, and the test generator writes its tests with exactly those values. In v3p the templates of water_sort numbered the positions in a bottle from 0, the instance from 1: their tests passed and the final encoding was UNSAT.
 
 Two subtasks connect when the visible of one and the in of the other are renamed onto the same predicate. A state carried from one step to the next is read with one predicate and its next value defined with another, and adapters connect them:
 
@@ -711,6 +713,23 @@ Encoding 7 applied the template without defining `size/1` and `value/1`; the rep
 On example, its constraints removed one at a time (4 of 4): without one of these it has an answer set: in the template Sudoku:
 #false :- __clue_s((Row,Col),Value); not assign_s((Row,Col),Value).
 ```
+
+**What a violated constraint lacks** (2026-12-11). For the first 3 constraints found, the run looks at the program without that constraint (no `#show`, no optimization). It takes one answer set, finds the values of the constraint's variables there by running its body on those atoms (`__violated(C,L,R) :- body.`), and computes the brave consequences: the atoms true in some answer set (`--enum-mode=brave`, complete when all are found in 10 s). For every negated atom of the constraint with those values, the report says whether some answer set derives it ("_" matches any argument), which atoms of its predicate are derived, and what the rules that define it read, with their atoms (at most 6 shown each). A goal constraint (`:- not goal`) is then no longer just named: the report says which atom never comes and where the chain stops. robeep, final encoding 9 (v3p), where no atom of `beeped/3` was derived:
+
+```
+Without the constraint #false :- bulb(R,C); total_len(L); not parity(L,R,C,1)., an answer set violates it with C=2, L=8, R=1.
+- it needs parity(8,1,2,1), which is never derived in any answer set. parity derives 9 atoms: parity(0,1,2,0), parity(1,1,2,0), ...
+  The rules defining it read bulb/2: 1 atoms: bulb(1,2); beeped/3: none; step/1: 9 atoms: step(0), step(1), ...
+```
+
+water_sort, final encoding 8 (v3p), whose `shots/3` was derived only at step 0:
+
+```
+- it needs shots(10,1,_), which is never derived in any answer set. shots derives 2 atoms: shots(0,1,1), shots(0,2,1).
+  The rules defining it read state/4: 8 atoms: state(0,1,1,1), state(0,1,2,2), ...
+```
+
+A predicate that no rule defines is said to come only from the instance. Before, the report named the constraint alone, and for a goal constraint that says only that the goal is not reached.
 
 **When the final encoding is wrong**, the failure is put on one subtask:
 

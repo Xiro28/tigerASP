@@ -13,6 +13,11 @@ a template to fix, not only to the template.
 
 When the program is UNSAT on an instance that must have an answer set, its constraints are removed one at a time
 (unsat_causes) on the smallest such instance: the run says without which ones it has an answer set, with their line.
+Such a constraint is often only where the failure shows (the goal: every bulb on), so for the first ones the run also
+says what it lacks (missing): its variables' values in an answer set of the program without it, each atom its negated
+literals need there, whether any answer set derives it, what its predicate derives, and what the rules defining it
+read. On 2026-12-10 (v3p) robeep's final encodings were UNSAT for "every bulb on"; the cause, col(C) :- grid_size(_,C).
+defining only the last column, so the robot never moved, was never found in 5 DEBUG steps.
 
 The outcome of the run: error (clingo or dumbo-asp cannot run it: it does not count as an attempt), wrong (it runs, but
 on some instance it is wrong, too large or too slow: an attempt), correct.
@@ -23,7 +28,7 @@ from collections import Counter
 
 from clingo import ast
 
-from core.asp import EXAMPLE_GROUND, GROUND_COUNT, SOLVE_EXAMPLE, ground_counts, rename, run_limited
+from core.asp import EXAMPLE_GROUND, GROUND_COUNT, SOLVE_EXAMPLE, analyze, ground_counts, rename, run_limited, variables
 from core.folder import Folder
 from core.templater import CALL, OWN, expand, located, unwrapped
 from core.validate import example_errors
@@ -77,6 +82,8 @@ def on_instance(program: str, facts: str, expected, origins: dict[str, str], rul
 
 UNSAT_CONSTRAINTS = 30  # constraints removed one at a time, at most, to find why a program is UNSAT (unsat_causes)
 UNSAT_SECONDS = 10  # seconds of grounding and of solving of each of those runs
+UNSAT_TRACED = 3  # constraints found by unsat_causes whose violation is traced (missing)
+SHOWN = 6  # atoms shown of a predicate in the trace of a violation
 
 
 def first_unsat(instances: dict[str, dict], facts: dict[str, str]) -> str | None:
@@ -109,8 +116,70 @@ def unsat_causes(program: str, facts: str, origins: dict[str, str], rules: dict,
             at = applied.get(plain(text))
             where = {"template": at["template"], "template_line": at["line"], "template_rule": at["rule"]} if at and text not in own \
                 else {"template": template} if text not in own and template else {}
-            found.append({"rule": text, "line": own.get(text)} | where)
+            found.append({"rule": text, "line": own.get(text)} | where | (missing(statements, i, facts) if len(found) < UNSAT_TRACED else {}))
     return {"found": found, "tried": min(len(constraints), UNSAT_CONSTRAINTS), "of": len(constraints)}
+
+
+def missing(statements: list, i: int, facts: str) -> dict:
+    """What constraint i lacks, in the program without it (no #show, no optimization: every atom seen): violated, the
+    values of its variables in one answer set where its body holds; needed, for each of its negated atoms there: the
+    atom ("_" for an anonymous argument), whether some answer set derives it (brave consequences, complete when they
+    were all found in UNSAT_SECONDS), the atoms of its predicate derived, and the predicates the rules defining it read,
+    with their atoms derived. {} when it cannot be traced."""
+    skip = (ast.ASTType.ShowSignature, ast.ASTType.ShowTerm, ast.ASTType.Minimize)
+    kept = [s for j, s in enumerate(statements) if j != i and s.ast_type not in skip]
+    rest = "\n".join(map(str, kept)) + "\n" + facts
+    model = run_limited(rest, models=1, timeout=UNSAT_SECONDS, ground_limit=UNSAT_SECONDS)
+    if model["status"] != "SAT" or not model["answers"]:
+        return {}
+    rule, atoms = statements[i], model["answers"][0]
+    names = sorted(v for v in variables(rule.body) if not v.startswith("_"))
+    head = f"__violated({','.join(names)})" if names else "__violated"
+    probe = "\n".join(f"{a}." for a in atoms) + f"\n{head} :- {'; '.join(str(b) for b in rule.body)}.\n#show {head.split('(')[0]}/{len(names)}."
+    found = run_limited(probe, models=1, timeout=UNSAT_SECONDS, ground_limit=UNSAT_SECONDS)
+    if found["status"] != "SAT" or not found["answers"] or not found["answers"][0]:
+        return {}
+    values = dict(zip(names, split_arguments(found["answers"][0][0][len("__violated("):-1]) if names else []))
+    brave = run_limited(rest, models=0, timeout=UNSAT_SECONDS, ground_limit=UNSAT_SECONDS, options=("--enum-mode=brave",))
+    derived = set(brave["answers"][-1]) if brave["answers"] else set(atoms)
+    needed = [traced(substituted(str(lit.atom), values), derived, kept) for lit in rule.body
+              if lit.ast_type == ast.ASTType.Literal and lit.sign == ast.Sign.Negation and lit.atom.ast_type == ast.ASTType.SymbolicAtom]
+    return {"violated": values, "needed": needed[:3], "complete": brave["status"] == "SAT"}
+
+
+def of_predicate(atoms: set[str], signature: str) -> list[str]:
+    """The atoms of a predicate (name/arity), sorted."""
+    name, arity = signature.rsplit("/", 1)
+    return sorted(a for a in atoms if a.split("(")[0] == name and (len(split_arguments(a[len(name) + 1:-1])) if "(" in a else 0) == int(arity))
+
+
+def substituted(text: str, values: dict[str, str]) -> str:
+    """An atom with its variables replaced by their values."""
+    for name, value in values.items():
+        text = re.sub(rf"(?<![\w']){re.escape(name)}(?![\w'])", value, text)
+    return text
+
+
+def traced(atom: str, derived: set[str], statements: list) -> dict:
+    """An atom a violated constraint needs: whether it is derived (an anonymous argument matches any), the atoms of its
+    predicate derived, the rules defining it (0: only the instance gives it) and the predicates they read with their atoms
+    derived."""
+    name = atom.split("(")[0].strip()
+    arity = len(split_arguments(atom[len(name) + 1:-1])) if "(" in atom else 0
+    pattern = re.escape(atom.replace(" ", ""))
+    pattern = re.sub(r"(?<=[(,])_(?=[,)])", r"[^,()]+(?:\([^()]*\))?", pattern)
+    signature = f"{name}/{arity}"
+    same = of_predicate(derived, signature)
+    reads: dict[str, list[str]] = {}
+    rules = 0
+    for s in statements:
+        info = analyze(str(s))
+        if signature in info.heads:
+            rules += 1
+            for used in sorted(info.used - {signature}):
+                reads[used] = of_predicate(derived, used)
+    return {"atom": atom.replace(" ", ""), "derived": any(re.fullmatch(pattern, a) for a in derived), "same": same, "reads": reads,
+            "rules": rules}
 
 
 def unsat_text(unsat: dict) -> str:
@@ -123,7 +192,25 @@ def unsat_text(unsat: dict) -> str:
     head = f"On {unsat['instance']}, its constraints removed one at a time ({unsat['tried']} of {unsat['of']})"
     if not unsat["found"]:
         return f"{head}: without any one of them it is still UNSAT, so no constraint alone makes it UNSAT."
-    return f"{head}: without one of these it has an answer set: " + "; ".join(one(c) for c in unsat["found"])
+    traces = [trace_text(c) for c in unsat["found"] if c.get("violated") is not None]
+    return f"{head}: without one of these it has an answer set: " + "; ".join(one(c) for c in unsat["found"]) + \
+        ("".join("\n" + t for t in traces) if traces else "")
+
+
+def trace_text(c: dict) -> str:
+    """What a violated constraint lacks, as the agent reads it (missing)."""
+    def atoms(found: list[str]) -> str:
+        return "none" if not found else f"{len(found)} atoms: " + ", ".join(found[:SHOWN]) + (", ..." if len(found) > SHOWN else "")
+    values = ", ".join(f"{k}={v}" for k, v in c["violated"].items()) or "no variables"
+    lines = [f"Without the constraint {plain(c['rule'])[:160]}, an answer set violates it with {values}."]
+    scope = "any answer set" if c.get("complete") else f"the answer sets found in {UNSAT_SECONDS} s"
+    for n in c.get("needed", []):
+        said = "is derived in some answer set" if n["derived"] else f"is never derived in {scope}"
+        name = n["atom"].split("(")[0]
+        reads = "No rule of the program defines it: only the instance gives it." if not n.get("rules") else \
+            "The rules defining it read " + ("; ".join(f"{sig}: {atoms(found)}" for sig, found in n["reads"].items()) or "no other predicate") + "."
+        lines.append(f"- it needs {n['atom']}, which {said}. {name} derives {atoms(n['same'])}. {reads}")
+    return plain("\n".join(lines))
 
 
 def output_of(expected) -> list[str]:

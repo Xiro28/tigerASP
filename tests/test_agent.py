@@ -326,6 +326,17 @@ def test_the_rules_of_a_template_are_tied_to_their_line_in_it(folder):
     assert said.endswith("in the template S1, line 2 of templates/S1.lp: y.")
 
 
+def test_the_unsat_trace_says_which_atom_the_goal_needs_and_what_its_rules_read():
+    program = "pos(1..3).\nreached(X+1) :- reached(X), step(X).\nreached(1).\nstep(0).\n:- not reached(3).\n#show reached/1."
+    unsat = runner.unsat_causes(program, "", {}, runner.own_rules(program))
+    assert [c["rule"] for c in unsat["found"]] == ["#false :- not reached(3)."] and unsat["found"][0]["line"] == 5
+    needed = unsat["found"][0]["needed"]
+    assert needed == [{"atom": "reached(3)", "derived": False, "same": ["reached(1)"], "reads": {"step/1": ["step(0)"]}, "rules": 2}]  # itself left out; the fact counts
+    said = runner.unsat_text({"instance": "c1"} | unsat)
+    assert "- it needs reached(3), which is never derived in any answer set. reached derives 1 atoms: reached(1)." in said
+    assert "The rules defining it read step/1: 1 atoms: step(0)." in said
+
+
 def test_the_heat_counts_the_changes_of_each_part_through_the_ast():
     first = "p(X) :- q(X).\n:- p(X), r(X)."
     renamed = "p(Y) :- q(Y).\n:- p(Y), r(Y)."  # only the variables: no change

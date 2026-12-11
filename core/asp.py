@@ -81,16 +81,17 @@ def shorten(answers: list[list[str]], atoms: int) -> str:
     return "\n".join(" ".join(a[:atoms]) + (" ..." if len(a) > atoms else "") for a in answers)
 
 
-def run(code: str, models: int = 1, timeout: float = 10.0, grounded=None, project: bool = False) -> dict:
+def run(code: str, models: int = 1, timeout: float = 10.0, grounded=None, project: bool = False, options: tuple = ()) -> dict:
     """Ground and solve; status is SAT, UNSAT, UNKNOWN (timeout) or ERROR, answers are the shown atoms of each model
     (with #minimize or #maximize, of each optimal model only). The timeout stops the solving only: clingo cannot
     stop a grounding (run_limited does). grounded(), if given, is called when the grounding is over. project: answer sets
-    that differ only in atoms not shown are enumerated once (clingo --project=show)."""
+    that differ only in atoms not shown are enumerated once (clingo --project=show). options: more options of clingo
+    (--enum-mode=brave: the last answer is the atoms true in some answer set)."""
     result = {"status": "ERROR", "answers": [], "costs": [], "messages": [], "error": non_ascii_error(code)}
     if result["error"]:
         return result
     try:
-        result["status"] = _solve(code, models, timeout, result, grounded or (lambda: None), project)
+        result["status"] = _solve(code, models, timeout, result, grounded or (lambda: None), project, options)
     except RuntimeError as e:
         result["error"] = "\n".join(result["messages"]) or str(e)
     return result
@@ -101,12 +102,13 @@ SOLVE_EXAMPLE = 120  # seconds of solving of a program on an example before it i
 GROUND = 120  # seconds of grounding of any other run (a subtask, its test, the facts, the adapters) before it is stopped
 
 
-def run_limited(code: str, models: int = 1, timeout: float = 10.0, ground_limit: float = GROUND, project: bool = False) -> dict:
+def run_limited(code: str, models: int = 1, timeout: float = 10.0, ground_limit: float = GROUND, project: bool = False,
+                options: tuple = ()) -> dict:
     """run() in a child process, killed when the grounding takes more than ground_limit seconds (status UNKNOWN):
     a grounding that blows up on a large instance would otherwise go on for hours, filling the memory."""
     context = multiprocessing.get_context("spawn")  # not fork: the caller has threads
     receive, send = context.Pipe(duplex=False)
-    child = context.Process(target=_run_child, args=(code, models, timeout, send, project), daemon=True)
+    child = context.Process(target=_run_child, args=(code, models, timeout, send, project, options), daemon=True)
     child.start()
     try:
         first = _receive(receive, child, ground_limit)
@@ -166,15 +168,15 @@ def _receive(receive, child, seconds: float):
     return None
 
 
-def _run_child(code: str, models: int, timeout: float, send, project: bool = False) -> None:
+def _run_child(code: str, models: int, timeout: float, send, project: bool = False, options: tuple = ()) -> None:
     """The child process of run_limited: it says when the grounding is over, then sends the result."""
-    send.send(run(code, models, timeout, lambda: send.send("grounded"), project))
+    send.send(run(code, models, timeout, lambda: send.send("grounded"), project, options))
 
 
-def _solve(code: str, models: int, timeout: float, result: dict, grounded, project: bool = False) -> str:
+def _solve(code: str, models: int, timeout: float, result: dict, grounded, project: bool = False, extra: tuple = ()) -> str:
     """Ground and solve, adding the models, clingo's messages and the seconds of grounding and solving (times) to
     result; the status."""
-    options = [str(models), "--opt-mode=optN"] + (["--project=show"] if project else [])
+    options = [str(models), "--opt-mode=optN"] + (["--project=show"] if project else []) + list(extra)
     ctl = clingo.Control(options, logger=lambda _, message: result["messages"].append(message.strip()))
     start = time.time()
     ctl.add("base", [], code)

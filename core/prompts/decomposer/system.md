@@ -35,6 +35,11 @@ The instance gives only the input predicates of the problem, in the form and wit
 format states (a fact giving a number stays a number): never assume it gives a derived property, a set it only
 implies, or the solution. Write each predicate with the same name and arity everywhere: in, visible, description, rename and adapters.
 
+Values keep the form the instance gives them. The description of a subtask states the range of every argument and the
+constants it reads as they come where it is applied: positions numbered 1..4 when the instance numbers them so (never
+0..3), the constants the problem uses (subroutine, not a name of your own) or "any constant, compared only with others
+of its argument". Its developer and its tests use exactly that.
+
 Make the subtasks as small as possible: one pattern each. Split a subtask that does more than one thing; merge
 pieces that mean nothing alone.
 
@@ -54,7 +59,7 @@ Answer in this format only, with one <subtask> block per subtask:
 <subtask>
 {
 "goal": "what it guarantees, in one sentence",
-"description": "meaning of every argument, value ranges, special cases",
+"description": "meaning of every argument, its values as the instance gives them (ranges, first index, constants), special cases",
 "in": "predicates it reads, as name/arity",
 "visible": "predicates it defines, as name/arity (nothing for a constraint)",
 "rename": {"each in/visible name": "the problem's predicate it is applied on"},

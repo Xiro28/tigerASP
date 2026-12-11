@@ -14,6 +14,8 @@ description of the subtask, every answer set the code must have on it:
   When the subtask optimizes, they are its optimal answer sets only;
 - "case": what the test checks, in a few words.
 Write facts and atoms as clingo writes them: relation(a,b). assign((1,2),3).
+Use the values exactly as the description states them: its ranges, its first index (positions 1..4 when it says
+1..4, never 0..3), its constants. A test outside them lets a template pass that the encoding cannot use.
 
 Choose the cases where a wrong encoding fails: a tie for a maximum or a minimum, a boundary value, a case where a
 condition must not apply. A subtask that sums or counts must be tested with two different elements that have the

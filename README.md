@@ -47,7 +47,7 @@ A subtask never defines what it reads (a state: `state/3` in, `next/3` out). A t
 | `agent.py` | the loop: the classes of the tool calls (with `next_step`), decide (the task of a step), the execution of a call (`ls`, `cat`, `grep`, `echo`, `time`, `clingo`, `search_templates`, `think`), the loop of a step and of the direct encoding, the correction by the runs, main (`python agent.py FOLDER`) |
 | `core/decomposition.py` | DECOMPOSE: decomposer and checker, the choice of the subtasks, their tests and implementation, the final encoding, the blame |
 | `core/folder.py` | the problem folder: its layout, encodings, runs, failures, votes, subtasks, templates, conversations, history |
-| `support/runner.py` | runs an encoding on the instances, checks the answers, counts the ground rules by origin and by rule of the encoding (AST, with lines); when it is UNSAT but must have answer sets, the constraints without which it has one |
+| `support/runner.py` | runs an encoding on the instances, checks the answers, counts the ground rules by origin and by rule of the encoding (AST, with lines); when it is UNSAT but must have answer sets, the constraints without which it has one, and what each lacks (the atoms it needs never derived, what their rules read) |
 | `support/progress.py` | the progress events of a run (the page) |
 | `core/templater.py` | the template of a subtask; expansion of `__apply_template__` calls, one by one, with the origin of every predicate |
 | `core/vote.py` | a decision by vote: one boolean field, asked N times with a JSON schema |
@@ -68,7 +68,7 @@ A subtask never defines what it reads (a state: `state/3` in, `next/3` out). A t
 problem.md, instances/<name>.lp, .expected  the inputs (never written by the agent)
 notes/<where>.md                            the plan of each piece of code (direct, S1, final), written by the agent
 encodings/encoding_K.lp, encoding_K.json    the encodings, numbered from 1, and what each tried
-runs/encoding_K.json                        per instance: outcome, seconds, ground rules, by origin, the heaviest rules of the encoding and of its templates (line in templates/S<k>.lp); unsat: the constraints that make it UNSAT
+runs/encoding_K.json                        per instance: outcome, seconds, ground rules, by origin, the heaviest rules of the encoding and of its templates (line in templates/S<k>.lp); unsat: the constraints that make it UNSAT, with what they lack
 runs/encoding_K.lp                          the program that ran: the encoding with its templates expanded as they were then
 kept.json                                   {"encoding": K}: the encoding the round ends with after 5 failed final encodings
 failures.json                               [{"id": "F1", "phase", "encoding", "subtask", "text"}]

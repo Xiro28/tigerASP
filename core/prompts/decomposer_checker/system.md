@@ -11,7 +11,8 @@ Read the problem again and check, for this subtask:
 - Meaning: the conditions of the problem it implements are stated with their exact scope, never stronger
   (forbidding more than the problem says), never weaker; nothing of the problem is misread.
 - Clarity: goal and description say the same thing, and the developer can write it without the problem: every
-  argument, value range and special case is explained.
+  argument, value range and special case is explained, with the values as the instance gives them where the subtask
+  is applied (the first index of a position, 1 or 0; the constants it reads).
 - Neutral: its goal, description and in/visible speak of a generic pattern (edge/2, reach/1), not of the story, so that
   it can be reused as it is in another program.
 - Interface: every in/visible has a clear form (arity, argument order, meaning), so that the encoding can apply it on
