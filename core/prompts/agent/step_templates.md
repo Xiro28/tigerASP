@@ -13,6 +13,6 @@ Applying a template, step by step:
        assign(R,C,V) :- cell((R,C),V).
    An argument the template does not have goes into a tuple with one of its arguments (s1_in((T,X),Y) :- p(T,X,Y).).
 4. Never write __template__, __doc__ or __end__: the framework writes them. Never copy a template's rules into the
-   encoding, unless clingo says the error is in them: then write them, changed, in place of the call.
+   encoding: an error clingo finds in them comes from what your call passes them.
 5. Run the encoding with clingo on an instance: a wrong call (no full stop, a template that does not exist, a
    predicate not renamed) shows at once.

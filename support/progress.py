@@ -1,21 +1,8 @@
-"""Progress: what the roles of a run are doing now, as events for the debugger page (debugger.py reads them).
+"""Progress events for the page and the console: step(kind, text, **fields) logs to "tigerasp.progress"; with
+to_file() they go to a jsonl file, one json per line (time, who, kind, text, fields). An event never stops a run.
 
-step(kind, text, **fields) sends an event to the logger "tigerasp.progress", which does not write to the logs of
-the run. A benchmark (bench.py) or a job of the debugger writes the events to a progress.jsonl with to_file(), one
-json per line: time, who (the thread: one run of a benchmark, e.g. crazy_frog#1/template), kind, text and the
-fields. Without to_file() the events are dropped. An event never stops a run: what goes wrong writing it is ignored.
-
-Kinds:
-    component  a role starts or ends (node, status: pending, running, passed, failed): decomposer, S1..., composer, run
-    round      the decomposer is asked again (a new round of the pipeline)
-    activity   what a role is doing (the checker on a subtask, a round of the composer, an instance scored...)
-    attempt    an attempt of a writer
-    llm        waiting for the LLM (status waiting), its answer coming (status streaming, every few seconds: tokens so
-               far, reasoning or answer, its last words; core/llm.py), or its answer (status answered: tokens, seconds)
-    tool       a tool the LLM called (name, the start of its code)
-    result     what a tool, or the checks of an attempt, gave
-    score      an instance scored (correct)
-"""
+Kinds: component (a role starts or ends), activity (what a role does), llm (waiting, streaming, answered), tool (a
+tool called), result (what it gave), score (an instance scored)."""
 
 import contextvars
 import json

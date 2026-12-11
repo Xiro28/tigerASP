@@ -1,11 +1,6 @@
-"""agentic-asp-solver (almasp.main, its own arguments) with two changes for the benchmark: its program is the one its
-validator last read with get_model, not the last message of its solver, which is often prose about the program; and
-its Ollama client gets the context size of tigerASP (NUM_CTX), so that both have the same context (agentic-asp-solver
-never sets it: the server's default would be used, which with Ollama 0.40.11 is the model's maximum, 262144, twice
-tigerASP's).
-
-Run by baseline/baseline.py with the clone's code on PYTHONPATH; the rest of agentic-asp-solver is unchanged.
-"""
+"""agentic-asp-solver (almasp.main) with two changes for the benchmark: its program is the one its validator last
+read with get_model (its solver's last message is often prose), and its Ollama client gets tigerASP's NUM_CTX.
+Run by baseline/baseline.py with the clone's code on PYTHONPATH."""
 
 import os
 import re

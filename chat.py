@@ -1,13 +1,8 @@
 """python chat.py [FOLDER] [--workers FILE] [--votes N] [--model NAME] [--env FILE] [--no-stream]
 
-The console of tigerASP v4 in the terminal (curses), in two panes. It starts in FOLDER, else where it is launched.
-
-Left, the console: cd, ls and pwd move through the folders as in a shell; solve, decompose, code and run K start
-run.py on the folder the console is in (one with problem.md), in the background; cmd runs a command of the shell there;
-set, load and unset choose the environment variables of the commands, env lists those the agent reads.
-Right, the log: what the agent does (history.jsonl) and, at the bottom, what its LLM does now (live.jsonl), for the
-folder of the command running, else for the folder the console is in. help lists the commands and the keys.
-"""
+The console of tigerASP v4 in the terminal (curses). Left: cd, ls, pwd through the folders; solve, decompose, code
+and run on the folder you are in, in the background; cmd for the shell; set, load, unset, env for the environment
+variables. Right: what the agent does and what its LLM does now. help lists commands, keys and variables."""
 
 import curses
 import json

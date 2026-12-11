@@ -1,16 +1,9 @@
-"""Baseline: agentic-asp-solver (the published main branch, unchanged) on a problem, for the benchmark.
+"""Baseline: agentic-asp-solver (main branch, unchanged) on a problem, for the benchmark.
 
-It runs almasp.main of the clone (through baseline/baseline_main.py, which takes its program from the last get_model of
-its validator instead of the last message of its solver, often prose) in AGENTIC_DIR (default ../agentic-asp-solver-main) with
-the Python of AGENTIC_PYTHON (default the venv of ../agentic-asp-solver, which has its dependencies), in the folder of
-the run, with the LLM of tigerASP: same model, temperature and reasoning (THINK as REASONING_LEVEL), same server
-(for Ollama through OLLAMA_HOST and OLLAMA_API_KEY, since agentic-asp-solver does not pass its base_url to Ollama) and
-the same context size (NUM_CTX, set by baseline/baseline_main.py on its Ollama client). The git revision of the clone is
-recorded with every run (revision()). The MCP solver and MAX_ITERATIONS come from the environment (.env of agentic-asp-solver).
-It gets its own system prompts (prompts/solver_instructions.md and prompts/validator_instructions.md of the clone,
-as in its README); with clingo, the solver prompt is followed by core/prompts/clingo.md of tigerASP (solver.md in the
-folder of the run). Its program and statistics are read from problem.json; its output goes to output.txt.
-"""
+It runs almasp.main of the clone in AGENTIC_DIR (through baseline/baseline_main.py) with the Python of AGENTIC_PYTHON,
+with the LLM of tigerASP (model, temperature, THINK as REASONING_LEVEL, server through OLLAMA_HOST and OLLAMA_API_KEY,
+NUM_CTX), its own system prompts (with clingo: core/prompts/clingo.md after the solver's), and records the clone's
+revision. Its program and statistics come from problem.json, its output goes to output.txt."""
 
 import json
 import os

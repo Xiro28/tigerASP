@@ -1,11 +1,6 @@
-"""The library of templates (core/library/templates.yaml, built by core/library/build.py): the decomposer finds them with search_templates (core/template_search.py)
-and names the one that implements a subtask; its writer applies it with dumbo-asp.
-
-Each template has the tests dumbo-asp made with it (core/library/tests.yaml, copied from dumbo-asp), read on the
-template's own predicates (dumbo_test), or, for those dumbo-asp does not test, tests written for tigerASP (facts and
-all the answer sets); a subtask that applies the template runs them renamed as its writer
-renamed the template (core/validate.py on_subtask), when it applies that template alone; a subtask written from
-nothing or combining several templates gets its tests from the template designer."""
+"""The library of templates (core/library/templates.yaml): the decomposer finds them with search_templates and names
+those that implement a subtask. Each has dumbo-asp's tests (core/library/tests.yaml, read on its own predicates:
+dumbo_test) or tests written for tigerASP; a subtask applying one template alone runs them, renamed."""
 
 import re
 from dataclasses import dataclass, field
@@ -59,9 +54,8 @@ def template_test(template: Template, test: dict) -> dict:
 
 
 def dumbo_test(template: Template, test: dict) -> dict:
-    """A dumbo-asp test of a template on the template's own predicates: its facts are the atoms of the template's inputs
-    in the model of the test program without the call of the template (the other templates it applies expanded, such
-    as collect arguments), renamed back by the call's renaming; what it expects is kept on the template's outputs."""
+    """A dumbo-asp test on the template's own predicates: the facts of its inputs, from the test program without the
+    call, renamed back; what it expects on its outputs."""
     call = re.search(rf'__apply_template__\(\s*"@dumbo/{re.escape(template.name)}"(.*?)\)\s*\.', test["program"], re.S)
     pairs = dict(PAIR.findall(call.group(1)))
     setup = DumboTemplate.expand_program(SymbolicProgram.parse(test["program"].replace(call.group(0), "")))

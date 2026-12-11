@@ -1,15 +1,11 @@
-"""Workers: which LLM servers (GPU) to use and how to share the work, from a JSON file:
+"""Workers: the LLM servers and how to share the work, from a JSON file:
 
     {"strategy": "multi-problem",
-     "workers": [{"url": "laia-1", "token": "$LAIA_API_KEY"}, {"url": "laia-3:0"}, {"url": "laia-3:1"}, {"url": "laia-3:2"}]}
+     "workers": [{"url": "laia-1", "token": "$LAIA_API_KEY"}, {"url": "laia-3:0"}]}
 
-strategy:
-- multi-problem: as many problems at the same time as there are workers, each problem on one worker (bench.py);
-- subtasks: one problem at a time; when it is decomposed, the templates of its subtasks are made on all the workers
-  at the same time (core/decomposition.py implement).
-url: an Ollama server (native API), as a URL or by its name in SERVERS; token: its key ("$NAME": the environment
-variable NAME), none for a server without one. Without a file there is one worker: the LLM of the .env.
-"""
+multi-problem: one problem per worker at a time (bench.py); subtasks: one problem at a time, its subtasks on all the
+workers. url: an Ollama server, or a name in SERVERS; token: its key ("$NAME" from the environment). Without a file:
+one worker, the LLM of the .env."""
 
 import json
 import os

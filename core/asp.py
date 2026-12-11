@@ -48,10 +48,7 @@ def non_ascii_error(code: str) -> str:
 
 
 def non_ascii(code: str) -> list[str]:
-    """Non-ASCII characters outside % comments.
-
-    clingo rejects them, and its Python logger then crashes the whole process: never run such code.
-    """
+    """Non-ASCII characters outside % comments (clingo rejects them and its logger crashes the process)."""
     return sorted({c for line in code.splitlines() for c in line.split("%")[0] if ord(c) > 127})
 
 
@@ -82,11 +79,9 @@ def shorten(answers: list[list[str]], atoms: int) -> str:
 
 
 def run(code: str, models: int = 1, timeout: float = 10.0, grounded=None, project: bool = False, options: tuple = ()) -> dict:
-    """Ground and solve; status is SAT, UNSAT, UNKNOWN (timeout) or ERROR, answers are the shown atoms of each model
-    (with #minimize or #maximize, of each optimal model only). The timeout stops the solving only: clingo cannot
-    stop a grounding (run_limited does). grounded(), if given, is called when the grounding is over. project: answer sets
-    that differ only in atoms not shown are enumerated once (clingo --project=show). options: more options of clingo
-    (--enum-mode=brave: the last answer is the atoms true in some answer set)."""
+    """Ground and solve: status (SAT, UNSAT, UNKNOWN on a timeout, ERROR) and the shown atoms of each model (optimal
+    ones when optimizing). The timeout stops the solving only (run_limited stops a grounding). grounded() is called
+    after grounding; project: answer sets differing only in hidden atoms count once; options: more clingo options."""
     result = {"status": "ERROR", "answers": [], "costs": [], "messages": [], "error": non_ascii_error(code)}
     if result["error"]:
         return result
@@ -129,9 +124,8 @@ _LOCAL = re.compile(r"(__[\w']+)\(")  # a local predicate (__name), in the body 
 
 
 def ground_counts(code: str, seconds: float = GROUND_COUNT) -> Counter:
-    """The ground rules clingo makes from the code in seconds, by the predicate of their head; constraints by ":-"
-    and the first local predicate (__name) of their body, else the first predicate: which rules make a grounding too
-    long. clingo --text prints the ground rules while it grounds, so it is read for seconds, then stopped."""
+    """The ground rules clingo makes from the code in seconds (clingo --text, stopped then), by the predicate of their
+    head; constraints by ":-" and their first local, else first, predicate."""
     counts: Counter = Counter()
     process = subprocess.Popen([sys.executable, "-m", "clingo", "--text", "-"], stdin=subprocess.PIPE,
                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
@@ -308,9 +302,8 @@ def forms(code: str) -> dict[str, str]:
 
 
 def dropped_variables(code: str) -> list[tuple[str, list[str], list[str]]]:
-    """The #sum elements and weak constraints (also #minimize/#maximize) whose condition has variables missing
-    from the tuple, with their tuple and those variables: equal tuples count once, so elements that differ only
-    there add once."""
+    """The #sum elements and weak constraints whose condition has variables missing from the tuple: equal tuples
+    count once."""
     found = []
     for statement in statements(code)[0]:
         if statement.ast_type == ast.ASTType.Minimize:

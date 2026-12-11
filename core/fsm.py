@@ -1,11 +1,8 @@
-"""A finite state machine: a copy of the user's fsm.py, with two changes so that a state can choose where to go.
-
-- The action of a state returns the name of the next state (None, or no action: the machine stops there).
-- Each state lists the states it may go to (to); a move elsewhere is refused (ValueError).
+"""A finite state machine, from the user's fsm.py: an action returns the next state (None, or no action: it stops),
+and a state may go only to the states it lists (to; else ValueError).
 
     fsm = FSM().add_states([State("WRITE", write, to=("FIX", "DONE")), State("FIX", fix, to=("FIX", "DONE")), State("DONE")])
-    end = fsm.run("WRITE")  # the name of the state it stopped in
-"""
+    end = fsm.run("WRITE")  # the name of the state it stopped in"""
 
 from collections.abc import Callable, Iterable
 

@@ -2,40 +2,20 @@
 
     python bench.py                                    all problems, all configurations, once
     python bench.py -p sudoku -c agent -n 3            some problems and configurations, 3 runs each
-    python bench.py --workers workers.json             the LLM servers and the strategy (workers.example.json)
+    python bench.py --workers workers.json             the LLM servers and the strategy
     python bench.py --list                             problems and configurations
 
-Configurations:
-    agent            tigerASP v4: the agent (agent.py) runs the command solve on the folder of the problem
-    baseline         agentic-asp-solver, main branch, unchanged (baseline/baseline.py), with its own system prompts
-    baseline_clingo  the same, with core/prompts/clingo.md of tigerASP after its solver prompt
-    The baseline is scored on the code blocks of its answer (extract_code); the score of its answer as it saves it
-    (problem.lp, prose included) is in raw_correct.
+Configurations: agent (solve on the folder of the problem); baseline (agentic-asp-solver, main branch, unchanged,
+scored on the code blocks of its answer; raw_correct on its answer as saved); baseline_clingo (the same, with
+core/prompts/clingo.md after its solver prompt).
 
-Workers (support/workers.py): with the strategy multi-problem, as many runs at the same time as there are workers, each on
-one worker; with subtasks, one run at a time, the agent on the first worker and the subtasks of a decomposed problem
-on all of them. Without --workers: one worker, the LLM of the .env.
+The agent sees problem.md, the example and SEEN (2) instances, the smallest and the largest, each with what it must
+give (.expected, or .checker for the contest's checker). Every instance is scored on the encoding the round ends with
+(its templates expanded); hidden_correct counts the hidden ones alone. A problem's criterion (CRITERIA): the answer
+sets of its reference encoding, the official solution, derby(), or the contest's checker (checked()).
 
-The folder of a run of the agent (<problem>/run<k>/agent/) holds problem.md and the instances the agent sees: the
-example of the problem (instances/example.lp) and SEEN (2) instances, the smallest and the largest (seen_instances),
-each with what it must give (instances/<name>.expected: the official solution, or UNSAT when the reference encoding finds none;
-.checker: the benchmark folder, when the contest's checker judges the answer sets). The other instances are hidden;
-every instance is scored on the last encoding of the agent (its templates expanded), and runs.jsonl and summary.md
-also give the hidden ones alone (hidden_correct).
-
-Problems are in benchmarks/problems/<name>/ (problem.md, reference.lp, instances/*.lp, meta.yaml). A program is correct
-on an instance by the criterion of its problem (CRITERIA): the answer sets of the reference encoding, projected on the
-output predicates; the official solution (instances/<name>.expected, from benchmarks/import_lpcp.py); meta.yaml score:
-derby (minizinc_derby: every answer set an order with the official entertainment, derby()); meta.yaml score: checker
-(the contest's checker.py on instances/<name>.in, the answer written by convert.py, checked()). The problem texts give
-no facts: only the problem and the input/output format; instances/example.lp is not scored, unless meta.yaml says
-score_example: true.
-
-Results in results/bench/<time>/: summary.md, runs.jsonl, bench.log, progress.jsonl and the folder of every run (with
-usage.jsonl: a record per LLM call, tool and run of the agent). summary.md ends with the statistics of the agent's runs
-(support/stats.py): tokens read and generated, the pressure on the context window, the seconds of each step, direct or
-decomposed, the subtasks done again.
-"""
+Results in results/bench/<time>/: summary.md (with the statistics of support/stats.py), runs.jsonl, bench.log,
+progress.jsonl and the folder of every run."""
 
 import argparse
 import faulthandler
@@ -65,7 +45,7 @@ from support.workers import Workers
 from run import COMMON_OPTIONS, execute, parser_with, setup, setup_logging
 
 BENCH = ROOT / "benchmarks"
-VERSION = 400  # tigerASP v4 (v3: 300; v2: 100, branch main; v1 up to 53, branch v1): the loop of v3 on a state machine (agent.py)
+VERSION = 400  # tigerASP v4 (v3: 300, v2: 100, v1: up to 53)
 GROUND_LIMIT = 60  # seconds of grounding of a program on an instance when scoring; beyond, the instance is UNKNOWN (not correct)
 SOLVE_LIMIT = 180  # seconds of solving when scoring (an optimum must be proven in it)
 SCORE_MODELS = 1000  # answer sets enumerated (projected on the output) to compare a program with the reference encoding
@@ -271,9 +251,8 @@ def load_problem(folder: Path) -> dict:
 
 
 def test_examples(folder: Path) -> list[tuple[str, str]]:
-    """(facts, expected output) on which the framework runs the program: the example of the problem, then the SEEN
-    instances (seen_instances). Expected: the official solution (.expected), or, for a problem scored by the contest's
-    checker, any answer set it accepts (Judge); "" (an answer set) when there is neither."""
+    """(facts, expected output) the program runs on: the example, then the seen instances. Expected: the official
+    solution, any answer set the checker accepts (Judge), else ""."""
     example = folder / "instances" / "example.lp"
     return [(f.read_text(), expected_of(folder, f)) for f in [example] + seen_instances(folder) if f.exists()]
 
@@ -338,9 +317,7 @@ def criterion_of(problem: dict) -> str:
 
 
 def score_instance(program: str, problem: dict, facts: str, solution: str | None = None, instance: str = "") -> dict:
-    """Expected and obtained status on one instance, and whether the answer sets are those of the reference (or the
-    official solution, when given: its atoms, or UNSAT). A problem with score: derby is scored by derby(), one with
-    score: checker by checked() (instance: the name of the instance, for its contest input)."""
+    """Expected and obtained status on one instance, and whether the answer sets are right by the problem's criterion."""
     if problem.get("score") == "derby":
         return derby(program, facts, solution or "")
     if problem.get("score") == "checker":
@@ -382,9 +359,8 @@ def checked(program: str, problem: dict, instance: str, facts: str) -> dict:
 
 
 def verdict(folder: Path, instance: str, atoms: list[str]) -> str:
-    """"" when the checker of the problem accepts the answer set on the contest's input, else its complaint. The
-    checker reads the input and the answer on stdin and ends with CORRECT (checker.py, 2021-2022), or reads two
-    files and prints OK (check.py, 2026)."""
+    """"" when the contest's checker accepts the answer set, else its complaint (checker.py ends with CORRECT,
+    check.py prints OK)."""
     folder = folder.resolve()
     spec = importlib.util.spec_from_file_location("convert", folder / "convert.py")
     convert = importlib.util.module_from_spec(spec)

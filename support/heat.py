@@ -1,11 +1,6 @@
-"""The heat of an encoding: how many times each part of it changed in the encodings before it (the debugger page).
-
-The encodings of one phase (direct, final) are compared in order, through their AST: each rule belongs to the
-predicates its head defines, a constraint to the predicates of its body, a call of a template to the template; a part
-changed from one encoding to the next when its rules, written with their variables renamed in order (V1, V2, ...), are
-not the same set. The heat of a line is the number of changes of the part of the rule written on it; the hottest parts
-are those changed most.
-"""
+"""The heat of an encoding for the page: how many times each part changed in the encodings of its phase before it.
+A part is the rules of the same predicates (a constraint: those of its body; a call: its template), compared through
+the AST with variables renamed in order."""
 
 from clingo import ast
 
@@ -49,9 +44,8 @@ def renamed(statement) -> str:
 
 
 def heats(codes: list[str]) -> list[dict]:
-    """The heat of each encoding of a phase (codes, in the order they were written): {"lines": {line: changes},
-    "hottest": [{"part", "changes", "lines"}], "compared": the encodings before it}. A part changes when its rules
-    differ from those of the encoding before (added, removed or rewritten); an encoding that does not parse is skipped."""
+    """The heat of each encoding of a phase: {"lines": {line: changes}, "hottest": [...], "compared": the encodings
+    before it}; an encoding that does not parse is skipped."""
     changes: dict[str, int] = {}
     before: dict[str, dict] | None = None
     found = []

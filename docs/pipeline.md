@@ -120,7 +120,7 @@ vote 1: direct, plan 2 of 3 ([2, 2, 1])
 The code writes the chosen plan in `notes/<where>.md`. Then the history is reset: WRITE starts from the system prompt and one message with the files, the task of the step, the plan and what WRITE asks. The plan stays in the history until the answer. Every later step on the same code starts the same way, with the plan:
 
 ```
-Your plan, written before (it is in notes/direct.md when you wrote it): follow it.
+Your plan (saved in notes/direct.md): follow it.
 ## Input
 ...
 ```
@@ -457,7 +457,7 @@ in the rules of template tiger/S2 (applied at line 1): error: unsafe variables i
 line 3: error: unsafe variables in: worse(X):-[#inc_base];bad(X);Z>1.
 ```
 
-When the error is in a template, the fix step gets one more paragraph: it can stop applying that template and write what it does, or read its rules and write them in the encoding, changed, in place of the call. Two dumbo-asp errors are said in plain words. A call without its full stop ran on into the rest of the file, and dumbo-asp's message held the whole file (qwen3.5:122b on ball_sort, 2026-12-07: 2 encodings). Now it is:
+When the error is in a template, the fix step gets one more paragraph: the template's code is tested and never changes, so the cause is what the call passes it; it checks each renamed predicate against the template's arity and form and fixes its own rules or the call, or stops applying that template and writes what it does. Until version 4 it could also copy the template's rules into the encoding, changed, against the rule of the system prompt that a template is never copied. Two dumbo-asp errors are said in plain words. A call without its full stop ran on into the rest of the file, and dumbo-asp's message held the whole file (qwen3.5:122b on ball_sort, 2026-12-07: 2 encodings). Now it is:
 
 ```
 these __apply_template__ calls are not ended by a full stop right after their closing parenthesis: line 8:

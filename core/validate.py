@@ -1,16 +1,10 @@
-"""The checks with clingo, no LLM (not the composer's LLM: it only reads their results).
+"""The checks with clingo, no LLM.
 
-check_subtask: the code of one agent alone. It must parse, define every "visible", not define its "in" (no facts for
-it either), use only its "in", its "visible" and its own helper predicates, keep
-in the tuple of every #sum element and weak constraint (also #minimize/#maximize) the variables of its
-condition (equal tuples count once), and ground without errors or warnings ("in" declared with #defined).
-
-run_test: the tests of a subtask, run on its code once the checks pass: those of its library template (from
-dumbo-asp, core/library/tests.yaml), renamed as its writer applied the template, else those of the template designer.
-
-check_program: the composed program on the example. It must ground and be satisfiable (unsatisfiable
-when the expected output is UNSAT), and the expected output, when it lists atoms, must be an answer set.
-"""
+check_subtask: the code of a subtask alone: it parses, defines every visible and none of its in, uses only its
+predicates, keeps every condition variable in the tuples of #sum and weak constraints, and grounds cleanly.
+run_test: the tests of a subtask on its code (its library template's, renamed, else the generated ones).
+check_program: a program on the example: it grounds, is satisfiable (UNSAT when expected) and gives the expected
+answer set."""
 
 import re
 
@@ -71,12 +65,9 @@ def declared(signatures: list[str]) -> str:
 
 
 def read_test(obj: dict) -> dict:
-    """A test from its json (template designer) or yaml (core/library/tests.yaml): case, facts, and what the code must give
-    on them, on its visible: unsat (no answer set), exactly (in every answer set, the atoms of the predicates written are
-    exactly these), contains (atoms every answer set contains), count ({predicate: N} in every answer set), answers
-    (all the answer sets, one string of atoms each; with #minimize/#maximize the optimal ones); none of them: an
-    answer set must exist. template: the library template on whose predicates it is written. ValueError for an atom
-    or a number that cannot be read."""
+    """A test from json or yaml: case, facts, and what the code must give on its visible (unsat, exactly, contains,
+    count, answers; none: an answer set exists). template: the library template it is written on. ValueError when an
+    atom or a number cannot be read."""
     test = {"case": str(obj.get("case") or "").strip(), "facts": to_ascii(text_of(obj.get("facts"))).strip()}
     if str(obj.get("unsat")).lower() == "true":
         test["unsat"] = True
@@ -93,7 +84,7 @@ def read_test(obj: dict) -> dict:
 
 
 def test_text(test: dict) -> str:
-    """A test as the writers and the outputs show it."""
+    """A test as the agent and the outputs show it."""
     case = f"{test['case']}: " if test.get("case") else ""
     return f"{case}facts {test['facts'] or '(none)'}; it must have {wanted(test)}"
 
@@ -117,7 +108,7 @@ def wanted(test: dict) -> str:
 
 
 def run_test(subtask: Subtask) -> str:
-    """The tests of a subtask on its code (those of a library template renamed as the writer applied it,
+    """The tests of a subtask on its code (those of a library template renamed as the agent applied it,
     runnable_tests): "" when they pass (or there is none), else what failed."""
     return "; ".join(f for t in runnable_tests(subtask)[0] if (f := test_failure(subtask, t)))
 
@@ -143,9 +134,7 @@ def test_failure(subtask: Subtask, test: dict) -> str:
 
 
 def broken(test: dict, status: str, answers: list[set], more: bool = False) -> str:
-    """How the answer sets of a run break a test ("" when they do not). With "answers" the answer sets it gives, all of
-    them (more: it gave TEST_MODELS, there may be others), must be exactly the expected ones: no answer set when they
-    are []."""
+    """How the answer sets of a run break a test ("" when they do not); with answers, they must be exactly those."""
     if "answers" in test:
         expected, got = {frozenset(a) for a in test["answers"]}, {frozenset(a) for a in answers}
         missing, extra = expected - got, got - expected
@@ -174,7 +163,7 @@ def broken(test: dict, status: str, answers: list[set], more: bool = False) -> s
 
 def runnable_tests(subtask: Subtask) -> tuple[list[dict], list[str]]:
     """The tests to run on the code of a subtask, and why some are not run: a test of a library template (on the
-    template's predicates) is renamed as the writer's __apply_template__ call renames them (on_subtask)."""
+    template's predicates) is renamed as the agent's __apply_template__ call renames them (on_subtask)."""
     tests, notes = [], []
     for test in subtask.tests:
         found = on_subtask(test, subtask) if test.get("template") else test
@@ -183,7 +172,7 @@ def runnable_tests(subtask: Subtask) -> tuple[list[dict], list[str]]:
 
 
 def on_subtask(test: dict, subtask: Subtask) -> dict | str:
-    """A test of a library template on the predicates of the subtask, renamed as the writer's call renames the
+    """A test of a library template on the predicates of the subtask, renamed as the agent's call renames the
     template's, or why it is not run: one of its predicates is not renamed onto an In/Visible (an adapter connects it)."""
     pairs = template_pairs(subtask.applied or subtask.code, test["template"])
     facts = atoms_of(test["facts"])
@@ -230,14 +219,14 @@ def check_program(program: str, facts: str, expected: str, output: list[str]) ->
     if result["error"]:
         return [f"clingo error: {result['error']}"], report
     if result["status"] == "UNKNOWN" and result["messages"][:1] == [f"grounding over {EXAMPLE_GROUND} s"]:
-        report["grounded"] = ground_counts(program + "\n" + facts)  # which rules ground too much, for their writers
+        report["grounded"] = ground_counts(program + "\n" + facts)  # which rules ground too much
         return [f"the grounding takes more than {EXAMPLE_GROUND} s: the program grounds too many atoms (it does not scale)"], report
     if not facts:
         return [], report
     errors = example_errors(program + "\n" + facts, expected, output, result, report, optimize)
     stopped = result["status"] == "UNKNOWN" or (optimize and result["status"] == "SAT" and not result["answers"])
     if errors and stopped and "no answer" not in result["messages"]:  # the solving was stopped: the search is too large
-        report["slow"] = result.get("stats") or "-"  # for the writers of the subtasks that guess (composer too_slow)
+        report["slow"] = result.get("stats") or "-"  # for the subtasks that guess
         errors.append(f"the solving takes more than {SOLVE_EXAMPLE} s and is stopped"
                       + (f"; clingo's statistics of that run: {result['stats']}" if result.get("stats") else ""))
     return errors, report
@@ -269,9 +258,8 @@ def judged(judge, result: dict, report: dict) -> list[str]:
 
 
 def expected_errors(code: str, expected: str, result: dict, report: dict, optimize: bool) -> list[str]:
-    """Whether the expected output is an answer set (with the same cost when optimizing); sets report["match"].
-    When optimizing, the costs are compared only when both runs proved their optimum in time; else the match is
-    None (not verified) and report["note"] says so: an optimum not proven in time is not an error of the program."""
+    """Whether the expected output is an answer set, with the same cost when optimizing (sets report["match"]); an
+    optimum not proven in time leaves match None, with a note."""
     forced = run_limited(code, models=0 if optimize else 1, timeout=SOLVE_EXAMPLE, ground_limit=EXAMPLE_GROUND)
     got = " ".join(result["answers"][-1]) if result["answers"] else "-"
     if forced["status"] == "UNKNOWN":  # not decided in time: not a proof that it is not an answer set

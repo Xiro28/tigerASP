@@ -1,16 +1,14 @@
-"""python run.py FOLDER COMMAND: run a command of the agent of tigerASP v4 on the folder of a problem (problem.md and
-the instances, instances/*.lp; everything the agent does is saved in it, see core/folder.py).
+"""python run.py FOLDER COMMAND: a command of the agent of tigerASP v4 on the folder of a problem (core/folder.py).
 
-    python run.py FOLDER solve                 a whole round of the agent, up to a final encoding (also wrong)
-    python run.py FOLDER decompose             only the decomposition of problem.md
-    python run.py FOLDER code                  the final encoding, from the decomposition if there is one, else from problem.md
-    python run.py FOLDER run [--encoding-n=K]  the instances on encoding K (1..n; default the last one)
+    python run.py FOLDER solve                 a whole round, up to a final encoding (also wrong)
+    python run.py FOLDER decompose             only the decomposition
+    python run.py FOLDER code                  the final encoding: from the decomposition if any, else direct
+    python run.py FOLDER run [--encoding-n=K]  the instances on encoding K (default the last one)
 
-    --votes N          how many times a decision by vote is asked (default 3)
+    --votes N          the votes on the plans (default 3)
     --workers FILE     the LLM servers and the strategy (workers.example.json); default: the LLM of the .env
 
-The console (chat.py) runs these commands, in the background.
-"""
+The console (chat.py) runs these commands in the background."""
 
 import argparse
 import json

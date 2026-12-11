@@ -1,25 +1,21 @@
-"""The folder of a problem: the only state of the agent. At every step the agent reads it again; every artifact is
-saved in it.
+"""The folder of a problem: the only state of the agent.
 
     problem.md                  the problem
-    instances/<name>.lp         the instances (facts); instances/<name>.expected: what one must give (UNSAT: none), if known
-    .checker                    (bench) the benchmark folder whose checker judges the instances (any accepted answer set)
-    analysis.json               the first choice: {"decompose": true/false, "why": ...}
-    encodings/encoding_K.lp     the encodings, numbered from 1; encoding_K.json: its step, phase, state, strategy,
-                                conversation
-    runs/encoding_K.json        how encoding K ran on the instances (support/runner.py)
-    failures.json               the attempts that ran with wrong results: [{"id": "F1", "encoding", "phase", "subtask", "text"}]
-    votes/vote_K.json           the decisions by vote (core/vote.py)
-    subtasks/decomposition.json the decomposition (output, reviews); subtasks/S1.json one per subtask; chosen.json
-    notes/                      the agent's notes; notes/<where>.md the analysis (ANALYZE) of the direct encoding, the
-                                final encoding or a subtask (S1.md)
-    templates/S1.lp             the template of an implemented subtask; S1.tests.yaml its tests; S1.json its tests' results
-                                and measurements
-    conversations/NNN_step.json every conversation with the LLM, in order
-    history.jsonl               the commands and actions, one json per line (the debugger shows them live)
-    live.jsonl                  the progress events of the LLM (support/progress.py) while a command runs
-    running.json                the command running now (pid, command, start); terminal.log its output
-"""
+    instances/<name>.lp         the instances; <name>.expected: what one must give (UNSAT: none), if known
+    .checker                    (bench) the folder whose checker judges the instances
+    encodings/encoding_K.lp     the encodings, from 1; encoding_K.json: step, phase, state, strategy, conversation
+    runs/encoding_K.json        how encoding K ran (support/runner.py)
+    kept.json                   the best encoding so far: the one the round ends with
+    failures.json               the failed attempts: [{"id": "F1", "encoding", "phase", "subtask", "text"}]
+    votes/vote_K.json           the votes on the plans (core/vote.py)
+    subtasks/                   decomposition.json, S1.json one per subtask, chosen.json
+    notes/<where>.md            the plan of the direct encoding, the final encoding or a subtask
+    templates/S1.lp             a subtask's template; S1.tests.yaml its tests; S1.json their results
+    conversations/NNN_step.json every conversation with the LLM
+    history.jsonl               the commands and actions (the page and the console show them)
+    live.jsonl                  the progress events of the LLM while a command runs
+    running.json                the command running now; terminal.log its output
+    analysis.json               (v2) the first choice, still shown by the page"""
 
 import json
 import threading
@@ -55,8 +51,7 @@ class Folder:
         return {f.stem: f.read_text(encoding="utf-8") for f in sorted((self.path / "instances").glob("*.lp"))}
 
     def expected(self, name: str):
-        """What instance name must give: the checker of the benchmark (a function of an answer set, .checker), its
-        .expected text (UNSAT, or the atoms of the solution), else "" (any answer set)."""
+        """What an instance must give: the benchmark's checker, its .expected text, else "" (any answer set)."""
         checker = self.path / ".checker"
         benchmark = Path(checker.read_text(encoding="utf-8").strip()) if checker.exists() else None
         if benchmark and (benchmark / "instances" / f"{name}.in").exists():
@@ -103,18 +98,18 @@ class Folder:
         return file.read_text(encoding="utf-8") if file.exists() else None
 
     def keep(self, k: int) -> None:
-        """Encoding k is the one the round ends with (kept.json): the best so far (agent.py keep_best)."""
+        """Encoding k is the one the round ends with (kept.json)."""
         self.write_json("kept.json", {"encoding": k})
 
     def kept(self) -> int | None:
-        """The encoding the round ends with: the one kept (the best), else the last one (None when there is none)."""
+        """The encoding the round ends with: the one kept, else the last one (None when there is none)."""
         found = self.encodings()
         return (self.read("kept.json") or {}).get("encoding") or (found[-1] if found else None)
 
     # ------------------------------------------------------------ attempts, failures, votes
 
     def failures(self, phase: str | None = None, subtask: str | None = None) -> list[dict]:
-        """The failures (attempts that ran with wrong results), of one phase and subtask when given."""
+        """The failed attempts, of one phase and subtask when given."""
         found = self.read("failures.json") or []
         return [f for f in found if (phase is None or f["phase"] == phase) and (subtask is None or f.get("subtask") == subtask)]
 
@@ -128,8 +123,7 @@ class Folder:
         return failure
 
     def attempts_text(self, phase: str, subtask: str | None = None, since: int = 0) -> str:
-        """The attempts done and the strategies that failed, as every new attempt is told: those after the first
-        since ones (the failures since the last plan of the agent)."""
+        """The attempts and the failed strategies, as every new attempt is told: those after since."""
         found = self.failures(phase, subtask)
         if not found[since:]:
             return f"Attempts done: {len(found)}."
@@ -137,7 +131,7 @@ class Folder:
         return f"Attempts done: {len(found)}. List of failures{' since your last plan' if since else ''}:\n" + "\n".join(lines)
 
     def add_vote(self, vote: dict) -> int:
-        """Save a decision by vote; its number."""
+        """Save a vote; its number."""
         with _lock:
             k = len(list((self.path / "votes").glob("vote_*.json"))) + 1
             self.write_json(f"votes/vote_{k}.json", vote | {"vote": k, "time": round(time.time())})
@@ -194,8 +188,7 @@ class Folder:
         return path
 
     def event(self, kind: str, text: str, echo: bool = True, **fields) -> None:
-        """An action of the agent or of the framework, appended to history.jsonl, and sent as a progress event unless
-        echo is false (the tool calls, which core/conversation.py sends already)."""
+        """An action, appended to history.jsonl and sent as a progress event unless echo is false."""
         fields = {k: v for k, v in fields.items() if v is not None}
         record = {"time": round(time.time(), 2), "kind": kind, "text": " ".join(str(text).split())[:2000]} | fields
         with _lock, (self.path / "history.jsonl").open("a", encoding="utf-8") as f:

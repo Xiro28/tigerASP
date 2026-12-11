@@ -1,18 +1,11 @@
-"""Ask the LLM: Ollama native API (context size settable) or any OpenAI-compatible endpoint.
+"""Ask the LLM: the Ollama native API or any OpenAI-compatible endpoint.
 
-Answers can be cached on disk (LLM_CACHE: an SQLite file, default cache/llm.sqlite; "off" turns it off): table calls, one
-row per call (key, model, kind, tokens, seconds, saved, record), its key the hash of model, temperature, seed, reasoning
-setting (think) and prompt (system and user message, or the messages and tools of a turn), record the whole call as
-JSON. The same call with the same key returns the saved answer without asking the LLM. Empty answers (timeouts) are not
-saved. To look inside: sqlite3 cache/llm.sqlite "select model, kind, tokens, seconds, saved from calls limit 10".
-
-Usage: every call that reaches the server adds a record to LLM.usage (the tag the caller set, the tokens read and
-generated, the seconds, whether it was cut or came back empty); the caller adds its own times there too (timed: the
-tools and the runs of the agent). Copies of an LLM (dataclasses.replace) share the list: support/stats.py sums it.
-
-prompt(role, part, **fill) reads a prompt of a role (core/prompts/<role>/<part>.md, one folder per role); call(ask, system, text)
-asks and returns the answer with the exchange to record {system, sent, answer, result}, the format of llm_calls.txt.
-"""
+Cache (LLM_CACHE, an SQLite file; off: none): one row per call, keyed by model, sampling, think and prompt; the same
+call returns the saved answer. Empty answers are not saved.
+Usage: every call adds a record to LLM.usage (tag, tokens, seconds, cut or empty), shared by the copies of an LLM;
+support/stats.py sums it.
+prompt(role, part, **fill) reads core/prompts/<role>/<part>.md; call(ask, system, text) asks and gives the exchange
+to record."""
 
 import hashlib
 import json
@@ -55,7 +48,7 @@ STREAM_EVERY = 4  # seconds between two progress events of a streamed answer
 
 
 REPAIRS = 3  # stray characters removed, at most, from the arguments of a tool call the server could not read
-SERVER_RETRIES = (30, 120, 300)  # seconds waited before sending a call again after the server failed (laia-1 went down for minutes)
+SERVER_RETRIES = (30, 120, 300)  # seconds waited before sending a call again after a server failure
 
 
 UNREADABLE = ("error parsing tool call", "XML syntax error")  # Ollama could not read a tool call: gpt-oss's JSON, qwen's XML
@@ -67,12 +60,8 @@ def unreadable(error: str) -> bool:
 
 
 class RejectedToolCall(RuntimeError):
-    """The server could not read a tool call of the LLM, so nothing ran (Ollama: "error parsing tool call: raw='...',
-    err=..." for gpt-oss; a 500 with "XML syntax error on line 331: unexpected EOF" for qwen3.8, which wrote a call that
-    never closed): raw, the arguments as the LLM wrote them ("" when the server does not give them); why, the server's
-    reason; partial, the message streamed before. Never sent again as it is: the same request gives the same broken
-    call (gpt-oss:120b on ball_sort, 2026-12-07: the same JSON with a stray ] in 2 of its 4 sends, then the problem
-    crashed; qwen3.8:27b on ball_sort, 2026-12-09: the same XML error at each of its 4 sends)."""
+    """The server could not read a tool call, so nothing ran: raw, the arguments as written ("" when not given); why,
+    the server's reason; partial, the message streamed before. Never sent again as it is: it comes back broken."""
 
     def __init__(self, error: str, partial: dict):
         super().__init__(f"the LLM server answered: {error}")
@@ -82,9 +71,8 @@ class RejectedToolCall(RuntimeError):
 
 
 def repaired_arguments(raw: str) -> dict | None:
-    """The arguments of a tool call the server could not read, repaired when the fault is a small one: control
-    characters inside a string (read as they are), text after the object, a stray ] or } or , where JSON does not allow
-    it (removed, at most REPAIRS times); None when they cannot be repaired into an object."""
+    """The arguments of a broken tool call, repaired when the fault is small (control characters, text after the
+    object, a stray ] } or , removed at most REPAIRS times); None when they cannot be."""
     text = raw.strip()
     for _ in range(REPAIRS + 1):
         try:
@@ -98,8 +86,7 @@ def repaired_arguments(raw: str) -> dict | None:
 
 
 def tool_of(args: dict, tools: list[dict]) -> str | None:
-    """The one tool whose parameters these arguments are (all its required ones given, none it does not have); None
-    when no tool or more than one fits (the server's error gives the arguments, not the tool)."""
+    """The one tool these arguments fit (None when none or more than one)."""
     fits = []
     for tool in tools:
         params = tool.get("function", {}).get("parameters", {})
@@ -129,17 +116,15 @@ def server_said(error: Exception) -> str:
 
 
 def server_failed(error: Exception) -> bool:
-    """The error comes from the server, not from the call: the connection was lost or refused, the server answered
-    5xx (502 from the proxy of laia-1), or it broke off its answer with an error (EOF)."""
+    """Whether the error comes from the server (connection lost or refused, 5xx, a broken stream), not the call."""
     if isinstance(error, httpx.HTTPStatusError):
         return error.response.status_code >= 500
     return isinstance(error, httpx.TransportError) or str(error).startswith("the LLM server answered")
 
 
 def streaming(parts: dict, tokens: int, start: float) -> float:
-    """A progress event on a streamed answer: tokens so far, their rate, whether the LLM reasons or writes the
-    answer, and its last words; thought and wrote: the reasoning and the answer that came since the last event (the
-    page puts them together into the whole text of the call). The time it was sent."""
+    """A progress event on a streamed answer: tokens, rate, reasoning or answer, its last words; thought and wrote,
+    what came since the last event. The time it was sent."""
     answering = bool(parts["content"] or parts["tool_calls"])
     tail = " ".join("".join((parts["content"] if answering else parts["thinking"])[-60:]).split())[-220:]
     seconds, told = time.time() - start, parts.setdefault("told", {"thinking": 0, "content": 0})
@@ -155,12 +140,8 @@ FIELD = re.compile(r"\{(\w+)\}")  # {name} in a prompt: another file of the role
 
 
 def prompt(role: str, part: str = "system", **fill) -> str:
-    """A prompt of a role: core/prompts/<role>/<part>.md (system.md is the system prompt, the others are messages or
-    pieces of it), read at every call so that it can be edited between runs. In the text, {name} becomes:
-    - core/prompts/<role>/<name>.md when fill[name] is true (its own {fields} filled the same way), else nothing;
-    - fill[name] when it is a value (text);
-    - core/prompts/clingo.md for {clingo}.
-    Other braces are left as they are."""
+    """A prompt: core/prompts/<role>/<part>.md, read at every call. {name} becomes the file <name>.md of the role when
+    fill[name] is true (else nothing), fill[name] when it is text, clingo.md for {clingo}; other braces stay."""
     folder = PROMPTS / role
 
     def filled(text: str) -> str:
@@ -184,10 +165,8 @@ def call(ask, system: str, text: str) -> tuple[str, dict]:
 
 
 def without_old_reasoning(messages: list[dict]) -> list[dict]:
-    """The messages of a conversation with tools as they are sent: the reasoning of every message but the last
-    assistant turn is left out (also the reasoning kept on the result of the agent's think tool). The server puts it
-    back into the prompt (Qwen keeps the reasoning of the turns after the last user message): in v39 a writer's
-    conversation grew by its whole reasoning at each run_code, to 108k tokens and 11 minutes a call in 8 turns."""
+    """The messages as sent: the reasoning of every message but the last assistant turn is left out (the server
+    would put it back into the prompt)."""
     last = max((i for i, m in enumerate(messages) if m.get("role") == "assistant"), default=-1)
     return [{k: v for k, v in m.items() if k not in ("thinking", "reasoning_content")} if i != last else m
             for i, m in enumerate(messages)]
@@ -232,7 +211,7 @@ class LLM:
     top_k: int = 20
     num_ctx: int = 32768
     timeout: float = 600.0
-    max_tokens: int = 0  # tokens of an answer, reasoning included (0: no limit); MAX_TOKENS=8192 since 2026-12-09
+    max_tokens: int = 0  # tokens of an answer, reasoning included (0: no limit)
     think: str = ""
     seed: int = 0
     cache: str = "cache/llm.sqlite"  # SQLite file of the cached answers, relative to tigerASP; "off": no cache
@@ -251,10 +230,8 @@ class LLM:
         return cls(**{name: type(getattr(cls, name))(env(var, default)) for name, (var, default, _) in ENV.items()})
 
     def ask(self, system: str, user: str, think: str | None = None, schema: dict | None = None) -> str:
-        """The answer text, without reasoning; "" when the LLM does not answer within the timeout.
-        think overrides THINK for this call (the decomposer asked again answers without reasoning).
-        schema: a JSON schema the answer must follow (structured output: the answer is that JSON).
-        From the cache when the same call (model, temperature, seed, think, prompt, schema) was already answered."""
+        """The answer text, without reasoning; "" on a timeout. think overrides THINK; schema: the JSON schema the
+        answer follows. From the cache when the same call was answered."""
         think = self.think if think is None else think
         key = self._key({"think": think, "system": system, "user": user} | ({"schema": schema} if schema else {}))
         saved = self._load(key, "answer")
@@ -291,8 +268,7 @@ class LLM:
         return db
 
     def _load(self, key: str, field: str):
-        """A saved answer (field "answer") or assistant message (field "message", a turn of a conversation); None when
-        the call is not in the cache."""
+        """A saved answer or assistant message; None when the call is not in the cache."""
         if not key:
             return None
         with closing(self._db()) as db:
@@ -318,11 +294,8 @@ class LLM:
         return strip_think(self._message(data)["content"] or "")
 
     def chat(self, messages: list[dict], tools: list[dict], think: str | None = None, schema: dict | None = None) -> dict:
-        """One turn of a conversation with tools (core/conversation.py): the assistant message, in the format of the
-        provider, with its tool calls if any; empty when the LLM does not answer within the timeout. think overrides
-        THINK for this turn (an empty final answer is asked again without reasoning); schema: a JSON schema the answer
-        must follow (a turn without tools).
-        From the cache when the same turn (model, temperature, seed, think, messages, tools, schema) was already answered."""
+        """One turn with tools: the assistant message, with its tool calls; empty on a timeout. think overrides THINK;
+        schema: the JSON schema of a turn without tools. From the cache when the same turn was answered."""
         think = self.think if think is None else think
         messages = without_old_reasoning(messages)
         call = {"think": think, "messages": messages, "tools": tools} | ({"schema": schema} if schema else {})
@@ -345,9 +318,8 @@ class LLM:
         return message
 
     def _rejected(self, error: RejectedToolCall, tools: list[dict]) -> dict:
-        """The turn whose tool call the server could not read: the call repaired, when its arguments can be
-        (repaired_arguments) and they fit one tool (tool_of), with "repaired" saying why it was broken; else the
-        message without it, with "rejected" (core/conversation.py turns tells the LLM to call it again)."""
+        """The turn whose tool call the server could not read: the call repaired when possible ("repaired"), else the
+        message without it ("rejected": the LLM is asked to call it again)."""
         self.calls += 1
         args = repaired_arguments(error.raw)
         name = tool_of(args, tools) if args is not None else None
@@ -380,8 +352,7 @@ class LLM:
         return self._ollama_body(messages, think) if self.provider == "ollama" else self._openai_body(messages, think)
 
     def _ollama_body(self, messages: list[dict], think: str) -> dict:
-        """The request for the Ollama native API; think: false/true, or low/medium/high for gpt-oss (which cannot
-        turn reasoning off: low is the least)."""
+        """The request for the Ollama native API; think: false/true, or low/medium/high (gpt-oss cannot turn it off)."""
         options = {"temperature": self.temperature, "seed": self.seed, "num_predict": self.max_tokens or -1,
                    "top_p": self.top_p, "top_k": self.top_k}
         options |= {"num_ctx": self.num_ctx} if self.num_ctx else {}  # NUM_CTX=0: the server's default (Ollama 0.40.11: the model's maximum)
@@ -395,10 +366,8 @@ class LLM:
         return body | ({"reasoning_effort": think} if think in ("low", "medium", "high") else {})
 
     def _send(self, url: str, body: dict) -> dict | None:
-        """The JSON answer of the server: streamed from Ollama (the same answer, with progress events while it comes),
-        in one piece from an OpenAI-compatible server; None when it does not answer within the timeout. When the server
-        fails (server_failed: the connection lost, a 5xx answer, an error in the stream) the call is sent again after
-        each wait of SERVER_RETRIES; then the error is raised (the run crashes)."""
+        """The JSON answer of the server, streamed from Ollama; None on a timeout. A server failure is retried after each
+        wait of SERVER_RETRIES, then raised."""
         for wait in (*SERVER_RETRIES, None):
             try:
                 return self._stream(url, body) if self.provider == "ollama" and self.stream != "0" else self._post(url, body)
@@ -415,9 +384,8 @@ class LLM:
                 time.sleep(wait)
 
     def _stream(self, url: str, body: dict) -> dict | None:
-        """The answer of the Ollama native API, streamed and put together as the API gives it in one piece ({message,
-        done_reason, prompt_eval_count, eval_count}); every STREAM_EVERY seconds a progress event says how far the
-        LLM is (tokens so far, reasoning or answer, its last words). None after self.timeout seconds in all."""
+        """The streamed answer of Ollama, put together as one; a progress event every STREAM_EVERY seconds. None after
+        the timeout."""
         start, parts = time.time(), {"content": [], "thinking": [], "tool_calls": []}
         told, tokens, last = start, 0, {}
         try:

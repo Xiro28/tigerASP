@@ -1,27 +1,12 @@
 """Run an encoding of the folder on its instances (the command run, and after every encoding the agent writes).
 
-The encoding is expanded by dumbo-asp (core/templater.py expand: the templates it applies, each rule with its origin),
-then run by clingo on every instance of the folder: grounding up to EXAMPLE_GROUND seconds, solving up to
-SOLVE_EXAMPLE. What it gives is compared with what the instance must give (core/validate.py, as the composer of v1 did:
-UNSAT, the atoms of the solution with the same cost when optimizing, or the checker of the contest), and measured:
-seconds of grounding and solving, ground rules, and the ground rules counted by predicate in GROUND_COUNT seconds
-(clingo --text), summed by origin (a subtask, a library template, the encoding's own rules, the instance), and for the
-encoding's own rules tied to the rules that make them, with their line, through the AST (own_rules): also without a
-decomposition the agent sees which of its rules make the grounding. The rules of the templates of the folder (tiger/S1)
-are tied the same way to their line in the template (template_rules): a run too large, or UNSAT, points to the rules of
-a template to fix, not only to the template.
+The encoding is expanded by dumbo-asp (core/templater.py), run by clingo on every instance (EXAMPLE_GROUND,
+SOLVE_EXAMPLE seconds), compared with what the instance must give (core/validate.py), and measured: seconds, ground
+rules, and ground rules by origin (a subtask, a library template, the encoding's own rules, the instance), tied to the
+rules and lines that make them (own_rules, template_rules). When it is UNSAT but must have an answer set, the run
+says without which constraints it has one (unsat_causes) and what each lacks (missing).
 
-When the program is UNSAT on an instance that must have an answer set, its constraints are removed one at a time
-(unsat_causes) on the smallest such instance: the run says without which ones it has an answer set, with their line.
-Such a constraint is often only where the failure shows (the goal: every bulb on), so for the first ones the run also
-says what it lacks (missing): its variables' values in an answer set of the program without it, each atom its negated
-literals need there, whether any answer set derives it, what its predicate derives, and what the rules defining it
-read. On 2026-12-10 (v3p) robeep's final encodings were UNSAT for "every bulb on"; the cause, col(C) :- grid_size(_,C).
-defining only the last column, so the robot never moved, was never found in 5 DEBUG steps.
-
-The outcome of the run: error (clingo or dumbo-asp cannot run it: it does not count as an attempt), wrong (it runs, but
-on some instance it is wrong, too large or too slow: an attempt), correct.
-"""
+The outcome: error (it cannot run: not an attempt), wrong (wrong, too large or too slow somewhere: an attempt), correct."""
 
 import re
 from collections import Counter
@@ -58,9 +43,7 @@ def run_encoding(folder: Folder, k: int) -> dict:
 
 
 def on_instance(program: str, facts: str, expected, origins: dict[str, str], rules: dict | None = None, inside: list | None = None) -> dict:
-    """The run of the program on one instance: its outcome against what it must give, and its measurements. rules: the
-    encoding's own rules by the predicate of their ground rules (own_rules), for the heaviest of them; inside: the rules
-    of the templates (template_rules), for the heaviest of them."""
+    """The run on one instance: its outcome and its measurements, with the heaviest own rules and template rules."""
     optimize = "#minimize" in program or "#maximize" in program or ":~" in program
     result = run_limited(program + "\n" + facts, models=0 if optimize else 3, timeout=SOLVE_EXAMPLE, ground_limit=EXAMPLE_GROUND)
     found = {"status": result["status"], "answer": (result["answers"] or [[]])[-1][:60], "ground_s": result.get("times", {}).get("ground"),
@@ -93,11 +76,8 @@ def first_unsat(instances: dict[str, dict], facts: dict[str, str]) -> str | None
 
 
 def unsat_causes(program: str, facts: str, origins: dict[str, str], rules: dict, inside: list | None = None) -> dict:
-    """Why the program is UNSAT on an instance that must have an answer set: its constraints (rules with an empty head,
-    from the AST of the program with its templates expanded) removed one at a time, the program run again without each;
-    found: those without which it has an answer set, each with its text, its line in the encoding when it is one of the
-    encoding's own rules (rules: own_rules), else the template it comes from, with its line there when found (inside:
-    template_rules); tried: the constraints removed, of: all."""
+    """Why the program is UNSAT on an instance that must have an answer set: its constraints removed one at a time;
+    found, those without which it has one, each with its text and line (in the encoding or in its template); tried; of."""
     statements: list = []
     try:
         ast.parse_string(program, statements.append)
@@ -121,11 +101,8 @@ def unsat_causes(program: str, facts: str, origins: dict[str, str], rules: dict,
 
 
 def missing(statements: list, i: int, facts: str) -> dict:
-    """What constraint i lacks, in the program without it (no #show, no optimization: every atom seen): violated, the
-    values of its variables in one answer set where its body holds; needed, for each of its negated atoms there: the
-    atom ("_" for an anonymous argument), whether some answer set derives it (brave consequences, complete when they
-    were all found in UNSAT_SECONDS), the atoms of its predicate derived, and the predicates the rules defining it read,
-    with their atoms derived. {} when it cannot be traced."""
+    """What constraint i lacks, in the program without it: its variables' values in an answer set where its body
+    holds, and for each negated atom whether some answer set derives it (traced). {} when it cannot be traced."""
     skip = (ast.ASTType.ShowSignature, ast.ASTType.ShowTerm, ast.ASTType.Minimize)
     kept = [s for j, s in enumerate(statements) if j != i and s.ast_type not in skip]
     rest = "\n".join(map(str, kept)) + "\n" + facts
@@ -161,9 +138,8 @@ def substituted(text: str, values: dict[str, str]) -> str:
 
 
 def traced(atom: str, derived: set[str], statements: list) -> dict:
-    """An atom a violated constraint needs: whether it is derived (an anonymous argument matches any), the atoms of its
-    predicate derived, the rules defining it (0: only the instance gives it) and the predicates they read with their atoms
-    derived."""
+    """An atom a violated constraint needs: whether it is derived, the atoms of its predicate, the rules defining it
+    and what they read."""
     name = atom.split("(")[0].strip()
     arity = len(split_arguments(atom[len(name) + 1:-1])) if "(" in atom else 0
     pattern = re.escape(atom.replace(" ", ""))
@@ -243,9 +219,8 @@ def by_origin(counts: Counter, origins: dict[str, str], facts: str) -> dict[str,
 
 
 def own_rules(code: str) -> dict[str, list[tuple[int, str]]]:
-    """The encoding's own rules (not its __apply_template__ calls), from its AST, by the key its ground rules are counted
-    with (core/asp.py ground_counts): the predicates of the head, ":-p" for a constraint on each predicate p of its body.
-    Each rule as (line in the file, text). {} when the code does not parse."""
+    """The encoding's own rules (not its template calls) by the key of their ground rules (core/asp.py ground_counts),
+    each as (line, text). {} when the code does not parse."""
     found: dict[str, list[tuple[int, str]]] = {}
 
     def add(statement) -> None:
@@ -275,12 +250,8 @@ def plain(text: str) -> str:
 
 
 def template_rules(code: str, templates: dict[str, str]) -> list[dict]:
-    """The rules of the folder's templates the encoding applies (tiger/S1), read from the template itself, as cat shows
-    it: [{"template": S1, "line": its line there, "rule": the rule as the template writes it, "keys": the keys its ground
-    rules are counted with (as own_rules), in the names of the run, "applied": the rule with the call's renamings}].
-    The run's names are the call's renamings of the template's in and visible predicates; a local predicate keeps the
-    template's name (the run's counts and rules are read with plain). A call of a library template inside the template
-    stands for the predicates it renames."""
+    """The rules of the folder's templates the encoding applies, as cat shows them: template, line, rule, the keys
+    of their ground rules in the run's names, and the rule with the call's renamings."""
     found = []
     for m in CALL.finditer(code):
         name, call = m.group(1), m.group(0)

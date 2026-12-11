@@ -1,26 +1,8 @@
-"""Decomposer: splits the problem into independent subtasks, as the decomposer of tigerASP v1, and the agent decides
-what to do with them (core/decomposition.py).
-
-Each subtask has goal, description, in and visible (the predicates it reads and defines, with neutral names), and,
-with the library, the templates of the library that implement it (found with the tool search_templates,
-core/template_search.py). As in v1, the decomposer also wires the subtasks, before any code: "rename" maps each in and
-visible onto a predicate of the problem, "adapters" are rules that give an in from the instance (another form, a pair,
-a step more) or connect two subtasks (the next state onto the state); a subtask with the pattern of another one is
-written {"reuse": "S1", "rename": ..., "adapters": ...}: S1's template applied again with its own wiring. The wiring
-is checked in code (connection_issues: every in and visible renamed, every in given by the instance, a subtask or an
-adapter, one arity per predicate, adapters that run, every output defined) and an answer with issues is asked again;
-the final encoding starts with this wiring (core/decomposition.py wiring). On 2026-12-10 (v3n) the final encodings
-wrote the adaptation themselves, after the templates: robeep passed pos/3 to a template of pos/2 and never connected
-its next_pos, UNSAT on every instance, while v1, wired by the decomposer, was 10/10.
-
-The answer (format in core/prompts/decomposer/system.md) also gives the output predicates to show. It is asked again,
-with the reason, when it cannot be read. Then a checker reviews it in rounds (DECOMPOSER_REVIEWS at most; 0: no
-check), in a conversation of its own:
-1. each subtask alone (core/prompts/decomposer_checker/system.md): only the problem and that subtask, OK or its issues;
-2. the whole (core/prompts/decomposer_checker/whole.md), headed by those evaluations: OK, or the whole corrected
-   decomposition, which replaces the previous one (kept when it cannot be read) and is checked again.
-The correction is asked with the decomposer's system prompt, so it keeps its format (and the template search).
-"""
+"""Decomposer (from tigerASP v1): splits the problem into neutral subtasks (goal, description, in, visible, library
+templates) and wires them: rename maps each in and visible onto a predicate of the problem, adapters give an in in
+another form or connect two subtasks, reuse applies a subtask's template again. The wiring is checked in code
+(connection_issues) and an answer with issues, or one that cannot be read, is asked again. Then the checker reviews
+it, up to DECOMPOSER_REVIEWS rounds: each subtask alone, then the whole, which it may correct."""
 
 import json
 import re
@@ -76,10 +58,9 @@ def system_prompt(templates: list | None = None) -> str:
 
 def decompose(ask, problem: str, retries: int = 1, reviews: int = 3, tools: LLM | None = None,
               templates: list | None = None, instance: list[str] | None = None) -> Decomposition:
-    """The decomposition, asked again with the reason while it cannot be read or its wiring does not connect, then
-    checked by the checker (at most reviews rounds). tools: the LLM, with which the turns are sent as messages; with
-    templates the decomposer (and the checker's correction) has the tool search_templates over them; instance: the
-    predicates the instances give (name/arity), for the check of the wiring."""
+    """The decomposition, asked again while it cannot be read or its wiring does not connect, then checked (reviews
+    rounds). tools: the LLM, for turns as messages; templates: search_templates over them; instance: the predicates
+    the instances give."""
     chat = {"ask": ask, "llm": tools, "system": system_prompt(templates if tools else None), "history": [], "exchanges": [],
             "instance": instance}
     if tools and templates:
@@ -102,8 +83,7 @@ def talk(chat: dict, text: str) -> tuple[Decomposition, dict]:
 
 
 def first_answer(chat: dict, text: str, retries: int) -> Decomposition:
-    """The first decomposition, asked again with the reason while it cannot be read (without reasoning after an empty
-    answer)."""
+    """The first decomposition, asked again with the reason while it cannot be read."""
     for _ in range(retries + 1):
         decomposition, exchange = talk(chat, text)
         if exchange["result"] == ["ok"]:
@@ -115,8 +95,8 @@ def first_answer(chat: dict, text: str, retries: int) -> Decomposition:
 
 
 def checked(checker: dict, problem: str, decomposition: Decomposition, rounds: int) -> Decomposition:
-    """The decomposition after the checker: each subtask alone, then the whole with those evaluations; the same when
-    it answers OK or when its correction cannot be read, else the corrected one (checked again, up to rounds)."""
+    """The decomposition after the checker: each subtask alone, then the whole; the corrected one is checked again,
+    up to rounds."""
     outcomes = []
     for _ in range(rounds):
         alone = [check_alone(checker, problem, s) for s in decomposition.subtasks]
@@ -162,8 +142,7 @@ def json_errors(answer: str) -> list[str]:
 
 
 def parse(answer: str) -> Decomposition:
-    """The decomposition written in an answer (empty parts when missing). A subtask that reuses another one takes its
-    goal, description, interface and templates."""
+    """The decomposition in an answer (empty parts when missing); a reuse takes the fields of its subtask."""
     answer = strip_think(answer)
     blocks = [read_json(block) for block in subtask_blocks(answer)]
     subtasks = [subtask_of(obj, k) for k, obj in enumerate((o for o in blocks if o.get("goal") or o.get("reuse")), 1)]
@@ -243,12 +222,8 @@ def names_of(signatures: list[str]) -> list[str]:
 
 
 def connection_issues(decomposition: Decomposition, instance: list[str] | None = None) -> list[str]:
-    """Why the subtasks do not connect (empty when they do), checked in code as in v1: every in/visible renamed onto a
-    predicate name; no two subtasks define the same predicate, none reads what it defines; a reuse names a subtask
-    written here; adapters parse, run and never define what a subtask defines or the instance gives; every in is given
-    by the instance, by a subtask or by an adapter (instance: the predicates the instances give; not checked without);
-    every output of the problem is defined by a subtask or an adapter; each predicate has one arity everywhere (the
-    instance, the renamed in/visible, the adapters)."""
+    """Why the subtasks do not connect (empty when they do): renames, one definer per predicate, none reads what it
+    defines, reuses, adapters that run, every in given, every output defined, one arity per predicate."""
     issues, defined_by, written = [], {}, {s.id for s in decomposition.subtasks if not s.reuse}
     for s in decomposition.subtasks:
         issues += [f'{s.id}: "rename" has no {n}: rename every in and visible onto the predicate of the problem it is applied on'

@@ -1,9 +1,5 @@
-"""Decision by vote (jev-like): a question asked VOTES times with a structured answer, a JSON schema holding one number,
-1..n; the option with the most votes wins ({"best": 2}: the second of the plans of a piece of code). Each vote is a
-call of its own, with the seed of the LLM + its number, so that the answers can differ (with a temperature above 0)
-and each one can be found again in the cache. A vote does not reason (think false): on 2026-12-09 gemma4 reasoned 10
-minutes on a vote, two of its three answers were cut by MAX_TOKENS and came back empty.
-"""
+"""The vote on the plans: a question asked VOTES times with a JSON schema of one number, 1..n; the most voted wins.
+Each vote has the seed of the LLM + its number, and does not reason."""
 
 import json
 from dataclasses import is_dataclass, replace

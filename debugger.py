@@ -1,19 +1,11 @@
-"""The web page of tigerASP v2 (debugger.html) and its server: the folders of the agent, each one as a graph of what it
-did and the commands run on it. It only shows: the commands are given from the console in the terminal (chat.py).
+"""The web page of tigerASP (debugger.html) and its server: each folder of the agent as a graph of what it did. It
+only shows: commands are given from the console (chat.py).
 
-    python debugger.py [--host 0.0.0.0] [--port 8502]   serve the page (login with WEB_TOKEN of the .env, tigerASP/.env
-                                                        else agentic-asp-solver/.env, else a random one printed at start)
+    python debugger.py [--host 0.0.0.0] [--port 8502]   login with WEB_TOKEN (.env), else a random one printed at start
 
-What the page asks (behind the token):
-- collections: where the folders are: the single runs (results/agent/) and every benchmark (results/bench/<time>/), with
-  its summary; folders: the problem folders of a collection; live: the folders where a command runs now;
-- graph: one folder as a graph: problem -> analysis -> encodings and votes -> decomposition -> subtasks -> final
-  encodings, with everything the agent saved (code, runs, failures, votes, tests, measurements), and the heat of every
-  encoding (support/heat.py: how many times each part of it changed in the encodings of its phase before it);
-- history: the commands and actions of a folder (history.jsonl) and what its LLM is doing now (live.jsonl);
-- file: a file of a folder (a conversation);
-- how: how tigerASP works now (docs/come_funziona.md) and its prompts.
-"""
+What the page asks: collections (single runs, benchmarks), folders, live, graph (problem -> encodings and votes ->
+decomposition -> subtasks -> final encodings, with everything saved and the heat of each encoding), history, file,
+how (docs/come_funziona.md and the prompts)."""
 
 import hmac
 import json
@@ -153,9 +145,8 @@ def folder_of(given: dict) -> Folder:
 
 
 def graph(given: dict) -> dict:
-    """A folder as a graph: the chain of what the agent did (problem, analysis, encodings, votes, decomposition, final
-    encodings, in the order they were made), the subtasks beside the decomposition, and the templates each final
-    encoding applies."""
+    """A folder as a graph: what the agent did in order, the subtasks beside the decomposition, and the templates each
+    final encoding applies."""
     folder = folder_of(given)
     decomposition = folder.decomposition()
     chain = chain_nodes(folder, decomposition)
@@ -249,9 +240,8 @@ def history(given: dict) -> dict:
 
 
 def llm_now(events: list[dict]) -> dict:
-    """The last LLM event with the whole text of the call under way (or just ended): its reasoning and its answer, put
-    together from the pieces of the streamed events (thought, wrote) since the call began: its event waiting, or the end
-    (answered) of the call before (the think tool's call has no event waiting)."""
+    """The last LLM event with the whole text of the call under way: its reasoning and answer, put together from the
+    streamed events since the call began."""
     last = len(events) - 1
     start = max((i + (e["status"] == "answered") for i, e in enumerate(events)
                  if e.get("status") == "waiting" or (e.get("status") == "answered" and i < last)), default=0)

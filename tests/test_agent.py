@@ -185,7 +185,7 @@ def test_once_the_plan_is_written_the_history_is_the_task_and_the_plan(folder):
     assert users[1].startswith("Result of cat:\n") and "This is the step PLAN" in users[2]  # PLAN still has what was read
     write = saved(folder, 1)  # after the plan: the history starts again from the task and the plan
     assert [m["role"] for m in write][:2] == ["system", "user"] and not any("Result of cat" in m["content"] for m in write)
-    assert "This step writes the encoding" in write[1]["content"] and "Your plan, written before" in write[1]["content"]
+    assert "This step writes the encoding" in write[1]["content"] and "Your plan (saved in" in write[1]["content"]
     assert ANALYSIS in write[1]["content"] and "Write the code now" in write[1]["content"]
     assert "Writing an encoding, step by step" in write[1]["content"] and folder.encoding_info(1)["state"] == "WRITE"
 
@@ -242,7 +242,7 @@ def test_after_wrong_results_debug_and_after_a_clingo_error_fix_with_their_proce
     assert Agent(folder, FakeLLM(codes=[WRONG, BROKEN, RIGHT])).solve() == 3
     assert [folder.encoding_info(k)["state"] for k in (1, 2, 3)] == ["WRITE", "DEBUG", "FIX"]
     task = next(m["content"] for m in saved(folder, 2) if m["role"] == "user")
-    assert "Your plan, written before" in task and ANALYSIS in task and "Finding why an encoding is wrong, step by step" in task
+    assert "Your plan (saved in" in task and ANALYSIS in task and "Finding why an encoding is wrong, step by step" in task
     assert "This is the step ANALYZE" not in task and "runs but gives wrong results" in task
     fix = json.dumps(saved(folder, 3))
     assert "Fixing a clingo error, step by step" in fix and "Fix the error, changing only what it needs" in fix

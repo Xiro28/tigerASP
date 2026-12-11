@@ -1,13 +1,6 @@
-"""The statistics of a run of the agent (bench.py): what it cost and what it did.
-
-From the usage of the LLM (core/llm.py: a record per call, tagged with the piece of code and the step, and per tool and
-run the agent timed): the tokens read (the prompt, the whole conversation sent again at every call) and generated
-(reasoning included), the pressure on the context window (the largest prompt of a call, against the window of the
-model), the seconds of each step (its calls, its tools, the runs of its code), the answers cut by MAX_TOKENS and the
-empty ones. From the folder of the run: whether the vote after the plan wrote the encoding directly or decomposed, after
-how many failed direct attempts it decomposed, and how often the subtasks were done again (a subtask implemented again
-after the failure of a final encoding was put on it, its conversations, its failed attempts, the tests checked again).
-"""
+"""The statistics of a benchmark run: from the LLM usage, tokens read and generated, the largest prompt against the
+context window, the seconds of each step, cut and empty answers; from the folder, whether and after how many direct
+attempts it decomposed, and how often subtasks were done again."""
 
 import json
 import re

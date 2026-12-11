@@ -1,27 +1,9 @@
-"""The conversations of the roles: converse (one turn of a role, with or without tools), talk (a turn with tools:
-the LLM calls them, gets their results and ends with an answer without tool calls), turns (that loop), and what a role
-keeps of its conversation (kept; a writer keeps less, written).
+"""The conversations of the decomposer, its checker and the test generator: converse (one turn of a role, with
+or without local tools), talk and turns (the LLM calls tools until it answers without one), and what a role keeps
+of its conversation (kept).
 
-Writer: the most of its tokens were the attempts it ran with run_code inside one turn, each sent again with every
-later call. With latest (the writers) only its last tool call and result stay in the turn (the code it ran last and
-what the checks said of it), and between its turns it keeps its subtask (the first message), the last message it
-got and its last answer, without the tool calls of that turn (written). With WRITER_THINK=plan a writer reasons only
-at the first call of each turn (the strategy); its calls after a tool result go without reasoning (planned): in the
-cache of 2026-12-01 the calls after a run_code were 56% of the writers' time, and the longest one reasoned 90k tokens.
-
-The rest of this text is about the tools of a writer:
-
-Every writer has local tools, run here: run_code (core/agent.py: the checks, the test of the subtask and the
-example on its code), and expand_template for a writer that applies a template. With mcp (--mcp) it also has the
-tools of mcp-solver-asp (MCP server over stdio): talk(llm, system, text, preload, local, mcp=True) starts the server (MCP_SOLVER_COMMAND and MCP_SOLVER_ARGS, as in
-agentic-asp-solver), adds the preload items to its model (the example facts and the code of the earlier subtasks),
-gives the LLM the tools and runs the conversation: the LLM calls tools, gets their results and ends with an answer
-without tool calls. local: tools run here and not by the server, {name: (description, function of a "code"
-string)}, e.g. expand_template for a writer that applies a template; (description, function, argument) names the string
-argument otherwise (search_templates of the decomposer: keywords). After TOOL_CALLS turns with tool calls it is asked for its final answer without tools.
-One server per conversation, so parallel runs share nothing. The answer is read as the answer of a plain call
-(core/llm.py call); the exchange records every tool call and result.
-"""
+Left from v1, unused by the agent: the writers (latest, written, latest_call, planned with WRITER_THINK) and the
+tools of mcp-solver-asp (--mcp: MCP_SOLVER_COMMAND, MCP_SOLVER_ARGS)."""
 
 import asyncio
 import json
@@ -46,9 +28,8 @@ EMPTY = ("Your answer was empty: everything stayed in your reasoning. Answer now
 def talk(llm: LLM, system: str, text: str, preload: list[str], local: dict | None = None,
          history: list[dict] | None = None, mcp: bool = True, last: str = LAST, empty: str = EMPTY,
          latest: bool = False) -> tuple[str, dict]:
-    """The final answer of the LLM and the exchange to record {system, sent, answer, result}, as call() gives.
-    history: the conversation so far (without the system message), continued with text and updated in place; the
-    reasoning of the earlier turns is dropped (it would fill the context), their answers and tool calls are kept."""
+    """The final answer and the exchange to record, as call() gives. history (without the system message) is
+    continued in place; the reasoning of earlier turns is dropped."""
     earlier = (written if latest else kept)(list(history or []))
     if mcp:
         answer, messages = asyncio.run(with_mcp_solver(llm, system, text, [p for p in preload if p.strip()], local or {}, earlier, latest))
@@ -63,19 +44,16 @@ def talk(llm: LLM, system: str, text: str, preload: list[str], local: dict | Non
 
 
 def kept(history: list[dict]) -> list[dict]:
-    """What a role keeps of its conversation before a new turn (CONVERSATION): "last" (default): its first message (the
-    task: the problem, the subtask, the program) and its last turn (the last message sent, with the tool calls and the
-    answer that followed), the turns between dropped; "all": every turn (until v50)."""
+    """What a role keeps before a new turn: with CONVERSATION=last its first message and its last turn; with all,
+    everything."""
     starts = [i for i, m in enumerate(history) if m.get("role") == "user"]
-    if env("CONVERSATION", "last") == "all" or len(starts) <= 2:  # last: a role keeps its task and last turn; all: every turn
+    if env("CONVERSATION", "last") == "all" or len(starts) <= 2:  # last: a role keeps its task and last turn; all: everything
         return history
     return history[:1] + history[starts[-1]:]
 
 
 def written(history: list[dict]) -> list[dict]:
-    """What a writer keeps of its conversation before a new turn (CONVERSATION=last): its subtask (the first message),
-    the last message it got and its last answer (its code), without the tool calls between; all of it with
-    CONVERSATION=all."""
+    """What a writer keeps before a new turn: its first message, the last one it got and its last answer."""
     starts = [i for i, m in enumerate(history) if m.get("role") == "user"]
     if env("CONVERSATION", "last") == "all" or not starts:
         return history
@@ -85,8 +63,7 @@ def written(history: list[dict]) -> list[dict]:
 
 
 def latest_call(messages: list[dict], start: int) -> None:
-    """Inside a turn begun at start (the writer's message), only the last tool call and its results stay: the earlier
-    calls of the turn (code it ran before, and what the checks said of it) are dropped, in place."""
+    """Inside a turn begun at start, drop every tool call but the last one, in place."""
     calls = [i for i in range(start, len(messages)) if messages[i].get("role") == "assistant" and messages[i].get("tool_calls")]
     if len(calls) > 1:
         del messages[start:calls[-1]]
@@ -100,10 +77,8 @@ PLAIN_EMPTY = "Your answer was empty: everything stayed in your reasoning. Answe
 
 def converse(ask, llm, system: str, history: list[dict], text: str, local: dict | None = None, last: str = LAST,
              empty: str = PLAIN_EMPTY) -> tuple[str, dict]:
-    """One turn of a role's conversation: the answer to text and the exchange to record; history (the conversation
-    so far, without the system message) is continued with this turn, in place. With an LLM that chats (llm) the
-    earlier turns are sent as they were, as messages, with the local tools if any; with a plain ask(system, user) (the
-    fake LLMs of the tests) they are written in one message (llm.earlier)."""
+    """One turn of a role: the answer and the exchange to record; history is continued in place. A chat LLM gets the
+    earlier turns as messages; a plain ask (the fakes of the tests) gets them in one message."""
     if llm is not None and hasattr(llm, "chat"):
         return talk(llm, system, text, [], local or {}, history, mcp=False, last=last, empty=empty)
     history[:] = kept(history)
@@ -112,19 +87,18 @@ def converse(ask, llm, system: str, history: list[dict], text: str, local: dict 
     return answer, exchange
 
 
-# ---------------------------------------------------------------- the MCP solver (only with --mcp, off in the benchmarks)
+# ---------------------------------------------------------------- the MCP solver (--mcp, unused by the agent)
 
 
 def server() -> StdioServerParameters:
     """How to start mcp-solver-asp."""
-    args = [a.strip() for a in env("MCP_SOLVER_ARGS", "").split(",") if a.strip()]  # arguments of mcp-solver-asp, comma separated (--mcp)
-    return StdioServerParameters(command=env("MCP_SOLVER_COMMAND", "env"), args=args)  # the command of mcp-solver-asp (--mcp)
+    args = [a.strip() for a in env("MCP_SOLVER_ARGS", "").split(",") if a.strip()]  # mcp-solver-asp arguments, comma separated (--mcp, unused)
+    return StdioServerParameters(command=env("MCP_SOLVER_COMMAND", "env"), args=args)  # mcp-solver-asp command (--mcp, unused)
 
 
 async def with_mcp_solver(llm: LLM, system: str, text: str, preload: list[str], local: dict,
                        earlier: list[dict] | None = None, latest: bool = False) -> tuple[str, list[dict]]:
-    """The final answer and every message, with a new server whose model holds the preload items; earlier: the
-    conversation so far, continued (the model of the solver starts again from the preload items)."""
+    """The final answer and every message, with a new mcp-solver-asp server holding the preload items."""
     with open(os.devnull, "w") as quiet:
         async with stdio_client(server(), errlog=quiet) as (read, write), ClientSession(read, write) as session:
             await session.initialize()
@@ -158,10 +132,9 @@ def local_tool(name: str, description: str, argument: str = "code") -> dict:
 
 async def turns(llm: LLM, run_tool, messages: list[dict], tools: list[dict], last: str = LAST, empty: str = EMPTY,
                 latest: bool = False, think: str | None = None) -> str:
-    """Ask, run the tools the LLM calls and give it their results, until it answers without tool calls (at most
-    TOOL_CALLS turns with tool calls; then last is sent and it answers without tools). latest (the writers, with
-    CONVERSATION=last): before each call only the last tool call of this turn and its results are kept. think: the
-    reasoning of every call ("false" for the agent of v2, which reasons only with its think tool; None: as THINK says)."""
+    """Ask and run the tools the LLM calls until it answers without one; after TOOL_CALLS turns, last is sent and it
+    answers without tools. latest: keep only the last tool call of the turn. think: the reasoning of every call (None:
+    as THINK says)."""
     start = len(messages)
     for turn in range(1, int(env("TOOL_CALLS", "12")) + 1):
         if latest and env("CONVERSATION", "last") != "all":
@@ -188,16 +161,12 @@ async def turns(llm: LLM, run_tool, messages: list[dict], tools: list[dict], las
 
 
 def planned(latest: bool, turn: int) -> str | None:
-    """The reasoning of a call of a writer (latest) with WRITER_THINK=plan: it reasons only at the first call of its
-    turn (its task, what the checks found, the composer's problems: the strategy), and answers without reasoning after a
-    tool result (it writes and fixes code from the strategy it inferred); None: as THINK says (WRITER_THINK=all, the
-    default, and every other role)."""
-    return "false" if latest and turn > 1 and env("WRITER_THINK", "all") == "plan" else None  # plan: writers reason only at a turn's first call
+    """The reasoning of a writer's call with WRITER_THINK=plan: only at the first call of its turn; None otherwise."""
+    return "false" if latest and turn > 1 and env("WRITER_THINK", "all") == "plan" else None  # plan: writers reason only at a turn's first call (unused)
 
 
 async def not_empty(llm: LLM, messages: list[dict], message: dict, empty: str = EMPTY) -> str:
-    """A final answer without text (qwen with reasoning can leave all of it, code included, in its reasoning): asked
-    once more, without tools and without reasoning; its text ("" when still empty)."""
+    """A final answer without text, asked once more without tools and reasoning; its text ("" when still empty)."""
     thinking = message.get("thinking") or message.get("reasoning_content") or ""
     progress.step("activity", f"empty final answer ({len(thinking)} characters of reasoning): asked again without reasoning")
     messages.append({"role": "user", "content": empty})
@@ -218,7 +187,7 @@ async def asked(llm: LLM, messages: list[dict], tools: list[dict], turn, think: 
 
 
 async def use(session: ClientSession, name: str, args: dict, local: dict) -> str:
-    """The text result of one tool call, local or of the server (cut at RESULT_CHARS); errors are results too."""
+    """The text result of one tool call, local or of the server, cut at RESULT_CHARS; errors are results too."""
     known = (TOOLS if session else ()) + tuple(local)
     if name not in known:
         return f"unknown tool {name}: use one of {', '.join(known)}"

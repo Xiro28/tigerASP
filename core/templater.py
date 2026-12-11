@@ -1,24 +1,15 @@
-"""Templater: the code of a subtask made a dumbo-asp template, by code (no LLM), and an encoding expanded by dumbo-asp
-with the origin of each of its rules.
-
-The template of subtask S1, saved in templates/S1.lp of the problem folder:
+"""Templater, by code: the code of a subtask made a dumbo-asp template, and an encoding expanded with the origin
+of each predicate.
 
     __template__("tiger/S1").
     __doc__("goal of the subtask").
     the rules of the subtask
     __end__.
 
-It is stateless: never registered in dumbo-asp (expand_program with register_templates=False), defined and applied in
-the same program. Its helper predicates (every predicate it defines but its "in" and "visible", also the new names of
-the renamings of the library templates it applies) become local (__name), which dumbo-asp renames with a new UUID at
-every application. The cost tuples of its weak constraints and #minimize/#maximize get its id (tagged), so that two
-templates penalizing the same tuple both pay.
-
-An encoding applies templates with __apply_template__("tiger/S1", (in_name, problem_predicate), ...) or
-__apply_template__("@dumbo/<library template>", ...): expand() expands each call with dumbo-asp and says where each
-predicate of the expanded program comes from: the template whose application defines it (S1, or the name of a library
-template) or the encoding's own rules; the run statistics are split by subtask with it.
-"""
+A template is never registered: defined and applied in the same program. Its helper predicates become local
+(__name), renamed at every application; the cost tuples of its weak constraints get its id, so two templates
+penalizing the same tuple both pay. expand() expands each __apply_template__ call and says which template (or the
+encoding's own rules) defines each predicate."""
 
 import re
 
@@ -86,12 +77,9 @@ def applied_templates(code: str) -> list[str]:
 
 
 def expand(code: str, templates: dict[str, str]) -> tuple[str, str, dict[str, str]]:
-    """The encoding with its templates applied, expanded by dumbo-asp (without its __debug__ rules), why dumbo-asp
-    cannot expand it ("" when it can), and where each predicate of the expansion comes from (origins: name -> the
-    template whose application defines it, S1 for tiger/S1 or the library template's name, else OWN for the encoding's
-    own rules). templates: the folder's templates by name (tiger/S1 -> its text). Each call is expanded alone, with the
-    templates it applies before it (dumbo-asp gives its local predicates new names at every application, so this is
-    the program dumbo-asp would make of the whole), then the encoding's own rules follow."""
+    """The encoding with its templates expanded (without __debug__ rules), why dumbo-asp cannot expand it ("" when
+    it can), and the origin of each predicate (S1, a library template, or OWN). Each call is expanded alone, with the
+    templates it applies, then the own rules follow."""
     if error := unended_calls(code):
         return "", error, {}
     calls = [m.group(0) for m in CALL.finditer(code)]
@@ -154,9 +142,8 @@ BLOCK = re.compile(r"<block>:(\d+):\d+(?:-\d+)?(?::\d+)?:")  # where clingo puts
 
 
 def located(error: str, code: str, templates: dict[str, str]) -> tuple[str, list[str]]:
-    """An error of the expanded encoding said on the encoding: each place clingo gives (a line of the expanded
-    program) becomes the line of the encoding's own rules, or the template whose rules it is in, with the line of
-    its call; and the templates the error comes from (also a call dumbo-asp cannot expand)."""
+    """An error of the expanded encoding said on the encoding: each place becomes a line of its own rules, or the
+    template it is in with the line of its call; and the templates the error comes from."""
     named = [m.group(1) for m in re.finditer(r'dumbo-asp cannot expand __apply_template__\(\s*"([^"]+)"', error)]
     if named or not BLOCK.search(error):
         return error, named

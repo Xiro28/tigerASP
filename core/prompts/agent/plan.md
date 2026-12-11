@@ -1,2 +1,2 @@
-Your plan, written before (it is in {notes} when you wrote it): follow it.
+Your plan (saved in {notes}): follow it.
 {written_plan}

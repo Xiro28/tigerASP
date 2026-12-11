@@ -10,12 +10,13 @@ The folder:
   of grounding and solving, the ground rules, the ground rules counted by origin (a subtask, a template of the
   library, the encoding's own rules, the instance), and the rules of the encoding that make the most ground rules,
   with their lines;
-- failures.json: the attempts that ran with wrong results, and what they tried; votes/: the decisions by vote;
+- failures.json: the failed attempts (wrong results, or errors not fixed), and what they tried; votes/: the votes on
+  the plans;
 - subtasks/: the decomposition of the problem, one json per subtask (goal, description, in, visible, the templates of
   the library that implement it);
 - templates/: the template made of each implemented subtask (S1.lp), its tests (S1.tests.yaml) and their results with
   its measurements (S1.json).
-- notes/: your analysis of each piece of code to write (direct.md, final.md, S1.md, ...), in sections: what the later
+- notes/: your plan of each piece of code to write (direct.md, final.md, S1.md, ...), in sections: what the later
   steps on that code start from.
 
 Each message of yours is one JSON object: the call of one tool, with its arguments, for example
@@ -31,11 +32,11 @@ Steps: every message says in "next_step" the step that follows it: the step you 
   back to ANALYZE: you go on with the code.
 - WRITE: write the code. FIX: fix a clingo error. DEBUG: find why the results are wrong and fix it. GROUND: make the
   grounding smaller.
-- DECOMPOSE: the problem split into subtasks, each one implemented and tested as a template; after the plan of the
-  whole problem a vote chooses between writing it directly and decomposing it.
+- DECOMPOSE: the problem split into subtasks, each one implemented and tested as a template; the framework moves
+  there after some wrong encodings of the whole problem.
 - DONE: with your answer, when you think its code is right.
-When you move to another step, its task, with the procedure to follow, comes in the next message. After your answer the code runs your code, and its
-run decides the step that follows it: a code that does not run goes to FIX, a right one to DONE, a wrong one to DEBUG
+When you move to another step, its task, with the procedure to follow, comes in the next message. After your answer the framework runs your code, and
+the run decides the step that follows it: a code that does not run goes to FIX, a right one to DONE, a wrong one to DEBUG
 or GROUND.
 
 Templates: apply one with dumbo-asp, writing
@@ -43,7 +44,8 @@ Templates: apply one with dumbo-asp, writing
 dumbo-asp copies its rules with those predicates renamed; its other predicates stay local to that application. The
 library's templates are named "@dumbo/<name>" (search_templates shows their predicates); the templates of the subtasks
 are "tiger/S1", "tiger/S2", ... (their "in" and "visible" are the predicates to rename). A template can be applied more
-than once. Never copy or rewrite a template's rules: apply it, and adapt it with rules of your own around it (for
+than once. Never copy or rewrite the rules of a template you apply: its code never changes; adapt it with rules of your own
+around the call (for
 example cell((R,C),V) :- given(R,C,V). to pass a pair).
 
 Code: ASCII only (!=, <=, >=). Never write facts of an instance in an encoding. Mind the size of the grounding: the

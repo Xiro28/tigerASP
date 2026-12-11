@@ -1,16 +1,7 @@
-"""Template test generator (template_designer in tigerASP v1): writes the tests of a subtask whose template has none
-(no template of the library, or several), before the agent implements it (core/prompts/template_test_generator/system.md).
-The code of every subtask becomes a template, and its tests are kept with it, as dumbo-asp keeps the tests made with
-its templates: a few made-up facts of
-its in and ALL the answer sets its code must have on them, shown on its out (answers: [] for none; the optimal ones
-when it optimizes): the code's answer sets are enumerated and compared with them.
-
-Its answer is asked again, with the reason, while some test cannot be used (RETRIES); the usable tests are kept.
-
-recheck: a test the agent implementing the subtask says is wrong (its facts contradict the description, or its
-answers are not what the description gives) is checked again here, in a new conversation with reasoning: the tests
-corrected, or kept with the reason, which the agent reads.
-"""
+"""Template test generator (template_designer in v1): the tests of a subtask without library tests, written before
+its code: made-up facts of its in and ALL the answer sets on its out ([] for none; the optimal ones when it
+optimizes). Asked again while a test cannot be used (RETRIES). recheck: a test the agent calls wrong is checked again,
+and corrected or kept with the reason."""
 
 import json
 
@@ -81,9 +72,8 @@ def read_answer(answer: str, subtask: Subtask) -> tuple[list[dict], list[str]]:
 
 
 def test_issues(test: dict, subtask: Subtask) -> list[str]:
-    """Why a test cannot be used on the subtask: no list of all its answer sets, facts that clingo cannot read, that
-    repeat an atom (clingo reads it once: val(3). val(3). cannot sum to 6) or of predicates outside its In, expected
-    atoms outside its Visible."""
+    """Why a test cannot be used: no list of its answer sets, facts clingo cannot read, a repeated atom, predicates
+    outside its In, expected atoms outside its Visible."""
     if "answers" not in test or any(k in test for k in ("exactly", "contains", "count", "unsat")):
         return ['give "answers": the list of ALL its answer sets on the facts ([] when there is none), and nothing else to check']
     info = analyze(test["facts"]) if test["facts"] else None

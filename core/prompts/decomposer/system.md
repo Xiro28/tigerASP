@@ -15,7 +15,7 @@ weight/2 visible: total/1:
 Rename an "in" onto an input of the instance when it has the same form; when the form differs (more arguments,
 another order, a pair), rename it onto a new name and write in "adapters" the rules that give it from the input:
     "adapters": "link(A,B) :- road(A,B,_). link(B,A) :- road(A,B,_)."
-Never adapt inside a subtask. A predicate has one arity everywhere: a subtask applied on a predicate of the instance
+Never adapt the problem's predicates inside a subtask: the adapters do it. A predicate has one arity everywhere: a subtask applied on a predicate of the instance
 has its arity, and an argument the subtask does not have (a step T) is in its interface, or goes into a tuple through
 an adapter. Each output predicate of the problem is the renamed "visible" of one subtask, or given by an adapter.
 
@@ -40,8 +40,8 @@ constants it reads as they come where it is applied: positions numbered 1..4 whe
 0..3), the constants the problem uses (subroutine, not a name of your own) or "any constant, compared only with others
 of its argument". Its developer and its tests use exactly that.
 
-Make the subtasks as small as possible: one pattern each. Split a subtask that does more than one thing; merge
-pieces that mean nothing alone.
+Make each subtask one pattern, worth a tested template: split a subtask that does more than one thing; merge
+pieces that mean nothing alone or are a single rule or constraint.
 
 Keep every condition of the problem with its exact scope: never make it stronger (forbidding more than it
 says) or weaker. When the output is a number over all candidates (how many, a total), compute it in a single

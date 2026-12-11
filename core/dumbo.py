@@ -1,13 +1,7 @@
-"""dumbo-asp, with its parser made to accept every statement clingo accepts. Import SymbolicProgram and Template from
-here, never from dumbo_asp, so that the override is always on.
-
-dumbo-asp 0.3.17 takes only rules whose head atom is a plain function: it rejects directives (:~, #minimize,
-#show, #const, ...), a comparison in the head (N <= 1 :- ...), pools (p(1;2)) and classical negation (-p). Its
-expansion of a template does not need more than that: it renames predicates with a clingo Transformer, which
-works on any statement. So the checks of its parser are overridden, and every statement that is not such a rule
-is treated as one it does not look into (is_normal_rule False): it is copied into the template and renamed like
-the others. The code is checked anyway by the checks (core/validate.py) and by clingo.
-"""
+"""dumbo-asp with a parser that accepts every statement clingo accepts: import SymbolicProgram and Template
+from here, never from dumbo_asp. dumbo-asp 0.3.17 rejects directives, comparisons in heads, pools and classical
+negation; its expansion only renames predicates, so such statements are copied into the template and renamed like the
+others. clingo and core/validate.py still check the code."""
 
 from functools import cached_property
 
