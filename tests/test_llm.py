@@ -119,3 +119,23 @@ def test_every_call_is_in_the_usage_with_its_tag_and_its_tokens():
                                       "generated": 30, "cut": False, "empty": False}
     assert second["state"] == "FIX" and second["reasoning"] and second["cut"] and second["empty"]
     assert run["kind"] == "run" and run["state"] == "FIX" and llm.tag == {} and llm.tokens == 1460
+
+
+def test_with_no_server_named_the_local_ollama_is_used_when_it_answers(monkeypatch):
+    import httpx
+    import pytest
+    import run
+    asked = []
+
+    def answering(url, timeout):
+        asked.append(url)
+        return httpx.Response(200, json={"models": []}, request=httpx.Request("GET", url))
+    monkeypatch.setattr(httpx, "get", answering)
+    run.local_server(LLM(cache="off"))
+    assert asked == ["http://localhost:11434/api/tags"]
+
+    def down(url, timeout):
+        raise httpx.ConnectError("refused")
+    monkeypatch.setattr(httpx, "get", down)
+    with pytest.raises(SystemExit, match="PROVIDER_BASE_URL is not set and no Ollama answers at http://localhost:11434"):
+        run.local_server(LLM(cache="off"))

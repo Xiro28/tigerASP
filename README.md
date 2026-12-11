@@ -101,6 +101,8 @@ python run.py results/agent/<folder> solve
 python run.py results/agent/<folder> run --encoding-n=2
 ```
 
+The LLM server: with `PROVIDER_BASE_URL` not set, the local Ollama (`http://localhost:11434`), when it answers; when it does not, the command stops and says so. An external Ollama server is `PROVIDER_BASE_URL` (its URL, without `/v1`) and `PROVIDER_API_KEY` (sent as a Bearer key); an OpenAI-compatible endpoint is `PROVIDER=openai` with its `/v1` URL. `.env.example` shows the three, and every other variable with its default.
+
 A folder needs `problem.md` and the instances in `instances/` (`*.lp`, with `.expected` when known). The console makes one from a benchmark problem with `new PROBLEM`.
 
 ## Console
@@ -153,7 +155,7 @@ python debugger.py            # http://0.0.0.0:8502, token WEB_TOKEN
 
 | what | variables |
 |---|---|
-| LLM | `PROVIDER`, `MODEL_NAME`, `PROVIDER_BASE_URL`, `PROVIDER_API_KEY`, `TEMPERATURE` (0.6), `TOP_P` (0.95), `TOP_K` (20), `SEED`, `THINK` (the agent reasons only with its `think` tool), `VOTE_THINK` (low: the votes reason briefly; false: not at all), `NUM_CTX` (32768), `LLM_TIMEOUT`, `MAX_TOKENS` (tokens of an answer, reasoning included, 8192; 0: no limit) |
+| LLM | `PROVIDER`, `MODEL_NAME`, `PROVIDER_BASE_URL` (not set: the local Ollama, when it answers), `PROVIDER_API_KEY`, `TEMPERATURE` (0.6), `TOP_P` (0.95), `TOP_K` (20), `SEED`, `THINK` (the agent reasons only with its `think` tool), `VOTE_THINK` (low: the votes reason briefly; false: not at all), `NUM_CTX` (32768), `LLM_TIMEOUT`, `MAX_TOKENS` (tokens of an answer, reasoning included, 8192; 0: no limit) |
 | agent | `TOOL_CALLS` (tool turns per step, 12), `MAX_CHARS` (characters of a text field of a message, 2048), `PLANS` (plans from one analysis, 3), `DIRECT_ATTEMPTS` (direct attempts before decomposing, 3), `DECOMPOSE_FROM` (difficulty of the plan that decomposes at once, 4; 6: never), `MAX_ATTEMPTS` (attempts of a subtask and of the final encoding, 5), `DECOMPOSER_REVIEWS` (checker rounds, 3), `DECOMPOSER_RETRIES` (3) |
 | cache | `LLM_CACHE` (default `off`: no cache; an SQLite file, e.g. `cache/llm.sqlite`, turns it on) |
 | template search | `EMBED_MODEL` (default `qwen3-embedding:8b`), `EMBED_URL` (default: the LLM's server) |

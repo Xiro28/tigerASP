@@ -14,11 +14,13 @@ import argparse
 import json
 import logging
 import os
+import sys
 import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
 
+import httpx
 from dotenv import load_dotenv
 
 from support import progress, runner
@@ -71,8 +73,21 @@ def setup(args: argparse.Namespace) -> tuple[LLM, workers_of.Workers]:
         os.environ["LLM_STREAM"] = "0"
     llm = LLM.from_env()
     llm.model = args.model or llm.model
+    if not args.workers and not os.environ.get("PROVIDER_BASE_URL"):
+        local_server(llm)
     found = workers_of.load(args.workers, llm)
     return found.llms[0], found
+
+
+def local_server(llm: LLM) -> None:
+    """With no server named (PROVIDER_BASE_URL), the local Ollama, when it answers; else the command stops and says
+    how to name one."""
+    try:
+        httpx.get(llm._url("/api/tags", "/models"), timeout=3).raise_for_status()
+    except httpx.HTTPError:
+        sys.exit(f"no LLM server: PROVIDER_BASE_URL is not set and no Ollama answers at {llm.base_url}. Set it in "
+                 f"tigerASP/.env (see .env.example), or start the local one (ollama serve).")
+    logging.getLogger("tigerasp").info("no PROVIDER_BASE_URL: the local Ollama at %s", llm.base_url)
 
 
 @contextmanager
