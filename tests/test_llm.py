@@ -1,9 +1,7 @@
 """A tool call the server cannot read (Ollama: "error parsing tool call"): repaired when it can be, else the LLM is
 told so and calls again; never sent again as it is."""
 
-import asyncio
-
-from core.conversation import turns
+from core.conversation import converse, turns
 from core.llm import LLM, RejectedToolCall, repaired_arguments, tool_of
 
 
@@ -50,11 +48,11 @@ class Rejecting(LLM):
 def conversation(llm):
     ran = []
 
-    async def run_tool(name, args):
+    def run_tool(name, args):
         ran.append((name, args))
         return "status: SAT"
     messages = [{"role": "system", "content": "s"}, {"role": "user", "content": "task"}]
-    answer = asyncio.run(turns(llm, run_tool, messages, TOOLS, think="false"))
+    answer = turns(llm, run_tool, messages, TOOLS, think="false")
     return answer, ran, messages
 
 
@@ -73,6 +71,18 @@ def test_an_unrepairable_rejected_call_is_asked_again_with_the_reason():
     told = llm.sent[1][-1]
     assert told["role"] == "user" and told["content"].startswith("Your last tool call could not be read, so nothing ran")
     assert "unexpected end of JSON input" in told["content"] and len(llm.sent) == 3
+
+
+def test_a_role_with_local_tools_runs_them_until_it_answers():
+    # the decomposer's path (converse -> talk -> turns): its local tools are plain functions
+    llm = Rejecting("", [{"role": "assistant", "content": "", "tool_calls": [{"function": {"name": "clingo", "arguments": {"code": "a."}}}]},
+                         {"role": "assistant", "content": "the answer"}])
+    llm.errors = []
+    ran, history = [], []
+    local = {"clingo": ("run code", lambda code: ran.append(code) or "status: SAT")}
+    answer, exchange = converse(llm.ask, llm, "s", history, "task", local)
+    assert answer == "the answer" and ran == ["a."] and exchange["sent"] == "task"
+    assert [m["role"] for m in history] == ["user", "assistant", "tool", "assistant"]
 
 
 def test_a_call_the_server_cannot_read_as_xml_is_not_sent_again_but_asked_again():
