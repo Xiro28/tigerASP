@@ -148,7 +148,7 @@ A JSON file lists the endpoints and a `strategy`:
 - The graph view of the run.
 - A bar with the benchmarks and past runs.
 - Live: the problem running and the history of actions.
-- A terminal under the graph:
+- A terminal under the graph (until 2026-12-11; now the commands are given from a console in the terminal, `chat.py`, in two panes: the commands and the folders on the left, what the agent does on the right; the page only shows):
 
 | command | what it does |
 |---|---|

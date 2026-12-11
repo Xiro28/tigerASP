@@ -82,7 +82,7 @@ Il subtask colpevole viene reimplementato partendo dal suo ultimo codice. Il com
 
 ## I comandi
 
-Si danno dal terminale sotto il grafo, oppure con `python run.py CARTELLA <comando>`:
+Si danno dalla console nel terminale (`python chat.py`, sotto), oppure con `python run.py CARTELLA <comando>`:
 
 | comando | cosa fa |
 |---|---|
@@ -211,12 +211,26 @@ On example, its constraints removed one at a time (3 of 3): without one of these
 ## La pagina
 
 - **Heatmap.** Ogni encoding ha la scheda "Heatmap": quante volte ogni sua parte è cambiata negli encoding precedenti della stessa fase (diretto, finale). Gli encoding si confrontano in ordine tramite AST: una regola appartiene ai predicati che definisce, un vincolo ai predicati del corpo, una chiamata al suo template; una parte cambia quando le sue regole, con le variabili rinominate in ordine (rinominare una variabile non è un cambio), non sono le stesse dell'encoding prima. Gli encoding che non si parsano si saltano. Ogni riga è colorata secondo i cambi della sua parte, e in alto ci sono le parti più calde (crazy_frog, encoding finale 27 di v3m: `pos` 8 volte, `free` 6, `seq` 5).
-- **Barra in alto**: la raccolta (le esecuzioni singole o un benchmark), la run da aprire, il riepilogo del benchmark, e "Crea" per una cartella nuova da un problema del benchmark. In alto a destra, i comandi in esecuzione adesso.
+- **Solo visualizzazione**: la pagina mostra e basta; i comandi si danno dalla console (sotto). Fino all'11 dicembre c'era un terminale sotto il grafo.
+- **Barra in alto**: la raccolta (le esecuzioni singole o un benchmark), la run da aprire, il riepilogo del benchmark. In alto a destra, i comandi in esecuzione adesso.
 - **Grafo**: la catena di quello che l'agente ha fatto (problema, analisi, encoding, voti, decomposizione, encoding finali) in ordine di tempo; i subtask sotto la decomposizione; le linee tratteggiate dai subtask agli encoding che ne applicano il template; il nodo "In corso" mentre un comando gira. Un clic apre il pannello del nodo (codice, esecuzione per istanza con le regole per origine, tentativi, conversazioni); i nodi si trascinano.
 - **Storia** (a sinistra): i comandi e le azioni della run, in diretta, con quello che il LLM sta facendo adesso.
 - **Nodo "In corso"**: tutto il testo della chiamata al LLM in corso, il ragionamento e la risposta fin lì, in due riquadri. Ogni evento di streaming porta il testo arrivato dall'evento prima, e la pagina li rimette insieme dall'inizio della chiamata.
 - **Aggiornamento**: la pagina si ridisegna ogni pochi secondi senza spostare la vista. I `<details>` aperti restano aperti e ogni riquadro tiene il suo scroll; un riquadro scrollato in fondo segue il testo nuovo (la storia, il ragionamento).
-- **Terminale** (sotto il grafo): `solve`, `decompose`, `code`, `run --encoding-n=K`, `stop`, `help`, `clear`.
+
+## La console
+
+`python chat.py [CARTELLA]` apre nel terminale una schermata in due parti (curses), che parte da CARTELLA o dalla cartella in cui la si lancia. Ogni riga sta su una riga sola: quello che non ci entra si taglia.
+
+- **A sinistra la console.**
+  - `cd`, `ls` e `pwd` si muovono tra le cartelle come in una shell; `ls` segna con ★ la cartella di un problema, con il suo stato.
+  - `solve`, `decompose`, `code` e `run [K]` lanciano `run.py` sulla cartella in cui si è, in background, e si può continuare a scrivere. `stop` o Ctrl-C lo fermano.
+  - `cmd COMANDO` esegue un comando della shell lì, con l'output nella console.
+  - `new PROBLEMA` crea una cartella da un problema del benchmark e ci va.
+  - `set NOME=VALORE`, `load FILE` (le variabili di un file .env) e `unset NOME` impostano le variabili d'ambiente dei comandi della sessione. `env [TESTO]` elenca tutte quelle che l'agente legge (prese dal codice), con il valore di adesso e da dove viene (set, il file caricato, ambiente, `.env`, default); i segreti non si mostrano.
+  - `help` elenca comandi e tasti.
+- **A destra il log**: passi, tool, voti, encoding e run della cartella del comando in corso, se no di quella in cui si è (anche la run di un benchmark che gira). In fondo, cosa sta facendo il LLM. A fine comando, il suo report.
+- **Uscita**: `quit` o Ctrl-D chiudono la console; un comando in corso continua in background.
 
 ## Worker e benchmark
 

@@ -1,5 +1,5 @@
 """The web page of tigerASP v2 (debugger.html) and its server: the folders of the agent, each one as a graph of what it
-did, the commands run on it, and a terminal to run more.
+did and the commands run on it. It only shows: the commands are given from the console in the terminal (chat.py).
 
     python debugger.py [--host 0.0.0.0] [--port 8502]   serve the page (login with WEB_TOKEN of the .env, tigerASP/.env
                                                         else agentic-asp-solver/.env, else a random one printed at start)
@@ -11,9 +11,7 @@ What the page asks (behind the token):
   encodings, with everything the agent saved (code, runs, failures, votes, tests, measurements), and the heat of every
   encoding (support/heat.py: how many times each part of it changed in the encodings of its phase before it);
 - history: the commands and actions of a folder (history.jsonl) and what its LLM is doing now (live.jsonl);
-- file: a file of a folder (a conversation); terminal: the output of the commands run from the page;
-- command: run a command of run.py on a folder (solve, decompose, code, run --encoding-n=K), in the background, its output
-  in terminal.log; stop: stop it; new: a new folder for a benchmark problem (results/agent/<time>-<problem>/);
+- file: a file of a folder (a conversation);
 - how: how tigerASP works now (docs/come_funziona.md) and its prompts.
 """
 
@@ -22,10 +20,6 @@ import json
 import os
 import re
 import secrets
-import shlex
-import signal
-import subprocess
-import sys
 import time
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -37,34 +31,26 @@ from dotenv import load_dotenv
 from core.folder import Folder
 from core.templater import applied_templates
 from support.heat import folder_heats
-from run import COMMANDS, env_file, parser_with
+from run import env_file, parser_with
 
 ROOT = Path(__file__).parent
 RESULTS = ROOT / "results"
-SINGLE = RESULTS / "agent"  # the folders made from the page (and by hand)
+SINGLE = RESULTS / "agent"  # the folders made from the console (chat.py: new) and by hand
 BENCH = RESULTS / "bench"
-PROBLEMS = ROOT / "benchmarks" / "problems"
 PROMPTS = ROOT / "core" / "prompts"
 HOW = ROOT / "docs" / "come_funziona.md"
 PAGE = ROOT / "debugger.html"
-TAIL = 400_000  # bytes read from the end of a terminal.log
 EVENTS = 400  # last events of a history sent to the page
 LIVE_BYTES = 3_000_000  # the end of live.jsonl read for the LLM now: the streamed pieces of a long call fit in it
-COMMAND = re.compile(r"^(solve|decompose|code|run)(?:\s+--encoding-n[= ](\d+))?$")
 
 
 def get(name: str, query: dict) -> tuple[int, object]:
     """A GET of the page: (http code, json)."""
     given = {k: (v or [""])[0] for k, v in query.items()}
     actions = {"collections": collections, "folders": folders, "live": live, "graph": graph, "history": history,
-               "file": file_of, "terminal": terminal, "problems": problems, "bench": bench, "how": how, "how_file": how_file}
+               "file": file_of, "bench": bench, "how": how, "how_file": how_file}
     return answer(lambda: actions[name](given)) if name in actions else (404, {"error": f"unknown action {name}"})
 
-
-def post(name: str, body: dict) -> tuple[int, object]:
-    """A POST of the page: (http code, json)."""
-    actions = {"command": command, "stop": stop, "new": new}
-    return answer(lambda: actions[name](body)) if name in actions else (404, {"error": f"unknown action {name}"})
 
 
 def answer(action) -> tuple[int, object]:
@@ -309,72 +295,6 @@ def file_of(given: dict) -> dict:
     return {"path": given["path"], "text": path.read_text(encoding="utf-8", errors="replace")}
 
 
-def terminal(given: dict) -> dict:
-    """The output of the commands run on a folder (the end of terminal.log) and the command running."""
-    folder = folder_of(given)
-    log = folder.path / "terminal.log"
-    text = ""
-    if log.exists():
-        with log.open("rb") as f:
-            f.seek(max(0, log.stat().st_size - TAIL))
-            text = f.read().decode("utf-8", errors="replace")
-    return {"text": text, "running": running_of(folder)}
-
-
-# ---------------------------------------------------------------- commands
-
-
-def command(body: dict) -> dict:
-    """Run a command of run.py on a folder in the background (its output appended to terminal.log)."""
-    folder = folder_of(body)
-    line = " ".join(str(body.get("line", "")).split())
-    match = COMMAND.match(line)
-    if not match:
-        raise ValueError(f"unknown command: {line} (commands: {', '.join(COMMANDS)}, run --encoding-n=K)")
-    if running_of(folder):
-        raise ValueError(f"a command runs already on this folder: {running_of(folder)['command']}")
-    args = [sys.executable, str(ROOT / "run.py"), str(folder.path), match[1]] + ([f"--encoding-n={match[2]}"] if match[2] else [])
-    args += shlex.split(os.getenv("DEBUGGER_RUN_OPTIONS", ""))  # e.g. --workers workers.json --votes 5
-    with (folder.path / "terminal.log").open("a", encoding="utf-8") as log:
-        log.write(f"\n$ {line}\n")
-        log.flush()
-        process = subprocess.Popen(args, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
-    folder.write_json("running.json", {"pid": process.pid, "command": line, "start": time.time()})  # run.py writes it again
-    return {"started": line, "pid": process.pid}
-
-
-def stop(body: dict) -> dict:
-    """Stop the command running on a folder (its whole process group)."""
-    folder = folder_of(body)
-    found = running_of(folder)
-    if not found:
-        return {"stopped": False, "error": "no command runs on this folder"}
-    try:
-        os.killpg(os.getpgid(found["pid"]), signal.SIGTERM)
-    except ProcessLookupError:
-        pass
-    (folder.path / "running.json").unlink(missing_ok=True)
-    folder.event("end", f"{found['command']} stopped from the page")
-    return {"stopped": True}
-
-
-def new(body: dict) -> dict:
-    """A new folder for a benchmark problem: its text, its example and its seen instances (as the benchmark makes it)."""
-    import bench
-    name = str(body.get("problem", ""))
-    found = bench.load_problems()
-    if name not in found:
-        raise ValueError(f"unknown problem {name}")
-    folder = bench.prepare_folder(found[name], SINGLE / f"{time.strftime('%Y%m%d-%H%M%S')}-{name}")
-    folder.event("command", "folder made from the benchmark problem " + name)
-    return {"folder": str(folder.path.relative_to(RESULTS))}
-
-
-def problems(_: dict) -> list[str]:
-    """The benchmark problems."""
-    return sorted(p.name for p in PROBLEMS.iterdir() if (p / "problem.md").exists())
-
-
 def bench(given: dict) -> dict:
     """A benchmark: its summary.md and its runs (without their instances)."""
     path = collection_path(given.get("collection", ""))
@@ -449,9 +369,6 @@ class Handler(BaseHTTPRequestHandler):
             if not hmac.compare_digest(given.encode(), TOKEN.encode()):
                 return self.send(401, LOGIN.replace("{error}", "<p>Wrong token</p>"))
             return self.send(303, "", headers={"Location": "/", "Set-Cookie": f"{COOKIE}={given}; HttpOnly; SameSite=Lax; Path=/; Max-Age=2592000"})
-        if path.startswith(API) and self.logged_in():
-            code, found = post(path.removeprefix(API), json.loads(body or b"{}"))
-            return self.send(code, json.dumps(found, default=str), "application/json")
         return self.send(404, "not found", "text/plain")
 
     def logged_in(self) -> bool:

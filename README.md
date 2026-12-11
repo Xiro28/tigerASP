@@ -43,7 +43,8 @@ A subtask never defines what it reads (a state: `state/3` in, `next/3` out). A t
 |---|---|
 | `run.py` | `python run.py FOLDER {solve,decompose,code,run} [--encoding-n K] [--votes N] [--workers FILE]` |
 | `bench.py` | the benchmark: a folder per problem (problem text, example, 2 seen instances), `solve`, scoring on every instance |
-| `debugger.py`, `debugger.html` | the web page: run graph, history, live view, terminal, "Come funziona" |
+| `chat.py` | the console in the terminal (curses), in two panes: commands on the left (`cd`/`ls` through the folders, the agent's commands on the folder you are in, `cmd` for the shell, `set`/`load`/`env` for the environment variables), on the right what the agent does |
+| `debugger.py`, `debugger.html` | the web page (it only shows): run graph, history, live view, "Come funziona" |
 | `agent.py` | the loop: the classes of the tool calls (with `next_step`), decide (the task of a step), the execution of a call (`ls`, `cat`, `grep`, `echo`, `time`, `clingo`, `search_templates`, `think`), the loop of a step and of the direct encoding, the correction by the runs, main (`python agent.py FOLDER`) |
 | `core/decomposition.py` | DECOMPOSE: decomposer and checker, the choice of the subtasks, their tests and implementation, the final encoding, the blame |
 | `core/folder.py` | the problem folder: its layout, encodings, runs, failures, votes, subtasks, templates, conversations, history |
@@ -87,7 +88,25 @@ python run.py results/agent/<folder> solve
 python run.py results/agent/<folder> run --encoding-n=2
 ```
 
-A folder needs `problem.md` and the instances in `instances/` (`*.lp`, with `.expected` when known). The web page makes one from a benchmark problem with its "Crea" button.
+A folder needs `problem.md` and the instances in `instances/` (`*.lp`, with `.expected` when known). The console makes one from a benchmark problem with `new PROBLEM`.
+
+## Console
+
+```bash
+python chat.py [FOLDER] [--workers FILE] [--votes N] [--model NAME]   # starts in FOLDER, else where it is launched
+```
+
+The screen has two panes. Every line stays on one row; what does not fit is cut.
+
+- **Left: the console.**
+  - `cd`, `ls`, `pwd` move through the folders as in a shell. `ls` marks a problem's folder with ★ and its status.
+  - `solve`, `decompose`, `code` and `run [K]` run `run.py` on the folder you are in, in the background, so you can keep typing. `stop` or Ctrl-C stops the command.
+  - `cmd COMMAND` runs a shell command there, with its output in the console.
+  - `new PROBLEM` makes a folder from a benchmark problem, and `problems` lists them.
+  - `set NAME=VALUE`, `load FILE` (the variables of an env file) and `unset NAME` choose the environment variables of the commands of the session. `env [TEXT]` lists every variable the agent reads, with its value now and where it comes from (set, the file loaded, environment, `.env`, default); secrets are hidden.
+  - `help` lists the commands and keys. Keys: Tab completes, ↑ ↓ go through the commands typed, PgUp/PgDn scroll the console, Shift-PgUp/PgDn or Alt-↑/↓ scroll the log.
+- **Right: the log.** The steps, tools, votes, encodings and runs of the folder of the command running, else of the folder you are in; a benchmark's run folder can be followed too. The bottom line says what the LLM is doing now. When a command ends, its report appears here.
+- **Ending.** `quit` or Ctrl-D ends the console; a command running goes on in the background.
 
 ## Benchmark
 
@@ -112,22 +131,21 @@ MODEL_NAME=gpt-oss:120b TEMPERATURE=1.0 TOP_P=1.0 TOP_K=0 python bench.py -c age
 python debugger.py            # http://0.0.0.0:8502, token WEB_TOKEN
 ```
 
-- The option bar chooses the collection (single runs or a benchmark) and the run, shows the benchmark's summary, and makes a new folder.
+- The page only shows: commands are given from the console (`chat.py`).
+- The option bar chooses the collection (single runs or a benchmark) and the run, and shows the benchmark's summary.
 - The graph shows what the agent did in order: problem, analysis, encodings, votes, decomposition, and the subtasks under it, with dashed lines to the encodings that apply their template. A click opens a node: code, its heatmap (how many times each part changed in the encodings of its phase before it, through the AST), per-instance run with ground rules by origin, attempts, conversations.
 - The left column is the live history of commands and actions, with what the LLM is doing now.
-- Under the graph is a terminal: `solve`, `decompose`, `code`, `run --encoding-n=K`, `stop`, `help`, `clear`.
-- A command runs `run.py` with the page's environment. Extra options can be given with `DEBUGGER_RUN_OPTIONS`, e.g. `--workers workers.json --votes 5`.
 
 ## Settings (`.env`)
 
 | what | variables |
 |---|---|
 | LLM | `PROVIDER`, `MODEL_NAME`, `PROVIDER_BASE_URL`, `PROVIDER_API_KEY`, `TEMPERATURE` (0.6), `TOP_P` (0.95), `TOP_K` (20), `SEED`, `THINK` (the agent reasons only with its `think` tool; the votes do not reason), `NUM_CTX` (0: the server's default), `LLM_TIMEOUT`, `MAX_TOKENS` (tokens of an answer, reasoning included, 8192; 0: no limit) |
-| agent | `TOOL_CALLS` (tool turns per step, 12), `MAX_CHARS` (characters of a text field of a message, 2048), `PLANS` (plans from one analysis, 3), `DIRECT_ATTEMPTS` (direct attempts before decomposing, 3), `MAX_ATTEMPTS` (attempts of a subtask and of the final encoding, 5), `DECOMPOSER_REVIEWS` (checker rounds, 3), `DECOMPOSER_RETRIES` (1) |
+| agent | `TOOL_CALLS` (tool turns per step, 12), `MAX_CHARS` (characters of a text field of a message, 2048), `PLANS` (plans from one analysis, 3), `DIRECT_ATTEMPTS` (direct attempts before decomposing, 3), `MAX_ATTEMPTS` (attempts of a subtask and of the final encoding, 5), `DECOMPOSER_REVIEWS` (checker rounds, 3), `DECOMPOSER_RETRIES` (3) |
 | cache | `LLM_CACHE` (SQLite file, default `cache/llm.sqlite`; `off`: no cache) |
 | template search | `EMBED_MODEL` (default `qwen3-embedding:8b`), `EMBED_URL` (default: the LLM's server) |
 | baseline | `AGENTIC_DIR` (default `../agentic-asp-solver-main`), `AGENTIC_PYTHON`, `MAX_ITERATIONS` |
-| page | `WEB_TOKEN`, `DEBUGGER_RUN_OPTIONS` |
+| page | `WEB_TOKEN` |
 
 ## Tests
 

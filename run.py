@@ -9,7 +9,7 @@ the instances, instances/*.lp; everything the agent does is saved in it, see cor
     --votes N          how many times a decision by vote is asked (default 3)
     --workers FILE     the LLM servers and the strategy (workers.example.json); default: the LLM of the .env
 
-The debugger's terminal runs these commands (debugger.py).
+The console (chat.py) runs these commands, in the background.
 """
 
 import argparse

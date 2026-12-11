@@ -285,7 +285,7 @@ img.arch { width: 100%; height: auto; display: block; background: #f4f5f2; borde
   body { overflow: auto; } .view { flex-direction: column; } .side, .details { width: 100%; max-height: 50vh; } .canvas { min-height: 60vh; }
   .cols { grid-template-columns: 1fr; } .tabs a { padding: 14px 7px 12px; }
 }
-/* v2: option bar, history, terminal */
+/* v2: option bar, history */
 .optbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 7px 12px; background: var(--panel); border-bottom: 1px solid var(--line); flex: none; }
 .optbar label { color: var(--muted); font-size: 12.5px; }
 .optbar select { max-width: 380px; }
@@ -305,14 +305,6 @@ img.arch { width: 100%; height: auto; display: block; background: #f4f5f2; borde
 .hist .ev pre { max-height: 220px; overflow: auto; background: var(--soft); border-radius: 5px; padding: 5px 7px; margin-top: 3px; font-size: 11.5px; }
 .hist .k { font-size: 10px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin-right: 5px; }
 .nowbox { padding: 8px 10px; border-bottom: 1px solid var(--line); font-size: 12.5px; background: color-mix(in srgb, var(--part) 8%, var(--panel)); }
-.term { height: 240px; flex: none; display: flex; flex-direction: column; background: #101513; color: #d6e2db; border-top: 1px solid var(--line); font-family: var(--mono); font-size: 12.5px; }
-.term .out { flex: 1; overflow: auto; padding: 8px 12px; white-space: pre-wrap; word-break: break-word; }
-.term .in { display: flex; gap: 6px; align-items: center; padding: 6px 12px; border-top: 1px solid #26302c; }
-.term .in span { color: #7fd1a3; white-space: nowrap; }
-.term .in input { flex: 1; background: transparent; border: none; color: inherit; font: inherit; outline: none; padding: 2px 0; }
-.term .bar { display: flex; justify-content: space-between; padding: 3px 12px; font-size: 11px; color: #8fa39a; border-bottom: 1px solid #26302c; font-family: system-ui; }
-.term .bar button { font-size: 11px; padding: 0 8px; background: transparent; color: #c6d3cc; border-color: #33403a; }
-.term .cmd { color: #7fd1a3; } .term .err { color: #ff8f80; }
 .node.ghost rect.box { stroke: var(--part); stroke-dasharray: 5 4; fill: color-mix(in srgb, var(--part) 8%, var(--panel)); }
 .edge.uses path { stroke-dasharray: 5 4; stroke: var(--tpl); }
 .edge.part path { stroke: var(--edge); }
@@ -338,7 +330,7 @@ img.arch { width: 100%; height: auto; display: block; background: #f4f5f2; borde
     <label>Run</label><select id="selFolder"></select>
     <button id="btnBench" hidden title="il riepilogo del benchmark scelto">Riepilogo benchmark</button>
     <span class="grow"></span>
-    <label>Nuova cartella da problema</label><select id="selProblem"></select><button id="btnNew">Crea</button>
+    <span class="small muted">i comandi si danno dalla console nel terminale: <span class="mono">python chat.py</span></span>
   </div>
   <div style="flex:1;min-height:0;display:flex">
     <aside class="side">
@@ -349,7 +341,7 @@ img.arch { width: 100%; height: auto; display: block; background: #f4f5f2; borde
     <div class="main">
       <div class="canvas" id="canvas">
         <svg id="svg"><g id="viewport"></g></svg>
-        <div class="empty" id="emptyMsg">Scegli una run nella barra in alto, o crea una cartella da un problema.</div>
+        <div class="empty" id="emptyMsg">Scegli una run nella barra in alto (le cartelle nuove si creano dalla console: new PROBLEMA).</div>
         <div class="hud" id="hud"></div>
         <div class="legend card" id="legend" hidden>
           <span><i style="background:var(--ok)"></i>corretto / test ok</span><span><i style="background:var(--bad)"></i>sbagliato</span>
@@ -357,11 +349,6 @@ img.arch { width: 100%; height: auto; display: block; background: #f4f5f2; borde
           <span><i style="background:var(--tpl)"></i>template applicato</span>
         </div>
         <div class="zoom"><button id="zIn" title="Zoom in">+</button><button id="zOut" title="Zoom out">−</button><button id="zFit" title="Adatta">⤢</button></div>
-      </div>
-      <div class="term">
-        <div class="bar"><span id="termState">terminale</span><span><button id="termStop" hidden>stop</button> <button id="termClear">pulisci</button></span></div>
-        <div class="out" id="termOut"></div>
-        <div class="in"><span id="termPrompt">tiger$</span><input id="termIn" autocomplete="off" spellcheck="false" placeholder="solve · decompose · code · run --encoding-n=K · help"></div>
       </div>
     </div>
     <aside class="details" id="details" hidden>
@@ -388,7 +375,7 @@ img.arch { width: 100%; height: auto; display: block; background: #f4f5f2; borde
 "use strict";
 // ------------------------------------------------------------ state and helpers
 const S = { collection: "agent", folder: "", graph: null, pos: {}, view: { x: 40, y: 40, k: 1 }, sel: null, tab: "", hist: [],
-            term: "", cmds: [], cmdAt: 0, timers: {}, offset: 0, live: [] };
+            timers: {}, offset: 0, live: [] };
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const qs = o => new URLSearchParams(o).toString();
@@ -523,26 +510,21 @@ async function loadFolders() {
 }
 $("selCollection").onchange = () => { S.collection = $("selCollection").value; S.folder = ""; S.graph = null; S.sel = null; showDetails(false); drawGraph(); renderHistory(); loadFolders(); };
 $("selFolder").onchange = () => openFolder($("selFolder").value);
-$("btnNew").onclick = async () => {
-  try { const r = await api("new", {}, { problem: $("selProblem").value }); S.collection = "agent"; await loadCollections(); await loadFolders(); openFolder(r.folder); toast("Cartella creata: scrivi solve nel terminale."); } catch (e) { fail(e); }
-};
 $("btnBench").onclick = async () => {
   try { const b = await api("bench", { collection: S.collection }); openModal(`Benchmark ${S.collection.slice(6)}`, `<div class="md">${md(b.summary || "Nessun summary.md ancora.")}</div>`, []); } catch (e) { fail(e); }
 };
-async function loadProblems() { const ps = await api("problems"); $("selProblem").innerHTML = ps.map(p => `<option>${esc(p)}</option>`).join(""); }
 async function loadLive() {
   try { S.live = await api("live"); } catch { return; }
   $("liveTop").innerHTML = S.live.map(f => `<span class="livechip" data-f="${esc(f.id)}" title="${esc(f.id)}"><span class="dot on"></span>${esc(f.problem)} · ${esc(f.running.command)} · ${since(f.running.start)}</span>`).join(" ") || '<span class="muted small">nessun comando in esecuzione</span>';
   $("liveTop").querySelectorAll(".livechip").forEach(c => c.onclick = () => { const id = c.dataset.f; S.collection = id.startsWith("bench/") ? id.split("/").slice(0, 2).join("/") : "agent"; loadCollections(); loadFolders(); openFolder(id); });
 }
 
-// ------------------------------------------------------------ one folder: graph, history, terminal
+// ------------------------------------------------------------ one folder: graph, history
 async function openFolder(id) {
-  S.folder = id; S.sel = null; showDetails(false); S.term = ""; $("termOut").innerHTML = "";
+  S.folder = id; S.sel = null; showDetails(false);
   if (!id) { S.graph = null; drawGraph(); renderHistory(); return; }
   setHash(); $("selFolder").value = id;
-  $("termPrompt").textContent = `${id.split("/").filter(p => !/^(run\d+|agent)$/.test(p)).pop()}$`;
-  await Promise.all([loadGraph(true), loadHistory(), loadTerminal()]);
+  await Promise.all([loadGraph(true), loadHistory()]);
 }
 async function loadGraph(fitAfter = false) {
   if (!S.folder) return;
@@ -564,55 +546,13 @@ function renderHistory() {
   keepView(box, S.hist.map(e => {
     const body = e.kind === "tool" ? `<details><summary class="x">${esc(trunc(e.text, 160))}</summary><pre>${esc(e.result || "")}</pre></details>` : `<span class="x">${esc(e.text)}</span>`;
     return `<div class="ev ${esc(e.kind)}" data-k="${e.time}|${esc(trunc(e.text, 80))}"><span class="t">${clock(e.time)}</span><div><span class="k">${esc(KIND_IT[e.kind] || e.kind)}</span>${body}</div></div>`;
-  }).join("") || '<p class="muted small" style="padding:10px">Ancora nessuna azione: scrivi un comando nel terminale.</p>');
+  }).join("") || '<p class="muted small" style="padding:10px">Ancora nessuna azione: i comandi si danno dalla console (python chat.py).</p>');
   const r = S.running, l = S.llm;
   $("nowBox").hidden = !r;
   if (r) $("nowBox").innerHTML = `<b>In esecuzione:</b> <span class="mono">${esc(r.command)}</span> da ${since(r.start)}` +
     (l ? `<br><span class="muted">LLM ${l.status === "streaming" ? (l.phase === "answer" ? "scrive la risposta" : "ragiona") : l.status === "waiting" ? "in attesa" : "ha risposto"}${l.tokens ? ` · ${fmt(l.tokens)} token` : ""}: ${esc(trunc(l.text, 160))}</span>` : "");
 }
-async function loadTerminal() {
-  if (!S.folder) return;
-  try { const t = await api("terminal", { folder: S.folder }); if (t.text !== S.term) { S.term = t.text; renderTerminal(); } S.running = t.running; } catch { return; }
-  $("termStop").hidden = !S.running;
-  $("termState").innerHTML = S.running ? `<span class="dot on"></span>${esc(S.running.command)} in esecuzione da ${since(S.running.start)}` : "terminale · comandi: solve, decompose, code, run --encoding-n=K, stop, help, clear";
-}
-function renderTerminal() {
-  const box = $("termOut");
-  box.innerHTML = esc(S.term).replace(/^(\$ .*)$/gm, '<span class="cmd">$1</span>').replace(/^(.*(?:ERROR|Error|Traceback).*)$/gm, '<span class="err">$1</span>');
-  box.scrollTop = box.scrollHeight;
-}
-const HELP = `comandi:
-  solve              un giro completo dell'agente, fino a un encoding finale (anche sbagliato)
-  decompose          solo la decomposizione del problema descritto in problem.md
-  code               l'encoding finale, dalla decomposizione se esiste, altrimenti da problem.md
-  run --encoding-n=K esegue le istanze sull'encoding K (1..n); senza --encoding-n l'ultimo
-  stop               ferma il comando in esecuzione
-  clear              pulisce il terminale (solo la vista)`;
-$("termIn").addEventListener("keydown", async e => {
-  if (e.key === "ArrowUp" || e.key === "ArrowDown") {
-    if (!S.cmds.length) return;
-    S.cmdAt = Math.max(0, Math.min(S.cmds.length, S.cmdAt + (e.key === "ArrowUp" ? -1 : 1)));
-    $("termIn").value = S.cmds[S.cmdAt] || ""; e.preventDefault(); return;
-  }
-  if (e.key !== "Enter") return;
-  const line = $("termIn").value.trim(); $("termIn").value = "";
-  if (!line) return;
-  S.cmds.push(line); S.cmdAt = S.cmds.length;
-  const say = text => { S.term += `\n$ ${line}\n${text}\n`; renderTerminal(); };
-  if (line === "help") return say(HELP);
-  if (line === "clear") { S.term = ""; $("termOut").innerHTML = ""; return; }
-  if (!S.folder) return say("scegli prima una run (barra in alto) o crea una cartella");
-  if (line === "stop") return stopCommand();
-  try { await api("command", {}, { folder: S.folder, line }); setTimeout(() => { loadTerminal(); loadHistory(); loadLive(); }, 600); }
-  catch (err) { say("errore: " + err.message); }
-});
-async function stopCommand() {
-  if (!confirm("Fermare il comando in esecuzione su questa run?")) return;
-  try { const r = await api("stop", {}, { folder: S.folder }); toast(r.stopped ? "Fermato." : r.error, !r.stopped); loadTerminal(); loadHistory(); loadLive(); } catch (e) { fail(e); }
-}
-$("termStop").onclick = stopCommand;
-$("termClear").onclick = () => { S.term = ""; $("termOut").innerHTML = ""; };
-setInterval(() => { if (S.folder && !document.hidden) { loadHistory(); loadTerminal(); } }, 2000);
+setInterval(() => { if (S.folder && !document.hidden) loadHistory(); }, 2000);
 setInterval(() => { if (!document.hidden) loadLive(); if (S.folder && S.running && !document.hidden) loadGraph(); }, 5000);
 
 // ------------------------------------------------------------ the graph: layout
@@ -822,7 +762,7 @@ function llmNow(l) {
 }
 const right = i => i.status !== "ERROR" && !(i.errors || []).length;
 function runView(run) {
-  if (!run) return '<p class="muted">Mai eseguito: scrivi <span class="mono">run --encoding-n=K</span> nel terminale.</p>';
+  if (!run) return '<p class="muted">Mai eseguito: dalla console, <span class="mono">run K</span> nella cartella della run.</p>';
   let html = run.error ? `<h4>Errore</h4>${pre(run.error)}` : "";
   html += `<table><tr><th>istanza</th><th>esito</th><th>ground s</th><th>solve s</th><th>regole ground</th></tr>` + Object.entries(run.instances || {}).map(([name, i]) =>
     `<tr><td>${esc(name)}</td><td><span class="badge ${right(i) ? "ok" : i.status === "ERROR" ? "part" : "bad"}">${right(i) ? "giusto" : i.status === "ERROR" ? "errore" : "sbagliato"}</span> <span class="small muted">${esc(i.status)}</span></td><td>${fmt(i.ground_s)}</td><td>${fmt(i.solve_s)}</td><td>${fmt(i.rules)}</td></tr>`).join("") + "</table>";
@@ -873,7 +813,7 @@ document.addEventListener("keydown", e => { if (e.key === "Escape") { closeModal
 
 // ------------------------------------------------------------ start
 (async () => {
-  try { await Promise.all([loadCollections(), loadProblems(), loadLive()]); await loadFolders(); } catch (e) { fail(e); }
+  try { await Promise.all([loadCollections(), loadLive()]); await loadFolders(); } catch (e) { fail(e); }
   drawGraph(); renderHistory();
   if (!location.hash) history.replaceState(null, "", "#graph");
   route();
