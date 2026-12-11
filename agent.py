@@ -231,6 +231,24 @@ def read(text: str, classes: list[type[Call]]) -> Call | None:
         return None
 
 
+def native_call(message: dict) -> dict:
+    """The message with its call as JSON text: gpt-oss may send it as a native tool call, with no text, even when no
+    tool is given; its arguments become the text (tool: the function's name when missing), the tool call is dropped."""
+    calls = message.get("tool_calls") or []
+    if (message.get("content") or "").strip() or not calls:
+        return message
+    function = calls[0].get("function") or {}
+    args = function.get("arguments") or {}
+    try:
+        args = json.loads(args) if isinstance(args, str) else args
+    except json.JSONDecodeError:
+        return message
+    if not isinstance(args, dict):
+        return message
+    text = json.dumps({"tool": function.get("name", "")} | args, ensure_ascii=False)
+    return {k: v for k, v in message.items() if k != "tool_calls"} | {"content": text}
+
+
 def listed(classes: list[type[Call]]) -> str:
     """The tools as the system prompt lists them: name, description, arguments."""
     lines = []
@@ -629,7 +647,7 @@ class Agent:
         progress.step("llm", f"turn {label}: waiting for the LLM", status="waiting", turn=label)
         progress.bind()  # the events of the streamed answer (core/llm.py) are of this run
         start, tokens = time.time(), getattr(llm, "tokens", 0)
-        message = llm.chat(messages, [], think="false", schema=schema_of(classes, steps))
+        message = native_call(llm.chat(messages, [], think="false", schema=schema_of(classes, steps)))
         messages.append(message)
         call = read(message.get("content") or "", classes)
         progress.step("llm", f"turn {label}: answered ({call.tool if call else 'unreadable'}, next step {call.next_step if call else '-'})",

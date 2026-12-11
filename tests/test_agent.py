@@ -902,3 +902,17 @@ def test_a_clingo_error_made_before_in_the_same_rule_is_shown_as_repeated(folder
     other = folder.add_encoding("p(X) :- q(Y).", {"phase": "direct"})
     folder.save_run(other, {"encoding": other, "status": "error", "error": "line 1: error: unsafe variables in: p(X)", "instances": {}})
     assert "same error" not in agent.subject("direct", "FIX")  # another error: nothing repeated
+
+
+def test_a_call_sent_as_a_native_tool_call_is_read_as_the_text():
+    # gpt-oss, asked for JSON text with no tools, may answer with a native tool call and no text
+    sent = {"role": "assistant", "content": "", "thinking": "Let's read it.",
+            "tool_calls": [{"id": "call_1", "function": {"index": 0, "name": "cat",
+                                                         "arguments": {"tool": "cat", "path": "problem.md", "next_step": "ANALYZE"}}}]}
+    message = loop.native_call(sent)
+    assert "tool_calls" not in message and message["thinking"] == "Let's read it."
+    call = loop.read(message["content"], loop.ANALYZE_TOOLS)
+    assert call.tool == "cat" and call.path == "problem.md" and call.next_step == "ANALYZE"
+    named = loop.native_call(sent | {"tool_calls": [{"function": {"name": "cat", "arguments": '{"path": "problem.md", "next_step": "ANALYZE"}'}}]})
+    assert loop.read(named["content"], loop.ANALYZE_TOOLS).path == "problem.md"
+    assert loop.native_call({"role": "assistant", "content": '{"tool": "cat"}'})["content"] == '{"tool": "cat"}'
