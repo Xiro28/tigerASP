@@ -781,7 +781,10 @@ def main() -> None:
     options += ["--no-stream"] if args.no_stream else []
     if args.folder:
         os.chdir(args.folder.expanduser())
-    locale.setlocale(locale.LC_ALL, "")
+    try:
+        locale.setlocale(locale.LC_ALL, "")
+    except locale.Error:  # the terminal's locale is not installed here (e.g. it_IT.UTF-8 over ssh)
+        locale.setlocale(locale.LC_ALL, "C.UTF-8")
     os.environ.setdefault("ESCDELAY", "25")  # Esc without delay
     console = Console(options, args.env or env_file())
     console.say(f"tigerASP v4 · {f'settings: {short(console.env.path)}' if console.env.path else 'nessun .env'} · help per i comandi",
