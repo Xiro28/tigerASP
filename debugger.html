@@ -406,10 +406,11 @@ const codeBox = (code, tall = false) => `<pre class="code${tall ? " tall" : ""}"
 const pre = text => `<pre class="code">${esc(text) || '<span class="muted">(vuoto)</span>'}</pre>`;
 // The heat of an encoding: each line of its code on a red as strong as the changes of its part (the rules of the same
 // predicates) in the encodings of its phase before it, with the number on the left; the hottest parts listed first.
-// A vote as the page says it: the best of the plans ({"best": N}), write directly or decompose ({"write_directly"}),
-// continue fixing or decompose ({"continue_fixing"}).
+// A vote as the page says it: the best of the plans ({"best": N}), the difficulty of the plan ({"difficulty": N}); of
+// v3: write directly or decompose ({"write_directly"}), continue fixing or decompose ({"continue_fixing"}).
 function voteDecision(v) {
   if (v.field === "best") return `piano ${v.decision} di ${(v.plans || []).length || "?"}${v.where ? ` (${v.where})` : ""}`;
+  if (v.field === "difficulty") return `difficoltà ${v.decision} di 5: ${v.decision >= (v.decompose_from || 4) ? "decomporre" : "scrivere direttamente"}`;
   if (v.field === "write_directly") return `${v.decision ? "scrivere direttamente" : "decomporre"} (p = ${fmt(v.p)})`;
   return `${v.decision ? "continuare a correggere" : "decomporre"} (p = ${fmt(v.p)})`;
 }

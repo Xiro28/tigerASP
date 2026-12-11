@@ -67,15 +67,15 @@ class FakeLLM:
 
     tagged, timed, note = LLM.tagged, LLM.timed, LLM.note  # the usage, as the real one (support/stats.py)
 
-    def __init__(self, codes=(RIGHT,)):
-        self.codes, self.asked, self.schemas = list(codes), [], []
+    def __init__(self, codes=(RIGHT,), difficulty=1):
+        self.codes, self.asked, self.schemas, self.difficulty = list(codes), [], [], difficulty
         self.tag, self.usage = {}, []
 
     def ask(self, system, user, think=None, schema=None):
         self.calls += 1
         self.asked.append(user)
         if schema:
-            return json.dumps({"best": 1})
+            return json.dumps({"difficulty": self.difficulty} if "difficulty" in schema["properties"] else {"best": 1})
         return "OK"  # the checker of the decomposition, on each subtask alone
 
     def chat(self, messages, tools, think=None, schema=None):
@@ -157,7 +157,7 @@ def test_a_right_direct_encoding_ends_the_round(folder):
     assert [e["text"] for e in events(folder, "state")] == ["direct: ANALYZE", "direct: PLAN (the model moved)", "direct: WRITE",
                                                             "direct: DONE"]
     assert (folder.path / "notes" / "direct.md").read_text() == ANALYSIS  # the plan the model answered
-    assert folder.read("votes/vote_1.json") is None  # one plan: no vote
+    assert folder.read("votes/vote_1.json")["field"] == "difficulty" and folder.read("votes/vote_2.json") is None  # one plan: no vote on plans
 
 
 def test_every_message_is_a_tool_or_the_answer_with_its_next_step(folder):
@@ -235,7 +235,7 @@ def test_a_clingo_error_is_fixed_and_is_not_an_attempt(folder):
 def test_a_wrong_encoding_is_an_attempt_and_it_is_fixed(folder):
     assert Agent(folder, FakeLLM(codes=[WRONG, RIGHT])).solve() == 2
     assert [f["id"] for f in folder.failures("direct")] == ["F1"] and "encoding 1, a try -> wrong" in folder.failures()[0]["text"]
-    assert folder.kept() == 2 and folder.read("votes/vote_1.json") is None  # no vote: it goes on fixing
+    assert folder.kept() == 2 and folder.read("votes/vote_2.json") is None  # no vote after a failure: it goes on fixing
 
 
 def test_after_wrong_results_debug_and_after_a_clingo_error_fix_with_their_procedures(folder):
@@ -295,6 +295,16 @@ def test_after_the_direct_attempts_the_decomposition_leads_to_templates_and_a_fi
     assert folder.encoding(2).startswith(decomposing.WIRING) and folder.encoding(2).count(decomposing.WIRING) == 1
     assert "S1" in folder.run(2)["instances"]["i1"]["by_origin"]  # the ground rules of the template, by origin
     assert any("Attempts done: 1. List of failures:\n- F1: encoding 1" in m for m in llm.asked)  # the decomposer got the failures
+
+
+def test_a_hard_plan_decomposes_at_once(folder):
+    llm = FakeLLM(codes=[WRONG], difficulty=5)
+    k = Agent(folder, llm).solve()
+    assert k == 1 and folder.encoding_info(1)["phase"] == "final" and not folder.failures("direct")
+    vote = folder.read("votes/vote_1.json")
+    assert vote["field"] == "difficulty" and vote["decision"] == 5 and vote["after"] == "plan"
+    assert "The plan chosen for its encoding:" in next(q for q in llm.asked if "Estimate, from this plan" in q)
+    assert stats.run_stats(folder, llm.usage, 1000)["decomposed_after"] == 0
 
 
 def test_the_usage_is_tagged_and_the_statistics_say_what_the_agent_did(folder, one_attempt):
@@ -832,7 +842,7 @@ def test_plans_go_on_from_one_analysis_and_a_vote_chooses_the_best(folder, monke
     assert best["after"] == "plans" and best["decision"] == 2 and best["counts"] == {"1": 0, "2": 3, "3": 0}
     question = next(m for m in llm.asked if '"best"' in m)
     assert PROBLEM in question and "### Plan 1" in question and "### Plan 3" in question
-    assert (folder.path / "notes" / "direct.md").read_text().endswith("seed 1") and folder.read("votes/vote_2.json") is None
+    assert (folder.path / "notes" / "direct.md").read_text().endswith("seed 1") and folder.read("votes/vote_2.json")["field"] == "difficulty"
     assert "direct: PLAN (plan 2)" in [e["text"] for e in events(folder, "state")]
 
 

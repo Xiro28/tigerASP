@@ -11,7 +11,7 @@ The folder:
   library, the encoding's own rules, the instance), and the rules of the encoding that make the most ground rules,
   with their lines;
 - failures.json: the failed attempts (wrong results, or errors not fixed), and what they tried; votes/: the votes on
-  the plans;
+  the plans and on the difficulty;
 - subtasks/: the decomposition of the problem, one json per subtask (goal, description, in, visible, the templates of
   the library that implement it);
 - templates/: the template made of each implemented subtask (S1.lp), its tests (S1.tests.yaml) and their results with
@@ -33,7 +33,7 @@ Steps: every message says in "next_step" the step that follows it: the step you 
 - WRITE: write the code. FIX: fix a clingo error. DEBUG: find why the results are wrong and fix it. GROUND: make the
   grounding smaller.
 - DECOMPOSE: the problem split into subtasks, each one implemented and tested as a template; the framework moves
-  there after some wrong encodings of the whole problem.
+  there when the plan of the whole problem is hard, or after some wrong encodings of it.
 - DONE: with your answer, when you think its code is right.
 When you move to another step, its task, with the procedure to follow, comes in the next message. After your answer the framework runs your code, and
 the run decides the step that follows it: a code that does not run goes to FIX, a right one to DONE, a wrong one to DEBUG

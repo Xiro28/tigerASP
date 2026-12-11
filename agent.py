@@ -3,7 +3,8 @@
 Every message of the LLM is one JSON object (the classes below): a tool call or the answer, each with next_step,
 the step the model wants next. The steps of a piece of code (direct, a subtask, final):
     ANALYZE    read the folder, commands only; then PLAN
-    PLAN       PLANS plans, a vote chooses the best (notes/<where>.md); never back to ANALYZE
+    PLAN       PLANS plans, a vote chooses the best (notes/<where>.md); never back to ANALYZE; for the direct
+               encoding a vote on its difficulty: from DECOMPOSE_FROM, DECOMPOSE at once
     WRITE      write the code
     FIX        a clingo error: not an attempt (ERROR_FIXES in a row)
     DEBUG      wrong results: an attempt
@@ -11,8 +12,8 @@ the step the model wants next. The steps of a piece of code (direct, a subtask, 
     DECOMPOSE  subtasks as tested templates, then the final encoding (core/decomposition.py)
     DONE       right
     STOP       out of attempts: the best encoding is kept
-Two tables: MOVES (what the model may name in a conversation) and AFTER_RUN (where the state machine of core/fsm.py
-goes after a run). Settings are environment variables (the LLM's: core/llm.py)."""
+Tables: MOVES (what the model may name in a conversation), AFTER_PLAN and AFTER_RUN (where the state machine of
+core/fsm.py goes after the plan and after a run). Settings are environment variables (the LLM's: core/llm.py)."""
 
 # ---------------------------------------------------------------- imports
 
@@ -52,6 +53,7 @@ TOOL_GROUND = int(env("TOOL_GROUND", "30"))  # seconds of grounding of a run of 
 TOOL_SOLVE = int(env("TOOL_SOLVE", "30"))  # seconds of solving of a run of the tools
 MAX_CHARS = int(env("MAX_CHARS", "2048"))  # characters of a text field of a message
 PLANS = int(env("PLANS", "3"))  # plans from one analysis; a vote chooses the best
+DECOMPOSE_FROM = int(env("DECOMPOSE_FROM", "4"))  # difficulty (1-5) of the direct plan from which it decomposes at once (6: never)
 MODELS, ATOMS = 3, 80  # answer sets shown by the tool clingo, atoms shown of each
 LIBRARY = ROOT / "core" / "library" / "templates.yaml"
 WORK = ("ANALYZE", "PLAN", "WRITE", "FIX", "DEBUG", "GROUND")  # the steps a tool call can move to
@@ -62,7 +64,8 @@ MOVES = {"ANALYZE": ("ANALYZE", "PLAN"),
          "PLAN": ("PLAN",),  # its answer ends it, and never back to ANALYZE
          "CODE": ("WRITE", "FIX", "DONE"),
          "CODE AFTER A FAILURE": ("WRITE", "FIX", "DEBUG", "GROUND", "DONE")}
-# Where the state machine (core/fsm.py) may go after a run: another step on the code, or an end.
+# Where the state machine (core/fsm.py) may go after the plan (DECOMPOSE: a hard problem) and after a run.
+AFTER_PLAN = CODE + ("DECOMPOSE",)
 AFTER_RUN = CODE + ("DONE", "DECOMPOSE", "STOP")
 ENDS = ("DONE", "DECOMPOSE", "STOP")  # right; decomposed (the direct encoding); out of attempts
 ACT = {"WRITE": "Write the code now, following your plan",  # what each step asks, before its procedure
@@ -292,10 +295,11 @@ class Agent:
     # ------------------------------------------------------------ the main loop: the steps on the code (state machine)
 
     def direct(self) -> int | None:
-        """The direct encoding: its plan, then its steps until DONE or, after DIRECT_ATTEMPTS failures, DECOMPOSE."""
+        """The direct encoding: its plan, DECOMPOSE at once when the plan is hard (difficulty), else its steps until
+        DONE or, after DIRECT_ATTEMPTS failures, DECOMPOSE."""
         def plan() -> str:
             self.planned("direct", self.subject("direct", "ANALYZE"))
-            return self.start_state("direct")
+            return "DECOMPOSE" if self.difficulty() >= DECOMPOSE_FROM else self.start_state("direct")
 
         def attempted(k: int, result: dict) -> str | None:
             self.failed(k, result, "direct")
@@ -327,7 +331,7 @@ class Agent:
 
         fsm = FSM().add_states([State(s, partial(step, s), AFTER_RUN) for s in CODE] + [State(e) for e in ENDS])
         if plan:
-            fsm.add_state(State("PLAN", plan, CODE))
+            fsm.add_state(State("PLAN", plan, AFTER_PLAN))
         end = fsm.run("PLAN" if plan else self.start_state(where))
         if end != "STOP":
             self.state(where, end)
@@ -427,6 +431,17 @@ class Agent:
         n = self.folder.add_vote(found | {"after": "plans", "where": where, "plans": plans})
         self.folder.event("vote", f"vote {n}: {where}, plan {found['decision']} of {len(plans)} ({found['answers']})")
         return plans[found["decision"] - 1]
+
+    def difficulty(self) -> int:
+        """The difficulty of the problem (1-5), voted on problem.md and the direct plan; the decision is an event."""
+        question = prompt("agent", "difficulty", task=self.folder.problem(), plan=self.plan("direct"))
+        with self.llm.tagged(where="direct", state="VOTE"):
+            found = choose(self.llm, self.system(), question, "difficulty", 5, self.votes)
+        n = self.folder.add_vote(found | {"after": "plan", "where": "direct", "decompose_from": DECOMPOSE_FROM})
+        hard = found["decision"] >= DECOMPOSE_FROM
+        self.folder.event("vote", f"vote {n}: difficulty {found['decision']} of 5 ({found['answers']}): "
+                                  + ("decompose" if hard else "write it directly"))
+        return found["decision"]
 
     def failed(self, k: int, result: dict, phase: str, subtask: str | None = None) -> None:
         """Record encoding k as a failed attempt."""

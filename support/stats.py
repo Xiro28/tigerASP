@@ -1,6 +1,6 @@
 """The statistics of a benchmark run: from the LLM usage, tokens read and generated, the largest prompt against the
-context window, the seconds of each step, cut and empty answers; from the folder, whether and after how many direct
-attempts it decomposed, and how often subtasks were done again."""
+context window, the seconds of each step, cut and empty answers; from the folder, the difficulty voted, whether and after
+how many direct attempts it decomposed, and how often subtasks were done again."""
 
 import json
 import re
@@ -90,6 +90,7 @@ def done(folder) -> dict:
     ended = {e.get("subtask"): e.get("status") for e in events if e["kind"] == "subtask" and e.get("status") in ("passed", "failed")}
     return {"decomposed_after": len(folder.failures("direct")) if decomposed else None,
             "plan_votes": sum(v.get("after") == "plans" for v in votes),
+            "difficulty": next((v["decision"] for v in votes if v.get("field") == "difficulty"), None),
             "direct_encodings": phases.count("direct"), "final_encodings": phases.count("final"),
             "direct_attempts": len(folder.failures("direct")), "final_attempts": len(folder.failures("final")),
             "subtasks_implemented": len(starts), "subtask_implementations": sum(starts.values()),
@@ -121,8 +122,10 @@ def tables(records: list[dict]) -> list[str]:
 
 def decisions(rows: list[dict]) -> list[str]:
     s = [r["stats"] for r in rows]
-    after = [x["decomposed_after"] for x in s if x["decomposed_after"]]
-    return [f"- runs: {len(s)}; decomposed: {len(after)} (after failed direct attempts: {', '.join(map(str, after)) or '-'})",
+    after = [x["decomposed_after"] for x in s if x["decomposed_after"] is not None]
+    hard = [str(x["difficulty"]) for x in s if x["difficulty"] is not None]
+    return [f"- runs: {len(s)}; decomposed: {len(after)} (at once, by the difficulty of the plan: {after.count(0)}; "
+            f"after failed direct attempts: {', '.join(str(a) for a in after if a) or '-'}); difficulty of each run: {', '.join(hard) or '-'}",
             f"- subtasks: {sum(x['subtasks_implemented'] for x in s)} implemented, {sum(x['subtasks_again'] for x in s)} times again after "
             f"the failure of a final encoding was put on them ({sum(x['blamed'] for x in s)} blamed), "
             f"{sum(x['subtask_conversations'] for x in s)} conversations on their code, {sum(x['subtask_attempts'] for x in s)} failed attempts, "
@@ -139,7 +142,7 @@ def per_run(rows: list[dict]) -> list[str]:
              "|---" * 18 + "|"]
     for r in rows:
         s = r["stats"]
-        after = "-" if s["decomposed_after"] is None else f"{s['decomposed_after']} attempts"
+        after = "-" if s["decomposed_after"] is None else f"{s['decomposed_after']} attempts" if s["decomposed_after"] else "at once"
         share = f"{s['max_window']:.0%}" if s["max_window"] is not None else "?"
         lines.append(f"| {r['problem']} | {r['run']} | {after} | {s['direct_encodings']} | {s['final_encodings']} | "
                      f"{s['subtasks_implemented']} | {s['subtasks_again']} | {s['subtask_conversations']} | {r['llm_calls']} | "

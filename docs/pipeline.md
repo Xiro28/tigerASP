@@ -2,7 +2,7 @@
 
 This document follows one command of the agent from the problem text to a scored encoding, step by step. For each step it shows what the LLM receives, the exact form of its answer, and what the code derives, saves and checks. The excerpts come from real runs of `qwen3.8:27b` on 6 December 2026, unless dated otherwise.
 
-Version 1 was a fixed pipeline of modules: decomposer, writers, composer. In version 2 one agent does every step, and the modules it keeps are the decomposer with its checker and the test generator. Version 3 (9 December 2026) keeps the steps of version 2 and writes them as one loop: every message of the model is a JSON call with the step it wants next (§3, "The loop and next_step"). Version 4 (11 December 2026) runs the same steps on a state machine whose moves are written as tables (§3, "The state machine of the code"), and makes the flow simpler: there is no vote on writing directly or decomposing, nor on continuing the direct encoding (the code decomposes after `DIRECT_ATTEMPTS` wrong direct encodings, §5), and the round ends with the best encoding, the one right on the most instances (§8).
+Version 1 was a fixed pipeline of modules: decomposer, writers, composer. In version 2 one agent does every step, and the modules it keeps are the decomposer with its checker and the test generator. Version 3 (9 December 2026) keeps the steps of version 2 and writes them as one loop: every message of the model is a JSON call with the step it wants next (§3, "The loop and next_step"). Version 4 (11 December 2026) runs the same steps on a state machine whose moves are written as tables (§3, "The state machine of the code"), and makes the flow simpler: after the plan of the whole problem a vote estimates its difficulty, and a hard problem is decomposed at once (§3, "The difficulty of the plan"); there is no vote on continuing the direct encoding (the code decomposes after `DIRECT_ATTEMPTS` wrong direct encodings, §5); and the round ends with the best encoding, the one right on the most instances (§8).
 
 ---
 
@@ -81,7 +81,7 @@ The model proposes the step and the code corrects it:
 | `CODE` (`WRITE`, `FIX`, no failed attempt yet) | `WRITE`, `FIX`, `DONE` |
 | `CODE AFTER A FAILURE` | `WRITE`, `FIX`, `DEBUG`, `GROUND`, `DONE` |
 
-The code's moves after a run, for the direct encoding and the final encoding alike: from `PLAN` to a state of the code; from `WRITE`, `FIX`, `DEBUG` or `GROUND` to one of them again, or to an end: `DONE` (right), `DECOMPOSE` (the direct encoding after `DIRECT_ATTEMPTS` attempts) or `STOP` (the attempts are over). What happens at a failed attempt is the only part that differs, and each phase gives it as one function of the encoding and its run. A subtask runs on the same machine, with its tests in place of the instances and `STOP` after `MAX_ATTEMPTS`. Why: in version 3 these moves were nested loops with flags and three votes (write directly, continue fixing, best plan), and a run could be read only by following the loops.
+The code's moves after a run, for the direct encoding and the final encoding alike: from `PLAN` to a state of the code, or to `DECOMPOSE` when the plan of the whole problem is hard (`AFTER_PLAN`); from `WRITE`, `FIX`, `DEBUG` or `GROUND` to one of them again, or to an end: `DONE` (right), `DECOMPOSE` (the direct encoding after `DIRECT_ATTEMPTS` attempts) or `STOP` (the attempts are over). What happens at a failed attempt is the only part that differs, and each phase gives it as one function of the encoding and its run. A subtask runs on the same machine, with its tests in place of the instances and `STOP` after `MAX_ATTEMPTS`. Why: in version 3 these moves were nested loops with flags and three votes (write directly, continue fixing, best plan), and a run could be read only by following the loops.
 
 Each step is an event; a move made by the model reads `direct: PLAN (the model moved)`.
 
@@ -125,7 +125,25 @@ Your plan (saved in notes/direct.md): follow it.
 ...
 ```
 
-**No vote on the plan.** Version 3 followed the plan of the whole problem with a vote on writing it directly or decomposing (`{"write_directly": bool}`). Version 4 always writes it directly first. Why: in v3p (qwen3.8:27b, 2026-12-10) the 10 problems solved directly were all 10/10, in about 3 hours, while the decomposed ones took about 20 hours for 6/80; a vote that decomposes at once loses the cheap direct attempts.
+**The difficulty of the plan.** After the plan of the whole problem, a vote estimates how hard its encoding is to get right in one piece: `VOTES` (3) independent answers, without reasoning, to the problem and the chosen plan, with the schema `{"difficulty": {"type": "integer", "enum": [1, 2, 3, 4, 5]}}`. The scale is read on the sections of the plan:
+
+```
+1: one choice and a few conditions, each on its own;
+2: one or two choices, values derived with simple aggregates or recursion, conditions that do not interact;
+3: several choices or derived values that the conditions combine, or an optimum;
+4: a state that changes over a sequence of steps (moves, actions), or several parts that must agree with each other;
+5: several such parts together: a state over steps with counts, reachability or an optimum that depend on it.
+A hard problem is split into subtasks, each implemented and tested alone before the final encoding; an easy one is
+written directly. Answer in JSON: {"difficulty": N}, N from 1 to 5.
+```
+
+The most voted level is the difficulty (the lower on a tie). From `DECOMPOSE_FROM` (4) the state machine goes from PLAN to DECOMPOSE, and the decomposer starts from that plan with no failed attempt; below it, to WRITE. `DECOMPOSE_FROM=6` always writes directly first. The vote is saved with `"after": "plan"` and the event says the decision:
+
+```
+vote 2: difficulty 4 of 5 ([4, 4, 3]): decompose
+```
+
+Version 3 asked here `{"write_directly": bool}`, and the answer was nearly always true (v3q: [True, True, True] on ball_sort, buttons_and_scissors, centered_door and crazy_frog, which then decomposed after their direct attempts). A level on a scale tied to the plan's sections asks what the plan holds, not whether the model can do it. The `code` command and a subtask have no difficulty vote.
 
 After the plan there is no way back to ANALYZE: the model goes on with the code. The conversations of ANALYZE and PLAN are saved apart (`<n>_direct_plan_<k>.json`, each with the analysis), so the reset loses nothing on the page.
 
@@ -397,7 +415,7 @@ This is the second turn of the analysis of ball_sort, 2026-12-09: the same error
 
 ## 4. Analysis
 
-The first steps on the problem are ANALYZE and PLAN of the encoding of the whole problem. The model reads the problem and the instances once, moves to PLAN when it knows enough, and from there writes `PLANS` (3) plans, each with its seed; a vote chooses the best (§3). Then the encoding of the whole problem is written directly (§5), and the problem is decomposed only after `DIRECT_ATTEMPTS` wrong direct encodings. In version 2 this choice was a separate step with a JSON answer `{"decompose": bool, "why": ...}`; in the first version 3, the model's own `next_step` at the end of ANALYZE; later in version 3, a vote after the plan.
+The first steps on the problem are ANALYZE and PLAN of the encoding of the whole problem. The model reads the problem and the instances once, moves to PLAN when it knows enough, and from there writes `PLANS` (3) plans, each with its seed; a vote chooses the best (§3). Then a vote estimates the difficulty of that plan (§3): a hard problem is decomposed at once; otherwise the encoding of the whole problem is written directly (§5), and the problem is decomposed after `DIRECT_ATTEMPTS` wrong direct encodings. In version 2 this choice was a separate step with a JSON answer `{"decompose": bool, "why": ...}`; in the first version 3, the model's own `next_step` at the end of ANALYZE; later in version 3, a vote after the plan.
 
 ---
 
@@ -819,7 +837,7 @@ The agent also times its tools and the runs of its code (the encodings on the in
 ```
 
 `summary.md` ends with a section "Statistics", summed from them and from the folder of each run:
-- what was decided: how many runs decomposed, and after how many failed direct attempts;
+- what was decided: the difficulty voted in each run, how many runs decomposed at once, and after how many failed direct attempts the others did;
 - the subtasks: implemented, implemented again after the failure of a final encoding was put on them (blamed), their conversations on the code, their failed attempts, the tests checked again, passed and failed;
 - the answers cut by `MAX_TOKENS`, the empty ones, the timeouts, the tool calls the server could not read;
 - one row per run: tokens read and generated, the mean and the largest prompt, the largest as a share of the context window (`NUM_CTX`, or the model's maximum as Ollama's `/api/show` gives it: 262,144 for qwen3.8:27b), the calls over half of it;
@@ -855,6 +873,7 @@ Why: the run v3l (qwen3.8:27b, 2026-12-09) was stopped for its cost (ball_sort 2
 | `TOOL_CALLS` | 12 | tool calls in one step (only a new plan starts the count again) before only the answer can be written |
 | `MAX_CHARS` | 2048 | the most characters of a text field of a message (`maxLength` in the schema) |
 | `PLANS` | 3 | plans written from one analysis, each with its seed; a vote chooses the best |
+| `DECOMPOSE_FROM` | 4 | difficulty (1-5) of the direct plan from which it decomposes at once; 6: never |
 | `MAX_TOKENS` | 8192 | tokens of one LLM answer, reasoning included (0: no limit) |
 | `RESULT_CHARS` / `CAT_CHARS` | 6000 / 20000 | a tool result is cut at this length / `cat` gives a file whole up to this |
 | `TOOL_GROUND` / `TOOL_SOLVE` | 30 / 30 | seconds of grounding / of solving of the tool `clingo` |

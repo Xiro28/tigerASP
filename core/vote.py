@@ -1,4 +1,4 @@
-"""The vote on the plans: a question asked VOTES times with a JSON schema of one number, 1..n; the most voted wins.
+"""The votes (the best plan, the difficulty of a plan): a question asked VOTES times with a JSON schema of one number, 1..n; the most voted wins.
 Each vote has the seed of the LLM + its number, and does not reason."""
 
 import json

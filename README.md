@@ -1,11 +1,13 @@
 # tigerASP
 
-tigerASP writes ASP encodings for clingo from the text of a combinatorial problem. Version 4 (branch `v4`) is version 3 on a state machine, with one vote and the best encoding kept; version 3 (branch `v3`) is **one agent** in one loop (`agent.py`): an LLM with tools that works in the folder of a problem, every message a JSON call with the step it wants next. The folder is its only state. Version 2, the same steps without the loop, is in branch `main`; version 1, the fixed pipeline of decomposer, writers and composer, in branch `v1`.
+tigerASP writes ASP encodings for clingo from the text of a combinatorial problem. Version 4 (branch `v4`) is version 3 on a state machine, where the difficulty of the plan decides direct or decomposed, and the best encoding is kept; version 3 (branch `v3`) is **one agent** in one loop (`agent.py`): an LLM with tools that works in the folder of a problem, every message a JSON call with the step it wants next. The folder is its only state. Version 2, the same steps without the loop, is in branch `main`; version 1, the fixed pipeline of decomposer, writers and composer, in branch `v1`.
 
 The specification is [docs/pipeline_v2_finale.md](docs/pipeline_v2_finale.md). The implementation, step by step with real excerpts, is [docs/pipeline.md](docs/pipeline.md); the same in Italian, for the web page, is [docs/come_funziona.md](docs/come_funziona.md).
 
 ```
-ANALYZE ─► PLAN × 3 ─► vote {"best"} ─► A: direct encoding ─► run on the instances ─► correct: DONE
+ANALYZE ─► PLAN × 3 ─► vote {"best"} ─► vote {"difficulty": 1..5} ─► from DECOMPOSE_FROM=4: B at once
+               │
+               └─► below: A: direct encoding ─► run on the instances ─► correct: DONE
                │ clingo error: fixed at once (ERROR_FIXES=3 in a row), not an attempt
                │ wrong: attempt F<n> ─► DEBUG or GROUND: another direct encoding, told "Attempts done: N. List of failures: - F1: ..."
                │        └─ after DIRECT_ATTEMPTS=3: DECOMPOSE
@@ -31,7 +33,7 @@ corrects it (does not run: FIX; right: DONE; wrong: DEBUG or GROUND, an attempt;
 encodings, DECOMPOSE). The task of a step holds its procedure (no skills, no `read_skill`). In ANALYZE the model reads (commands only, no `think`,
 next_step ANALYZE or PLAN) and moves to PLAN when it wants; from that one analysis `PLANS` (3) plans are written, each
 with its seed and each different from the one before it (it sees it), and a vote (`{"best": N}`) chooses the one written in `notes/<where>.md`. The direct encoding is always
-written first (version 3 voted on WRITE or DECOMPOSE here). Every conversation on the code has its own seed (the seed + the number of the
+written first unless a vote on the difficulty of the plan (`{"difficulty": 1..5}`) reaches `DECOMPOSE_FROM` (4): then it decomposes at once. Every conversation on the code has its own seed (the seed + the number of the
 earlier ones), so every fix is sampled anew. Then the history is reset to the task and the
 plan, which stays until the code is written; never back to ANALYZE (the schema of each turn has only the steps that
 can follow; DEBUG and GROUND only after a failed attempt).
@@ -146,7 +148,7 @@ python debugger.py            # http://0.0.0.0:8502, token WEB_TOKEN
 | what | variables |
 |---|---|
 | LLM | `PROVIDER`, `MODEL_NAME`, `PROVIDER_BASE_URL`, `PROVIDER_API_KEY`, `TEMPERATURE` (0.6), `TOP_P` (0.95), `TOP_K` (20), `SEED`, `THINK` (the agent reasons only with its `think` tool; the vote does not reason), `NUM_CTX` (32768), `LLM_TIMEOUT`, `MAX_TOKENS` (tokens of an answer, reasoning included, 8192; 0: no limit) |
-| agent | `TOOL_CALLS` (tool turns per step, 12), `MAX_CHARS` (characters of a text field of a message, 2048), `PLANS` (plans from one analysis, 3), `DIRECT_ATTEMPTS` (direct attempts before decomposing, 3), `MAX_ATTEMPTS` (attempts of a subtask and of the final encoding, 5), `DECOMPOSER_REVIEWS` (checker rounds, 3), `DECOMPOSER_RETRIES` (3) |
+| agent | `TOOL_CALLS` (tool turns per step, 12), `MAX_CHARS` (characters of a text field of a message, 2048), `PLANS` (plans from one analysis, 3), `DIRECT_ATTEMPTS` (direct attempts before decomposing, 3), `DECOMPOSE_FROM` (difficulty of the plan that decomposes at once, 4; 6: never), `MAX_ATTEMPTS` (attempts of a subtask and of the final encoding, 5), `DECOMPOSER_REVIEWS` (checker rounds, 3), `DECOMPOSER_RETRIES` (3) |
 | cache | `LLM_CACHE` (SQLite file, default `cache/llm.sqlite`; `off`: no cache) |
 | template search | `EMBED_MODEL` (default `qwen3-embedding:8b`), `EMBED_URL` (default: the LLM's server) |
 | more | `ERROR_FIXES`, `TOOL_GROUND`, `TOOL_SOLVE`, `RESULT_CHARS`, `CAT_CHARS`, `CONVERSATION`, `WRITER_THINK`, `LLM_STREAM`, `MCP_SOLVER_COMMAND`, `MCP_SOLVER_ARGS`: the console's `help` lists them all, with default and meaning |
