@@ -1,12 +1,19 @@
-# Come funziona tigerASP (v3)
+# Come funziona tigerASP (v4)
 
-*Aggiornato al 9 dicembre 2026, versione 300 di `bench.py` (tigerASP v3, branch `v3`; la v2 è nel branch `main`, la v1 nel branch `v1`). I dettagli tecnici sono nella voce "The agent, step by step" (in inglese); la specifica è nella voce "Specifica della v2"; i prompt sono nelle voci qui a sinistra, letti dal disco così come vengono inviati.*
+*Aggiornato all'11 dicembre 2026, versione 400 di `bench.py` (tigerASP v4, branch `v4`; la v3 è nel branch `v3`, la v2 nel branch `main`, la v1 nel branch `v1`). I dettagli tecnici sono nella voce "The agent, step by step" (in inglese); la specifica è nella voce "Specifica della v2"; i prompt sono nelle voci qui a sinistra, letti dal disco così come vengono inviati.*
 
 tigerASP prende il testo di un problema e produce un encoding ASP per clingo. Lo fa **un solo agente** (un LLM con dei tool) che lavora nella **cartella del problema**. Lo stato sta solo nei file: ogni passo parte con la lista dei file della cartella e il compito del passo, e tutto quello che l'agente produce viene salvato lì.
 
+**La v4 in breve.** È la v3 su una macchina a stati, più semplice:
+- **Le mosse sono tabelle.** Ogni stato ha la sua azione e gli stati in cui può andare; una mossa verso un altro stato è un errore, non un cambio silenzioso. Il modello, dentro una conversazione, può nominare: da ANALYZE, ANALYZE o PLAN; da PLAN, PLAN; da WRITE/FIX, WRITE, FIX o DONE; dopo un tentativo fallito anche DEBUG e GROUND. Il codice, dopo una run: da WRITE, FIX, DEBUG, GROUND di nuovo a uno di questi, oppure a una fine: DONE (giusto), DECOMPOSE (l'encoding diretto dopo `DIRECT_ATTEMPTS` tentativi), STOP (tentativi finiti). Encoding diretto, encoding finale e subtask girano sulla stessa macchina; cambia solo cosa succede a un tentativo fallito.
+- **Un solo voto.** Resta il voto sul piano migliore tra i 3. Spariscono il voto "scrivere diretto o decomporre" (`write_directly`) e il voto "continuare a correggere" (`continue_fixing`): si scrive sempre prima l'encoding diretto, e si decompone dopo `DIRECT_ATTEMPTS` (3) encoding diretti sbagliati. Motivo: in v3p i 10 problemi risolti in diretto erano tutti 10/10 in circa 3 ore, quelli decomposti circa 20 ore per 6/80; in v3m il voto diceva "continua" ogni volta, quindi decideva comunque il limite.
+- **Si tiene il migliore.** Dopo ogni run (diretta o finale) il codice tiene l'encoding giusto sul maggior numero di istanze viste (a parità il più nuovo; uno che non gira vale −1). Il giro finisce con quello. In v3p buttons_and_scissors finiva con l'ultimo encoding finale, 0 su 3, dopo un diretto con 2 su 3: 0/10 sul benchmark.
+- **La decomposizione è quella della v3**, solo scritta sulla macchina a stati.
+- **L'help della console** elenca tutte le variabili d'ambiente che cambiano il framework, prese dal codice.
+
 **La v3 in breve.** Il codice è un solo ciclo: ogni messaggio del modello è un oggetto JSON, una chiamata a un tool o la risposta, con il campo `next_step`, il passo che vuole dopo (ANALYZE, PLAN, WRITE, FIX, DEBUG, GROUND, DONE).
-- **Il modello propone, il codice corregge.** Una chiamata con un altro passo sposta la conversazione su quel passo. La risposta chiude la conversazione: il suo codice gira, e la run decide il passo dopo. Se non gira va in FIX, se è giusto in DONE, se è sbagliato è un tentativo e va in DEBUG (in GROUND se è troppo grande o lento). Dopo un encoding diretto sbagliato decide il voto, tra correggere e DECOMPOSE.
-- **Analisi, piano, voto.** In ANALYZE ogni messaggio è un comando (niente risposta) con `next_step` ANALYZE o PLAN: il modello resta in ANALYZE finché lo dice e passa a PLAN quando vuole (dopo `TOOL_CALLS` comandi lo sposta il codice). In ANALYZE la history si riempie con i file letti, e in PLAN c'è ancora. La risposta di PLAN è il piano (`{"tool": "answer", "next_step": "PLAN", "plan": ...}`). ANALYZE si fa una volta sola; da lì partono `PLANS` (3) piani, ognuno in una conversazione sua con un seed diverso (seed, seed+1, seed+2), e un voto `{"best": 1|2|3}` sceglie il migliore (a parità vince il primo). Il codice scrive il piano scelto in `notes/<pezzo>.md`. Per l'encoding diretto segue un voto, come quello dopo un encoding sbagliato: N risposte `{"write_directly": bool}` sul problema e sul piano; la maggioranza di true va in WRITE, altrimenti DECOMPOSE. Poi la history si azzera: ogni passo successivo sullo stesso codice parte dal compito e dal piano.
+- **Il modello propone, il codice corregge.** Una chiamata con un altro passo sposta la conversazione su quel passo. La risposta chiude la conversazione: il suo codice gira, e la run decide il passo dopo. Se non gira va in FIX, se è giusto in DONE, se è sbagliato è un tentativo e va in DEBUG (in GROUND se è troppo grande o lento). Dopo `DIRECT_ATTEMPTS` encoding diretti sbagliati si va in DECOMPOSE (v4; nella v3 decideva un voto).
+- **Analisi, piano, voto.** In ANALYZE ogni messaggio è un comando (niente risposta) con `next_step` ANALYZE o PLAN: il modello resta in ANALYZE finché lo dice e passa a PLAN quando vuole (dopo `TOOL_CALLS` comandi lo sposta il codice). In ANALYZE la history si riempie con i file letti, e in PLAN c'è ancora. La risposta di PLAN è il piano (`{"tool": "answer", "next_step": "PLAN", "plan": ...}`). ANALYZE si fa una volta sola; da lì partono `PLANS` (3) piani, ognuno in una conversazione sua con un seed diverso (seed, seed+1, seed+2), e un voto `{"best": 1|2|3}` sceglie il migliore (a parità vince il primo). Il codice scrive il piano scelto in `notes/<pezzo>.md`. Poi (v4) si va sempre in WRITE; nella v3 seguiva un voto `{"write_directly": bool}` tra WRITE e DECOMPOSE. Poi la history si azzera: ogni passo successivo sullo stesso codice parte dal compito e dal piano.
 - **Dopo il piano non si torna indietro.** Lo schema di ogni turno ha solo i passi possibili (ANALYZE: ANALYZE, PLAN; PLAN: PLAN; dopo: WRITE, FIX, DONE, più DEBUG e GROUND solo quando il codice ha già un tentativo fallito o il passo è uno dei due), e il codice ignora comunque un ritorno ad ANALYZE. DEBUG e GROUND prima di un tentativo fallito non hanno niente da correggere: il 9 dicembre (v3g, ball_sort) gemma4 passava WRITE → DEBUG → WRITE → DEBUG senza scrivere un encoding. Motivo: il 9 dicembre gemma4, su un subtask di ball_sort, tornava in ANALYZE, riscriveva lo stesso piano e ripassava a WRITE (2.200 giri in 90 minuti); poi, con un piano nuovo ogni volta, riscriveva il piano di S1 ogni pochi minuti e non scriveva mai il codice.
 - **I fallimenti restano fino al nuovo piano.** Il compito elenca i tentativi falliti dall'ultimo piano in poi.
 - **La decomposizione parte dal piano.** Il decomposer riceve il piano dell'encoding diretto e i suoi fallimenti. Dopo, il piano è la decomposizione: la scelta dei subtask la riceve, e l'encoding finale la ha come piano (parte da WRITE).
@@ -15,11 +22,10 @@ tigerASP prende il testo di un problema e produce un encoding ASP per clingo. Lo
 ## Il flusso
 
 ```
-ANALYZE ─► PLAN × 3 ─► voto {"best"} ─► voto {"write_directly": bool} × N ─► A: encoding diretto ─► run sulle istanze ─► corretto: fine
+ANALYZE ─► PLAN × 3 ─► voto {"best"} ─► A: encoding diretto ─► run sulle istanze ─► corretto: DONE
               │  errori di clingo: corretti subito (max 3 di fila), non sono tentativi
-              │  risultato sbagliato: tentativo F<n> ─► voto {"continue_fixing": bool} × N
-              │         ├─ maggioranza true: un altro encoding diretto (con la lista dei fallimenti)
-              │         └─ false, o 3 tentativi: decomposizione
+              │  risultato sbagliato: tentativo F<n> ─► DEBUG o GROUND (un altro encoding diretto, con la lista dei fallimenti)
+              │         └─ dopo 3 tentativi (DIRECT_ATTEMPTS): DECOMPOSE
           └─► B: decomposizione (decomposer + checker della v1, con il cablaggio controllato dal codice) ─► subtasks/
                      │  l'agente sceglie quali subtask implementare ─► subtasks/chosen.json
                      │  per ogni subtask scelto: test (libreria o template_test_generator) ─► codice ─► template tiger/S<k>
@@ -28,7 +34,7 @@ ANALYZE ─► PLAN × 3 ─► voto {"best"} ─► voto {"write_directly": boo
                      │ sbagliato: la colpa va a un subtask (statistiche di grounding, altrimenti lo sceglie l'agente)
                      │ non gira: nessun subtask ha colpa, si riscrive l'encoding finale
                      └─ quel subtask viene reimplementato (dal suo codice, con la run e un test suo), poi un nuovo encoding finale (max 5 tentativi)
-                            dopo 5: si tiene l'ultimo encoding che gira (l'ultimo in assoluto se nessuno gira)
+                            dopo 5: STOP, si tiene il migliore (il più giusto sulle istanze viste, tra diretti e finali)
 ```
 
 ## La cartella del problema
@@ -40,9 +46,9 @@ ANALYZE ─► PLAN × 3 ─► voto {"best"} ─► voto {"write_directly": boo
 | `encodings/encoding_K.lp` (+ `.json`) | gli encoding, numerati da 1; il json dice passo, fase, strategia e conversazione |
 | `runs/encoding_K.json` | come è andato l'encoding K su ogni istanza: esito, secondi di grounding e solving, regole ground divise per origine |
 | `runs/encoding_K.lp` | il programma che è girato: l'encoding con i template espansi com'erano in quel momento |
-| `kept.json` | `{"encoding": K}`: l'encoding con cui finisce il giro dopo 5 encoding finali falliti |
+| `kept.json` | `{"encoding": K}`: il migliore finora, quello con cui finisce il giro se nessuno è giusto |
 | `failures.json` | i tentativi falliti: `F1`, `F2`, ... con la strategia e cosa è andato storto |
-| `votes/vote_K.json` | i voti: le N risposte, la probabilità e la decisione |
+| `votes/vote_K.json` | i voti sul piano migliore: le N risposte, i conteggi, il piano scelto e i piani |
 | `subtasks/` | la decomposizione (un json per subtask) e `chosen.json` |
 | `templates/S<k>.lp` | il template di un subtask, con i suoi test (`.tests.yaml`) e le misure (`.json`) |
 | `conversations/` | ogni conversazione con il LLM, in ordine (l'agente non la vede) |
@@ -52,7 +58,7 @@ L'agente può scrivere file suoi (note, prove) ma non i file del framework: gli 
 
 ## I passi
 
-**Analisi.** L'agente legge il problema e le istanze una volta (ANALYZE), passa a PLAN quando vuole e da lì scrive 3 piani con seed diversi; un voto sceglie il migliore. Poi un voto sul problema e sul piano scelto sceglie: WRITE, l'encoding diretto (A), o DECOMPOSE, la decomposizione (B). Nella v2 questa scelta era un passo a parte con una risposta JSON `{"decompose": bool, "why": string}`; nella prima v3 era il `next_step` del modello alla fine di ANALYZE. La scelta dei subtask e la colpa sono risposte del ciclo (`"implement": [...]`, `"subtask": "S2"`), senza ragionamento come ogni turno: il modello ragiona con `think`.
+**Analisi.** L'agente legge il problema e le istanze una volta (ANALYZE), passa a PLAN quando vuole e da lì scrive 3 piani con seed diversi; un voto sceglie il migliore. Poi si scrive l'encoding diretto (A); la decomposizione (B) arriva solo dopo `DIRECT_ATTEMPTS` encoding diretti sbagliati. Nella v2 questa scelta era un passo a parte con una risposta JSON `{"decompose": bool, "why": string}`; nella prima v3 era il `next_step` del modello alla fine di ANALYZE, poi un voto dopo il piano. La scelta dei subtask e la colpa sono risposte del ciclo (`"implement": [...]`, `"subtask": "S2"`), senza ragionamento come ogni turno: il modello ragiona con `think`.
 
 **A: encoding diretto.** Prima l'analisi (stati ANALYZE e PLAN, vedi i tool): l'agente cerca i template della libreria (`search_templates`, i k più vicini) e fa il piano. Poi, in una conversazione nuova che parte dal piano, li applica e scrive il resto (WRITE), provando il codice con il tool `clingo`. L'encoding finale della risposta viene salvato e girato su tutte le istanze della cartella.
 - Un errore di clingo (sintassi, grounding) **non è un tentativo**: l'agente lo corregge subito, al massimo 3 volte di fila; poi l'encoding conta come tentativo fallito.
@@ -60,7 +66,7 @@ L'agente può scrivere file suoi (note, prove) ma non i file del framework: gli 
 - **Errori di dumbo-asp in chiaro.** Una chiamata `__apply_template__(...)` senza il punto finale si mangiava il resto del file, e l'errore di dumbo-asp mostrava tutto il file (qwen3.5:122b su ball_sort, 7 dicembre: 2 encoding). Ora l'errore dice le righe delle chiamate senza punto. Un template annidato (`no nesting=False`) è detto come tale.
 - **Niente ricerche ripetute a vuoto.** Se i passi precedenti dell'encoding diretto hanno cercato nella libreria e nessun encoding ha applicato un suo template, il compito non chiede più di cercare: dice le parole chiave già cercate e di non cercarle di nuovo.
 - Un risultato sbagliato **è un tentativo**. Ogni nuovo compito comincia con `Attempts done: N. List of failures:` e la lista `- F1: encoding 1, <strategia> -> <cosa è andato storto>`.
-- Dopo ogni tentativo fallito decide un **voto**: la stessa domanda viene fatta N volte (default 3, `--votes`) con lo schema `{"continue_fixing": bool}`. Con la maggioranza (≥ 2 su 3) si continua a correggere, altrimenti si decompone. Dopo 3 tentativi diretti (`DIRECT_ATTEMPTS`) si decompone comunque: in v3m (10 dicembre), con il limite a 5, il voto ha detto "continua" ogni volta in 4 run, che hanno passato 3,5 ore di GPU in tentativi diretti prima di decomporre.
+- Dopo 3 tentativi diretti falliti (`DIRECT_ATTEMPTS`) si decompone; prima, ogni encoding sbagliato va in DEBUG o GROUND. Nella v3 dopo ogni tentativo decideva anche un voto `{"continue_fixing": bool}`: in v3m (10 dicembre), con il limite a 5, ha detto "continua" ogni volta in 4 run, che hanno passato 3,5 ore di GPU in tentativi diretti prima di decomporre. Con 3 tentativi e senza voto decide solo il limite.
 
 **B: decomposizione.** Il decomposer della v1, con il suo checker, scrive i subtask in `subtasks/` (goal, description, in, visible, template della libreria che lo implementano). Come nella v1, scrive anche il cablaggio, prima di qualsiasi codice: `rename` porta ogni in e visible su un predicato del problema, `adapters` sono le regole che danno un in dall'istanza in un'altra forma (una coppia, un altro ordine, un passo in più) o collegano due subtask; un subtask con lo stesso schema di un altro lo riusa (`{"reuse": "S1", "rename": ..., "adapters": ...}`). La descrizione di un subtask dà i valori di ogni argomento come li dà l'istanza dove il subtask si applica (11 dicembre): l'intervallo, il primo indice (posizioni 1..4 se l'istanza le numera così, mai 0..3), le costanti del problema. Il checker lo chiede sotto la chiarezza e il generatore dei test usa esattamente quei valori. In v3p i template di water_sort numeravano le posizioni nella bottiglia da 0, l'istanza da 1: i test passavano e l'encoding finale era UNSAT.
 - **Il cablaggio è controllato dal codice.** Prima del checker e prima di scrivere codice, come nella v1 (`connection_issues`): ogni in e visible rinominato su un nome di predicato; due subtask non definiscono lo stesso predicato; gli adapter si leggono, girano in clingo e non ridefiniscono un subtask o l'istanza; ogni in è dato dall'istanza, da un subtask o da un adapter; ogni output è definito; ogni predicato ha una sola arità (istanza, in/visible rinominati, adapter). Una risposta con problemi si richiede con l'elenco, fino a 3 volte (`DECOMPOSER_RETRIES`); una correzione del checker con problemi non si usa. Se dopo i tentativi restano problemi, i subtask che nominano escono dal cablaggio fisso: il compito dell'encoding finale li elenca con il template, il rename e gli adapter voluti e i problemi, e il modello li applica da sé (su hashi, in v3o, adapter con variabili unsafe erano finiti in testa a ogni encoding finale). Motivo: in v3n (10 dicembre) l'encoding finale di robeep scriveva da solo l'adattamento e passava `pos/3` a un template di `pos/2`, senza collegare il suo `next_pos`: UNSAT su tutte le istanze, 0/10 (v3m 10/10). Lo stesso S2 cablato così dà subito "pos is used with different arities: S2 adapters pos/3; S2 pos/2 -> pos/2". Nella v1 (v52), cablato dal decomposer, robeep faceva 10/10.
@@ -121,7 +127,7 @@ Sono deterministici: il modello dà solo i contenuti (un percorso, un testo, del
 - Il ragionamento si salva sul risultato del tool, nella conversazione del passo: nella pagina si apre sotto "ragionamento". Non viene mai rimandato al LLM.
 - Motivo: nel bench del 6 dicembre, con il thinking sempre attivo, quasi tutti i passi su ball_sort finivano con una risposta vuota dopo 5–10 minuti di ragionamento.
 
-Decomposer, checker e template_test_generator ragionano come dice `THINK`. I voti (piano migliore, diretto o decomposizione, continuare a correggere) non ragionano (`think: false`): il 9 dicembre (v3j, ball_sort) gemma4 ha ragionato 10 minuti sul voto tra diretto e decomposizione, due risposte su tre sono state tagliate a 8192 token e sono tornate vuote, un voto vuoto conta come `false`, e il run ha decomposto con l'unico voto leggibile che diceva `true`.
+Decomposer, checker e template_test_generator ragionano come dice `THINK`. Il voto sul piano migliore non ragiona (`think: false`), come non ragionavano i voti della v3 (diretto o decomposizione, continuare a correggere): il 9 dicembre (v3j, ball_sort) gemma4 ha ragionato 10 minuti sul voto tra diretto e decomposizione, due risposte su tre sono state tagliate a 8192 token e sono tornate vuote, un voto vuoto conta come `false`, e il run ha decomposto con l'unico voto leggibile che diceva `true`.
 
 Regole su `think`:
 
@@ -142,7 +148,7 @@ Regole su `think`:
 |---|---|---|---|---|
 | ANALYZE | quel pezzo di codice non ha ancora il piano (`notes/direct.md`, `notes/S1.md`; l'encoding finale ha la decomposizione); non ci si torna | nuova | nessuna | no |
 | PLAN | il modello ci passa da ANALYZE (o dopo `TOOL_CALLS` comandi) | la stessa; `PLANS` copie, ognuna col suo seed | nessuna: le sezioni del piano | no |
-| WRITE | dopo il piano (per l'encoding diretto, dopo il voto); dal piano, se l'ultimo encoding non girava o non aveva codice | nuova, dal piano | write (templates per l'encoding finale) | no |
+| WRITE | dopo il piano; dal piano, se l'ultimo encoding non girava o non aveva codice | nuova, dal piano | write (templates per l'encoding finale) | no |
 | FIX | errore di clingo o di dumbo-asp; un subtask che rompe la sua interfaccia | nuova | fix; templates per una chiamata a un template; nessuna per l'interfaccia | no (max 3 di fila) |
 | DEBUG | risultati sbagliati, test falliti, subtask incolpato | nuova | debug | sì |
 | GROUND | istanza o test troppo grande o lento, subtask incolpato per una run così | nuova | ground | sì |
@@ -228,7 +234,7 @@ On example, its constraints removed one at a time (3 of 3): without one of these
   - `cmd COMANDO` esegue un comando della shell lì, con l'output nella console.
   - `new PROBLEMA` crea una cartella da un problema del benchmark e ci va.
   - `set NOME=VALORE`, `load FILE` (le variabili di un file .env) e `unset NOME` impostano le variabili d'ambiente dei comandi della sessione. `env [TESTO]` elenca tutte quelle che l'agente legge (prese dal codice), con il valore di adesso e da dove viene (set, il file caricato, ambiente, `.env`, default); i segreti non si mostrano.
-  - `help` elenca comandi e tasti.
+  - `help` elenca comandi e tasti, e poi tutte le variabili d'ambiente che cambiano il framework, prese dal codice: `NOME=default  significato`, una per riga (per esempio `DIRECT_ATTEMPTS=3`, `PLANS=3`, `MAX_TOKENS=8192`, `THINK=`).
 - **A destra il log**: passi, tool, voti, encoding e run della cartella del comando in corso, se no di quella in cui si è (anche la run di un benchmark che gira). In fondo, cosa sta facendo il LLM. A fine comando, il suo report.
 - **Uscita**: `quit` o Ctrl-D chiudono la console; un comando in corso continua in background.
 
@@ -239,7 +245,7 @@ I server LLM e la strategia si danno con un file JSON (`--workers`, come `worker
 - `multi-problem`: ogni worker lavora su un problema alla volta (bench);
 - `subtasks`: i problemi uno alla volta, e i subtask di un problema distribuiti sui worker.
 
-Il bench (`bench.py`) prepara per ogni problema una cartella con il testo, l'esempio e le 2 istanze viste (la più piccola e la più grande), lancia `solve` e dà il punteggio all'encoding con cui il giro finisce (l'ultimo, o quello tenuto dopo 5 encoding finali falliti, com'è girato con i template di allora) su tutte le istanze, con le stesse regole della v1 (riferimento, soluzione ufficiale, checker del contest). Le altre istanze restano **nascoste**. La baseline (`agentic-asp-solver`, branch main, con i suoi prompt) non vede nessuna istanza. I testi dei problemi contengono solo la definizione.
+Il bench (`bench.py`) prepara per ogni problema una cartella con il testo, l'esempio e le 2 istanze viste (la più piccola e la più grande), lancia `solve` e dà il punteggio all'encoding con cui il giro finisce (quello giusto, altrimenti il migliore tenuto, com'è girato con i template di allora) su tutte le istanze, con le stesse regole della v1 (riferimento, soluzione ufficiale, checker del contest). Le altre istanze restano **nascoste**. La baseline (`agentic-asp-solver`, branch main, con i suoi prompt) non vede nessuna istanza. I testi dei problemi contengono solo la definizione.
 
 **Statistiche.** Ogni chiamata che arriva al server LLM aggiunge un record all'uso della run. Il record dice:
 - per quale pezzo di codice era (`direct`, `final`, un subtask, `decompose`, `choose`, `blame`) e in quale passo (`ANALYZE`, `PLAN`, `VOTE`, `WRITE`, `FIX`, `DEBUG`, `GROUND`, `DECOMPOSE`, `TESTS`, `DECIDE`);
@@ -247,7 +253,7 @@ Il bench (`bench.py`) prepara per ogni problema una cartella con il testo, l'ese
 - i secondi, se ha ragionato, e se è stata tagliata da `MAX_TOKENS`, vuota, in timeout o illeggibile per il server.
 
 L'agente cronometra anche i tool e le run del codice (gli encoding sulle istanze, i test di un subtask) con le stesse etichette. Ogni run tiene i record in `usage.jsonl`. `summary.md` finisce con la sezione "Statistics", calcolata da questi record e dalla cartella della run:
-- le decisioni: in quante run il voto dopo il piano ha scritto direttamente o decomposto, e dopo quanti tentativi diretti falliti si è decomposto;
+- le decisioni: in quante run si è decomposto, e dopo quanti tentativi diretti falliti;
 - i subtask: implementati, reimplementati dopo che il fallimento di un encoding finale è stato attribuito a loro, le conversazioni sul loro codice, i tentativi falliti, i test ricontrollati, quanti passano e quanti no;
 - le risposte tagliate da `MAX_TOKENS`, quelle vuote, i timeout, le chiamate a tool che il server non sa leggere;
 - una riga per run: token letti e generati, il prompt medio e il più grande, il più grande come quota della finestra di contesto (`NUM_CTX`, oppure il massimo del modello secondo `/api/show` di Ollama: 262.144 per qwen3.8:27b), le chiamate oltre metà finestra;
@@ -276,11 +282,10 @@ Ogni ruolo ha una cartella in `core/prompts/`. `{nome}` dentro un testo viene so
 | | `agent/code.md`, `agent/search.md`, `agent/searched.md` | un encoding diretto; la richiesta di cercare i template, o le ricerche già fatte senza risultato |
 | | `agent/last.md` | dentro `code.md`/`final.md`: l'ultimo encoding sbagliato e la sua run |
 | | `agent/error.md`, `agent/from_template.md` | la correzione di un errore di clingo; quando l'errore è in un template |
-| | `agent/state_analyze.md`, `agent/state_plan.md`, `agent/vote_best_plan.md`, `agent/vote_plan.md` | ANALYZE: leggere e passare a PLAN; PLAN: le sezioni del piano; il voto sul piano migliore; il voto sul piano, diretto o decomposizione |
+| | `agent/state_analyze.md`, `agent/state_plan.md`, `agent/vote_best_plan.md` | ANALYZE: leggere e passare a PLAN; PLAN: le sezioni del piano; il voto sul piano migliore |
 | | `agent/plan.md`, `agent/earlier_plan.md` | il piano nella history; il piano dell'encoding diretto e i suoi fallimenti per il decomposer |
 | | `agent/state.md`, `agent/procedure.md` | WRITE, FIX, DEBUG, GROUND: cosa chiede lo stato, la sua procedura |
 | | `agent/answer_wrong_test.md`, `agent/answer_tests.md` | i campi `wrong_test` e `tests` della risposta di un subtask |
-| | `agent/vote.md` | la domanda del voto |
 | | `agent/choose.md` | la scelta dei subtask da implementare |
 | | `agent/implement.md`, `agent/library.md`, `agent/implement_last.md` | l'implementazione di un subtask, i template della libreria nominati, il suo ultimo codice fallito |
 | | `agent/wrong_test.md`, `agent/blamed.md` | come contestare un test; l'encoding finale fallito per colpa del subtask |

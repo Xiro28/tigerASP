@@ -83,7 +83,6 @@ class Folder:
         """Save a new encoding (the next number) with its info; its number."""
         with _lock:
             k = max(self.encodings(), default=0) + 1
-            (self.path / "kept.json").unlink(missing_ok=True)  # a new encoding: the round ends with it, unless kept again
             self.write(f"encodings/encoding_{k}.lp", code.strip() + "\n")
             self.write_json(f"encodings/encoding_{k}.json", info | {"encoding": k, "time": round(time.time())})
         return k
@@ -104,11 +103,11 @@ class Folder:
         return file.read_text(encoding="utf-8") if file.exists() else None
 
     def keep(self, k: int) -> None:
-        """Encoding k is the one the round ends with (kept.json)."""
+        """Encoding k is the one the round ends with (kept.json): the best so far (agent.py keep_best)."""
         self.write_json("kept.json", {"encoding": k})
 
     def kept(self) -> int | None:
-        """The encoding the round ends with: the one kept, else the last one (None when there is none)."""
+        """The encoding the round ends with: the one kept (the best), else the last one (None when there is none)."""
         found = self.encodings()
         return (self.read("kept.json") or {}).get("encoding") or (found[-1] if found else None)
 

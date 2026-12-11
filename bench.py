@@ -1,4 +1,4 @@
-"""python bench.py: tigerASP v3 (the agent) against agentic-asp-solver, on the benchmark problems.
+"""python bench.py: tigerASP v4 (the agent) against agentic-asp-solver, on the benchmark problems.
 
     python bench.py                                    all problems, all configurations, once
     python bench.py -p sudoku -c agent -n 3            some problems and configurations, 3 runs each
@@ -6,7 +6,7 @@
     python bench.py --list                             problems and configurations
 
 Configurations:
-    agent            tigerASP v3: the agent (agent.py) runs the command solve on the folder of the problem
+    agent            tigerASP v4: the agent (agent.py) runs the command solve on the folder of the problem
     baseline         agentic-asp-solver, main branch, unchanged (baseline/baseline.py), with its own system prompts
     baseline_clingo  the same, with core/prompts/clingo.md of tigerASP after its solver prompt
     The baseline is scored on the code blocks of its answer (extract_code); the score of its answer as it saves it
@@ -65,7 +65,7 @@ from support.workers import Workers
 from run import COMMON_OPTIONS, execute, parser_with, setup, setup_logging
 
 BENCH = ROOT / "benchmarks"
-VERSION = 300  # tigerASP v3 (v2: 100, branch main; v1 up to 53, branch v1): one loop of JSON tool calls with next_step (agent.py)
+VERSION = 400  # tigerASP v4 (v3: 300; v2: 100, branch main; v1 up to 53, branch v1): the loop of v3 on a state machine (agent.py)
 GROUND_LIMIT = 60  # seconds of grounding of a program on an instance when scoring; beyond, the instance is UNKNOWN (not correct)
 SOLVE_LIMIT = 180  # seconds of solving when scoring (an optimum must be proven in it)
 SCORE_MODELS = 1000  # answer sets enumerated (projected on the output) to compare a program with the reference encoding

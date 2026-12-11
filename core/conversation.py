@@ -67,7 +67,7 @@ def kept(history: list[dict]) -> list[dict]:
     task: the problem, the subtask, the program) and its last turn (the last message sent, with the tool calls and the
     answer that followed), the turns between dropped; "all": every turn (until v50)."""
     starts = [i for i, m in enumerate(history) if m.get("role") == "user"]
-    if env("CONVERSATION", "last") == "all" or len(starts) <= 2:
+    if env("CONVERSATION", "last") == "all" or len(starts) <= 2:  # last: a role keeps its task and last turn; all: every turn
         return history
     return history[:1] + history[starts[-1]:]
 
@@ -117,8 +117,8 @@ def converse(ask, llm, system: str, history: list[dict], text: str, local: dict 
 
 def server() -> StdioServerParameters:
     """How to start mcp-solver-asp."""
-    args = [a.strip() for a in env("MCP_SOLVER_ARGS", "").split(",") if a.strip()]
-    return StdioServerParameters(command=env("MCP_SOLVER_COMMAND", "env"), args=args)
+    args = [a.strip() for a in env("MCP_SOLVER_ARGS", "").split(",") if a.strip()]  # arguments of mcp-solver-asp, comma separated (--mcp)
+    return StdioServerParameters(command=env("MCP_SOLVER_COMMAND", "env"), args=args)  # the command of mcp-solver-asp (--mcp)
 
 
 async def with_mcp_solver(llm: LLM, system: str, text: str, preload: list[str], local: dict,
@@ -192,7 +192,7 @@ def planned(latest: bool, turn: int) -> str | None:
     turn (its task, what the checks found, the composer's problems: the strategy), and answers without reasoning after a
     tool result (it writes and fixes code from the strategy it inferred); None: as THINK says (WRITER_THINK=all, the
     default, and every other role)."""
-    return "false" if latest and turn > 1 and env("WRITER_THINK", "all") == "plan" else None
+    return "false" if latest and turn > 1 and env("WRITER_THINK", "all") == "plan" else None  # plan: writers reason only at a turn's first call
 
 
 async def not_empty(llm: LLM, messages: list[dict], message: dict, empty: str = EMPTY) -> str:

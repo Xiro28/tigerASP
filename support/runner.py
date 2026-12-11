@@ -375,6 +375,13 @@ def heaviest_text(heaviest: list[dict]) -> str:
     return "; ".join(one(h) for h in heaviest)
 
 
+def right(result: dict | None) -> int:
+    """The instances a run got right (-1 when it did not run)."""
+    if not result or result.get("status") == "error":
+        return -1
+    return sum(not i["errors"] for i in result.get("instances", {}).values())
+
+
 def outcome(instances: dict[str, dict]) -> str:
     """error (clingo cannot run it), wrong (an instance with errors), correct."""
     if any(i["status"] == "ERROR" for i in instances.values()):

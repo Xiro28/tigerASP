@@ -1,4 +1,4 @@
-"""The decomposition of tigerASP v3 (the step DECOMPOSE of agent.py): the problem split into subtasks by the decomposer
+"""The decomposition of tigerASP v4 (the step DECOMPOSE of agent.py): the problem split into subtasks by the decomposer
 of tigerASP v1 with its checker (core/decomposer.py); the agent chooses the subtasks worth a template; each one gets
 its tests (those of its library template, else the template test generator) and is implemented in the steps of
 agent.py on its tests: its check and the tests correct the step the model proposed (an error that keeps it from being
@@ -8,15 +8,18 @@ the problem's predicates; wiring), put there by the framework, and the model wri
 when it runs with wrong results the failure is put on a subtask (the one that makes most of the ground rules of a run
 too large or too slow, else the one the agent names), which is implemented again from its last code with that run and
 a test of its own for the case its tests miss, and the final encoding is written again: MAX_ATTEMPTS attempts, then
-the last encoding that runs is kept. The functions take the agent (agent.py), whose loop runs every conversation."""
+the best encoding is kept. A subtask and the final encoding move between their steps on the state machine of agent.py
+(core/fsm.py). The functions take the agent (agent.py), whose loop runs every conversation."""
 
 import re
+from functools import partial
 
 from pydantic import Field, create_model
 
 from support import runner
 from core.asp import analyze, run_limited
 from core.decomposer import Decomposition, Subtask, decompose as split, target
+from core.fsm import FSM, State
 from core.llm import env, prompt
 from core.template_test_generator import generate, read_answer, recheck as checked_again
 from core.templater import CALL, applied_templates, expand, template_text, unwrapped
@@ -30,7 +33,8 @@ END_WIRING = "% end of the wiring"
 def decompose(agent) -> Decomposition:
     """The decomposition of problem.md (decomposer and checker), saved in subtasks/."""
     agent.folder.event("step", "decompose: the problem split into subtasks (decomposer and its checker)")
-    retries, reviews = int(env("DECOMPOSER_RETRIES", "3")), int(env("DECOMPOSER_REVIEWS", "3"))
+    retries = int(env("DECOMPOSER_RETRIES", "3"))  # new decompositions when one cannot be read or its wiring has issues
+    reviews = int(env("DECOMPOSER_REVIEWS", "3"))  # review rounds of the checker on a decomposition (0: none)
     with agent.llm.tagged(where="decompose", state="DECOMPOSE"):
         found = split(agent.llm.ask, agent.folder.problem() + earlier_plan(agent), retries, reviews, tools=agent.llm,
                       templates=agent.library, instance=instance_predicates(agent))
@@ -120,13 +124,13 @@ def choose(agent, found: Decomposition) -> list[str]:
 
 
 def implement(agent, subtask: Subtask, llm, blamed: dict | None = None, procedures: list[str] = ()) -> bool:
-    """A subtask implemented as a template on its tests, in the steps of agent.py: True when they pass. It starts in
+    """A subtask implemented as a template on its tests, on the state machine: True when they pass (DONE). It starts in
     ANALYZE and PLAN (planned; WRITE when its plan exists); blamed (blamed_fields): the final encoding whose failure was
     put on it, and it starts in DEBUG or GROUND (procedures: those of that run) from its last code, adding a test of its
     own for the case its tests miss. Each conversation has the seed + its number (0, 1, ...): every fix is sampled anew.
-    After each answer the code corrects the step: FIX when the code cannot be used (WRITE when it has none;
-    ERROR_FIXES in a row), DEBUG or GROUND when its tests fail (an attempt, MAX_ATTEMPTS), DONE when they pass. A test
-    it says is wrong ("wrong_test") is checked again by the template test generator."""
+    After each answer: FIX when the code cannot be used (WRITE when it has none; after ERROR_FIXES in a row, STOP),
+    DEBUG or GROUND when its tests fail (an attempt; after MAX_ATTEMPTS, STOP), DONE when they pass. A test it says is
+    wrong ("wrong_test") is checked again by the template test generator."""
     a = agent_module()
     subtask.tests = tests_of(agent, subtask, llm)
     agent.folder.event("subtask", f"{subtask.id}: implementing ({subtask.goal})", subtask=subtask.id, status="running")
@@ -137,8 +141,10 @@ def implement(agent, subtask: Subtask, llm, blamed: dict | None = None, procedur
     reading = list(procedures or ["debug"]) if blamed else None
     if not blamed and not (agent.folder.path / a.notes_of(subtask.id)).exists():  # first its plan (ANALYZE, PLAN)
         agent.planned(subtask.id, implement_text(agent, subtask, last, problems, blamed), llm)
-    state = a.state_of(reading, "DEBUG") if blamed else "WRITE"
-    while True:
+
+    def step(state: str) -> str:
+        """One step on the code of the subtask: the conversation, the check of the code, its tests; the next step."""
+        nonlocal problems, errors, attempts, n, reading, last
         with a.seeded(llm, n):
             answer, _, _ = agent.step(subtask.id, state, implement_text(agent, subtask, last, problems, blamed), answer_class, llm, reading, fields)
         n += 1
@@ -150,11 +156,11 @@ def implement(agent, subtask: Subtask, llm, blamed: dict | None = None, procedur
         if found:  # it does not run or breaks its interface: FIX, not an attempt; no code: WRITE again
             errors += 1
             problems = "It cannot be used:\n" + "\n".join(f"- {e}" for e in found)
-            state, reading = ("WRITE", None) if found == [a.NO_CODE] else ("FIX", subtask_error_procedures(found))
+            reading = None if found == [a.NO_CODE] else subtask_error_procedures(found)
             if errors > a.ERROR_FIXES:
                 agent.folder.add_failure(f"{strategy} -> it cannot be used: {found[0][:300]}", "subtask", None, subtask.id)
-                return done(agent, subtask, False)
-            continue
+                return "STOP"
+            return "WRITE" if found == [a.NO_CODE] else "FIX"
         with llm.tagged(where=subtask.id, state=state), llm.timed("run"):
             errors, failure, said = 0, run_test(subtask), ""
         if failure and not library_tests(agent, subtask) and (objection := getattr(answer, "wrong_test", "").strip()):
@@ -165,15 +171,19 @@ def implement(agent, subtask: Subtask, llm, blamed: dict | None = None, procedur
             measured = report(subtask, strategy, failure)
         agent.folder.save_template(subtask, template_text(subtask), measured)
         if not failure:
-            return done(agent, subtask, True)
+            return "DONE"
         attempts += 1
         agent.folder.add_failure(f"{strategy} -> its tests fail: {failure[:600]}", "subtask", None, subtask.id)
         if attempts >= a.MAX_ATTEMPTS:
-            return done(agent, subtask, False)
+            return "STOP"
         problems = f"Its tests fail: {failure}" + (f"\nYou said a test is wrong; {said}" if said else "")
         reading = (["ground"] if "takes more than" in failure else []) + \
                   (["debug"] if re.search(r"the test fails|clingo error", failure) else [])
-        state = a.state_of(reading, "DEBUG")
+        return a.state_of(reading, "DEBUG")
+
+    fsm = FSM().add_states([State(s, partial(step, s), a.CODE + ("DONE", "STOP")) for s in a.CODE] + [State("DONE"), State("STOP")])
+    end = fsm.run(a.state_of(reading, "DEBUG") if blamed else "WRITE")
+    return done(agent, subtask, end == "DONE")
 
 
 def code_answer(fields: dict):
@@ -291,18 +301,11 @@ def subtask_error_procedures(found: list[str]) -> list[str]:
 
 
 def final(agent, found: Decomposition) -> int:
-    """The final encoding from the templates, in the steps of agent.py; a wrong one is put on a subtask, which is
-    implemented again, up to MAX_ATTEMPTS attempts (then kept)."""
+    """The final encoding from the templates, in the steps of agent.py (coding); a wrong one is put on a subtask, which
+    is implemented again, up to MAX_ATTEMPTS attempts (STOP: the best encoding is kept)."""
     a = agent_module()
-    state = agent.start_state("final")
-    while True:
-        k, result, proposed = agent.encoded("final", state)
-        state, attempt = agent.corrected("final", proposed, k, result)
-        if state == "DONE":
-            agent.state("final", "DONE")
-            return k
-        if not attempt:
-            continue
+
+    def attempted(k: int, result: dict) -> str | None:
         if result["status"] == "error":  # clingo errors left: the encoding is at fault, it is written again
             agent.folder.event("decision", f"encoding {k} does not run: no subtask is blamed, the final encoding is written again")
             blamed, why = None, ""
@@ -310,10 +313,14 @@ def final(agent, found: Decomposition) -> int:
             blamed, why = blame(agent, k, result)
         agent.failed(k, result, "final", blamed)
         if len(agent.folder.failures("final")) >= a.MAX_ATTEMPTS:
-            return kept(agent, k)
+            return "STOP"
         subtask = next((s for s in found.subtasks if s.id == blamed), None)
         if subtask:
             implement(agent, subtask, agent.llm, blamed_fields(agent, k, result, subtask, why), a.run_procedures(result))
+        return None
+
+    end, k = agent.coding("final", attempted)
+    return k if end == "DONE" else kept(agent)
 
 
 def final_text(agent) -> str:
@@ -463,13 +470,11 @@ def heaviest(result: dict, applied: list[str]) -> str | None:
     return best if totals and totals.get(best, 0) * 2 >= sum(totals.values()) else None
 
 
-def kept(agent, k: int) -> int:
-    """The encoding kept after MAX_ATTEMPTS failed final encodings: the last one that runs, else k."""
-    running = [n for n in agent.folder.encodings() if (agent.folder.run(n) or {}).get("status", "error") != "error"]
-    chosen = running[-1] if running else k
-    why = "the last one that runs" if running else "none runs, the last one"
-    agent.folder.event("decision", f"{agent_module().MAX_ATTEMPTS} final encodings failed: {why} is kept, encoding {chosen}", encoding=chosen)
-    agent.folder.keep(chosen)
+def kept(agent) -> int | None:
+    """The encoding kept after MAX_ATTEMPTS failed final encodings: the best one (agent.py keep_best)."""
+    chosen = agent.folder.kept()
+    agent.folder.event("decision", f"{agent_module().MAX_ATTEMPTS} final encodings failed: the best one is kept, encoding {chosen}",
+                       encoding=chosen)
     return chosen
 
 

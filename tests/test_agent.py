@@ -1,8 +1,7 @@
-"""The agent of tigerASP v3 on a small problem (reachability), with a fake LLM that answers each step as scripted: one
+"""The agent of tigerASP v4 on a small problem (reachability), with a fake LLM that answers each step as scripted: one
 JSON object per message, a tool call or the answer, each with its next_step."""
 
 import json
-import re
 
 import pytest
 
@@ -16,7 +15,7 @@ from support import runner, stats
 from support.heat import heats
 from core.asp import run_limited
 from core.templater import expand, template_text
-from core.vote import choose, read_boolean, vote
+from core.vote import choose
 
 PROBLEM = "Given edge(X,Y) and start(S), compute reach(X): the nodes reached from S following the edges.\nOutput: reach/1."
 FACTS = "start(a). edge(a,b). edge(b,c). edge(d,a)."
@@ -58,8 +57,8 @@ def current(messages: list[dict]) -> str:
 
 
 class FakeLLM:
-    """Answers by role and step, as scripted: decompose (the vote on the plan decomposes), codes (the direct encodings, in
-    order), keep_fixing (the votes)."""
+    """Answers by role and step, as scripted: codes (the direct encodings, in order); the vote on the plans chooses the
+    first."""
 
     model, temperature, seed, tokens, calls, cached, base_url = "fake", 0.0, 0, 0, 0, 0, "http://fake"
 
@@ -68,15 +67,15 @@ class FakeLLM:
 
     tagged, timed, note = LLM.tagged, LLM.timed, LLM.note  # the usage, as the real one (support/stats.py)
 
-    def __init__(self, decompose=False, codes=(RIGHT,), keep_fixing=False):
-        self.decompose, self.codes, self.keep_fixing, self.asked, self.schemas = decompose, list(codes), keep_fixing, [], []
+    def __init__(self, codes=(RIGHT,)):
+        self.codes, self.asked, self.schemas = list(codes), [], []
         self.tag, self.usage = {}, []
 
     def ask(self, system, user, think=None, schema=None):
         self.calls += 1
         self.asked.append(user)
         if schema:
-            return json.dumps({"continue_fixing": self.keep_fixing, "write_directly": not self.decompose, "best": 1})
+            return json.dumps({"best": 1})
         return "OK"  # the checker of the decomposition, on each subtask alone
 
     def chat(self, messages, tools, think=None, schema=None):
@@ -123,6 +122,12 @@ class FakeLLM:
 
 
 @pytest.fixture
+def one_attempt(monkeypatch):
+    """The direct encoding decomposes after its first failed attempt."""
+    monkeypatch.setattr(loop, "DIRECT_ATTEMPTS", 1)
+
+
+@pytest.fixture
 def folder(tmp_path, monkeypatch):
     monkeypatch.setenv("DECOMPOSER_REVIEWS", "1")
     monkeypatch.setattr(loop, "PLANS", 1)  # one plan, no vote among plans (test_plans_* ask more)
@@ -152,7 +157,7 @@ def test_a_right_direct_encoding_ends_the_round(folder):
     assert [e["text"] for e in events(folder, "state")] == ["direct: ANALYZE", "direct: PLAN (the model moved)", "direct: WRITE",
                                                             "direct: DONE"]
     assert (folder.path / "notes" / "direct.md").read_text() == ANALYSIS  # the plan the model answered
-    assert folder.read("votes/vote_1.json")["after"] == "plan" and folder.read("votes/vote_1.json")["decision"]  # write it directly
+    assert folder.read("votes/vote_1.json") is None  # one plan: no vote
 
 
 def test_every_message_is_a_tool_or_the_answer_with_its_next_step(folder):
@@ -227,15 +232,14 @@ def test_a_clingo_error_is_fixed_and_is_not_an_attempt(folder):
     assert folder.run(1)["status"] == "error" and folder.run(2)["status"] == "correct" and not folder.failures()
 
 
-def test_a_wrong_encoding_is_an_attempt_and_the_vote_goes_on_fixing(folder):
-    assert Agent(folder, FakeLLM(codes=[WRONG, RIGHT], keep_fixing=True)).solve() == 2
+def test_a_wrong_encoding_is_an_attempt_and_it_is_fixed(folder):
+    assert Agent(folder, FakeLLM(codes=[WRONG, RIGHT])).solve() == 2
     assert [f["id"] for f in folder.failures("direct")] == ["F1"] and "encoding 1, a try -> wrong" in folder.failures()[0]["text"]
-    vote_1 = folder.read("votes/vote_1.json")
-    assert vote_1["answers"] == [True, True, True] and vote_1["p"] == 1.0 and vote_1["decision"]
+    assert folder.kept() == 2 and folder.read("votes/vote_1.json") is None  # no vote: it goes on fixing
 
 
 def test_after_wrong_results_debug_and_after_a_clingo_error_fix_with_their_procedures(folder):
-    assert Agent(folder, FakeLLM(codes=[WRONG, BROKEN, RIGHT], keep_fixing=True)).solve() == 3
+    assert Agent(folder, FakeLLM(codes=[WRONG, BROKEN, RIGHT])).solve() == 3
     assert [folder.encoding_info(k)["state"] for k in (1, 2, 3)] == ["WRITE", "DEBUG", "FIX"]
     task = next(m["content"] for m in saved(folder, 2) if m["role"] == "user")
     assert "Your plan, written before" in task and ANALYSIS in task and "Finding why an encoding is wrong, step by step" in task
@@ -254,7 +258,7 @@ class DoneEarlyLLM(FakeLLM):
 
 
 def test_the_run_corrects_the_step_the_model_proposes(folder):
-    assert Agent(folder, DoneEarlyLLM(codes=[WRONG, RIGHT], keep_fixing=True)).solve() == 2
+    assert Agent(folder, DoneEarlyLLM(codes=[WRONG, RIGHT])).solve() == 2
     assert folder.run(1)["status"] == "wrong" and folder.encoding_info(2)["state"] == "DEBUG"
 
 
@@ -269,7 +273,7 @@ class MovingLLM(FakeLLM):
 
 
 def test_a_tool_call_with_another_next_step_moves_the_conversation(folder):
-    llm = MovingLLM(codes=[WRONG, RIGHT], keep_fixing=True)
+    llm = MovingLLM(codes=[WRONG, RIGHT])
     assert Agent(folder, llm).solve() == 2
     assert [e["text"] for e in events(folder, "state")].count("direct: GROUND (the model moved)") == 1
     assert folder.encoding_info(1)["state"] == "WRITE"  # before a failed attempt there is nothing to debug: it stays
@@ -279,11 +283,10 @@ def test_a_tool_call_with_another_next_step_moves_the_conversation(folder):
     assert folder.encoding_info(2)["state"] == "GROUND"
 
 
-def test_the_vote_to_decompose_leads_to_templates_and_a_final_encoding(folder):
-    llm = FakeLLM(codes=[WRONG, WRONG], keep_fixing=False)
+def test_after_the_direct_attempts_the_decomposition_leads_to_templates_and_a_final_encoding(folder, one_attempt):
+    llm = FakeLLM(codes=[WRONG, WRONG])
     k = Agent(folder, llm).solve()
     assert k == 2 and folder.encoding_info(2)["phase"] == "final" and folder.run(2)["status"] == "correct"
-    assert folder.read("votes/vote_1.json")["decision"] and folder.read("votes/vote_2.json")["decision"] is False
     assert [s.id for s in folder.decomposition().subtasks] == ["S1"] and folder.read("subtasks/chosen.json") == ["S1"]
     assert folder.read("templates/S1.json")["passed"] and folder.tests("S1")[0]["answers"] == [["reached(a)", "reached(b)"]]
     assert '__template__("tiger/S1")' in folder.templates()["tiger/S1"]
@@ -291,28 +294,28 @@ def test_the_vote_to_decompose_leads_to_templates_and_a_final_encoding(folder):
     assert '% S1: the nodes reached from the origin\n__apply_template__("tiger/S1", (link, edge), (origin, start), (reached, reach)).' in task
     assert folder.encoding(2).startswith(decomposing.WIRING) and folder.encoding(2).count(decomposing.WIRING) == 1
     assert "S1" in folder.run(2)["instances"]["i1"]["by_origin"]  # the ground rules of the template, by origin
-    assert any("Attempts done: 1. List of failures:\n- F1: encoding 1" in m for m in llm.asked)  # the vote got the failures
+    assert any("Attempts done: 1. List of failures:\n- F1: encoding 1" in m for m in llm.asked)  # the decomposer got the failures
 
 
-def test_the_usage_is_tagged_and_the_statistics_say_what_the_agent_did(folder):
-    llm = FakeLLM(codes=[WRONG, WRONG], keep_fixing=False)
+def test_the_usage_is_tagged_and_the_statistics_say_what_the_agent_did(folder, one_attempt):
+    llm = FakeLLM(codes=[WRONG, WRONG])
     Agent(folder, llm).solve()
     runs = [(u["where"], u["state"]) for u in llm.usage if u["kind"] == "run"]
     assert runs[0] == ("direct", "WRITE") and ("final", "WRITE") in runs and any(w == "S1" for w, _ in runs)  # tests of S1
     assert {(u["where"], u["state"], u["tool"]) for u in llm.usage if u["kind"] == "tool"} >= {("direct", "ANALYZE", "cat")}
     found = stats.run_stats(folder, llm.usage + [{"kind": "llm", "where": "direct", "state": "PLAN", "seconds": 2.0, "read": 900,
                                                   "generated": 50, "cut": True, "empty": True}], 1000)
-    assert found["start"] == "direct" and found["decomposed_after"] == 1 and found["continue_votes"] == [False]
+    assert found["decomposed_after"] == 1
     assert found["direct_encodings"] == 1 and found["final_encodings"] == 1 and found["subtasks_implemented"] == 1
     assert found["subtasks_again"] == 0 and found["subtasks_passed"] == 1 and found["subtask_conversations"] == 1
     assert found["read"] == 900 and found["max_window"] == 0.9 and found["over_half"] == 1 and found["cut"] == found["empty"] == 1
     assert found["steps"]["PLAN"]["llm_s"] == 2.0 and found["pieces"]["subtask"]["run_s"] >= 0 and found["tools"]["cat"] >= 1
     table = "\n".join(stats.tables([{"config": "agent", "problem": "p", "run": 1, "llm_calls": 1, "stats": found}]))
-    assert "| p | 1 | direct | 1 attempts | 1 | 1 | 1 | 0 | 1 |" in table and "| PLAN | 1 | 900 | 50 | 900 | 2 | 2 | 0 | 0 | 1 | 1 |" in table
+    assert "| p | 1 | 1 attempts | 1 | 1 | 1 | 0 | 1 |" in table and "| PLAN | 1 | 900 | 50 | 900 | 2 | 2 | 0 | 0 | 1 | 1 |" in table
 
 
-def test_the_rules_of_a_template_are_tied_to_their_line_in_it(folder):
-    Agent(folder, FakeLLM(codes=[WRONG, WRONG], keep_fixing=False)).solve()
+def test_the_rules_of_a_template_are_tied_to_their_line_in_it(folder, one_attempt):
+    Agent(folder, FakeLLM(codes=[WRONG, WRONG])).solve()
     inside = runner.template_rules(FINAL, folder.templates())
     assert [(e["template"], e["line"]) for e in inside] == [("S1", 1), ("S1", 2), ("S1", 3)]
     assert inside[0]["keys"] == {"reach"} and inside[1]["rule"] == "reached(Y) :- reached(X); __step(X,Y)."  # the template's own text
@@ -348,21 +351,21 @@ def test_the_heat_counts_the_changes_of_each_part_through_the_ast():
     assert all(h["changes"] == 2 for h in found[4]["hottest"]) and found[4]["compared"] == 4
 
 
-def test_the_vote_on_the_plan_can_decompose_and_the_command_code_reuses_the_decomposition(folder):
-    agent = Agent(folder, FakeLLM(decompose=True))
-    assert agent.solve() == 1 and folder.encoding_info(1)["phase"] == "final" and folder.run(1)["status"] == "correct"
+def test_the_command_code_reuses_the_decomposition(folder, one_attempt):
+    agent = Agent(folder, FakeLLM(codes=[WRONG]))
+    assert agent.solve() == 2 and folder.encoding_info(2)["phase"] == "final" and folder.run(2)["status"] == "correct"
     assert "direct: DECOMPOSE" in [e["text"] for e in events(folder, "state")]
-    assert agent.code() == 2  # the templates are kept: only the final encoding is written again
+    assert agent.code() == 3  # the templates are kept: only the final encoding is written again
     assert len([f for f in (folder.path / "conversations").glob("*_S1.json") if "tests" not in f.name]) == 1  # S1 implemented once
     decomposer = (folder.path / sorted(str(p.relative_to(folder.path)) for p in (folder.path / "conversations").glob("*_decompose.json"))[0]).read_text()
     assert "The plan written before" in decomposer and "## Plan" in decomposer  # the plan of the direct encoding
-    final = saved(folder, 1)
+    final = saved(folder, 2)
     assert "The decomposition (subtasks/), output reach/1:\n- S1: the nodes reached" in final[1]["content"]  # the decomposition is its plan
     assert [e["text"] for e in events(folder, "state") if e["text"].startswith("final")][0] == "final: WRITE"
 
 
 def test_the_command_run_runs_an_encoding_again(folder):
-    agent = Agent(folder, FakeLLM(codes=[WRONG, RIGHT], keep_fixing=True))
+    agent = Agent(folder, FakeLLM(codes=[WRONG, RIGHT]))
     agent.solve()
     assert agent.run(1)["status"] == "wrong" and agent.run()["encoding"] == 2
     with pytest.raises(ValueError):
@@ -550,19 +553,6 @@ def test_the_direct_task_does_not_ask_to_search_again_what_gave_nothing(folder):
 # ---------------------------------------------------------------- runs, templates and votes
 
 
-def test_a_vote_is_the_fraction_of_true_answers():
-    class Voter:
-        answers = iter(['{"continue_fixing": true}', '{"continue_fixing": false}', '{"continue_fixing": true}'])
-
-        def ask(self, system, question, think=None, schema=None):
-            assert think == "false"  # a vote does not reason
-            assert schema["properties"] == {"continue_fixing": {"type": "boolean"}}
-            return next(self.answers)
-    found = vote(Voter(), "s", "q", "continue_fixing", 3)
-    assert found["answers"] == [True, False, True] and found["p"] == 0.667 and found["decision"]
-    assert read_boolean("not json", "x") is None and read_boolean('```json\n{"x": false}\n```', "x") is False
-
-
 def test_a_helper_of_a_template_is_local_and_each_rule_has_its_origin():
     s1 = Subtask("S1", "reach", "", ["link/2", "origin/1"], ["reached/1"], code=S1)
     code, error, origins = expand(FINAL + "\nok :- reach(c).", {"tiger/S1": template_text(s1)})
@@ -686,19 +676,16 @@ def decomposed_folder(folder, tests):
     return found, s1
 
 
-def test_after_the_last_final_attempt_the_last_encoding_that_runs_is_kept(folder):
+def test_the_round_ends_with_the_best_encoding(folder):
     from support import runner
     agent = Agent(folder, FakeLLM(codes=[]))
-    broken = folder.add_encoding(BROKEN, {"step": "final", "phase": "final"})
-    runner.run_encoding(folder, broken)
-    assert decomposing.kept(agent, broken) == broken and folder.kept() == broken  # none runs: the last one
-    wrong = folder.add_encoding(WRONG, {"step": "final", "phase": "final"})
-    runner.run_encoding(folder, wrong)
-    last = folder.add_encoding(BROKEN, {"step": "final", "phase": "final"})
-    runner.run_encoding(folder, last)
-    assert folder.kept() == last  # a new encoding: the round ends with it, unless kept again
-    assert decomposing.kept(agent, last) == wrong and folder.kept() == wrong
-    assert folder.program(wrong).strip() == WRONG  # scored as it ran
+    found = []
+    for code in (BROKEN, WRONG, BROKEN, WRONG):
+        k = folder.add_encoding(code, {"step": "final", "phase": "final"})
+        agent.keep_best(k, runner.run_encoding(folder, k))
+        found.append(folder.kept())
+    assert found == [1, 2, 2, 4]  # one that runs beats one that does not; a tie goes to the newer
+    assert decomposing.kept(agent) == 4 and folder.program(4).strip() == WRONG  # scored as it ran
 
 
 def test_a_subtask_without_a_template_leaves_the_templates_to_use(folder):
@@ -811,13 +798,6 @@ def test_after_tool_calls_in_analyze_the_code_moves_to_plan(folder, monkeypatch)
     assert "direct: PLAN (5 calls of analysis)" in [e["text"] for e in events(folder, "state")]
 
 
-def test_the_vote_on_the_plan_gets_the_problem_and_the_plan(folder):
-    llm = FakeLLM()
-    Agent(folder, llm).solve()
-    question = next(m for m in llm.asked if '"write_directly"' in m)
-    assert PROBLEM in question and ANALYSIS in question and "notes/direct.md" in question
-
-
 # ---------------------------------------------------------------- plans from one analysis, seeds, the limit of tokens
 
 
@@ -852,7 +832,7 @@ def test_plans_go_on_from_one_analysis_and_a_vote_chooses_the_best(folder, monke
     assert best["after"] == "plans" and best["decision"] == 2 and best["counts"] == {"1": 0, "2": 3, "3": 0}
     question = next(m for m in llm.asked if '"best"' in m)
     assert PROBLEM in question and "### Plan 1" in question and "### Plan 3" in question
-    assert (folder.path / "notes" / "direct.md").read_text().endswith("seed 1") and folder.read("votes/vote_2.json")["after"] == "plan"
+    assert (folder.path / "notes" / "direct.md").read_text().endswith("seed 1") and folder.read("votes/vote_2.json") is None
     assert "direct: PLAN (plan 2)" in [e["text"] for e in events(folder, "state")]
 
 
@@ -881,7 +861,7 @@ class SeedsLLM(FakeLLM):
 
 
 def test_every_conversation_on_the_code_has_a_seed_of_its_own(folder):
-    llm = SeedsLLM(codes=[WRONG, WRONG, RIGHT], keep_fixing=True)
+    llm = SeedsLLM(codes=[WRONG, WRONG, RIGHT])
     assert Agent(folder, llm).solve() == 3
     assert [seed for step, seed in llm.seen if step in ("WRITE", "DEBUG")] == [0, 0, 1, 1, 2, 2]  # clingo, then the answer
     assert llm.seed == 0

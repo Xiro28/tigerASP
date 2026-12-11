@@ -33,10 +33,22 @@ from core.asp import strip_think
 log = logging.getLogger("tigerasp")
 ROOT = Path(__file__).resolve().parents[1]
 PROMPTS = Path(__file__).resolve().parent / "prompts"
-ENV = {"provider": ("PROVIDER", "ollama"), "model": ("MODEL_NAME", "gpt-oss:20b"), "base_url": ("PROVIDER_BASE_URL", "http://localhost:11434"),
-       "api_key": ("PROVIDER_API_KEY", "ollama"), "temperature": ("TEMPERATURE", "0.6"), "top_p": ("TOP_P", "0.95"), "top_k": ("TOP_K", "20"), "num_ctx": ("NUM_CTX", "32768"),
-       "timeout": ("LLM_TIMEOUT", "600"), "max_tokens": ("MAX_TOKENS", "8192"),
-       "think": ("THINK", ""), "seed": ("SEED", "0"), "cache": ("LLM_CACHE", "cache/llm.sqlite"), "stream": ("LLM_STREAM", "1")}
+ENV = {  # field of LLM -> (variable, default, meaning)
+    "provider": ("PROVIDER", "ollama", "ollama (native API) or openai (any compatible API)"),
+    "model": ("MODEL_NAME", "gpt-oss:20b", "the model"),
+    "base_url": ("PROVIDER_BASE_URL", "http://localhost:11434", "the URL of the LLM server"),
+    "api_key": ("PROVIDER_API_KEY", "ollama", "the key of the LLM server"),
+    "temperature": ("TEMPERATURE", "0.6", "sampling temperature"),
+    "top_p": ("TOP_P", "0.95", "sampling top_p"),
+    "top_k": ("TOP_K", "20", "sampling top_k"),
+    "num_ctx": ("NUM_CTX", "32768", "context window of Ollama, in tokens"),
+    "timeout": ("LLM_TIMEOUT", "600", "seconds an answer may take"),
+    "max_tokens": ("MAX_TOKENS", "8192", "tokens of an answer, reasoning included (0: no limit)"),
+    "think": ("THINK", "", "reasoning: true, false, low, medium, high (empty: the model's)"),
+    "seed": ("SEED", "0", "seed of the sampling"),
+    "cache": ("LLM_CACHE", "cache/llm.sqlite", "SQLite file of the cached answers; off: no cache"),
+    "stream": ("LLM_STREAM", "1", "0: Ollama answers in one piece, without progress"),
+}
 
 
 STREAM_EVERY = 4  # seconds between two progress events of a streamed answer
@@ -235,8 +247,8 @@ class LLM:
 
     @classmethod
     def from_env(cls) -> "LLM":
-        """Settings from the environment (ENV: field -> variable, default)."""
-        return cls(**{name: type(getattr(cls, name))(env(var, default)) for name, (var, default) in ENV.items()})
+        """Settings from the environment (ENV: field -> variable, default, meaning)."""
+        return cls(**{name: type(getattr(cls, name))(env(var, default)) for name, (var, default, _) in ENV.items()})
 
     def ask(self, system: str, user: str, think: str | None = None, schema: dict | None = None) -> str:
         """The answer text, without reasoning; "" when the LLM does not answer within the timeout.

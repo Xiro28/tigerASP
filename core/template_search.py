@@ -46,9 +46,9 @@ class Search:
 
     def __init__(self, templates: list, llm: LLM):
         self.templates = templates
-        self.url = env("EMBED_URL", llm.base_url).rstrip("/").removesuffix("/v1")
+        self.url = env("EMBED_URL", llm.base_url).rstrip("/").removesuffix("/v1")  # the Ollama server of the embedder (default: the LLM's)
         self.headers = llm._headers() if self.url == llm.base_url.rstrip("/").removesuffix("/v1") else {}
-        self.model = env("EMBED_MODEL", EMBED_MODEL)
+        self.model = env("EMBED_MODEL", EMBED_MODEL)  # the embedder of the template search
 
     def __call__(self, keywords: str) -> str:
         if not keywords.strip():

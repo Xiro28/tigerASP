@@ -313,3 +313,23 @@ The decomposition is a second file. The run on the instances, the events of the 
 ### Dropped
 - The check of the sections of the analysis, asked again once.
 - The separate JSON decision of the analysis.
+
+## 12. v4: the loop of v3 on a state machine (2026-12-11, branch v4)
+
+### Why
+- v3 had grown towards over-engineering: nested loops with flags, three votes (best plan, write directly, continue fixing), and a round that ended with its last encoding. A run could be read only by following the loops, and the model was asked more decisions than the runs justified.
+- v3p (qwen3.8:27b, 2026-12-10): the 10 problems solved directly were all 10/10 in about 3 h; the decomposed ones took about 20 h for 6/80. In v3m the vote after a wrong direct encoding said "continue" every time.
+
+### The state machine
+- `core/fsm.py`: a state has a name, an action and the states it may go to; the action returns the next state, and a move to a state not listed is an error. The machine stops in a state without an action and gives its name.
+- Two tables: `MOVES`, what the model may name in a conversation (ANALYZE: ANALYZE, PLAN; PLAN: PLAN; CODE: WRITE, FIX, DONE; CODE AFTER A FAILURE: also DEBUG, GROUND); `AFTER_RUN`, where the code goes after a run (WRITE, FIX, DEBUG, GROUND, or an end: DONE, DECOMPOSE, STOP).
+- The direct encoding, the final encoding and a subtask run on the same machine. Each phase gives one function for a failed attempt: the direct encoding goes to DECOMPOSE after `DIRECT_ATTEMPTS`; the final encoding blames a subtask and goes to STOP after `MAX_ATTEMPTS`; a subtask goes to STOP after `MAX_ATTEMPTS`; the command `code` without a decomposition stops at its first wrong run.
+
+### Simplified
+- One vote: the best of the `PLANS` plans. No vote on writing directly or decomposing (the direct encoding is always written first), no vote on continuing to fix it (DECOMPOSE after `DIRECT_ATTEMPTS`).
+- The best encoding is kept: after every run, direct or final, the one right on the most seen instances (the newer on a tie; one that did not run counts −1). The round ends with it when no encoding is right (v3p, buttons_and_scissors: last final encoding 0 of 3, an earlier direct one 2 of 3, 0/10 on the benchmark).
+- The console's `help` lists every environment variable that changes the framework, from the code: each variable is read where it is used with its meaning in a comment, those of the LLM in one table (variable, default, meaning).
+
+### Unchanged from v3
+- The decomposition: decomposer, checker, wiring, choice of the subtasks, tests, implementation, final encoding, blame. Only its loops are written on the state machine.
+- The steps, their procedures, the JSON calls with next_step, the tools, the seeds.

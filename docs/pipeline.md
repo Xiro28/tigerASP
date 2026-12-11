@@ -1,8 +1,8 @@
-# tigerASP v3: how the agent is implemented
+# tigerASP v4: how the agent is implemented
 
 This document follows one command of the agent from the problem text to a scored encoding, step by step. For each step it shows what the LLM receives, the exact form of its answer, and what the code derives, saves and checks. The excerpts come from real runs of `qwen3.8:27b` on 6 December 2026, unless dated otherwise.
 
-Version 1 was a fixed pipeline of modules: decomposer, writers, composer. In version 2 one agent does every step, and the modules it keeps are the decomposer with its checker and the test generator. Version 3 (9 December 2026) keeps the steps of version 2 and writes them as one loop: every message of the model is a JSON call with the step it wants next (§3, "The loop and next_step").
+Version 1 was a fixed pipeline of modules: decomposer, writers, composer. In version 2 one agent does every step, and the modules it keeps are the decomposer with its checker and the test generator. Version 3 (9 December 2026) keeps the steps of version 2 and writes them as one loop: every message of the model is a JSON call with the step it wants next (§3, "The loop and next_step"). Version 4 (11 December 2026) runs the same steps on a state machine whose moves are written as tables (§3, "The state machine of the code"), and makes the flow simpler: there is no vote on writing directly or decomposing, nor on continuing the direct encoding (the code decomposes after `DIRECT_ATTEMPTS` wrong direct encodings, §5), and the round ends with the best encoding, the one right on the most instances (§8).
 
 ---
 
@@ -11,7 +11,7 @@ Version 1 was a fixed pipeline of modules: decomposer, writers, composer. In ver
 - **One agent, one folder.** An LLM with tools works in the folder of one problem. The folder is its only state: every step starts a **new conversation** whose first user message is the list of the folder's files (with sizes) followed by the task of the step. Nothing is carried from one step to the next except files.
 - **Deterministic tools.** The model gives only contents: a path, a file's text, keywords, code. The code runs the commands, so there is no command line to get wrong.
 - **Failures are counted, errors are not.** A clingo error (syntax, unsafe variable, a grounding that never ends) is fixed at once and is not an attempt. An encoding that runs and gives wrong results is an attempt, and every later task is told the list of attempts.
-- **Decisions are structured.** Every choice is a JSON object constrained by a schema, never parsed from prose: direct or decomposed is the `next_step` of the analysis, continue or decompose is a vote, and which subtasks and which subtask failed are answers of the loop.
+- **Decisions are structured.** Every choice is a JSON object constrained by a schema, never parsed from prose: the best of the plans is a vote, and which subtasks and which subtask failed are answers of the loop.
 - **The decomposer wires, the code checks.** As in version 1, the decomposer writes with each subtask its wiring: the renaming of its in and visible onto the problem's predicates and the adapters that give its in from the instance. The code checks that the wiring connects before any code is written, and the framework puts it at the head of every final encoding. There is no composer: the final encoding writes only the rest.
 
 ---
@@ -26,7 +26,7 @@ The folder holds the inputs, which the agent can never write, and the artifacts,
 | encodings | numbered from 1, each with its step, phase (`direct`, `final`), state (§3), strategy, conversation, templates applied |
 | runs | per encoding and instance: outcome, errors, seconds of grounding and of solving, ground rules, ground rules by origin |
 | failures | `[{"id": "F1", "phase": "direct", "encoding": 1, "subtask": null, "text": "encoding 1, <strategy> -> <what went wrong>"}]` |
-| votes | `{"field": "continue_fixing", "answers": [true, false, true], "p": 0.667, "decision": true, "encoding": 1}` |
+| votes | `{"field": "best", "answers": [2, 2, 1], "counts": {"1": 1, "2": 2, "3": 0}, "decision": 2, "after": "plans", "where": "direct", "plans": [...]}` |
 | subtasks | one record per subtask, the decomposition (output predicates, review outcomes) and the chosen ids |
 | templates | per implemented subtask: the template text, its tests, their results and measurements |
 | conversations, history | every conversation in order, and every command and action; the agent does not see them |
@@ -69,8 +69,19 @@ The model proposes the step and the code corrects it:
   | `WRITE`, `FIX` (no failed attempt yet) | commands, or the answer with the code | `WRITE`, `FIX`, `DONE` |
   | `WRITE`, `FIX` (after a failed attempt), `DEBUG`, `GROUND` | commands, or the answer with the code | `WRITE`, `FIX`, `DEBUG`, `GROUND`, `DONE` |
 
-  The model stays in `ANALYZE` as long as it names it and moves to `PLAN` when it says so; after `TOOL_CALLS` (12) commands the code moves it. After the plan it never goes back to `ANALYZE` (the code ignores such a move too). In `ANALYZE` the tool `think` is not in the schema, and its message says so ("think is not available in this step: reason in PLAN"). Why: in the runs of 2026-12-09 without cache (v3h, ball_sort), both models still called `think` in ANALYZE and worked out the whole encoding there, cut at 8192 tokens (gemma4:31b once in 4 minutes, qwen3.8:27b twice), before any plan. `DONE` on a tool call does not move: only a right run is done. `DEBUG` and `GROUND` are offered only once the code has a failed attempt (or the step is one of them): before, there is nothing wrong to debug. Why: on 2026-12-09 (v3g, ball_sort) gemma4:31b moved WRITE → DEBUG → WRITE → DEBUG for minutes without writing an encoding. `DECOMPOSE` is never the model's move: a vote chooses it (below and §5).
-- **The answer** ends the conversation. Its code is saved and run, and the run decides the step that follows, whatever `next_step` says: a code that does not run goes to `FIX` (an answer without code to `WRITE`, with another seed); a right one to `DONE`; a wrong one is an attempt, and goes to `DEBUG`, or to `GROUND` when an instance is too large or too slow. After a wrong encoding of the whole problem, the vote chooses between fixing it and `DECOMPOSE` (§5); after `DIRECT_ATTEMPTS` (3) attempts it decomposes.
+  The model stays in `ANALYZE` as long as it names it and moves to `PLAN` when it says so; after `TOOL_CALLS` (12) commands the code moves it. After the plan it never goes back to `ANALYZE` (the code ignores such a move too). In `ANALYZE` the tool `think` is not in the schema, and its message says so ("think is not available in this step: reason in PLAN"). Why: in the runs of 2026-12-09 without cache (v3h, ball_sort), both models still called `think` in ANALYZE and worked out the whole encoding there, cut at 8192 tokens (gemma4:31b once in 4 minutes, qwen3.8:27b twice), before any plan. `DONE` on a tool call does not move: only a right run is done. `DEBUG` and `GROUND` are offered only once the code has a failed attempt (or the step is one of them): before, there is nothing wrong to debug. Why: on 2026-12-09 (v3g, ball_sort) gemma4:31b moved WRITE → DEBUG → WRITE → DEBUG for minutes without writing an encoding. `DECOMPOSE` is never the model's move: the code chooses it (§5).
+- **The answer** ends the conversation. Its code is saved and run, and the run decides the step that follows, whatever `next_step` says: a code that does not run goes to `FIX` (an answer without code to `WRITE`, with another seed); a right one to `DONE`; a wrong one is an attempt, and goes to `DEBUG`, or to `GROUND` when an instance is too large or too slow. After `DIRECT_ATTEMPTS` (3) wrong encodings of the whole problem it moves to `DECOMPOSE` (§5); after `MAX_ATTEMPTS` (5) wrong final encodings, or one wrong run of the command `code` without a decomposition, to `STOP`.
+
+**The state machine of the code.** The moves above are two tables, and a small state machine runs them: each state has an action and the states it may go to, and a move to any other state is an error, not a silent change. The model's moves inside a conversation:
+
+| state | the model may name |
+|---|---|
+| `ANALYZE` | `ANALYZE`, `PLAN` |
+| `PLAN` | `PLAN` |
+| `CODE` (`WRITE`, `FIX`, no failed attempt yet) | `WRITE`, `FIX`, `DONE` |
+| `CODE AFTER A FAILURE` | `WRITE`, `FIX`, `DEBUG`, `GROUND`, `DONE` |
+
+The code's moves after a run, for the direct encoding and the final encoding alike: from `PLAN` to a state of the code; from `WRITE`, `FIX`, `DEBUG` or `GROUND` to one of them again, or to an end: `DONE` (right), `DECOMPOSE` (the direct encoding after `DIRECT_ATTEMPTS` attempts) or `STOP` (the attempts are over). What happens at a failed attempt is the only part that differs, and each phase gives it as one function of the encoding and its run. A subtask runs on the same machine, with its tests in place of the instances and `STOP` after `MAX_ATTEMPTS`. Why: in version 3 these moves were nested loops with flags and three votes (write directly, continue fixing, best plan), and a run could be read only by following the loops.
 
 Each step is an event; a move made by the model reads `direct: PLAN (the model moved)`.
 
@@ -92,7 +103,7 @@ Why: with the seed alone, the plans are written under the JSON grammar and come 
 
 Each one can still read or run what it needs before it answers. An answer without a plan does not count, and another seed is asked, `PLANS + ERROR_FIXES` conversations at most. The conversations are saved as `<n>_<where>_plan_1.json`, `_plan_2.json`, ...; the second and third are the events `direct: PLAN (plan 2)`, `direct: PLAN (plan 3)`.
 
-With more than one plan, a vote chooses the best (§5, the same mechanism): `VOTES` (3) independent answers, ask *k* with seed + *k*, to the task (`problem.md` for the encoding of the whole problem, the task of the subtask for a subtask) and the plans, numbered `### Plan 1`, `### Plan 2`, ...; the schema is `{"best": {"type": "integer", "enum": [1, 2, 3]}}`:
+With more than one plan, a vote chooses the best: `VOTES` (3, `--votes N`) independent answers, without reasoning and without tools, ask *k* with seed + *k*, to the task (`problem.md` for the encoding of the whole problem, the task of the subtask for a subtask) and the plans, numbered `### Plan 1`, `### Plan 2`, ...; the schema is `{"best": {"type": "integer", "enum": [1, 2, 3]}}`:
 
 ```
 Choose the best plan: the one that reads the input and shows the output exactly as the task says, covers every rule
@@ -114,20 +125,11 @@ Your plan, written before (it is in notes/direct.md when you wrote it): follow i
 ...
 ```
 
-**The vote on the plan.** For the encoding of the whole problem, the plan is followed by a vote (§5, the same mechanism as the vote after a wrong encoding): `VOTES` (3) independent answers to the problem and the plan, with the schema `{"write_directly": {"type": "boolean"}}`:
-
-```
-Decide: write the encoding directly, when it can be written and checked in one piece, or decompose the problem into
-subtasks first, when it has several parts that are hard to get right together: each subtask then becomes a tested
-template, and the final encoding applies them. Answer in JSON: {"write_directly": true} to write it directly,
-{"write_directly": false} to decompose.
-```
-
-A majority of `true` goes to WRITE; otherwise to DECOMPOSE. A subtask, and the command `code`, choose among their plans but have no vote on WRITE or DECOMPOSE.
+**No vote on the plan.** Version 3 followed the plan of the whole problem with a vote on writing it directly or decomposing (`{"write_directly": bool}`). Version 4 always writes it directly first. Why: in v3p (qwen3.8:27b, 2026-12-10) the 10 problems solved directly were all 10/10, in about 3 hours, while the decomposed ones took about 20 hours for 6/80; a vote that decomposes at once loses the cheap direct attempts.
 
 After the plan there is no way back to ANALYZE: the model goes on with the code. The conversations of ANALYZE and PLAN are saved apart (`<n>_direct_plan_<k>.json`, each with the analysis), so the reset loses nothing on the page.
 
-Why: on 2026-12-09 gemma4:31b, implementing a subtask of ball_sort, ran clingo with `"next_step": "ANALYZE"` right after the reset, wrote the same plan again and moved to WRITE. The reset gave the same history as before, the cache gave the same answer, and the count started again at every move: 2,200 rounds and 8,800 turns in 90 minutes, until the run was stopped. With the reset only on a new plan, gemma4:31b went back to ANALYZE and wrote a new plan for subtask S1 every few minutes, and never wrote its code. The plan was then a file the model wrote with `echo` during ANALYZE, and the choice between WRITE and DECOMPOSE its own `next_step`; now the plan is an answer of its own step, and the choice a vote.
+Why: on 2026-12-09 gemma4:31b, implementing a subtask of ball_sort, ran clingo with `"next_step": "ANALYZE"` right after the reset, wrote the same plan again and moved to WRITE. The reset gave the same history as before, the cache gave the same answer, and the count started again at every move: 2,200 rounds and 8,800 turns in 90 minutes, until the run was stopped. With the reset only on a new plan, gemma4:31b went back to ANALYZE and wrote a new plan for subtask S1 every few minutes, and never wrote its code. The plan was then a file the model wrote with `echo` during ANALYZE, and the choice between WRITE and DECOMPOSE its own `next_step`; now the plan is an answer of its own step.
 
 **The failures stay until the new plan.** The task of every step lists the failed attempts of its code (`Attempts done: 2. List of failures since your last plan:`), those after the last plan. A new plan drops the failures before it.
 
@@ -168,7 +170,7 @@ In that turn the schema allows only the answer. A tool result is cut at 6,000 ch
 Why the limit: in the runs of 2026-12-09 (v3f, ball_sort), 95% of the calls stayed under 4,000 tokens, and fewer than 10 per problem went over 8,000. Those few took hours and gave nothing. gemma4:31b, writing the decomposition, repeated the same block ("Final check on the move condition ... (OK)", "I'm done. Wait, one more thing") for 48,551 tokens, until the 1800 s timeout, twice. qwen3.8:27b, in DEBUG, reasoned 92,005 characters in circles ("I'm completely stuck", then again), and never saw that its rule `{ move(K,f,t) : bottle(f), bottle(t), f != t }` names constants, not variables.
 - The reasoning is kept on the tool result in the saved conversation of the step, where the page shows it. It is never sent to the LLM again.
 
-The decomposer, its checker and the test generator reason as `THINK` says. The votes do not reason (`think: false`): on 2026-12-09 (v3j, ball_sort) gemma4:31b reasoned 10 minutes on the vote between writing directly and decomposing; two of its three answers were cut at 8192 tokens and came back empty, an empty vote counts as `false`, and the run decomposed on the one readable vote, `true`.
+The decomposer, its checker and the test generator reason as `THINK` says. The votes do not reason (`think: false`): on 2026-12-09 (v3j, ball_sort) gemma4:31b reasoned 10 minutes on the vote between writing directly and decomposing (removed in version 4); two of its three answers were cut at 8192 tokens and came back empty, an empty vote counts as `false`, and the run decomposed on the one readable vote, `true`.
 
 Rules around `think`:
 
@@ -255,7 +257,7 @@ Until 2026-12-09 the procedures were skills: files with a one-line description, 
 |---|---|---|---|---|
 | ANALYZE | the piece of code (`direct`, `S1`, ...) has no plan yet | new | none | no |
 | PLAN | the model moves to it from ANALYZE (or `TOOL_CALLS` commands of ANALYZE) | the same; `PLANS` copies, each with its seed | none: the plan's sections | no |
-| WRITE | after the plan (for the direct encoding, the vote); or from the plan, when the last encoding did not run or had no code | new, from the plan | write (templates for the final encoding) | no |
+| WRITE | after the plan; or from the plan, when the last encoding did not run or had no code | new, from the plan | write (templates for the final encoding) | no |
 | FIX | clingo or dumbo-asp error; a subtask that breaks its interface | new | fix; templates for a template call; both for an error inside a template's rules; none for an interface | no (`ERROR_FIXES` in a row) |
 | DEBUG | wrong results; failing tests; a blamed subtask | new | debug | yes |
 | GROUND | an instance or a test too large or too slow; a subtask blamed for such a run | new | ground (plus debug when other instances are wrong too) | yes |
@@ -389,13 +391,13 @@ The same holds when the error comes as the body of an HTTP error rather than in 
 
 This is the second turn of the analysis of ball_sort, 2026-12-09: the same error at 4 sends of the same request, about 2 minutes each, until the problem crashed (the same happened on 2026-12-07). Since 2026-12-09 it is read as a tool call the server cannot read: it has no `raw` to repair, so the model is told so (step 2) and the request changes.
 
-**Decisions.** The choice of the subtasks and the blame are conversations of the loop whose answer has its own fields: `{"tool": "answer", "next_step": ..., "implement": ["S1", "S3"]}` and `{"tool": "answer", "next_step": ..., "subtask": "S2"}` (an id the decomposition does not have is ignored). Like every turn of the loop, they are written without reasoning; the model reasons with `think`. The vote is a call of its own, with a schema of one boolean (§5).
+**Decisions.** The choice of the subtasks and the blame are conversations of the loop whose answer has its own fields: `{"tool": "answer", "next_step": ..., "implement": ["S1", "S3"]}` and `{"tool": "answer", "next_step": ..., "subtask": "S2"}` (an id the decomposition does not have is ignored). Like every turn of the loop, they are written without reasoning; the model reasons with `think`. The vote on the plans is a call of its own, with a schema of one integer (§3).
 
 ---
 
 ## 4. Analysis
 
-The first steps on the problem are ANALYZE and PLAN of the encoding of the whole problem. The model reads the problem and the instances once, moves to PLAN when it knows enough, and from there writes `PLANS` (3) plans, each with its seed; a vote chooses the best (§3). Then a vote on the problem and that plan chooses (§3, "The vote on the plan"): WRITE, the encoding directly, when it can be written and checked in one piece; or DECOMPOSE, when the problem has several parts that are hard to get right together. In version 2 this choice was a separate step with a JSON answer `{"decompose": bool, "why": ...}`; in the first version 3, the model's own `next_step` at the end of ANALYZE.
+The first steps on the problem are ANALYZE and PLAN of the encoding of the whole problem. The model reads the problem and the instances once, moves to PLAN when it knows enough, and from there writes `PLANS` (3) plans, each with its seed; a vote chooses the best (§3). Then the encoding of the whole problem is written directly (§5), and the problem is decomposed only after `DIRECT_ATTEMPTS` wrong direct encodings. In version 2 this choice was a separate step with a JSON answer `{"decompose": bool, "why": ...}`; in the first version 3, the model's own `next_step` at the end of ANALYZE; later in version 3, a vote after the plan.
 
 ---
 
@@ -494,13 +496,7 @@ Attempts done: 1. List of failures:
 
 The task also shows the last wrong encoding with its run, and asks for a fix that is right on every instance.
 
-**The vote.** After each wrong direct encoding the same question is asked `VOTES` times (3 by default, `--votes N`). The question holds the attempts, the report and the code. Each ask is independent: there is no tools step, the schema is `{"continue_fixing": {"type": "boolean"}}`, and ask *k* uses seed + *k*. The probability is the fraction of `true` answers. The decision is "continue" when the probability is above 0.5, that is a majority (2 of 3). The votes are saved with the decision:
-
-```
-vote 1: continue fixing with probability 0.0 ([False, False, False]): decompose
-```
-
-When the vote says "continue", another direct encoding is written. When it says "decompose", or after `DIRECT_ATTEMPTS` (3) direct attempts, the agent moves to branch B. Why 3: in v3m (qwen3.8:27b, 2026-12-10), with 5, the vote said "continue" after every wrong encoding in 4 runs (centered_door, crazy_frog, hashi, slant), which spent 38 to 66 minutes each, 3.5 hours in all, on direct attempts before decomposing.
+**When to decompose.** After `DIRECT_ATTEMPTS` (3) wrong direct encodings the agent moves to branch B; before, each wrong one goes on to `DEBUG` or `GROUND`. Version 3 also asked a vote after each wrong direct encoding (`{"continue_fixing": bool}`, `VOTES` asks); version 4 has none. Why: in v3m the vote said "continue" after every wrong encoding (below), so the bound decided anyway, at the price of three calls each time. The decision is saved as an event (`decomposed after 3 failed direct attempts`). Why 3: in v3m (qwen3.8:27b, 2026-12-10), with 5, the vote said "continue" after every wrong encoding in 4 runs (centered_door, crazy_frog, hashi, slant), which spent 38 to 66 minutes each, 3.5 hours in all, on direct attempts before decomposing.
 
 ---
 
@@ -698,7 +694,7 @@ On example, its constraints removed one at a time (2 of 2): without one of these
 templates/S4.lp: #false :- node(C); edge(C,A); edge(C,B); A != B; __comp(A,B); __comp(B,A).
 ```
 
-The report reaches the agent in DEBUG and GROUND, in the vote, and in the task of a blamed subtask, which so gets the rule of its template to look at. Before, it got the template's name and the total of its ground rules (`S4 782331`): in v3m S4 of strawberry_vanilla was blamed and written again 4 times, its tests passing each time, with no rule named.
+The report reaches the agent in DEBUG and GROUND, and in the task of a blamed subtask, which so gets the rule of its template to look at. Before, it got the template's name and the total of its ground rules (`S4 782331`): in v3m S4 of strawberry_vanilla was blamed and written again 4 times, its tests passing each time, with no rule named.
 
 **Why a program is UNSAT.** When the program is UNSAT on an instance that must have an answer set, the run takes the smallest such instance and removes the program's constraints one at a time (rules with an empty head, from the AST of the program with its templates expanded; at most 30, each run with 10 s of grounding and 10 s of solving). The report says without which constraints the program has an answer set: an own constraint with its line in the encoding, a template's constraint with the template's name. If no constraint alone does it, the report says so: the cause is in the rules or the choices, not in one constraint. On sudoku, encoding 6 counted over every block at once, because `B` occurs only inside the `#count`:
 
@@ -753,7 +749,7 @@ predicates of this subtask (its In and Visible, as the call renames them), and w
 gives it with the code ("tests"). Then fix the code so that it passes all its tests.
 ```
 
-Its JSON answer then has the field `"tests": [{"case": "...", "facts": "facts of its In", "answers": ["every answer set on its Visible"]}]`. The usable tests of that field are added to the subtask's tests, and the code must pass them all. Before, S3 of ball_sort (gpt-oss:120b, 2026-12-06) was implemented again blind. Its task had "Attempts done: 0", because the failures of the final phase are not those of the subtask, and it had no code and no reason, against tests it already passed. A final encoding that does not run is fixed like a direct one (§5) and is not an attempt. After `MAX_ATTEMPTS` (5) final attempts, the encoding kept is the last one that runs (with wrong results); the very last one only when none before it runs. It is saved as `{"encoding": K}` and scored as it ran: every run saves its program with the templates expanded as they were then, since a subtask implemented again later changes its template. On ball_sort (2026-12-06) the last of 22 encodings did not expand (a dumbo-asp error), while encoding 14 ran and gave answer sets.
+Its JSON answer then has the field `"tests": [{"case": "...", "facts": "facts of its In", "answers": ["every answer set on its Visible"]}]`. The usable tests of that field are added to the subtask's tests, and the code must pass them all. Before, S3 of ball_sort (gpt-oss:120b, 2026-12-06) was implemented again blind. Its task had "Attempts done: 0", because the failures of the final phase are not those of the subtask, and it had no code and no reason, against tests it already passed. A final encoding that does not run is fixed like a direct one (§5) and is not an attempt. After `MAX_ATTEMPTS` (5) final attempts the round stops (`STOP`) with the best encoding: after every run of the direct and of the final encoding, the code keeps the one right on the most instances of the folder, the newer one on a tie (an encoding that did not run counts −1, so one that runs is always preferred). Why: until version 3 the round ended with the last final encoding; on 2026-12-10 (v3p) buttons_and_scissors ended with a final encoding right on 0 of 3 instances, after a direct one right on 2 of 3, and scored 0/10. It is saved as `{"encoding": K}` and scored as it ran: every run saves its program with the templates expanded as they were then, since a subtask implemented again later changes its template. On ball_sort (2026-12-06) the last of 22 encodings did not expand (a dumbo-asp error), while encoding 14 ran and gave answer sets.
 
 ---
 
@@ -798,7 +794,7 @@ The agent's other steps use the first worker.
 
 For each problem the benchmark makes a folder with the problem text, the example, and the 2 seen instances: the smallest and the largest by size, preferring those with an official solution. It then runs `solve`. Every other instance stays hidden from the agent and is used only for the score.
 
-The encoding the round ends with is scored on **every** instance, with 60 s of grounding and 180 s of solving. It is the last encoding, or the one kept after `MAX_ATTEMPTS` failed final encodings (§8), taken as it ran, with its templates expanded as they were then:
+The encoding the round ends with is scored on **every** instance, with 60 s of grounding and 180 s of solving. It is the right encoding, or the best one kept (§8), taken as it ran, with its templates expanded as they were then:
 
 | criterion | an instance is correct when |
 |---|---|
@@ -823,7 +819,7 @@ The agent also times its tools and the runs of its code (the encodings on the in
 ```
 
 `summary.md` ends with a section "Statistics", summed from them and from the folder of each run:
-- what was decided: how many runs the vote after the plan wrote directly or decomposed, and after how many failed direct attempts a run decomposed;
+- what was decided: how many runs decomposed, and after how many failed direct attempts;
 - the subtasks: implemented, implemented again after the failure of a final encoding was put on them (blamed), their conversations on the code, their failed attempts, the tests checked again, passed and failed;
 - the answers cut by `MAX_TOKENS`, the empty ones, the timeouts, the tool calls the server could not read;
 - one row per run: tokens read and generated, the mean and the largest prompt, the largest as a share of the context window (`NUM_CTX`, or the model's maximum as Ollama's `/api/show` gives it: 262,144 for qwen3.8:27b), the calls over half of it;
@@ -849,7 +845,7 @@ Why: the run v3l (qwen3.8:27b, 2026-12-09) was stopped for its cost (ball_sort 2
 
 | setting | default | effect |
 |---|---|---|
-| `--votes` | 3 | asks of a vote |
+| `--votes` | 3 | asks of the vote on the plans |
 | `--workers` | the LLM of the settings | servers and strategy |
 | `DIRECT_ATTEMPTS` | 3 | attempts of the direct encoding, then the decomposition |
 | `MAX_ATTEMPTS` | 5 | attempts of a subtask and of the final encoding |
@@ -863,6 +859,8 @@ Why: the run v3l (qwen3.8:27b, 2026-12-09) was stopped for its cost (ball_sort 2
 | `RESULT_CHARS` / `CAT_CHARS` | 6000 / 20000 | a tool result is cut at this length / `cat` gives a file whole up to this |
 | `TOOL_GROUND` / `TOOL_SOLVE` | 30 / 30 | seconds of grounding / of solving of the tool `clingo` |
 | `THINK` / `TEMPERATURE` / `TOP_P` / `TOP_K` / `SEED` | `true` / 0.6 / 0.95 / 20 / 0 | reasoning of the decomposer, checker and test generator (the agent reasons only with `think`, the votes not at all); sampling |
-| `NUM_CTX` | 0 | context size; 0 uses the server's default |
+| `NUM_CTX` | 32768 | context size of Ollama, in tokens |
 | `LLM_CACHE` | SQLite file | `off` disables the cache |
 | `LLM_TIMEOUT` | 600 | seconds per LLM call |
+
+Every variable is read where it is used, as `env("NAME", default)  # meaning`, and those of the LLM in one table of the LLM layer (variable, default, meaning). The console's `help` lists them all from the code: `NAME=default  meaning`, one per line; `env` shows the value each one has for the next command and where it comes from.

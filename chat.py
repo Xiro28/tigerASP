@@ -1,6 +1,6 @@
 """python chat.py [FOLDER] [--workers FILE] [--votes N] [--model NAME] [--env FILE] [--no-stream]
 
-The console of tigerASP v3 in the terminal (curses), in two panes. It starts in FOLDER, else where it is launched.
+The console of tigerASP v4 in the terminal (curses), in two panes. It starts in FOLDER, else where it is launched.
 
 Left, the console: cd, ls and pwd move through the folders as in a shell; solve, decompose, code and run K start
 run.py on the folder the console is in (one with problem.md), in the background; cmd runs a command of the shell there;
@@ -35,7 +35,7 @@ ROOT = Path(__file__).resolve().parent
 SINGLE = ROOT / "results" / "agent"  # where new makes its folders
 PROBLEMS = ROOT / "benchmarks" / "problems"
 SOURCES = [ROOT / "agent.py", *sorted((ROOT / "core").glob("*.py")), *sorted((ROOT / "support").glob("*.py"))]
-SETTING = re.compile(r'\benv\("([A-Z][A-Z0-9_]*)",\s*"([^"]*)"\)(?:.*#\s*(.*))?')  # env("NAME", "default")  # meaning
+SETTING = re.compile(r'\benv\("([A-Z][A-Z0-9_]*)",\s*(?:"([^"]*)"|([\w.]+))\)(?:.*#\s*(.*))?')  # env("NAME", default)  # meaning
 SECRET = re.compile(r"(KEY|TOKEN|SECRET|PASSWORD)$")  # values never shown (MAX_TOKENS is not one)
 COMMAND = re.compile(r"^(solve|decompose|code|run)(?:\s+(?:--encoding-n[= ])?(\d+))?$")
 TICK = 200  # ms between two looks at the files followed
@@ -78,6 +78,7 @@ tasti
   Tab completa · ↑ ↓ comandi di prima · PgUp PgDn console
   Shift-PgUp/PgDn o Alt-↑/↓ log · Ctrl-L ridisegna
   clear pulisce · quit o Ctrl-D esce (il comando continua)"""
+VARIABLES = "variabili d'ambiente che cambiano il framework (set NOME=VALORE)"
 
 
 # ---------------------------------------------------------------- environment variables
@@ -85,12 +86,22 @@ tasti
 
 @cache
 def settings() -> dict[str, tuple[str, str]]:
-    """The variables the agent reads, from its code: name -> (default, meaning)."""
-    found = {var: (default, f"LLM: {name}") for name, (var, default) in ENV.items()}
+    """The variables the agent reads, from its code: name -> (default, meaning). A default that is a constant of the
+    file (NAME = "value") is read from it; one known only at run time (llm.base_url) is ""."""
+    found = {var: (default, meaning) for var, default, meaning in ENV.values()}
     for file in SOURCES:
-        for match in SETTING.finditer(file.read_text(encoding="utf-8")):
-            found.setdefault(match[1], (match[2], (match[3] or "").strip()))
+        text = file.read_text(encoding="utf-8")
+        for name, literal, constant, meaning in SETTING.findall(text):
+            if constant:
+                literal = (re.search(rf'^{constant} = "([^"]*)"', text, re.M) or [None, ""])[1]
+            found.setdefault(name, (literal, meaning.strip()))
     return dict(sorted(found.items()))
+
+
+def variables() -> str:
+    """The help's list of the variables: NAME=default  meaning."""
+    size = max(len(f"{name}={default}") for name, (default, _) in settings().items())
+    return "\n".join(f"  {f'{name}={default}':<{size}}  {meaning}" for name, (default, meaning) in settings().items())
 
 
 class Environment:
@@ -331,7 +342,7 @@ class Console:
         actions = {"cd": self.cd, "ls": self.ls, "new": self.new, "cmd": self.cmd, "env": self.list_env, "set": self.set,
                    "load": self.load, "unset": self.unset, "history": lambda n: self.history(int(n or BACKLOG)),
                    "pwd": lambda _: self.where(), "status": lambda _: self.where(), "problems": lambda _: self.problems(),
-                   "stop": lambda _: self.stop(), "clear": lambda _: self.left.clear(), "help": lambda _: self.say(HELP)}
+                   "stop": lambda _: self.stop(), "clear": lambda _: self.left.clear(), "help": lambda _: self.say(f"{HELP}\n\n{VARIABLES}\n{variables()}")}
         try:
             if word in actions:
                 actions[word](rest)
@@ -778,7 +789,7 @@ def main() -> None:
     locale.setlocale(locale.LC_ALL, "")
     os.environ.setdefault("ESCDELAY", "25")  # Esc without delay
     console = Console(options, args.env or env_file())
-    console.say(f"tigerASP v3 · {f'settings: {short(console.env.path)}' if console.env.path else 'nessun .env'} · help per i comandi",
+    console.say(f"tigerASP v4 · {f'settings: {short(console.env.path)}' if console.env.path else 'nessun .env'} · help per i comandi",
                 "bold")
     if console.folder:
         console.say("★ " + one_line(console.folder), "dim")

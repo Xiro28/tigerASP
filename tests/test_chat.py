@@ -39,6 +39,10 @@ def test_set_load_and_unset_choose_the_variables_of_the_commands(tmp_path):
     console.do("unset THINK")
     assert "THINK" not in console.env.chosen and console.env.value("DIRECT_ATTEMPTS", "3")[0] == "5"
     assert chat.settings()["DIRECT_ATTEMPTS"][0] == "3"  # read from the code
+    assert chat.settings()["EMBED_MODEL"][0] == "qwen3-embedding:8b"  # a constant of its file
+    assert all(meaning for _, meaning in chat.settings().values())  # every variable says what it changes
+    console.do("help")
+    assert any(line.strip().startswith("PLANS=3") for line in lines(console.left))
 
 
 def test_cmd_shows_the_output_of_the_shell(tmp_path, monkeypatch):

@@ -1,15 +1,14 @@
 # tigerASP
 
-tigerASP writes ASP encodings for clingo from the text of a combinatorial problem. Version 3 (branch `v3`) is **one agent** in one loop (`agent.py`): an LLM with tools that works in the folder of a problem, every message a JSON call with the step it wants next. The folder is its only state. Version 2, the same steps without the loop, is in branch `main`; version 1, the fixed pipeline of decomposer, writers and composer, in branch `v1`.
+tigerASP writes ASP encodings for clingo from the text of a combinatorial problem. Version 4 (branch `v4`) is version 3 on a state machine, with one vote and the best encoding kept; version 3 (branch `v3`) is **one agent** in one loop (`agent.py`): an LLM with tools that works in the folder of a problem, every message a JSON call with the step it wants next. The folder is its only state. Version 2, the same steps without the loop, is in branch `main`; version 1, the fixed pipeline of decomposer, writers and composer, in branch `v1`.
 
 The specification is [docs/pipeline_v2_finale.md](docs/pipeline_v2_finale.md). The implementation, step by step with real excerpts, is [docs/pipeline.md](docs/pipeline.md); the same in Italian, for the web page, is [docs/come_funziona.md](docs/come_funziona.md).
 
 ```
-ANALYZE ─► PLAN ─► vote write_directly ─► A: direct encoding ─► run on the instances ─► correct: done
+ANALYZE ─► PLAN × 3 ─► vote {"best"} ─► A: direct encoding ─► run on the instances ─► correct: DONE
                │ clingo error: fixed at once (ERROR_FIXES=3 in a row), not an attempt
-               │ wrong: attempt F<n> ─► vote {"continue_fixing": bool} × VOTES (majority)
-               │        ├─ true: another direct encoding, told "Attempts done: N. List of failures: - F1: ..."
-               │        └─ false, or DIRECT_ATTEMPTS=3: decomposition
+               │ wrong: attempt F<n> ─► DEBUG or GROUND: another direct encoding, told "Attempts done: N. List of failures: - F1: ..."
+               │        └─ after DIRECT_ATTEMPTS=3: DECOMPOSE
            └─► B: decomposer + checker (v1) ─► subtasks/ ─► the agent chooses which to implement
                   each one: tests (library or template_test_generator) ─► code ─► template tiger/S<k> + measurements
                   the decomposer also wires them (rename + adapters, as in v1), checked in code before any code
@@ -17,17 +16,22 @@ ANALYZE ─► PLAN ─► vote write_directly ─► A: direct encoding ─► 
                   wrong: blamed on a subtask (ground rules by origin, else the agent's JSON choice) ─► reimplemented
                          from its last code, with the run and a test of its own for the case its tests miss
                   does not run: no subtask blamed, the final encoding is written again
+                  after MAX_ATTEMPTS=5: STOP, with the best encoding (most seen instances right, direct or final)
 ```
+
+The moves are two tables run by a small state machine (`core/fsm.py`): what the model may name in a conversation
+(`MOVES`) and where the code goes after a run (`AFTER_RUN`: WRITE, FIX, DEBUG, GROUND, or an end, DONE, DECOMPOSE,
+STOP). The direct encoding, the final encoding and a subtask run on it; only what a failed attempt does differs.
 
 Each message of the agent is one JSON object under a schema the server enforces as a grammar: a tool call,
 `{"tool": "cat", "next_step": "ANALYZE", "path": ...}`, or the answer, `{"tool": "answer", "next_step": ..., "strategy":
 ..., "code": ...}` (the server's own tool calls are not used). `next_step` is the step the model wants next: ANALYZE,
 PLAN, WRITE, FIX, DEBUG, GROUND, DONE. A tool call moves the conversation to its step; the run of an answer's code
-corrects it (does not run: FIX; right: DONE; wrong: DEBUG or GROUND, an attempt; after a wrong direct encoding, the
-vote or DECOMPOSE). The task of a step holds its procedure (no skills, no `read_skill`). In ANALYZE the model reads (commands only, no `think`,
+corrects it (does not run: FIX; right: DONE; wrong: DEBUG or GROUND, an attempt; after DIRECT_ATTEMPTS wrong direct
+encodings, DECOMPOSE). The task of a step holds its procedure (no skills, no `read_skill`). In ANALYZE the model reads (commands only, no `think`,
 next_step ANALYZE or PLAN) and moves to PLAN when it wants; from that one analysis `PLANS` (3) plans are written, each
-with its seed and each different from the one before it (it sees it), and a vote (`{"best": N}`) chooses the one written in `notes/<where>.md`. For the direct encoding a vote
-on the plan chooses WRITE or DECOMPOSE. Every conversation on the code has its own seed (the seed + the number of the
+with its seed and each different from the one before it (it sees it), and a vote (`{"best": N}`) chooses the one written in `notes/<where>.md`. The direct encoding is always
+written first (version 3 voted on WRITE or DECOMPOSE here). Every conversation on the code has its own seed (the seed + the number of the
 earlier ones), so every fix is sampled anew. Then the history is reset to the task and the
 plan, which stays until the code is written; never back to ANALYZE (the schema of each turn has only the steps that
 can follow; DEBUG and GROUND only after a failed attempt).
@@ -45,13 +49,14 @@ A subtask never defines what it reads (a state: `state/3` in, `next/3` out). A t
 | `bench.py` | the benchmark: a folder per problem (problem text, example, 2 seen instances), `solve`, scoring on every instance |
 | `chat.py` | the console in the terminal (curses), in two panes: commands on the left (`cd`/`ls` through the folders, the agent's commands on the folder you are in, `cmd` for the shell, `set`/`load`/`env` for the environment variables), on the right what the agent does |
 | `debugger.py`, `debugger.html` | the web page (it only shows): run graph, history, live view, "Come funziona" |
-| `agent.py` | the loop: the classes of the tool calls (with `next_step`), decide (the task of a step), the execution of a call (`ls`, `cat`, `grep`, `echo`, `time`, `clingo`, `search_templates`, `think`), the loop of a step and of the direct encoding, the correction by the runs, main (`python agent.py FOLDER`) |
+| `agent.py` | the loop: the classes of the tool calls (with `next_step`), decide (the task of a step), the execution of a call (`ls`, `cat`, `grep`, `echo`, `time`, `clingo`, `search_templates`, `think`), the loop of a step, the tables of the moves and the state machine of the code (direct and final), the correction by the runs, the best encoding kept, main (`python agent.py FOLDER`) |
 | `core/decomposition.py` | DECOMPOSE: decomposer and checker, the choice of the subtasks, their tests and implementation, the final encoding, the blame |
 | `core/folder.py` | the problem folder: its layout, encodings, runs, failures, votes, subtasks, templates, conversations, history |
 | `support/runner.py` | runs an encoding on the instances, checks the answers, counts the ground rules by origin and by rule of the encoding (AST, with lines); when it is UNSAT but must have answer sets, the constraints without which it has one, and what each lacks (the atoms it needs never derived, what their rules read) |
 | `support/progress.py` | the progress events of a run (the page) |
 | `core/templater.py` | the template of a subtask; expansion of `__apply_template__` calls, one by one, with the origin of every predicate |
-| `core/vote.py` | a decision by vote: one boolean field, asked N times with a JSON schema |
+| `core/vote.py` | the vote on the plans: the number of the best, asked N times with a JSON schema |
+| `core/fsm.py` | the state machine: states with an action and the states they may go to; a move elsewhere is an error |
 | `support/heat.py` | the heat of an encoding: how many times each part changed in the encodings of its phase before it (AST) |
 | `support/stats.py` | the statistics of a run of the benchmark: tokens read and generated, context pressure, seconds per step, direct or decomposed, subtasks done again |
 | `support/workers.py` | the LLM servers and the strategy (`multi-problem`, `subtasks`) from a JSON file |
@@ -104,7 +109,7 @@ The screen has two panes. Every line stays on one row; what does not fit is cut.
   - `cmd COMMAND` runs a shell command there, with its output in the console.
   - `new PROBLEM` makes a folder from a benchmark problem, and `problems` lists them.
   - `set NAME=VALUE`, `load FILE` (the variables of an env file) and `unset NAME` choose the environment variables of the commands of the session. `env [TEXT]` lists every variable the agent reads, with its value now and where it comes from (set, the file loaded, environment, `.env`, default); secrets are hidden.
-  - `help` lists the commands and keys. Keys: Tab completes, ↑ ↓ go through the commands typed, PgUp/PgDn scroll the console, Shift-PgUp/PgDn or Alt-↑/↓ scroll the log.
+  - `help` lists the commands and keys, then every environment variable that changes the framework, read from the code: `NAME=default  meaning`, one per line. Keys: Tab completes, ↑ ↓ go through the commands typed, PgUp/PgDn scroll the console, Shift-PgUp/PgDn or Alt-↑/↓ scroll the log.
 - **Right: the log.** The steps, tools, votes, encodings and runs of the folder of the command running, else of the folder you are in; a benchmark's run folder can be followed too. The bottom line says what the LLM is doing now. When a command ends, its report appears here.
 - **Ending.** `quit` or Ctrl-D ends the console; a command running goes on in the background.
 
@@ -140,10 +145,11 @@ python debugger.py            # http://0.0.0.0:8502, token WEB_TOKEN
 
 | what | variables |
 |---|---|
-| LLM | `PROVIDER`, `MODEL_NAME`, `PROVIDER_BASE_URL`, `PROVIDER_API_KEY`, `TEMPERATURE` (0.6), `TOP_P` (0.95), `TOP_K` (20), `SEED`, `THINK` (the agent reasons only with its `think` tool; the votes do not reason), `NUM_CTX` (0: the server's default), `LLM_TIMEOUT`, `MAX_TOKENS` (tokens of an answer, reasoning included, 8192; 0: no limit) |
+| LLM | `PROVIDER`, `MODEL_NAME`, `PROVIDER_BASE_URL`, `PROVIDER_API_KEY`, `TEMPERATURE` (0.6), `TOP_P` (0.95), `TOP_K` (20), `SEED`, `THINK` (the agent reasons only with its `think` tool; the vote does not reason), `NUM_CTX` (32768), `LLM_TIMEOUT`, `MAX_TOKENS` (tokens of an answer, reasoning included, 8192; 0: no limit) |
 | agent | `TOOL_CALLS` (tool turns per step, 12), `MAX_CHARS` (characters of a text field of a message, 2048), `PLANS` (plans from one analysis, 3), `DIRECT_ATTEMPTS` (direct attempts before decomposing, 3), `MAX_ATTEMPTS` (attempts of a subtask and of the final encoding, 5), `DECOMPOSER_REVIEWS` (checker rounds, 3), `DECOMPOSER_RETRIES` (3) |
 | cache | `LLM_CACHE` (SQLite file, default `cache/llm.sqlite`; `off`: no cache) |
 | template search | `EMBED_MODEL` (default `qwen3-embedding:8b`), `EMBED_URL` (default: the LLM's server) |
+| more | `ERROR_FIXES`, `TOOL_GROUND`, `TOOL_SOLVE`, `RESULT_CHARS`, `CAT_CHARS`, `CONVERSATION`, `WRITER_THINK`, `LLM_STREAM`, `MCP_SOLVER_COMMAND`, `MCP_SOLVER_ARGS`: the console's `help` lists them all, with default and meaning |
 | baseline | `AGENTIC_DIR` (default `../agentic-asp-solver-main`), `AGENTIC_PYTHON`, `MAX_ITERATIONS` |
 | page | `WEB_TOKEN` |
 

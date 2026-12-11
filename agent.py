@@ -1,4 +1,4 @@
-"""python agent.py FOLDER: tigerASP v3, the agent on the folder of a problem (problem.md, instances/), up to a final
+"""python agent.py FOLDER: tigerASP v4, the agent on the folder of a problem (problem.md, instances/), up to a final
 encoding. Every message of the LLM is one JSON object under a schema the server enforces as a grammar (the classes
 below): the call of a tool or the answer, each with "next_step", the step the model wants next. The code runs the call
 (execute); the next step is the one the model proposed, corrected by the code when a run says otherwise (corrected);
@@ -8,8 +8,8 @@ The steps of a piece of code (the direct encoding, a subtask, the final encoding
     ANALYZE    read the folder: commands only (no think), next_step ANALYZE to stay, PLAN to move on (the model decides;
                after TOOL_CALLS calls the code moves it)
     PLAN       answer the plan: PLANS plans go on from the one analysis, each with its seed and each different from
-               the one before it, and a vote chooses the best, which the code writes in notes/<where>.md; the history is then reset to the plan, and never back
-               to ANALYZE. For the direct encoding a vote then chooses: WRITE it, or DECOMPOSE
+               the one before it, and a vote chooses the best, which the code writes in notes/<where>.md; the history
+               is then reset to the plan, and never back to ANALYZE
     WRITE      write the code (write-encoding; apply-templates for the final encoding)
     FIX        a clingo error (fix-clingo-errors, apply-templates): not an attempt (ERROR_FIXES in a row at most)
     DEBUG      wrong results (debug-wrong-results): an attempt
@@ -17,11 +17,14 @@ The steps of a piece of code (the direct encoding, a subtask, the final encoding
     DECOMPOSE  the decomposition (core/decomposition.py): the subtasks as tested templates, then the final encoding
                (the plan of the final encoding is the decomposition: it starts in WRITE)
     DONE       right
-A tool call whose next_step is another step of work moves the conversation to it. An answer ends the conversation: its
-code runs, and the run corrects the step the model proposed: a code that does not run goes to FIX, a right one to
-DONE, a wrong one (an attempt) to DEBUG or GROUND; after a wrong direct encoding a vote chooses between fixing it and
-DECOMPOSE (after DIRECT_ATTEMPTS attempts, DECOMPOSE). FIX, DEBUG and GROUND start a new conversation from the folder,
-each with a seed of its own (the seed + the number of the code's earlier conversations).
+    STOP       out of attempts: the best encoding is kept
+Two levels, both written as tables below (MOVES, AFTER_RUN). In a conversation, a tool call whose next_step is another
+step it may name (MOVES) moves the conversation to it. An answer ends the conversation: its code runs, and the run
+moves the piece of code on the state machine (core/fsm.py): a code that does not run goes to FIX, a right one to DONE,
+a wrong one (an attempt) to DEBUG or GROUND; after DIRECT_ATTEMPTS failed attempts the direct encoding goes to
+DECOMPOSE. FIX, DEBUG and GROUND start a new conversation from the folder, each with a seed of its own (the seed + the
+number of the code's earlier conversations). The round ends with the best encoding: the one right on the most
+instances (keep_best).
 
 Everything configurable is an environment variable (the LLM: core/llm.py).
 """
@@ -40,7 +43,10 @@ from typing import Literal, get_args
 
 from pydantic import BaseModel, Field, ValidationError
 
+from functools import partial
+
 from core import decomposition
+from core.fsm import FSM, State
 from support import progress, runner
 from core.asp import run_limited, shorten, strip_think
 from core.folder import FRAMEWORK, INPUTS, Folder
@@ -48,7 +54,7 @@ from core.library import load_library
 from core.llm import LLM, ROOT, env, prompt
 from core.template_search import DESCRIPTION as SEARCH, Search
 from core.templater import applied_templates, expand, located, unwrapped
-from core.vote import VOTES, choose, vote
+from core.vote import VOTES, choose
 from support.workers import Workers
 
 TOOL_CALLS = int(env("TOOL_CALLS", "12"))  # tool calls in one step (ANALYZE, PLAN, ...); then it moves on, or only the answer can be written
@@ -64,6 +70,18 @@ PLANS = int(env("PLANS", "3"))  # plans written from one analysis, each with its
 MODELS, ATOMS = 3, 80  # answer sets shown by the tool clingo, atoms shown of each
 LIBRARY = ROOT / "core" / "library" / "templates.yaml"
 WORK = ("ANALYZE", "PLAN", "WRITE", "FIX", "DEBUG", "GROUND")  # the steps a tool call can move to (steps: which, where)
+CODE = ("WRITE", "FIX", "DEBUG", "GROUND")  # the steps that write code
+
+# The moves. In a conversation: the steps a message may name, from the step it is in (steps). DEBUG and GROUND only
+# once the code has a failed attempt: before, there is nothing wrong to debug (on 2026-12-09 gemma4 moved
+# WRITE -> DEBUG -> WRITE -> DEBUG on ball_sort without writing an encoding).
+MOVES = {"ANALYZE": ("ANALYZE", "PLAN"),
+         "PLAN": ("PLAN",),  # its answer ends it, and never back to ANALYZE
+         "CODE": ("WRITE", "FIX", "DONE"),
+         "CODE AFTER A FAILURE": ("WRITE", "FIX", "DEBUG", "GROUND", "DONE")}
+# After the run of the code of a step (the state machine, core/fsm.py): another step on the code, or an end.
+AFTER_RUN = CODE + ("DONE", "DECOMPOSE", "STOP")
+ENDS = ("DONE", "DECOMPOSE", "STOP")  # right; decomposed (the direct encoding); out of attempts
 ACT = {"WRITE": "Write the code now, following your analysis",  # what each step asks, before its procedure
        "FIX": "Fix the error, changing only what it needs",
        "DEBUG": "Find the rule at fault and fix it: the code must be right on every case",
@@ -290,45 +308,52 @@ class Agent:
             raise ValueError(f"there is no encoding {k} (encodings 1..{found[-1]})")
         return runner.run_encoding(self.folder, k)
 
-    # ------------------------------------------------------------ the main loop: the direct encoding
+    # ------------------------------------------------------------ the main loop: the steps on the code (state machine)
 
     def direct(self) -> int | None:
-        """The direct encoding: its plan (ANALYZE, PLAN) and the vote on it, WRITE or DECOMPOSE; then step after step,
-        until it is right or the vote after a wrong one (or DIRECT_ATTEMPTS) chooses DECOMPOSE."""
-        if not self.plan("direct"):
+        """The direct encoding: PLAN (ANALYZE, PLANS plans, the vote on the best; skipped when it has a plan), then the
+        steps on its code until it is right (DONE) or DIRECT_ATTEMPTS attempts failed (DECOMPOSE)."""
+        def plan() -> str:
             self.planned("direct", self.subject("direct", "ANALYZE"))
-            if not self.write_directly():
-                self.state("direct", "DECOMPOSE")
-                return decomposition.decomposed(self)
-        state = self.start_state("direct")
-        while True:
-            k, result, proposed = self.encoded("direct", state)
-            state, attempt = self.corrected("direct", proposed, k, result)
-            if attempt:
-                self.failed(k, result, "direct")
-                if len(self.folder.failures("direct")) >= DIRECT_ATTEMPTS:
-                    self.folder.event("decision", f"{DIRECT_ATTEMPTS} attempts failed: decompose")
-                    state = "DECOMPOSE"
-                elif not self.keep_fixing(k, result):
-                    state = "DECOMPOSE"
-            if state == "DONE":
-                self.state("direct", "DONE")
-                return k
-            if state == "DECOMPOSE":
-                self.state("direct", "DECOMPOSE")
-                return decomposition.decomposed(self)
+            return self.start_state("direct")
+
+        def attempted(k: int, result: dict) -> str | None:
+            self.failed(k, result, "direct")
+            if len(self.folder.failures("direct")) < DIRECT_ATTEMPTS:
+                return None
+            self.folder.event("decision", f"{DIRECT_ATTEMPTS} attempts failed: decompose")
+            return "DECOMPOSE"
+
+        end, k = self.coding("direct", attempted, None if self.plan("direct") else plan)
+        return decomposition.decomposed(self) if end == "DECOMPOSE" else k
 
     def once(self, where: str) -> int | None:
         """An encoding of where (direct, final) written once, from its plan (made first when there is none, without
         a vote): until it runs, right or wrong."""
         if not self.plan(where):
             self.planned(where, self.subject(where, "ANALYZE"))
-        state = self.start_state(where)
-        while True:
-            k, result, proposed = self.encoded(where, state)
-            state, attempt = self.corrected(where, proposed, k, result)
-            if attempt or state in ("DONE", "DECOMPOSE"):
-                return k
+        return self.coding(where, lambda k, result: "STOP")[1]
+
+    def coding(self, where: str, attempted, plan=None) -> tuple[str, int | None]:
+        """The steps on a piece of code (direct, final) on the state machine: from PLAN when plan is given (it plans
+        and names the first step), else from the step after its last run. Each step writes the code and runs it
+        (encoded), and moves where the run says (corrected, AFTER_RUN); after a failed attempt, where attempted(k,
+        result) says (None: where the run says). The end it stops in (ENDS) and the last encoding."""
+        last = None
+
+        def step(state: str) -> str:
+            nonlocal last
+            last, result, proposed = self.encoded(where, state)
+            following, attempt = self.corrected(where, proposed, last, result)
+            return (attempted(last, result) or following) if attempt else following
+
+        fsm = FSM().add_states([State(s, partial(step, s), AFTER_RUN) for s in CODE] + [State(e) for e in ENDS])
+        if plan:
+            fsm.add_state(State("PLAN", plan, CODE))
+        end = fsm.run("PLAN" if plan else self.start_state(where))
+        if end != "STOP":
+            self.state(where, end)
+        return end, last
 
     def encoded(self, where: str, state: str) -> tuple[int | None, dict | None, str]:
         """One step on an encoding (direct, final): the conversation, then the code of its answer saved (encodings/)
@@ -349,10 +374,20 @@ class Agent:
         self.folder.event("encoding", f"encoding {k} ({where}, {wrote}): {info['strategy'] or '-'}", encoding=k, phase=where, state=wrote)
         if code and not clash:
             with self.llm.tagged(where=where, state=wrote), self.llm.timed("run"):
-                return k, runner.run_encoding(self.folder, k), answer.next_step
-        result = {"encoding": k, "status": "error", "error": clash or NO_CODE, "instances": {}, "by_origin": {}}
-        self.folder.save_run(k, result)
+                result = runner.run_encoding(self.folder, k)
+        else:
+            result = {"encoding": k, "status": "error", "error": clash or NO_CODE, "instances": {}, "by_origin": {}}
+            self.folder.save_run(k, result)
+        self.keep_best(k, result)
         return k, result, answer.next_step if answer else state
+
+    def keep_best(self, k: int, result: dict) -> None:
+        """The round ends with the best encoding: k is kept when it is right on as many instances as the one kept, or
+        more (on 2026-12-10, v3p, buttons_and_scissors ended with its last final encoding, 0 of 3 right, after a direct
+        one with 2 of 3: 0/10 on the benchmark)."""
+        kept = self.folder.kept()
+        if kept is None or kept == k or runner.right(result) >= runner.right(self.folder.run(kept)):
+            self.folder.keep(k)
 
     def corrected(self, where: str, proposed: str, k: int | None, result: dict | None) -> tuple[str, bool]:
         """The step after an answer: the one the model proposed, corrected by the run of its code; and whether the run
@@ -428,32 +463,10 @@ class Agent:
         self.folder.event("vote", f"vote {n}: {where}, plan {found['decision']} of {len(plans)} ({found['answers']})")
         return plans[found["decision"] - 1]
 
-    def write_directly(self) -> bool:
-        """The vote on the plan of the direct encoding: write it directly (True) or decompose the problem."""
-        question = prompt("agent", "vote_plan", problem=self.folder.problem(), notes=notes_of("direct"),
-                          written_plan=self.plan("direct") or "(no plan)")
-        with self.llm.tagged(where="direct", state="VOTE"):
-            found = vote(self.llm, self.system(), question, "write_directly", self.votes)
-        n = self.folder.add_vote(found | {"after": "plan"})
-        self.folder.event("vote", f"vote {n}: write directly with probability {found['p']} ({found['answers']}): "
-                          f"{'write it directly' if found['decision'] else 'decompose'}", p=found["p"])
-        return found["decision"]
-
     def failed(self, k: int, result: dict, phase: str, subtask: str | None = None) -> None:
         """Record encoding k (wrong results, or clingo errors left) as a failed attempt."""
         strategy = self.folder.encoding_info(k).get("strategy") or "-"
         self.folder.add_failure(f"encoding {k}, {strategy} -> {runner.summary(result)}", phase, k, subtask)
-
-    def keep_fixing(self, k: int, result: dict) -> bool:
-        """The vote after a wrong direct encoding: continue fixing it (True) or decompose."""
-        question = prompt("agent", "vote", attempts=self.folder.attempts_text("direct"), path=f"encodings/encoding_{k}.lp",
-                          report=runner.report(result), source=self.folder.encoding(k))
-        with self.llm.tagged(where="direct", state="VOTE"):
-            found = vote(self.llm, self.system(), question, "continue_fixing", self.votes)
-        n = self.folder.add_vote(found | {"encoding": k})
-        self.folder.event("vote", f"vote {n}: continue fixing with probability {found['p']} ({found['answers']}): "
-                          f"{'continue fixing' if found['decision'] else 'decompose'}", p=found["p"])
-        return found["decision"]
 
     def state(self, where: str, state: str, why: str = "") -> None:
         """A step of a piece of code: an event (the page shows it)."""
@@ -635,18 +648,12 @@ class Agent:
         return decomposition.decomposition_text(found) if found else ""
 
     def steps(self, where: str, state: str | None) -> tuple[str, ...] | None:
-        """The steps a message can name in a step (the schema's enum): in ANALYZE, ANALYZE and PLAN; in PLAN, PLAN (its
-        answer ends it); after the plan, the steps of the code and DONE, never back; DEBUG and GROUND only when the code
-        has a failed attempt (or the step is one of them): there is nothing wrong to debug before (on 2026-12-09
-        gemma4 moved WRITE -> DEBUG -> WRITE -> DEBUG on ball_sort without writing an encoding). A decision has no
-        steps (None)."""
+        """The steps a message can name in a step (the schema's enum), from MOVES; a decision has none (None)."""
         if state is None:
             return None
-        if state in ("ANALYZE", "PLAN"):
-            return ("ANALYZE", "PLAN") if state == "ANALYZE" else ("PLAN",)
-        if state in ("DEBUG", "GROUND") or self.failures_of(where):
-            return ("WRITE", "FIX", "DEBUG", "GROUND", "DONE")
-        return ("WRITE", "FIX", "DONE")
+        if state in MOVES:
+            return MOVES[state]
+        return MOVES["CODE AFTER A FAILURE" if state in ("DEBUG", "GROUND") or self.failures_of(where) else "CODE"]
 
     def moved(self, where: str, state: str | None, proposed: str) -> str | None:
         """The step a tool call moves to: the one the model proposed, when the step allows it (steps) and it is a step

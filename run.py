@@ -1,4 +1,4 @@
-"""python run.py FOLDER COMMAND: run a command of the agent of tigerASP v3 on the folder of a problem (problem.md and
+"""python run.py FOLDER COMMAND: run a command of the agent of tigerASP v4 on the folder of a problem (problem.md and
 the instances, instances/*.lp; everything the agent does is saved in it, see core/folder.py).
 
     python run.py FOLDER solve                 a whole round of the agent, up to a final encoding (also wrong)
