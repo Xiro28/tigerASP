@@ -300,12 +300,21 @@ This is the step PLAN: write your plan of the code, in these sections, each unde
 ## Input
 ...
 ## Plan
-the rules in the order you will write them, the templates you will apply, and how you will check the code.
+the rules in the order you will write them, the templates you will apply (each with the renaming of its predicates
+onto yours, and the rules that adapt its input and its output), and how you will check the code.
+The templates of the library, tested: a piece of the problem that one of them implements is applied, not written
+again; your own rules connect it to the input and the output, and add what no template does.
+- "@dumbo/reflexive closure": Compute the reflexive closure (in `closure/2`) of the relation encoded by predicates
+  `element/1` and `relation/2`. Reads element(X), relation(X,Y); defines closure(X,X).
+... (every template of the library: 30, about 1,800 tokens)
+
+A template whose predicates have other arguments than yours (...) still applies: rename its predicates to predicates
+of your own and write rules around the application that convert, ...
 You can still read or run what you need. Then answer, with "tool": "answer", "next_step": "PLAN" and "plan": the
 sections. The plan is saved in notes/direct.md, and every later step on this code starts from it.
 ```
 
-The sections are an instruction: the code does not check them. WRITE starts from the task and the plan (above), followed by:
+The sections are an instruction: the code does not check them. The message of PLAN holds the whole library, in the form `search_templates` gives, for every piece of code (the direct encoding too): the plan is written knowing which pieces a template already does and which rules only adapt it, without having to guess the keywords of a search. Why: on 2026-12-11 (ball_sort, gpt-oss:20b) ANALYZE searched the same keywords up to nine times ("stack, move, planning, ball sort") and the plan knew only the templates those searches returned. WRITE starts from the task and the plan (above), followed by:
 
 ```
 Write the code now, following your analysis.

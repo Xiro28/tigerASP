@@ -12,6 +12,10 @@ reachable;
 ## Conditions
 each rule of the problem as "it is wrong when ...", with its exact scope;
 ## Plan
-the rules in the order you will write them, the templates you will apply, and how you will check the code.
+the rules in the order you will write them, the templates you will apply (each with the renaming of its predicates
+onto yours, and the rules that adapt its input and its output), and how you will check the code.
+The templates of the library, tested: a piece of the problem that one of them implements is applied, not written
+again; your own rules connect it to the input and the output, and add what no template does.
+{catalogue}{adapt}
 You can still read or run what you need. Then answer, with "tool": "answer", "next_step": "PLAN" and "plan": the
 sections. The plan is saved in {notes}, and every later step on this code starts from it.

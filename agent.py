@@ -38,7 +38,7 @@ from core.asp import run_limited, shorten, strip_think
 from core.folder import FRAMEWORK, INPUTS, Folder
 from core.library import load_library
 from core.llm import LLM, ROOT, env, prompt
-from core.template_search import DESCRIPTION as SEARCH, Search
+from core.template_search import DESCRIPTION as SEARCH, Search, catalogue
 from core.templater import applied_templates, expand, located, unwrapped
 from core.vote import VOTES, choose
 from support.workers import Workers
@@ -492,7 +492,7 @@ class Agent:
         if state == "ANALYZE":
             return prompt("agent", "state_analyze")
         if state == "PLAN":
-            return prompt("agent", "state_plan", notes=notes_of(where))
+            return prompt("agent", "state_plan", notes=notes_of(where), catalogue=self.catalogue(), adapt=ADAPT)
         names = procedures if procedures is not None else self.procedures_of(where, state)
         procedure = {"procedure": bool(names), "text": procedure_text(names)}
         return prompt("agent", "state", act=ACT[state], **procedure, **(answer or ENCODING))
@@ -787,7 +787,16 @@ class Agent:
 
     def tool_search_templates(self, keywords: str) -> str:
         found = self.search(keywords)
-        return re.sub(r'^- "', '- "@dumbo/', found, flags=re.M) + ADAPT if found.startswith("- ") else found
+        return dumbo_names(found) + ADAPT if found.startswith("- ") else found
+
+    def catalogue(self) -> str:
+        """Every template of the library, as search_templates shows them (PLAN sees them all)."""
+        return dumbo_names(catalogue(self.library))
+
+
+def dumbo_names(text: str) -> str:
+    """Templates of the catalogue named as they are applied: "@dumbo/<name>"."""
+    return re.sub(r'^- "', '- "@dumbo/', text, flags=re.M)
 
 
 # ---------------------------------------------------------------- the procedures of a step

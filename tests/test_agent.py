@@ -927,3 +927,11 @@ def test_the_votes_get_the_plan_and_no_tools():
     question = loop.prompt("agent", "difficulty", task="T", chosen_plan="## Steps\nthe plan")
     assert "## Steps\nthe plan" in question and "{written_plan}" not in question
     assert '"tool"' not in Agent.voter() and "tools" in Agent.voter()  # it says there are none
+
+
+def test_the_plan_sees_every_template_of_the_library(folder):
+    agent = Agent(folder, FakeLLM())
+    asked = agent.decide("direct", "PLAN")
+    assert all(f'- "@dumbo/{t.name}":' in asked for t in agent.library)
+    assert "applied, not written" in asked and "rename its predicates" in asked
+    assert "@dumbo/" not in agent.decide("direct", "ANALYZE")  # ANALYZE searches, if it wants
