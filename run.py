@@ -73,21 +73,52 @@ def setup(args: argparse.Namespace) -> tuple[LLM, workers_of.Workers]:
         os.environ["LLM_STREAM"] = "0"
     llm = LLM.from_env()
     llm.model = args.model or llm.model
-    if not args.workers and not os.environ.get("PROVIDER_BASE_URL"):
-        local_server(llm)
     found = workers_of.load(args.workers, llm)
+    ready(found)
     return found.llms[0], found
 
 
-def local_server(llm: LLM) -> None:
-    """With no server named (PROVIDER_BASE_URL), the local Ollama, when it answers; else the command stops and says
-    how to name one."""
+def ready(workers: workers_of.Workers) -> None:
+    """Before a command: every LLM server answers and has its model, and the server of the template search has the
+    embedder; else the command does not start and says what is missing. With no server named (PROVIDER_BASE_URL),
+    the LLM is the local Ollama."""
+    if not os.environ.get("PROVIDER_BASE_URL"):
+        logging.getLogger("tigerasp").info("no PROVIDER_BASE_URL: the local Ollama at %s", workers.llms[0].base_url)
+    problems = missing(workers)
+    if problems:
+        sys.exit("tigerASP cannot start:\n" + "\n".join(f"- {p}" for p in problems) +
+                 "\nSet them in tigerASP/.env (see .env.example), or start the local Ollama (ollama serve) and pull the models.")
+
+
+def missing(workers: workers_of.Workers) -> list[str]:
+    """What the servers lack: a server that does not answer, a model it does not have (each server asked once)."""
+    from core.template_search import Search
+    problems, models = [], {}
+
+    def has(url: str, headers: dict, model: str, what: str, variable: str, ollama: bool = True) -> None:
+        if url not in models:
+            models[url] = served(url, headers, ollama)
+        if isinstance(models[url], str):
+            problems.append(f"{what}: no server answers at {url} ({models[url]}); check {variable}")
+        elif model not in models[url] and f"{model}:latest" not in models[url]:
+            problems.append(f"{what}: the server at {url} has no model {model or '(none)'}; check {variable}")
+
+    for llm in workers.llms:
+        has(llm._url("", ""), llm._headers(), llm.model, "the LLM", "PROVIDER_BASE_URL, PROVIDER and MODEL_NAME", llm.provider == "ollama")
+        search = Search([], llm)
+        has(search.url, search.headers, search.model, "the embedder of the template search", "EMBED_URL and EMBED_MODEL")
+    return list(dict.fromkeys(problems))
+
+
+def served(url: str, headers: dict, ollama: bool) -> set[str] | str:
+    """The models of a server (Ollama: /api/tags; OpenAI-compatible: /models), or why it does not answer."""
     try:
-        httpx.get(llm._url("/api/tags", "/models"), timeout=3).raise_for_status()
-    except httpx.HTTPError:
-        sys.exit(f"no LLM server: PROVIDER_BASE_URL is not set and no Ollama answers at {llm.base_url}. Set it in "
-                 f"tigerASP/.env (see .env.example), or start the local one (ollama serve).")
-    logging.getLogger("tigerasp").info("no PROVIDER_BASE_URL: the local Ollama at %s", llm.base_url)
+        response = httpx.get(url + ("/api/tags" if ollama else "/models"), headers=headers, timeout=10)
+        response.raise_for_status()
+        found = response.json()
+    except (httpx.HTTPError, ValueError) as e:
+        return str(e).splitlines()[0][:120] or type(e).__name__
+    return {m.get("name") or m.get("model") for m in found.get("models", [])} if ollama else {m.get("id") for m in found.get("data", [])}
 
 
 @contextmanager

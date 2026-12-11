@@ -24,7 +24,7 @@ from dotenv import dotenv_values
 from core.folder import Folder
 from core.llm import ENV
 from debugger import right_of, running_of
-from run import COMMON_OPTIONS, env_file, parser_with
+from run import COMMON_OPTIONS, env_file, missing, parser_with
 
 ROOT = Path(__file__).resolve().parent
 SINGLE = ROOT / "results" / "agent"  # where new makes its folders
@@ -875,6 +875,22 @@ def scroll(pane: Pane, lines: int) -> None:
     pane.back = max(pane.back + lines, 0)
 
 
+def not_ready(console: Console, args) -> list[str]:
+    """What the servers lack for the commands of the console, with the variables they will get (the .env, the
+    environment, --model, --workers): [] when every LLM server answers with its model and the embedder is there."""
+    from core.llm import LLM
+    from support import workers as workers_of
+    saved = dict(os.environ)
+    os.environ.update({k: v for k, v in console.env.dotenv.items() if k not in os.environ})
+    try:
+        llm = LLM.from_env()
+        llm.model = args.model or llm.model
+        return missing(workers_of.load(args.workers, llm))
+    finally:
+        os.environ.clear()
+        os.environ.update(saved)
+
+
 def main() -> None:
     args = parser_with(__doc__, OPTIONS).parse_args()
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
@@ -890,6 +906,10 @@ def main() -> None:
         locale.setlocale(locale.LC_ALL, "C.UTF-8")
     os.environ.setdefault("ESCDELAY", "25")  # Esc without delay
     console = Console(options, args.env or env_file())
+    if problems := not_ready(console, args):
+        raise SystemExit("tigerASP non parte:\n" + "\n".join(f"- {p}" for p in problems) +
+                         f"\nImpostali in {short(console.env.path) if console.env.path else 'tigerASP/.env'} (vedi .env.example), "
+                         "o avvia l'Ollama locale (ollama serve) e scarica i modelli.")
     console.say(f"tigerASP v4 · {f'settings: {short(console.env.path)}' if console.env.path else 'nessun .env'} · help per i comandi",
                 "bold")
     for line in START:
