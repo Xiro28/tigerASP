@@ -916,3 +916,9 @@ def test_a_call_sent_as_a_native_tool_call_is_read_as_the_text():
     named = loop.native_call(sent | {"tool_calls": [{"function": {"name": "cat", "arguments": '{"path": "problem.md", "next_step": "ANALYZE"}'}}]})
     assert loop.read(named["content"], loop.ANALYZE_TOOLS).path == "problem.md"
     assert loop.native_call({"role": "assistant", "content": '{"tool": "cat"}'})["content"] == '{"tool": "cat"}'
+
+
+def test_the_votes_get_the_plan_and_no_tools():
+    question = loop.prompt("agent", "difficulty", task="T", chosen_plan="## Steps\nthe plan")
+    assert "## Steps\nthe plan" in question and "{written_plan}" not in question
+    assert '"tool"' not in Agent.voter() and "tools" in Agent.voter()  # it says there are none

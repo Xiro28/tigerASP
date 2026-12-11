@@ -125,7 +125,7 @@ Your plan (saved in notes/direct.md): follow it.
 ...
 ```
 
-**The difficulty of the plan.** After the plan of the whole problem, a vote estimates how hard its encoding is to get right in one piece: `VOTES` (3) independent answers, without reasoning, to the problem and the chosen plan, with the schema `{"difficulty": {"type": "integer", "enum": [1, 2, 3, 4, 5]}}`. The scale is read on the sections of the plan:
+**The difficulty of the plan.** After the plan of the whole problem, a vote estimates how hard its encoding is to get right in one piece: `VOTES` (3) independent answers, without reasoning, to the problem and the chosen plan, with a system prompt of its own that has no tools (told of the tools, gpt-oss calls one, `ls`, instead of answering: the votes were `[None, None, None]`), with the schema `{"difficulty": {"type": "integer", "enum": [1, 2, 3, 4, 5]}}`. The scale is read on the sections of the plan:
 
 ```
 1: one choice and a few conditions, each on its own;

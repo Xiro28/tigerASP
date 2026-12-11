@@ -2,7 +2,7 @@ The task:
 {task}
 
 The plan chosen for its encoding:
-{plan}
+{chosen_plan}
 
 Estimate, from this plan, how hard its encoding is to get right in one piece: count its choices, what it derives and
 its conditions, and how much they depend on each other.

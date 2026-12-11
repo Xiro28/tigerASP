@@ -284,7 +284,7 @@ Ogni ruolo ha una cartella in `core/prompts/`. `{nome}` dentro un testo viene so
 | | `agent/code.md`, `agent/search.md`, `agent/searched.md` | un encoding diretto; la richiesta di cercare i template, o le ricerche già fatte senza risultato |
 | | `agent/last.md` | dentro `code.md`/`final.md`: l'ultimo encoding sbagliato e la sua run |
 | | `agent/error.md`, `agent/from_template.md` | la correzione di un errore di clingo; quando l'errore è in un template |
-| | `agent/state_analyze.md`, `agent/state_plan.md`, `agent/vote_best_plan.md`, `agent/difficulty.md` | ANALYZE: leggere e passare a PLAN; PLAN: le sezioni del piano; il voto sul piano migliore; il voto sulla difficoltà |
+| | `agent/state_analyze.md`, `agent/state_plan.md`, `agent/vote_best_plan.md`, `agent/difficulty.md`, `agent/vote_system.md` | ANALYZE: leggere e passare a PLAN; PLAN: le sezioni del piano; il voto sul piano migliore; il voto sulla difficoltà; il system prompt dei voti, senza tool (con i tool gpt-oss ne chiama uno invece di votare) |
 | | `agent/plan.md`, `agent/earlier_plan.md` | il piano nella history; il piano dell'encoding diretto e i suoi fallimenti per il decomposer |
 | | `agent/state.md`, `agent/procedure.md` | WRITE, FIX, DEBUG, GROUND: cosa chiede lo stato, la sua procedura |
 | | `agent/answer_wrong_test.md`, `agent/answer_tests.md` | i campi `wrong_test` e `tests` della risposta di un subtask |

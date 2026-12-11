@@ -445,16 +445,16 @@ class Agent:
         shown = "\n\n".join(f"### Plan {i}\n{p}" for i, p in enumerate(plans, 1))
         question = prompt("agent", "vote_best_plan", task=task, count=str(len(plans)), plans=shown)
         with llm.tagged(where=where, state="VOTE"):
-            found = choose(llm, self.system(), question, "best", len(plans), self.votes)
+            found = choose(llm, self.voter(), question, "best", len(plans), self.votes)
         n = self.folder.add_vote(found | {"after": "plans", "where": where, "plans": plans})
         self.folder.event("vote", f"vote {n}: {where}, plan {found['decision']} of {len(plans)} ({found['answers']})")
         return plans[found["decision"] - 1]
 
     def difficulty(self) -> int:
         """The difficulty of the problem (1-5), voted on problem.md and the direct plan; the decision is an event."""
-        question = prompt("agent", "difficulty", task=self.folder.problem(), plan=self.plan("direct"))
+        question = prompt("agent", "difficulty", task=self.folder.problem(), chosen_plan=self.plan("direct"))
         with self.llm.tagged(where="direct", state="VOTE"):
-            found = choose(self.llm, self.system(), question, "difficulty", 5, self.votes)
+            found = choose(self.llm, self.voter(), question, "difficulty", 5, self.votes)
         n = self.folder.add_vote(found | {"after": "plan", "where": "direct", "decompose_from": DECOMPOSE_FROM})
         hard = found["decision"] >= DECOMPOSE_FROM
         self.folder.event("vote", f"vote {n}: difficulty {found['decision']} of 5 ({found['answers']}): "
@@ -551,6 +551,11 @@ class Agent:
     def system(self) -> str:
         """The system prompt, with the tools."""
         return prompt("agent", tools=listed(TOOLS), max_chars=MAX_CHARS)
+
+    @staticmethod
+    def voter() -> str:
+        """The system prompt of a vote: no tools (told of them, gpt-oss calls one instead of answering)."""
+        return prompt("agent", "vote_system")
 
     # ------------------------------------------------------------ the conversation of a step
 
