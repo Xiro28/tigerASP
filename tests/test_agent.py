@@ -15,6 +15,7 @@ from support import runner, stats
 from support.heat import heats
 from core.asp import run_limited
 from core.templater import expand, template_text
+from core import vote
 from core.vote import choose
 
 PROBLEM = "Given edge(X,Y) and start(S), compute reach(X): the nodes reached from S following the edges.\nOutput: reach/1."
@@ -852,7 +853,7 @@ def test_the_choice_is_the_option_with_most_votes_the_first_on_a_tie():
             self.said = iter(said)
 
         def ask(self, system, question, think=None, schema=None):
-            assert think == "false"  # a vote does not reason
+            assert think == vote.VOTE_THINK == "low"  # a vote reasons a little
             assert schema["properties"]["best"]["enum"] == [1, 2, 3]
             return next(self.said)
 

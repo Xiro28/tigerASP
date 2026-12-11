@@ -103,7 +103,7 @@ Why: with the seed alone, the plans are written under the JSON grammar and come 
 
 Each one can still read or run what it needs before it answers. An answer without a plan does not count, and another seed is asked, `PLANS + ERROR_FIXES` conversations at most. The conversations are saved as `<n>_<where>_plan_1.json`, `_plan_2.json`, ...; the second and third are the events `direct: PLAN (plan 2)`, `direct: PLAN (plan 3)`.
 
-With more than one plan, a vote chooses the best: `VOTES` (3, `--votes N`) independent answers, without reasoning and without tools, ask *k* with seed + *k*, to the task (`problem.md` for the encoding of the whole problem, the task of the subtask for a subtask) and the plans, numbered `### Plan 1`, `### Plan 2`, ...; the schema is `{"best": {"type": "integer", "enum": [1, 2, 3]}}`:
+With more than one plan, a vote chooses the best: `VOTES` (3, `--votes N`) independent answers, with short reasoning (`VOTE_THINK`, low) and without tools, ask *k* with seed + *k*, to the task (`problem.md` for the encoding of the whole problem, the task of the subtask for a subtask) and the plans, numbered `### Plan 1`, `### Plan 2`, ...; the schema is `{"best": {"type": "integer", "enum": [1, 2, 3]}}`:
 
 ```
 Choose the best plan: the one that reads the input and shows the output exactly as the task says, covers every rule
@@ -125,7 +125,7 @@ Your plan (saved in notes/direct.md): follow it.
 ...
 ```
 
-**The difficulty of the plan.** After the plan of the whole problem, a vote estimates how hard its encoding is to get right in one piece: `VOTES` (3) independent answers, without reasoning, to the problem and the chosen plan, with a system prompt of its own that has no tools (told of the tools, gpt-oss calls one, `ls`, instead of answering: the votes were `[None, None, None]`), with the schema `{"difficulty": {"type": "integer", "enum": [1, 2, 3, 4, 5]}}`. The scale is read on the sections of the plan:
+**The difficulty of the plan.** After the plan of the whole problem, a vote estimates how hard its encoding is to get right in one piece: `VOTES` (3) independent answers, with short reasoning (`VOTE_THINK`), to the problem and the chosen plan, with a system prompt of its own that has no tools (told of the tools, gpt-oss calls one, `ls`, instead of answering: the votes were `[None, None, None]`), with the schema `{"difficulty": {"type": "integer", "enum": [1, 2, 3, 4, 5]}}`. The scale is read on the sections of the plan:
 
 ```
 1: one choice and a few conditions, each on its own;
@@ -188,7 +188,7 @@ In that turn the schema allows only the answer. A tool result is cut at 6,000 ch
 Why the limit: in the runs of 2026-12-09 (v3f, ball_sort), 95% of the calls stayed under 4,000 tokens, and fewer than 10 per problem went over 8,000. Those few took hours and gave nothing. gemma4:31b, writing the decomposition, repeated the same block ("Final check on the move condition ... (OK)", "I'm done. Wait, one more thing") for 48,551 tokens, until the 1800 s timeout, twice. qwen3.8:27b, in DEBUG, reasoned 92,005 characters in circles ("I'm completely stuck", then again), and never saw that its rule `{ move(K,f,t) : bottle(f), bottle(t), f != t }` names constants, not variables.
 - The reasoning is kept on the tool result in the saved conversation of the step, where the page shows it. It is never sent to the LLM again.
 
-The decomposer, its checker and the test generator reason as `THINK` says. The votes do not reason (`think: false`): on 2026-12-09 (v3j, ball_sort) gemma4:31b reasoned 10 minutes on the vote between writing directly and decomposing (removed in version 4); two of its three answers were cut at 8192 tokens and came back empty, an empty vote counts as `false`, and the run decomposed on the one readable vote, `true`.
+The decomposer, its checker and the test generator reason as `THINK` says. The votes reason at `VOTE_THINK` (low; `false` turns it off). Until 2026-12-11 they did not reason (`think: false`), because on 2026-12-09 (v3j, ball_sort) gemma4:31b reasoned 10 minutes on the vote between writing directly and decomposing (removed in version 4); two of its three answers were cut at 8192 tokens and came back empty, an empty vote counts as `false`, and the run decomposed on the one readable vote, `true`. But gpt-oss cannot turn reasoning off: told `false`, it reasons at its default level, and on 2026-12-11 (ball_sort) one difficulty vote of three reasoned 8192 tokens and came back empty. With `low` its three votes answered ([5, 4, 4]). `low` turns reasoning on for qwen3, which with `false` did not reason.
 
 Rules around `think`:
 
@@ -877,7 +877,8 @@ Why: the run v3l (qwen3.8:27b, 2026-12-09) was stopped for its cost (ball_sort 2
 | `MAX_TOKENS` | 8192 | tokens of one LLM answer, reasoning included (0: no limit) |
 | `RESULT_CHARS` / `CAT_CHARS` | 6000 / 20000 | a tool result is cut at this length / `cat` gives a file whole up to this |
 | `TOOL_GROUND` / `TOOL_SOLVE` | 30 / 30 | seconds of grounding / of solving of the tool `clingo` |
-| `THINK` / `TEMPERATURE` / `TOP_P` / `TOP_K` / `SEED` | `true` / 0.6 / 0.95 / 20 / 0 | reasoning of the decomposer, checker and test generator (the agent reasons only with `think`, the votes not at all); sampling |
+| `THINK` / `TEMPERATURE` / `TOP_P` / `TOP_K` / `SEED` | `true` / 0.6 / 0.95 / 20 / 0 | reasoning of the decomposer, checker and test generator (the agent reasons only with `think`); sampling |
+| `VOTE_THINK` | `low` | reasoning of the votes (best plan, difficulty): `low` keeps gpt-oss's short; `false`: none |
 | `NUM_CTX` | 32768 | context size of Ollama, in tokens |
 | `LLM_CACHE` | SQLite file | `off` disables the cache |
 | `LLM_TIMEOUT` | 600 | seconds per LLM call |
