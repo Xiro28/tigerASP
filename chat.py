@@ -38,7 +38,7 @@ BACKLOG = 40  # actions shown when the log starts following a folder
 TAIL = 2_000_000  # bytes read from the end of a history.jsonl for them
 KEPT = 3000  # lines kept by a pane
 LEFT = 0.45  # share of the columns for the console
-WORDS = ["cd", "ls", "pwd", "status", "new", "problems", "cmd", "solve", "decompose", "code", "run", "stop", "history",
+WORDS = ["cd", "ls", "pwd", "status", "new", "problem_list", "cmd", "solve", "decompose", "code", "run", "stop", "history",
          "env", "set", "load", "unset", "clear", "help", "quit"]
 OPTIONS = [(("folder",), {"type": Path, "nargs": "?", "help": "the folder to start in (default: where it is launched)"})] \
     + COMMON_OPTIONS
@@ -46,13 +46,14 @@ OPTIONS = [(("folder",), {"type": Path, "nargs": "?", "help": "the folder to sta
 HELP = """l'agente lavora sulla cartella in cui sei (con problem.md);
 a destra quello che fa (sul comando in corso, o qui)
 righe tagliate: allarga la finestra per vederle intere
+qui: ↑ ↓ PgUp PgDn spazio per scorrere, q per uscire
 
 cartelle
   cd [CARTELLA]   ci va (senza: tigerASP; -: la precedente)
   ls [CARTELLA]   il contenuto; ★ = cartella di un problema
   pwd, status     dove sei, e lo stato del problema
-  new PROBLEMA    cartella nuova da un problema
-  problems        i problemi del benchmark
+  problem_list    i problemi del benchmark
+  new PROBLEMA    cartella nuova da uno di loro, e ci va
   cmd COMANDO     comando della shell qui (cmd git log -3)
 
 l'agente, qui, in background
@@ -60,7 +61,8 @@ l'agente, qui, in background
   decompose       solo la decomposizione
   code            l'encoding finale (dalla decomposizione)
   run [K]         istanze sull'encoding K (senza: l'ultimo)
-  stop            ferma il comando (anche Ctrl-C)
+  stop            ferma il comando, anche lanciato altrove
+                  (un'altra console, run.py); Ctrl-C quello di qui
   history [N]     a destra le ultime N azioni (default 40)
 
 variabili d'ambiente (per i comandi di questa sessione)
@@ -73,6 +75,8 @@ tasti
   Tab completa · ↑ ↓ comandi di prima · PgUp PgDn console
   Shift-PgUp/PgDn o Alt-↑/↓ log · Ctrl-L ridisegna
   clear pulisce · quit o Ctrl-D esce (il comando continua)"""
+START = ("problem_list: i problemi del benchmark; new NOME ne crea la cartella",
+         "un problema non nella lista: cd nella sua cartella (con problem.md)")
 VARIABLES = "variabili d'ambiente che cambiano il framework (set NOME=VALORE)"
 
 
@@ -289,11 +293,15 @@ class Watch:
         self.files = [folder.path / "history.jsonl", folder.path / "live.jsonl"]
         self.places = [size_of(f) for f in self.files]
         self.llm = ""  # what the LLM does now
+        self.state = next((e["text"] for e in reversed(last_events(self.files[0], TAIL)) if e.get("kind") == "state"), "")
 
     def new(self) -> list[dict]:
         """The actions written since the last read."""
         events, self.places[0] = read_events(self.files[0], self.places[0])
         live, self.places[1] = read_events(self.files[1], self.places[1])
+        for e in events:
+            if e.get("kind") == "state":
+                self.state = e["text"]  # the state of the FSM: "direct: PLAN", "S1: DEBUG", ...
         for e in live:
             if e.get("kind") == "llm":
                 self.llm = llm_line(e)
@@ -312,6 +320,12 @@ class Console:
         self.watch: Watch | None = None
         self.shell: subprocess.Popen | None = None  # the command of cmd
         self.output: queue.Queue = queue.Queue()  # its lines, from a thread
+        self.page: list[str] = []  # a text shown on the whole screen, as man shows it (help); [] when none
+        self.top = 0  # its first line shown
+
+    def show(self, text: str) -> None:
+        """A text on the whole screen, from its top (q closes it)."""
+        self.page, self.top = text.splitlines(), 0
 
     def say(self, text: str = "", style: str = "") -> None:
         """Lines in the console."""
@@ -336,8 +350,8 @@ class Console:
             return False
         actions = {"cd": self.cd, "ls": self.ls, "new": self.new, "cmd": self.cmd, "env": self.list_env, "set": self.set,
                    "load": self.load, "unset": self.unset, "history": lambda n: self.history(int(n or BACKLOG)),
-                   "pwd": lambda _: self.where(), "status": lambda _: self.where(), "problems": lambda _: self.problems(),
-                   "stop": lambda _: self.stop(), "clear": lambda _: self.left.clear(), "help": lambda _: self.say(f"{HELP}\n\n{VARIABLES}\n{variables()}")}
+                   "pwd": lambda _: self.where(), "status": lambda _: self.where(), "problem_list": lambda _: self.problem_list(),
+                   "stop": lambda _: self.stop(), "clear": lambda _: self.left.clear(), "help": lambda _: self.show(f"{HELP}\n\n{VARIABLES}\n{variables()}")}
         try:
             if word in actions:
                 actions[word](rest)
@@ -388,16 +402,20 @@ class Console:
         if not entries:
             self.say("(vuota)", "dim")
 
-    def problems(self) -> None:
-        self.say("problemi del benchmark: " + ", ".join(sorted(p.name for p in PROBLEMS.iterdir() if is_problem(p))))
+    def problem_list(self) -> None:
+        """The benchmark problems, one per line, with their instances."""
+        self.say("problemi del benchmark (new NOME):")
+        for p in sorted(p for p in PROBLEMS.iterdir() if is_problem(p)):
+            given = [f for f in (p / "instances").glob("*.lp") if f.stem != "example"]
+            self.say(f"  {p.name:<22} {len(given)} istanze")
 
     def new(self, name: str) -> None:
         """A folder from a benchmark problem, as a benchmark makes it; the console goes there."""
+        if not name or not is_problem(PROBLEMS / name):
+            return self.say(f"problema sconosciuto: {name or '(nessuno)'} (problem_list per l'elenco)", "yellow")
         import bench  # only here: it loads the benchmark's code
-        found = bench.load_problems()
-        if name not in found:
-            return self.say(f"problema sconosciuto: {name or '(nessuno)'} (problems per l'elenco)", "yellow")
-        folder = bench.prepare_folder(found[name], SINGLE / f"{time.strftime('%Y%m%d-%H%M%S')}-{name}")
+        found = bench.load_problem(PROBLEMS / name)  # only this one: the expected outputs may need clingo runs
+        folder = bench.prepare_folder(found, SINGLE / f"{time.strftime('%Y%m%d-%H%M%S')}-{name}")
         folder.event("command", "folder made from the benchmark problem " + name)
         self.cd(str(folder.path))
 
@@ -516,14 +534,31 @@ class Console:
         self.say(f"{line} avviato su {short(folder.path)}" + (f" con {chosen}" if chosen else ""), "green")
 
     def stop(self) -> None:
-        """Stop the job (the whole process group of run.py)."""
+        """Stop the job (the whole process group of run.py); without one, the command running on the folder the
+        console is in, started elsewhere (another console, run.py in a shell), but never a benchmark."""
         job = self.job
         if not job:
-            return self.say("nessun comando in corso", "yellow")
+            return self.stop_other()
         kill(job.process, wait=10)
         job.stopped = True
         (job.folder.path / "running.json").unlink(missing_ok=True)
         job.folder.event("end", f"{job.line} stopped from the console")
+
+    def stop_other(self) -> None:
+        """Stop the run.py that running.json of this folder names (TERM to its group when it leads one)."""
+        running = running_of(self.folder) if self.folder else None
+        if not running:
+            return self.say("nessun comando in corso qui", "yellow")
+        pid = running["pid"]
+        if "bench.py" in Path(f"/proc/{pid}/cmdline").read_bytes().decode(errors="replace"):
+            return self.say(f"è un benchmark (pid {pid}): fermarlo ferma tutti i suoi problemi; se vuoi, cmd kill {pid}", "yellow")
+        try:
+            os.killpg(pid, signal.SIGTERM) if os.getpgid(pid) == pid else os.kill(pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        (self.folder.path / "running.json").unlink(missing_ok=True)
+        self.folder.event("end", f"{running['command']} stopped from the console")
+        self.say(f"{running['command']} (pid {pid}, un altro processo): fermato", "yellow")
 
     def tick(self) -> None:
         """A look at everything that runs: the output of cmd, the log, the end of the job."""
@@ -632,6 +667,8 @@ class Screen:
 
     def key(self, key) -> bool | None:
         """One key; False to quit."""
+        if self.console.page:
+            return self.page_key(key)
         c, text, at = self.console, self.text, self.at
         page = max(self.scr.getmaxyx()[0] - 4, 1)
         if key in ("\n", "\r", curses.KEY_ENTER):
@@ -676,6 +713,19 @@ class Screen:
         elif isinstance(key, str) and key.isprintable():
             self.edit(text[:at] + key + text[at:], at + 1)
         return None
+
+    def page_key(self, key) -> None:
+        """A key on a text shown on the whole screen: ↑ ↓ j k a line, PgUp PgDn b space a page, Home End g G the ends,
+        q (or Esc, Ctrl-C) closes it."""
+        c, rows = self.console, max(self.scr.getmaxyx()[0] - 1, 1)
+        if key in ("q", "Q", "\x1b", "\x03"):
+            c.page = []
+            return
+        moves = {curses.KEY_UP: -1, "k": -1, curses.KEY_DOWN: 1, "j": 1, "\n": 1, "\r": 1, curses.KEY_PPAGE: -rows,
+                 "b": -rows, curses.KEY_NPAGE: rows, " ": rows, curses.KEY_HOME: -len(c.page), "g": -len(c.page),
+                 curses.KEY_END: len(c.page), "G": len(c.page)}
+        if key in moves:
+            c.top = min(max(c.top + moves[key], 0), max(len(c.page) - rows, 0))
 
     def edit(self, text: str, at: int) -> None:
         self.text, self.at = text, at
@@ -730,7 +780,7 @@ class Screen:
         c = self.console
         if not c.watch:
             return " agente · nessuna cartella di un problema"
-        text = f" agente · {short(c.watch.folder.path)}"
+        text = f" agente · FSM {c.watch.state or '-'} · {short(c.watch.folder.path)}"
         if c.job:
             spent = int(time.time() - c.job.since)
             return text + f" · {c.job.line} da {spent // 60}m{spent % 60:02d}s"
@@ -745,6 +795,8 @@ class Screen:
         if h < 5 or w < 40:
             self.put(0, 0, "finestra troppo piccola", w)
             return scr.refresh()
+        if c.page:
+            return self.draw_page(h, w)
         lw = max(30, int(w * LEFT))  # the console; the log from lw + 1
         rx, rw = lw + 1, w - lw - 1
         self.put(0, 0, fitted(f" console · {short(Path.cwd())}", lw).ljust(lw), lw, "head")
@@ -765,6 +817,19 @@ class Screen:
         self.put(h - 1, len(prompt), self.text[first:first + room], room)
         scr.move(h - 1, len(prompt) + self.at - first)
         scr.refresh()
+
+    def draw_page(self, h: int, w: int) -> None:
+        """The text shown on the whole screen from its line top, and at the bottom where it is and how to move, as man."""
+        c, rows = self.console, h - 1
+        c.top = min(c.top, max(len(c.page) - rows, 0))  # the window may have grown
+        for y, line in enumerate(c.page[c.top:c.top + rows]):
+            self.put(y, 0, fitted(line, w), w)
+        end = min(c.top + rows, len(c.page))
+        where = "tutto" if len(c.page) <= rows else "fine" if end == len(c.page) else f"{end * 100 // len(c.page)}%"
+        status = f" help · righe {c.top + 1}-{end} di {len(c.page)} ({where}) · ↑ ↓ PgUp PgDn spazio · q per uscire "
+        self.put(h - 1, 0, fitted(status, w - 1), w - 1, "head")
+        self.scr.move(h - 1, min(len(status), w - 1))
+        self.scr.refresh()
 
 
 def scroll(pane: Pane, lines: int) -> None:
@@ -789,6 +854,8 @@ def main() -> None:
     console = Console(options, args.env or env_file())
     console.say(f"tigerASP v4 · {f'settings: {short(console.env.path)}' if console.env.path else 'nessun .env'} · help per i comandi",
                 "bold")
+    for line in START:
+        console.say(line, "dim")
     if console.folder:
         console.say("★ " + one_line(console.folder), "dim")
     curses.wrapper(lambda scr: Screen(scr, console).run())

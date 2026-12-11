@@ -115,9 +115,9 @@ The screen has two panes. Every line stays on one row; what does not fit is cut.
   - `cd`, `ls`, `pwd` move through the folders as in a shell. `ls` marks a problem's folder with ★ and its status.
   - `solve`, `decompose`, `code` and `run [K]` run `run.py` on the folder you are in, in the background, so you can keep typing. `stop` or Ctrl-C stops the command.
   - `cmd COMMAND` runs a shell command there, with its output in the console.
-  - `new PROBLEM` makes a folder from a benchmark problem, and `problems` lists them.
+  - `problem_list` lists the benchmark problems, and `new PROBLEM` makes a folder from one of them and goes there; for a problem not in the list, `cd` into its folder (one with problem.md). The console says so when it starts.
   - `set NAME=VALUE`, `load FILE` (the variables of an env file) and `unset NAME` choose the environment variables of the commands of the session. `env [TEXT]` lists every variable the agent reads, with its value now and where it comes from (set, the file loaded, environment, `.env`, default); secrets are hidden.
-  - `help` lists the commands and keys, then every environment variable that changes the framework, read from the code: `NAME=default  meaning`, one per line. Keys: Tab completes, ↑ ↓ go through the commands typed, PgUp/PgDn scroll the console, Shift-PgUp/PgDn or Alt-↑/↓ scroll the log.
+  - `help` opens on the whole screen, from the top, as `man` does (↑ ↓ PgUp PgDn space to move, q to close): the commands and keys, then every environment variable that changes the framework, read from the code: `NAME=default  meaning`, one per line. Keys: Tab completes, ↑ ↓ go through the commands typed, PgUp/PgDn scroll the console, Shift-PgUp/PgDn or Alt-↑/↓ scroll the log.
 - **Right: the log.** The steps, tools, votes, encodings and runs of the folder of the command running, else of the folder you are in; a benchmark's run folder can be followed too. The bottom line says what the LLM is doing now. When a command ends, its report appears here.
 - **Ending.** `quit` or Ctrl-D ends the console; a command running goes on in the background.
 

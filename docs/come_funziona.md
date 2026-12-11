@@ -234,9 +234,9 @@ On example, its constraints removed one at a time (3 of 3): without one of these
   - `cd`, `ls` e `pwd` si muovono tra le cartelle come in una shell; `ls` segna con ★ la cartella di un problema, con il suo stato.
   - `solve`, `decompose`, `code` e `run [K]` lanciano `run.py` sulla cartella in cui si è, in background, e si può continuare a scrivere. `stop` o Ctrl-C lo fermano.
   - `cmd COMANDO` esegue un comando della shell lì, con l'output nella console.
-  - `new PROBLEMA` crea una cartella da un problema del benchmark e ci va.
+  - `problem_list` elenca i problemi del benchmark e `new PROBLEMA` crea la cartella di uno di loro e ci va; per un problema non nella lista si va (`cd`) nella sua cartella, con problem.md. La console lo ricorda all'avvio.
   - `set NOME=VALORE`, `load FILE` (le variabili di un file .env) e `unset NOME` impostano le variabili d'ambiente dei comandi della sessione. `env [TESTO]` elenca tutte quelle che l'agente legge (prese dal codice), con il valore di adesso e da dove viene (set, il file caricato, ambiente, `.env`, default); i segreti non si mostrano.
-  - `help` elenca comandi e tasti, e poi tutte le variabili d'ambiente che cambiano il framework, prese dal codice: `NOME=default  significato`, una per riga (per esempio `DIRECT_ATTEMPTS=3`, `PLANS=3`, `MAX_TOKENS=8192`, `THINK=`).
+  - `help` si apre a schermo intero dall'inizio, come `man` (↑ ↓ PgUp PgDn spazio per scorrere, q per uscire): elenca comandi e tasti, e poi tutte le variabili d'ambiente che cambiano il framework, prese dal codice: `NOME=default  significato`, una per riga (per esempio `DIRECT_ATTEMPTS=3`, `PLANS=3`, `MAX_TOKENS=8192`, `THINK=`).
 - **A destra il log**: passi, tool, voti, encoding e run della cartella del comando in corso, se no di quella in cui si è (anche la run di un benchmark che gira). In fondo, cosa sta facendo il LLM. A fine comando, il suo report.
 - **Uscita**: `quit` o Ctrl-D chiudono la console; un comando in corso continua in background.
 
