@@ -293,15 +293,26 @@ class Watch:
         self.files = [folder.path / "history.jsonl", folder.path / "live.jsonl"]
         self.places = [size_of(f) for f in self.files]
         self.llm = ""  # what the LLM does now
-        self.state = next((e["text"] for e in reversed(last_events(self.files[0], TAIL)) if e.get("kind") == "state"), "")
+        self.state = ""  # the state of the FSM: "direct: PLAN", "S1: DEBUG", ...
+        self.where, self.step, self.seen = "", "", set()  # its piece of code, its step, the steps it went through
+        for e in last_events(self.files[0], TAIL):
+            self.moved(e)
+
+    def moved(self, event: dict) -> None:
+        """A state event: the step of the FSM now, and the ones its piece of code went through (from scratch on another piece)."""
+        if event.get("kind") != "state":
+            return
+        self.state, where, self.step = event["text"], event.get("where", ""), event.get("state", "")
+        if where != self.where:
+            self.where, self.seen = where, set()
+        self.seen.add(self.step)
 
     def new(self) -> list[dict]:
         """The actions written since the last read."""
         events, self.places[0] = read_events(self.files[0], self.places[0])
         live, self.places[1] = read_events(self.files[1], self.places[1])
         for e in events:
-            if e.get("kind") == "state":
-                self.state = e["text"]  # the state of the FSM: "direct: PLAN", "S1: DEBUG", ...
+            self.moved(e)
         for e in live:
             if e.get("kind") == "llm":
                 self.llm = llm_line(e)
@@ -623,6 +634,14 @@ def kill(process: subprocess.Popen, wait: float = 0) -> None:
 
 COLORS = {"red": curses.COLOR_RED, "green": curses.COLOR_GREEN, "yellow": curses.COLOR_YELLOW, "blue": curses.COLOR_BLUE,
           "magenta": curses.COLOR_MAGENTA, "cyan": curses.COLOR_CYAN}
+# The state machine of a piece of code, drawn above the log: a wide drawing, and a narrow one for a narrow pane.
+FSM_DRAWINGS = (("ANALYZE ─▶ PLAN ─┬─▶ ┌ WRITE  FIX  DEBUG  GROUND ┐ ─┬─▶ DONE",
+                 "                 │   └───── ↺ dopo ogni run ─────┘  ├─▶ STOP",
+                 "                 └──────────────────────────────────┴─▶ DECOMPOSE"),
+                ("ANALYZE▶PLAN┬▶[WRITE FIX DEBUG GROUND]┬▶DONE",
+                 "            │  ↺ dopo ogni run        ├▶STOP",
+                 "            └─────────────────────────┴▶DECOMPOSE"))
+FSM_STATES = ("ANALYZE", "PLAN", "WRITE", "FIX", "DEBUG", "GROUND", "DONE", "STOP", "DECOMPOSE")
 ALT_UP, ALT_DOWN = (566, 567), (525, 526)  # xterm's codes of Alt-↑ and Alt-↓
 
 
@@ -650,6 +669,7 @@ class Screen:
             curses.init_pair(i, color, -1)
             self.attrs[name] = curses.color_pair(i)
         self.attrs["cmd"] = self.attrs["cyan"] | curses.A_BOLD
+        self.attrs["now"] = self.attrs["yellow"] | curses.A_REVERSE | curses.A_BOLD  # the state of the FSM now
 
     def run(self) -> None:
         """Look, draw, read a key; until quit."""
@@ -768,11 +788,11 @@ class Screen:
         except curses.error:
             pass
 
-    def pane(self, pane: Pane, x: int, rows: int, room: int) -> None:
-        """The lines of a pane that fit, from row 1, as far back as it is scrolled."""
+    def pane(self, pane: Pane, x: int, rows: int, room: int, top: int = 1) -> None:
+        """The lines of a pane that fit, from row top, as far back as it is scrolled."""
         pane.back = min(pane.back, max(len(pane.lines) - rows, 0))
         end = len(pane.lines) - pane.back
-        for y, (text, style) in enumerate(pane.lines[max(end - rows, 0):end], 1):
+        for y, (text, style) in enumerate(pane.lines[max(end - rows, 0):end], top):
             self.put(y, x, fitted(text, room), room, style)
 
     def about(self) -> str:
@@ -804,7 +824,8 @@ class Screen:
         for y in range(h):
             self.put(y, lw, "│", 1, "dim")
         self.pane(c.left, 0, h - 2, lw)
-        self.pane(c.right, rx, h - 2, rw)
+        drawn = self.draw_fsm(rx, rw) if c.watch and h >= 16 else 0
+        self.pane(c.right, rx, h - 2 - drawn, rw, 1 + drawn)
         scrolled = [name for name, p in (("console", c.left), ("log", c.right)) if p.back]
         status = (c.watch.llm or "LLM: fermo") if c.watch else ""
         self.put(h - 1, rx, fitted(status + (f"  [scorri: {', '.join(scrolled)}]" if scrolled else ""), rw - 1), rw - 1, "dim")
@@ -817,6 +838,23 @@ class Screen:
         self.put(h - 1, len(prompt), self.text[first:first + room], room)
         scr.move(h - 1, len(prompt) + self.at - first)
         scr.refresh()
+
+    def draw_fsm(self, x: int, room: int) -> int:
+        """The state machine under the header of the log, the drawing that fits: the state now highlighted, the ones
+        its piece of code went through in green; then a line with the piece. The rows it took (0: none fits)."""
+        drawing = next((d for d in FSM_DRAWINGS if max(map(len, d)) <= room), None)
+        if not drawing:
+            return 0
+        watch = self.console.watch
+        for y, line in enumerate(drawing, 1):
+            self.put(y, x, line, room, "dim")
+            for name in FSM_STATES:
+                if (at := line.find(name)) >= 0:  # each name is in one line, once
+                    style = "now" if name == watch.step else "green" if name in watch.seen else ""
+                    self.put(y, x + at, name, len(name), style)
+        piece = f" {watch.where or 'nessuno stato ancora'} "
+        self.put(len(drawing) + 1, x, ("──" + piece).ljust(room, "─"), room, "dim")
+        return len(drawing) + 1
 
     def draw_page(self, h: int, w: int) -> None:
         """The text shown on the whole screen from its line top, and at the bottom where it is and how to move, as man."""

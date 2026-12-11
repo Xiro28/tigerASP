@@ -95,6 +95,17 @@ def test_the_log_header_shows_the_state_of_the_fsm(tmp_path, monkeypatch):
         f.write(json.dumps({"time": 2, "kind": "state", "text": "direct: WRITE", "state": "WRITE", "where": "direct"}) + "\n")
     console.tick()
     assert console.watch.state == "direct: WRITE"
+    assert (console.watch.where, console.watch.step, console.watch.seen) == ("direct", "WRITE", {"PLAN", "WRITE"})
+    with open(tmp_path / "history.jsonl", "a") as f:  # another piece of code: its own steps
+        f.write(json.dumps({"time": 3, "kind": "state", "text": "S1: ANALYZE", "state": "ANALYZE", "where": "S1"}) + "\n")
+    console.tick()
+    assert (console.watch.where, console.watch.seen) == ("S1", {"ANALYZE"})
+
+
+def test_the_drawings_of_the_fsm_name_every_state_once():
+    for drawing in chat.FSM_DRAWINGS:
+        text = "\n".join(drawing)
+        assert all(text.count(name) == 1 for name in chat.FSM_STATES)
 
 
 def test_stop_stops_a_command_started_elsewhere(tmp_path, monkeypatch):
