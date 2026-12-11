@@ -272,7 +272,7 @@ Motivo: la run v3l (qwen3.8:27b, 9 dicembre) è stata fermata per il costo (ball
 - L'obiettivo di tempo è circa 20 minuti a problema **in media**, senza un limite rigido: un problema può metterci di più, e il giro finisce sempre con un encoding.
 - I voti usano seed diversi (seed, seed+1, ...): con temperature 0.6 le risposte possono differire. Lo stesso per i piani (seed + 0, 1, 2) e per le conversazioni sul codice (seed + il loro numero).
 - Ogni chiamata ha al massimo `MAX_TOKENS` (8192) token, ragionamento compreso.
-- Le risposte del LLM sono salvate in una cache sqlite (`LLM_CACHE`); la chiave comprende lo schema JSON.
+- Le risposte del LLM si possono salvare in una cache sqlite (`LLM_CACHE=cache/llm.sqlite`; di default è spenta, `off`); la chiave comprende lo schema JSON.
 
 ## I prompt
 

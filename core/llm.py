@@ -1,6 +1,6 @@
 """Ask the LLM: the Ollama native API or any OpenAI-compatible endpoint.
 
-Cache (LLM_CACHE, an SQLite file; off: none): one row per call, keyed by model, sampling, think and prompt; the same
+Cache (LLM_CACHE, an SQLite file; off, the default: none): one row per call, keyed by model, sampling, think and prompt; the same
 call returns the saved answer. Empty answers are not saved.
 Usage: every call adds a record to LLM.usage (tag, tokens, seconds, cut or empty), shared by the copies of an LLM;
 support/stats.py sums it.
@@ -39,7 +39,7 @@ ENV = {  # field of LLM -> (variable, default, meaning)
     "max_tokens": ("MAX_TOKENS", "8192", "tokens of an answer, reasoning included (0: no limit)"),
     "think": ("THINK", "", "reasoning: true, false, low, medium, high (empty: the model's)"),
     "seed": ("SEED", "0", "seed of the sampling"),
-    "cache": ("LLM_CACHE", "cache/llm.sqlite", "SQLite file of the cached answers; off: no cache"),
+    "cache": ("LLM_CACHE", "off", "SQLite file of the cached answers (cache/llm.sqlite); off: no cache"),
     "stream": ("LLM_STREAM", "1", "0: Ollama answers in one piece, without progress"),
 }
 
@@ -214,7 +214,7 @@ class LLM:
     max_tokens: int = 0  # tokens of an answer, reasoning included (0: no limit)
     think: str = ""
     seed: int = 0
-    cache: str = "cache/llm.sqlite"  # SQLite file of the cached answers, relative to tigerASP; "off": no cache
+    cache: str = "off"  # SQLite file of the cached answers, relative to tigerASP (cache/llm.sqlite); "off": no cache
     stream: str = "1"  # "0" (LLM_STREAM=0, --no-stream): Ollama answers in one piece, without progress events while it comes
     tokens: int = 0
     calls: int = 0

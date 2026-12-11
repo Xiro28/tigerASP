@@ -880,7 +880,7 @@ Why: the run v3l (qwen3.8:27b, 2026-12-09) was stopped for its cost (ball_sort 2
 | `THINK` / `TEMPERATURE` / `TOP_P` / `TOP_K` / `SEED` | `true` / 0.6 / 0.95 / 20 / 0 | reasoning of the decomposer, checker and test generator (the agent reasons only with `think`); sampling |
 | `VOTE_THINK` | `low` | reasoning of the votes (best plan, difficulty): `low` keeps gpt-oss's short; `false`: none |
 | `NUM_CTX` | 32768 | context size of Ollama, in tokens |
-| `LLM_CACHE` | SQLite file | `off` disables the cache |
+| `LLM_CACHE` | `off` | no cache; an SQLite file (`cache/llm.sqlite`) turns it on |
 | `LLM_TIMEOUT` | 600 | seconds per LLM call |
 
 Every variable is read where it is used, as `env("NAME", default)  # meaning`, and those of the LLM in one table of the LLM layer (variable, default, meaning). The console's `help` lists them all from the code: `NAME=default  meaning`, one per line; `env` shows the value each one has for the next command and where it comes from.
