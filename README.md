@@ -62,7 +62,6 @@ A subtask never defines what it reads (a state: `state/3` in, `next/3` out). A t
 | `support/heat.py` | the heat of an encoding: how many times each part changed in the encodings of its phase before it (AST) |
 | `support/stats.py` | the statistics of a run of the benchmark: tokens read and generated, context pressure, seconds per step, direct or decomposed, subtasks done again |
 | `support/workers.py` | the LLM servers and the strategy (`multi-problem`, `subtasks`) from a JSON file |
-| `baseline/` | agentic-asp-solver for the benchmark (`baseline.py`, and `baseline_main.py` run with its code) |
 | `core/decomposer.py` | the decomposer and its checker (from v1, with renaming, adapters and reuse) and the check of the wiring |
 | `core/template_test_generator.py` | the tests of a subtask (the template designer of v1) |
 | `core/validate.py`, `core/asp.py` | clingo checks and runs with limits |
@@ -93,8 +92,6 @@ history.jsonl, live.jsonl, running.json     commands and actions, LLM progress, 
 poetry install --with bench,dev   # the dependencies (pyproject.toml); bench: the contest checkers, dev: the tests
 poetry shell                      # or prefix each command with: poetry run
 ```
-
-The baseline runs agentic-asp-solver from its own clone and venv (`AGENTIC_DIR`, `AGENTIC_PYTHON`).
 
 ## Run
 
@@ -128,7 +125,7 @@ The screen has two panes. Every line stays on one row; what does not fit is cut.
 
 ```bash
 python bench.py -p hashi -c agent --label smoke        # one problem, the agent
-python bench.py -c agent,baseline -n 3 --workers workers.json
+python bench.py -n 3 --workers workers.json
 python bench.py --list
 ```
 
@@ -161,7 +158,6 @@ python debugger.py            # http://0.0.0.0:8502, token WEB_TOKEN
 | cache | `LLM_CACHE` (SQLite file, default `cache/llm.sqlite`; `off`: no cache) |
 | template search | `EMBED_MODEL` (default `qwen3-embedding:8b`), `EMBED_URL` (default: the LLM's server) |
 | more | `ERROR_FIXES`, `TOOL_GROUND`, `TOOL_SOLVE`, `RESULT_CHARS`, `CAT_CHARS`, `CONVERSATION`, `WRITER_THINK`, `LLM_STREAM`, `MCP_SOLVER_COMMAND`, `MCP_SOLVER_ARGS`: the console's `help` lists them all, with default and meaning |
-| baseline | `AGENTIC_DIR` (default `../agentic-asp-solver-main`), `AGENTIC_PYTHON`, `MAX_ITERATIONS` |
 | page | `WEB_TOKEN` |
 
 ## Tests

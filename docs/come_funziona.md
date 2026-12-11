@@ -17,7 +17,7 @@ tigerASP prende il testo di un problema e produce un encoding ASP per clingo. Lo
 - **Dopo il piano non si torna indietro.** Lo schema di ogni turno ha solo i passi possibili (ANALYZE: ANALYZE, PLAN; PLAN: PLAN; dopo: WRITE, FIX, DONE, più DEBUG e GROUND solo quando il codice ha già un tentativo fallito o il passo è uno dei due), e il codice ignora comunque un ritorno ad ANALYZE. DEBUG e GROUND prima di un tentativo fallito non hanno niente da correggere: il 9 dicembre (v3g, ball_sort) gemma4 passava WRITE → DEBUG → WRITE → DEBUG senza scrivere un encoding. Motivo: il 9 dicembre gemma4, su un subtask di ball_sort, tornava in ANALYZE, riscriveva lo stesso piano e ripassava a WRITE (2.200 giri in 90 minuti); poi, con un piano nuovo ogni volta, riscriveva il piano di S1 ogni pochi minuti e non scriveva mai il codice.
 - **I fallimenti restano fino al nuovo piano.** Il compito elenca i tentativi falliti dall'ultimo piano in poi.
 - **La decomposizione parte dal piano.** Il decomposer riceve il piano dell'encoding diretto e i suoi fallimenti. Dopo, il piano è la decomposizione: la scelta dei subtask la riceve, e l'encoding finale la ha come piano (parte da WRITE).
-- **I file.** `agent.py` (il ciclo: classi delle chiamate, decide, esecuzione dei tool, loop, main); `core/decomposition.py` (decomposer e checker, scelta, test e implementazione dei subtask, encoding finale, colpa); `support/` (run sulle istanze, eventi per la pagina, worker, statistiche del benchmark); `baseline/` (agentic-asp-solver per il benchmark).
+- **I file.** `agent.py` (il ciclo: classi delle chiamate, decide, esecuzione dei tool, loop, main); `core/decomposition.py` (decomposer e checker, scelta, test e implementazione dei subtask, encoding finale, colpa); `support/` (run sulle istanze, eventi per la pagina, worker, statistiche del benchmark).
 
 ## Il flusso
 
@@ -247,7 +247,7 @@ I server LLM e la strategia si danno con un file JSON (`--workers`, come `worker
 - `multi-problem`: ogni worker lavora su un problema alla volta (bench);
 - `subtasks`: i problemi uno alla volta, e i subtask di un problema distribuiti sui worker.
 
-Il bench (`bench.py`) prepara per ogni problema una cartella con il testo, l'esempio e le 2 istanze viste (la più piccola e la più grande), lancia `solve` e dà il punteggio all'encoding con cui il giro finisce (quello giusto, altrimenti il migliore tenuto, com'è girato con i template di allora) su tutte le istanze, con le stesse regole della v1 (riferimento, soluzione ufficiale, checker del contest). Le altre istanze restano **nascoste**. La baseline (`agentic-asp-solver`, branch main, con i suoi prompt) non vede nessuna istanza. I testi dei problemi contengono solo la definizione.
+Il bench (`bench.py`) prepara per ogni problema una cartella con il testo, l'esempio e le 2 istanze viste (la più piccola e la più grande), lancia `solve` e dà il punteggio all'encoding con cui il giro finisce (quello giusto, altrimenti il migliore tenuto, com'è girato con i template di allora) su tutte le istanze, con le stesse regole della v1 (riferimento, soluzione ufficiale, checker del contest). Le altre istanze restano **nascoste**. I testi dei problemi contengono solo la definizione.
 
 **Statistiche.** Ogni chiamata che arriva al server LLM aggiunge un record all'uso della run. Il record dice:
 - per quale pezzo di codice era (`direct`, `final`, un subtask, `decompose`, `choose`, `blame`) e in quale passo (`ANALYZE`, `PLAN`, `VOTE`, `WRITE`, `FIX`, `DEBUG`, `GROUND`, `DECOMPOSE`, `TESTS`, `DECIDE`);

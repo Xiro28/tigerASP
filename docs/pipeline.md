@@ -821,7 +821,7 @@ The encoding the round ends with is scored on **every** instance, with 60 s of g
 | official | there is a unique answer set, equal to the official solution |
 | derby | every answer set is an order whose entertainment equals the official optimum |
 
-Results are given for all instances and for the hidden ones. The baseline (agentic-asp-solver, unchanged, with its own prompts) sees no instance.
+Results are given for all instances and for the hidden ones.
 
 **Statistics.** Every call that reaches the LLM server adds a record to the usage of the run. The record carries:
 - the piece of code it was for (`direct`, `final`, a subtask, `decompose`, `choose`, `blame`) and the step (`ANALYZE`, `PLAN`, `VOTE`, `WRITE`, `FIX`, `DEBUG`, `GROUND`, `DECOMPOSE`, `TESTS`, `DECIDE`);

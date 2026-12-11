@@ -1,13 +1,11 @@
-"""python bench.py: tigerASP v4 (the agent) against agentic-asp-solver, on the benchmark problems.
+"""python bench.py: tigerASP v4 (the agent) on the benchmark problems.
 
     python bench.py                                    all problems, all configurations, once
     python bench.py -p sudoku -c agent -n 3            some problems and configurations, 3 runs each
     python bench.py --workers workers.json             the LLM servers and the strategy
     python bench.py --list                             problems and configurations
 
-Configurations: agent (solve on the folder of the problem); baseline (agentic-asp-solver, main branch, unchanged,
-scored on the code blocks of its answer; raw_correct on its answer as saved); baseline_clingo (the same, with
-core/prompts/clingo.md after its solver prompt).
+Configurations: agent (solve on the folder of the problem).
 
 The agent sees problem.md, the example and SEEN (2) instances, the smallest and the largest, each with what it must
 give (.expected, or .checker for the contest's checker). Every instance is scored on the encoding the round ends with
@@ -35,9 +33,8 @@ from pathlib import Path
 
 import yaml
 
-from baseline import baseline
 from support import progress, stats
-from core.asp import extract_code, names, run_limited
+from core.asp import names, run_limited
 from core.folder import Folder
 from core.llm import LLM, ROOT
 from core.templater import expand
@@ -55,7 +52,7 @@ CRITERIA = {  # how the instances of a problem are scored: different properties,
     "checker": "the first answer set is accepted by the contest's checker (a valid solution; others are not checked)",
     "derby": "every answer set is an order whose entertainment is the optimal one of the official solution"}
 SEEN = 2  # instances of a problem the agent sees, with its example: the smallest and the largest; the others are hidden
-CONFIGS = ("agent", "baseline", "baseline_clingo")
+CONFIGS = ("agent",)
 OPTIONS = [
     (("-p", "--problems"), {"help": "comma-separated problems (default: all)"}),
     (("-c", "--configs"), {"help": "comma-separated configurations (default: all)"}),
@@ -121,8 +118,6 @@ def run_job(item: tuple[str, int, str], problems: dict, llm: LLM, workers: Worke
     name, k, config = item
     threading.current_thread().name = f"{name}#{k}/{config}"
     llm = with_seed(llm, k)
-    if config.startswith("baseline"):
-        return baseline_run(name, problems[name], k, config, llm, args, out)
     start, folder = time.time(), prepare_folder(problems[name], out / name / f"run{k}" / config)
     progress.step("component", f"{name} run {k} (agent)", node="run", status="running")
     others = [replace(w, usage=llm.usage, tag={}) for w in workers.llms if w.base_url != llm.base_url]  # their usage is the run's
@@ -199,21 +194,6 @@ def base_record(name: str, config: str, k: int, llm: LLM, args: argparse.Namespa
             "votes": args.votes, "label": getattr(args, "label", "")}
 
 
-def baseline_run(name: str, problem: dict, k: int, config: str, llm: LLM, args: argparse.Namespace, out: Path) -> dict:
-    """agentic-asp-solver on one problem and run, scored on the code of its answer; files in <problem>/run<k>/<config>/."""
-    start = time.time()
-    progress.step("component", f"{name} run {k} ({config}): agentic-asp-solver", node="run", status="running")
-    result = baseline.solve(problem["text"], llm, out / name / f"run{k}" / config, clingo=config == "baseline_clingo")
-    answer = result.get("asp_code", "")
-    raw = score(answer, problem)
-    stats = result.get("statistics") or {}
-    llm.tokens = stats.get("total_tokens", 0)
-    fields = {"outcome": "correct" if result.get("success") else "wrong", "attempts": result.get("iterations", 0),
-              "tool_calls": stats.get("tool_calls", 0), "baseline_revision": baseline.revision(),
-              "raw_correct": sum(s["correct"] for s in raw.values())}
-    return finished(base_record(name, config, k, llm, args) | {"criterion": criterion_of(problem)} | fields, score(extract_code(answer), problem), llm, start)
-
-
 def crashed(problem: dict, error: Exception) -> tuple[dict, dict]:
     """The fields and scores of a run that crashed."""
     return {"outcome": "CRASH", "error": str(error)}, {n: {"expected": "?", "got": "CRASH", "correct": False} for n in problem["instances"]}
@@ -221,7 +201,7 @@ def crashed(problem: dict, error: Exception) -> tuple[dict, dict]:
 
 def finished(record: dict, scores: dict, llm: LLM, start: float) -> dict:
     """The record with its scores and cost; VERIFIED when every scored instance is correct."""
-    hidden = [n for n in scores if n not in record.get("seen", [])]  # the baseline sees no instance: all hidden
+    hidden = [n for n in scores if n not in record.get("seen", [])]
     record |= {"verified": all(s["correct"] for s in scores.values()), "hidden_correct": sum(scores[n]["correct"] for n in hidden),
                "hidden_total": len(hidden), "instances": scores, "correct": sum(s["correct"] for s in scores.values()), "total": len(scores),
                "llm_calls": llm.calls, "cached_calls": llm.cached, "tokens": llm.tokens, "seconds": round(time.time() - start, 1)}

@@ -17,8 +17,8 @@ def test_summary_table():
     run = lambda config, correct: {"problem": "sudoku", "config": config, "run": 1, "model": "m", "correct": correct, "total": 4,
                                    "hidden_correct": correct, "hidden_total": 4, "outcome": "wrong", "llm_calls": 3, "tokens": 10,
                                    "seconds": 1.0, "instances": {}, "encodings": 2, "attempts": 1, "votes": 3, "decomposed": True, "templates": 2}
-    text = summary([run("baseline", 1), run("agent", 4)], ["baseline", "agent"], ["sudoku"])
-    assert "| baseline | 1/4 | **1/4** |" in text and "| agent | 4/4 | **4/4** |" in text and "| agent, hidden only | 4/4 | **4/4** |" in text
+    text = summary([run("agent", 4)], ["agent"], ["sudoku"])
+    assert "| agent | 4/4 | **4/4** |" in text and "| agent, hidden only | 4/4 | **4/4** |" in text
     assert "| sudoku | 1 | wrong | 2 | 1 | 3 | yes | 2 | 3 | 10 | 1 |" in text
 
 

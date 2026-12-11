@@ -265,7 +265,7 @@ WRITE    procedure write-encoding (apply-templates in the final encoding)
 4. **The execution of a tool call.**
 5. **The loop and main.**
 
-The decomposition is a second file. The run on the instances, the events of the page and the workers moved to `support/`, and the baseline to `baseline/`.
+The decomposition is a second file. The run on the instances, the events of the page and the workers moved to `support/`. Version 4 removed the baseline (agentic-asp-solver in the benchmark).
 
 ### next_step: the model proposes, the code corrects
 - Every message says the step after it: ANALYZE, PLAN, WRITE, FIX, DEBUG, GROUND or DONE.

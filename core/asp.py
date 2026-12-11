@@ -22,13 +22,6 @@ _HINTS = {"unexpected EOF": "the code ends inside a rule: every rule must end wi
           "unexpected :": "inside { } an atom must come before the colon; to count, write #count{ X : ... }"}
 
 
-def extract_code(answer: str) -> str:
-    """Code of an LLM answer: the ``` blocks if any (the first line of each is the language), else the whole answer."""
-    parts = strip_think(answer).split("```")
-    blocks = [block.partition("\n")[2] for block in parts[1::2]]
-    return to_ascii("\n".join(blocks) if blocks else parts[0]).strip()
-
-
 def strip_think(text: str) -> str:
     """Text without the <think> block that reasoning models write before the answer."""
     return (text or "").split("</think>")[-1]
