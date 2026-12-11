@@ -231,9 +231,10 @@ def read(text: str, classes: list[type[Call]]) -> Call | None:
         return None
 
 
-def native_call(message: dict) -> dict:
+def native_call(message: dict, stay: str = "DONE") -> dict:
     """The message with its call as JSON text: gpt-oss may send it as a native tool call, with no text, even when no
-    tool is given; its arguments become the text (tool: the function's name when missing), the tool call is dropped."""
+    tool is given; its arguments become the text (tool: the function's name when missing; next_step, which such a call
+    often lacks: stay, the step it is in), the tool call is dropped."""
     calls = message.get("tool_calls") or []
     if (message.get("content") or "").strip() or not calls:
         return message
@@ -245,7 +246,7 @@ def native_call(message: dict) -> dict:
         return message
     if not isinstance(args, dict):
         return message
-    text = json.dumps({"tool": function.get("name", "")} | args, ensure_ascii=False)
+    text = json.dumps({"tool": function.get("name", ""), "next_step": stay} | args, ensure_ascii=False)
     return {k: v for k, v in message.items() if k != "tool_calls"} | {"content": text}
 
 
@@ -588,7 +589,7 @@ class Agent:
                 messages.append({"role": "user", "content": LAST})
             classes = ANALYZE_TOOLS if state == "ANALYZE" else ([] if last else TOOLS) + [answer]  # ANALYZE: commands, no think
             with llm.tagged(where=where, state=state or "DECIDE"):  # the usage of the turn (support/stats.py)
-                call = self.turn(llm, messages, classes, "last (answer only)" if last else str(calls + 1), self.steps(where, state))
+                call = self.turn(llm, messages, classes, "last (answer only)" if last else str(calls + 1), self.steps(where, state), state)
             if isinstance(call, Answer) or (call is None and last):
                 return call, state
             calls += 1
@@ -647,12 +648,13 @@ class Agent:
         return proposed if proposed in self.steps(where, state) and proposed in WORK else state
 
     def turn(self, llm: LLM, messages: list[dict], classes: list[type[Call]], label: str,
-             steps: tuple[str, ...] | None = None) -> Call | None:
-        """One message of the LLM under the schema, without reasoning: its call (None when unreadable)."""
+             steps: tuple[str, ...] | None = None, state: str | None = None) -> Call | None:
+        """One message of the LLM under the schema, without reasoning: its call (None when unreadable). state: the step
+        it is in (a decision: None), the next step of a native tool call that names none."""
         progress.step("llm", f"turn {label}: waiting for the LLM", status="waiting", turn=label)
         progress.bind()  # the events of the streamed answer (core/llm.py) are of this run
         start, tokens = time.time(), getattr(llm, "tokens", 0)
-        message = native_call(llm.chat(messages, [], think="false", schema=schema_of(classes, steps)))
+        message = native_call(llm.chat(messages, [], think="false", schema=schema_of(classes, steps)), state or "DONE")
         messages.append(message)
         call = read(message.get("content") or "", classes)
         progress.step("llm", f"turn {label}: answered ({call.tool if call else 'unreadable'}, next step {call.next_step if call else '-'})",

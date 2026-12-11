@@ -917,6 +917,10 @@ def test_a_call_sent_as_a_native_tool_call_is_read_as_the_text():
     named = loop.native_call(sent | {"tool_calls": [{"function": {"name": "cat", "arguments": '{"path": "problem.md", "next_step": "ANALYZE"}'}}]})
     assert loop.read(named["content"], loop.ANALYZE_TOOLS).path == "problem.md"
     assert loop.native_call({"role": "assistant", "content": '{"tool": "cat"}'})["content"] == '{"tool": "cat"}'
+    # gpt-oss often leaves next_step out of a native call: it stays in the step it is in
+    bare = loop.native_call(sent | {"tool_calls": [{"function": {"name": "search_templates", "arguments": {"keywords": "stack, move"}}}]}, "ANALYZE")
+    call = loop.read(bare["content"], loop.ANALYZE_TOOLS)
+    assert call.tool == "search_templates" and call.keywords == "stack, move" and call.next_step == "ANALYZE"
 
 
 def test_the_votes_get_the_plan_and_no_tools():
