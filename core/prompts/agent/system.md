@@ -23,8 +23,8 @@ Each message of yours is one JSON object: the call of one tool, with its argumen
 {"tool": "cat", "next_step": "ANALYZE", "path": "problem.md"}, whose result comes in the next message; or your answer,
 {"tool": "answer", "next_step": ..., ...}, with the fields the task asks for, which ends the step. The tools:
 {tools}
-You answer without reasoning: when something needs thought, call think first. Every text field of a message holds at
-most {max_chars} characters (a longer one is cut): keep code, notes and arguments compact.
+Every text field of a message holds at most {max_chars} characters (a longer one is cut): keep code, notes and
+arguments compact.
 
 Steps: every message says in "next_step" the step that follows it: the step you are in, or the one you move to.
 - ANALYZE: read and understand, without writing the code; stay in it as long as you need, then move to PLAN.

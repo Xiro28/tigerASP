@@ -148,15 +148,6 @@ class SearchTemplates(Call):
 SearchTemplates.__doc__ = SEARCH
 
 
-class Think(Call):
-    """Reason step by step on a question, with all the time you need: your answers are written without reasoning, so
-    call this when something needs thought (the choice of a strategy, why an encoding fails, a hard rule). The result
-    is your conclusions; your reasoning itself is not kept. Before you call it again, read the result of your last
-    think: it may already hold the whole solution."""
-    tool: Literal["think"]
-    question: str = Field(description="what to reason about")
-
-
 class Answer(Call):
     """Your answer, which ends the step."""
     tool: Literal["answer"]
@@ -180,8 +171,7 @@ class Test(BaseModel):
     answers: list[str]
 
 
-TOOLS = [Ls, Cat, Grep, Echo, Time, Clingo, SearchTemplates, Think]
-ANALYZE_TOOLS = [t for t in TOOLS if t is not Think]  # ANALYZE only reads: it reasons in PLAN
+TOOLS = [Ls, Cat, Grep, Echo, Time, Clingo, SearchTemplates]
 
 
 def name_of(call: type[Call]) -> str:
@@ -587,7 +577,7 @@ class Agent:
             last = calls >= TOOL_CALLS
             if last:
                 messages.append({"role": "user", "content": LAST})
-            classes = ANALYZE_TOOLS if state == "ANALYZE" else ([] if last else TOOLS) + [answer]  # ANALYZE: commands, no think
+            classes = TOOLS if state == "ANALYZE" else ([] if last else TOOLS) + [answer]  # ANALYZE: commands only
             with llm.tagged(where=where, state=state or "DECIDE"):  # the usage of the turn (support/stats.py)
                 call = self.turn(llm, messages, classes, "last (answer only)" if last else str(calls + 1), self.steps(where, state), state)
             if isinstance(call, Answer) or (call is None and last):
@@ -597,8 +587,8 @@ class Agent:
                 messages.append({"role": "user", "content": UNREAD})
                 continue
             with llm.tagged(where=where, state=state or "DECIDE"):
-                result, kept = self.execute(call, llm, messages, done)
-            messages.append({"role": "user", "content": f"Result of {call.tool}:\n{result}"} | kept)
+                result = self.execute(call, llm, messages, done)
+            messages.append({"role": "user", "content": f"Result of {call.tool}:\n{result}"})
             moved = self.moved(where, state, call.next_step)
             if moved != state:  # PLAN counts its calls again; the other moves go on counting
                 state, calls = moved, 0 if moved == "PLAN" else calls
@@ -663,16 +653,13 @@ class Agent:
 
     # ------------------------------------------------------------ the execution of a tool call
 
-    def execute(self, call: Call, llm: LLM, messages: list[dict], done: dict) -> tuple[str, dict]:
-        """The result of a tool call and what is kept on it unsent (think's reasoning); a repeated call does not run."""
+    def execute(self, call: Call, llm: LLM, messages: list[dict], done: dict) -> str:
+        """The result of a tool call; a repeated call does not run."""
         args = call.model_dump(exclude={"tool", "next_step"})
         key = f"{call.tool} {json.dumps(args, sort_keys=True)}"
         progress.step("tool", f"{call.tool}: {args.get('code') or args.get('keywords') or json.dumps(args)}", tool=call.tool)
-        kept = {}
         if key in done:
             result = SAME
-        elif isinstance(call, Think):
-            result, kept = self.think(llm, messages[:-1], call.question)
         else:
             with llm.timed("tool", tool=call.tool):
                 result = self.tool(call.tool, args)
@@ -682,30 +669,15 @@ class Agent:
             done[key] = result
         progress.step("result", f"{call.tool}: {result}", tool=call.tool)
         self.folder.event("tool", f"{call.tool} {json.dumps(args, ensure_ascii=False)[:300]}", tool=call.tool, result=result[:500], echo=False)
-        return result, kept
+        return result
 
     def tool(self, name: str, args: dict) -> str:
-        """The text result of a tool (not think); errors are results too."""
+        """The text result of a tool; errors are results too."""
         try:
             text = getattr(self, f"tool_{name}")(**args)
         except (OSError, ValueError, re.error) as e:
             return f"error: {e}"
         return text if len(text) <= RESULT_CHARS or name == "cat" else text[:RESULT_CHARS] + "\n... (cut)"
-
-    def think(self, llm: LLM, before: list[dict], question: str) -> tuple[str, dict]:
-        """The think tool: a call with reasoning and without a schema on the conversation and the question; the result
-        is its conclusions (the end of its reasoning when cut). The reasoning is kept for the page, never sent again."""
-        asked = before + [{"role": "user", "content": prompt("agent", "think", question=question)}]
-        level = getattr(llm, "think", "")
-        reply = llm.chat(asked, [], think=level if level in ("false", "low", "medium", "high") else "true")
-        conclusions = strip_think(reply.get("content") or "").strip()
-        reasoning = reply.get("thinking") or reply.get("reasoning_content") or ""
-        if not conclusions:
-            head = (f"(your reasoning was cut at {llm.max_tokens} tokens, before its conclusions; its end:)" if getattr(llm, "cut", False)
-                    else "(no conclusions written; the end of the reasoning:)")
-            conclusions = f"{head}\n...{reasoning[-RESULT_CHARS:]}" if reasoning else "(no answer)"
-        cut = conclusions if len(conclusions) <= RESULT_CHARS else conclusions[:RESULT_CHARS] + "\n... (cut)"
-        return cut, ({"thinking": reasoning} if reasoning else {})
 
     def tool_ls(self, path: str = "") -> str:
         lines = self.folder.listing().splitlines()

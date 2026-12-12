@@ -64,7 +64,7 @@ The model proposes the step and the code corrects it:
 
   | step | messages | `next_step` |
   |---|---|---|
-  | `ANALYZE` | commands only (no answer, no `think`) | `ANALYZE`, `PLAN` |
+  | `ANALYZE` | commands only (no answer) | `ANALYZE`, `PLAN` |
   | `PLAN` | commands, or the answer with the plan | `PLAN` |
   | `WRITE`, `FIX` (no failed attempt yet) | commands, or the answer with the code | `WRITE`, `FIX`, `DONE` |
   | `WRITE`, `FIX` (after a failed attempt), `DEBUG`, `GROUND` | commands, or the answer with the code | `WRITE`, `FIX`, `DEBUG`, `GROUND`, `DONE` |
@@ -178,22 +178,11 @@ You reached the limit of tool calls: answer now, with "tool": "answer", with wha
 
 In that turn the schema allows only the answer. A tool result is cut at 6,000 characters (`cat` excepted).
 
-**Reasoning is a tool.** Every turn of the agent is sent with reasoning off (`think: false`). The exception is the structured answer that ends a deciding step (below), which reasons as `THINK` says. Otherwise the agent reasons only when it calls `think`:
-
-- The call gets the conversation up to the `think` call, plus the question in a user message, with reasoning on and no tools.
-- With `THINK=false` the call has no reasoning either, so a run has none anywhere (the tool stays, as one more answer to a question). With a level (`THINK=low`, `medium`, `high`) the call reasons at that level, like the other roles.
-- Its answer, the conclusions, is the tool result. The reasoning is not kept. When the answer is empty, the result is the last 6,000 characters of the reasoning.
-- **The limit of tokens.** Every call has `num_predict` = `MAX_TOKENS` (8192), reasoning included. A `think` cut by it has no conclusions; its result then says so and gives the end of what was reasoned: `(your reasoning was cut at 8192 tokens, before its conclusions; its end:)` followed by the last 6,000 characters. A call of the decomposer cut by it is an empty answer, asked again without reasoning (§6).
+**The agent does not reason.** Every turn of the agent is sent with reasoning off (`think: false`): ANALYZE, the plans, the code of WRITE, FIX, DEBUG and GROUND, the decisions of a decomposition. Until 2026-12-12 it had a `think` tool, a call with reasoning on the conversation and a question, whose conclusions were the tool's result; it was removed at the user's request, when the benchmarks were set to reason only where reasoning is on (the votes, the decomposer, its checker and the test generator). Every call has `num_predict` = `MAX_TOKENS` (8192), reasoning included; a call of the decomposer cut by it is an empty answer, asked again without reasoning (§6).
 
 Why the limit: in the runs of 2026-12-09 (v3f, ball_sort), 95% of the calls stayed under 4,000 tokens, and fewer than 10 per problem went over 8,000. Those few took hours and gave nothing. gemma4:31b, writing the decomposition, repeated the same block ("Final check on the move condition ... (OK)", "I'm done. Wait, one more thing") for 48,551 tokens, until the 1800 s timeout, twice. qwen3.8:27b, in DEBUG, reasoned 92,005 characters in circles ("I'm completely stuck", then again), and never saw that its rule `{ move(K,f,t) : bottle(f), bottle(t), f != t }` names constants, not variables.
-- The reasoning is kept on the tool result in the saved conversation of the step, where the page shows it. It is never sent to the LLM again.
 
 The decomposer, its checker and the test generator reason as `THINK` says. The votes reason at `VOTE_THINK` (low; `false` turns it off). Until 2026-12-11 they did not reason (`think: false`), because on 2026-12-09 (v3j, ball_sort) gemma4:31b reasoned 10 minutes on the vote between writing directly and decomposing (removed in version 4); two of its three answers were cut at 8192 tokens and came back empty, an empty vote counts as `false`, and the run decomposed on the one readable vote, `true`. But gpt-oss cannot turn reasoning off: told `false`, it reasons at its default level, and on 2026-12-11 (ball_sort) one difficulty vote of three reasoned 8192 tokens and came back empty. With `low` its three votes answered ([5, 4, 4]). `low` turns reasoning on for qwen3, which with `false` did not reason.
-
-Rules around `think`:
-
-- **No tools inside it.** Its prompt says that the model cannot read or run anything there, and must end with its conclusions and the whole code, not with its next action. On sudoku a `think` reasoned 2,210 characters, ended with "Let me write the encoding and test." and wrote no conclusions.
-- **Read the last one first.** The tool's description ends with: "Before you call it again, read the result of your last think: it may already hold the whole solution."
 
 **Repeated calls.** A call identical to an earlier one in the step (same tool, same arguments) is not run when no file was written since (`echo` clears the record). Its result is: "Not run: you made this same call before (and no file changed since), so its result is the same as above. Change the code or the arguments, or answer." Without reasoning, the agent repeated one `clingo` call 7 times on ball_sort and 5 times on sudoku, until the turn limit.
 
@@ -228,7 +217,6 @@ Why: in the run of 2026-12-06 with reasoning on every turn, most steps of ball_s
 | `time` | an encoding file, an instance | `SAT: grounding 0.005 s, solving 0.002 s, 700 ground rules` |
 | `clingo` | code or a file, an optional instance | status, seconds, ground rules, clingo's messages, up to 3 answer sets (the optimal ones when the code optimizes) |
 | `search_templates` | keywords | the 8 library templates closest by embedding, prefixed `@dumbo/`, and how to adapt their arguments |
-| `think` | a question | the conclusions of a call with reasoning on the conversation so far |
 
 **Whole files.** `cat` gives a file whole, up to 20,000 characters (about 6,000 tokens). Only a large instance is longer: the largest of the benchmarks has 196,530 characters, the median 354. `cat` then gives its first lines, cut at a line, and says how long the file is:
 
@@ -886,7 +874,7 @@ Why: the run v3l (qwen3.8:27b, 2026-12-09) was stopped for its cost (ball_sort 2
 | `MAX_TOKENS` | 8192 | tokens of one LLM answer, reasoning included (0: no limit) |
 | `RESULT_CHARS` / `CAT_CHARS` | 6000 / 20000 | a tool result is cut at this length / `cat` gives a file whole up to this |
 | `TOOL_GROUND` / `TOOL_SOLVE` | 30 / 30 | seconds of grounding / of solving of the tool `clingo` |
-| `THINK` / `TEMPERATURE` / `TOP_P` / `TOP_K` / `SEED` | `true` / 0.6 / 0.95 / 20 / 0 | reasoning of the decomposer, checker and test generator (the agent reasons only with `think`); sampling |
+| `THINK` / `TEMPERATURE` / `TOP_P` / `TOP_K` / `SEED` | `true` / 0.6 / 0.95 / 20 / 0 | reasoning of the decomposer, checker and test generator (the agent does not reason); sampling |
 | `VOTE_THINK` | `low` | reasoning of the votes (best plan, difficulty): `low` keeps gpt-oss's short; `false`: none |
 | `NUM_CTX` | 32768 | context size of Ollama, in tokens |
 | `LLM_CACHE` | `off` | no cache; an SQLite file (`cache/llm.sqlite`) turns it on |

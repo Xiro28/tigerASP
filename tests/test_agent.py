@@ -165,9 +165,8 @@ def test_every_message_is_a_tool_or_the_answer_with_its_next_step(folder):
     llm = FakeLLM()
     Agent(folder, llm).solve()
     analyze, plan, write = (llm.schemas[k]["anyOf"] for k in (0, 1, 2))
-    tools = ["ls", "cat", "grep", "echo", "time", "clingo", "search_templates", "think"]
-    assert [o["properties"]["tool"]["const"] for o in analyze] == tools[:-1]  # ANALYZE: only commands, no think
-    assert any("think is not available in this step" in a for a in llm.asked)
+    tools = ["ls", "cat", "grep", "echo", "time", "clingo", "search_templates"]
+    assert [o["properties"]["tool"]["const"] for o in analyze] == tools  # ANALYZE: only commands
     assert analyze[0]["properties"]["next_step"]["enum"] == ["ANALYZE", "PLAN"]
     assert plan[-1]["required"] == ["tool", "next_step", "plan"] and plan[0]["properties"]["next_step"]["enum"] == ["PLAN"]
     assert [o["properties"]["tool"]["const"] for o in write] == tools + ["answer"]
@@ -436,47 +435,22 @@ def test_after_the_limit_of_tool_calls_only_the_answer(folder, monkeypatch):
     assert [o["properties"]["tool"]["const"] for o in llm.schemas[-1]["anyOf"]] == ["answer"]
 
 
-class ThinkingLLM(FakeLLM):
-    """The agent calls think after the move to WRITE; the reasoning flag of every call is recorded."""
-
-    def __init__(self):
-        super().__init__()
-        self.thinks, self.sent = [], []
-
-    def chat(self, messages, tools, think=None, schema=None):
-        from core.llm import without_old_reasoning
-        self.thinks.append((think, messages[-1].get("content", "")))
-        self.sent += [m for m in without_old_reasoning(messages)]
-        if messages[-1]["content"].startswith("Reason on this question"):
-            assert not schema and "which guess?" in messages[-1]["content"]
-        return super().chat(messages, tools, think, schema)
-
-    def agent(self, messages, fields):
-        if "Write the code now" in messages[-1]["content"]:
-            return call("think", "WRITE", question="which guess?")
-        if messages[-1]["content"].startswith("Result of think:"):
-            assert messages[-1]["content"] == "Result of think:\nGuess the colour of every node."
-            return answer(strategy="thought", code=RIGHT)
-        return super().agent(messages, fields)
-
-
-def test_the_agent_reasons_only_with_the_think_tool(folder):
-    llm = ThinkingLLM()
+def test_no_turn_of_the_agent_reasons(folder):
+    class Recording(FakeLLM):
+        def chat(self, messages, tools, think=None, schema=None):
+            self.thinks = getattr(self, "thinks", []) + [think]
+            return super().chat(messages, tools, think, schema)
+    llm = Recording()
     assert Agent(folder, llm).solve() == 1
-    reasoned = [text for think, text in llm.thinks if think != "false"]
-    assert len(reasoned) == 1 and reasoned[0].startswith("Reason on this question")
-    reply = next(m for m in saved(folder, 1) if m["content"].startswith("Result of think:"))
-    assert reply["thinking"] == "long reasoning"  # saved for the page
-    assert all("thinking" not in m for m in llm.sent if m["content"].startswith("Result of think:"))  # never sent again
+    assert set(llm.thinks) == {"false"} and "think" not in [c.__name__.lower() for c in loop.TOOLS]
 
 
 class RepeatingLLM(FakeLLM):
-    """Two thinks and a clingo call made twice, then the right encoding."""
+    """A clingo call made twice, then the right encoding."""
 
     def agent(self, messages, fields):
         done = sum(1 for m in messages if m["content"].startswith("Result of"))  # the echo of ANALYZE is the first
-        script = [("think", {"question": "which guess?"}), ("think", {"question": "which check?"}),
-                  ("clingo", {"code": RIGHT, "instance": "i1"}), ("clingo", {"code": RIGHT, "instance": "i1"})]
+        script = [("clingo", {"code": RIGHT, "instance": "i1"}), ("clingo", {"code": RIGHT, "instance": "i1"})]
         if done == 0:
             return super().agent(messages, fields)
         if done <= len(script):
@@ -488,7 +462,6 @@ class RepeatingLLM(FakeLLM):
 def test_a_repeated_call_is_not_run(folder):
     assert Agent(folder, RepeatingLLM()).solve() == 1
     results = [m["content"].removeprefix("Result of ").split(":\n", 1) for m in saved(folder, 1) if m["content"].startswith("Result of ")]
-    assert [c for n, c in results if n == "think"] == ["Guess the colour of every node."] * 2  # two thinks, both run
     clingo = [c for n, c in results if n == "clingo"]
     assert "status: SAT" in clingo[0] and clingo[1] == loop.SAME
 
@@ -878,18 +851,6 @@ def test_every_conversation_on_the_code_has_a_seed_of_its_own(folder):
     assert llm.seed == 0
 
 
-def test_a_reasoning_cut_by_the_limit_of_tokens_says_so(folder):
-    class CutLLM(FakeLLM):
-        max_tokens, cut = 8192, True
-
-        def chat(self, messages, tools, think=None, schema=None):
-            return {"role": "assistant", "content": "", "thinking": "first this, then that"}
-
-    result, kept = Agent(folder, CutLLM()).think(CutLLM(), [{"role": "system", "content": "s"}], "why?")
-    assert result.startswith("(your reasoning was cut at 8192 tokens") and result.endswith("first this, then that")
-    assert kept == {"thinking": "first this, then that"}
-
-
 def test_a_clingo_error_made_before_in_the_same_rule_is_shown_as_repeated(folder):
     agent = Agent(folder, FakeLLM())
     unsafe = "node(X) :- size(N), X < N."
@@ -912,14 +873,14 @@ def test_a_call_sent_as_a_native_tool_call_is_read_as_the_text():
                                                          "arguments": {"tool": "cat", "path": "problem.md", "next_step": "ANALYZE"}}}]}
     message = loop.native_call(sent)
     assert "tool_calls" not in message and message["thinking"] == "Let's read it."
-    call = loop.read(message["content"], loop.ANALYZE_TOOLS)
+    call = loop.read(message["content"], loop.TOOLS)
     assert call.tool == "cat" and call.path == "problem.md" and call.next_step == "ANALYZE"
     named = loop.native_call(sent | {"tool_calls": [{"function": {"name": "cat", "arguments": '{"path": "problem.md", "next_step": "ANALYZE"}'}}]})
-    assert loop.read(named["content"], loop.ANALYZE_TOOLS).path == "problem.md"
+    assert loop.read(named["content"], loop.TOOLS).path == "problem.md"
     assert loop.native_call({"role": "assistant", "content": '{"tool": "cat"}'})["content"] == '{"tool": "cat"}'
     # gpt-oss often leaves next_step out of a native call: it stays in the step it is in
     bare = loop.native_call(sent | {"tool_calls": [{"function": {"name": "search_templates", "arguments": {"keywords": "stack, move"}}}]}, "ANALYZE")
-    call = loop.read(bare["content"], loop.ANALYZE_TOOLS)
+    call = loop.read(bare["content"], loop.TOOLS)
     assert call.tool == "search_templates" and call.keywords == "stack, move" and call.next_step == "ANALYZE"
 
 
