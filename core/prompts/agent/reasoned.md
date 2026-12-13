@@ -1,7 +1,7 @@
 Your reasoning before this step (saved in {notes}){cut}:
 Conclusions:
 {conclusions}
-Avoid (it found these wrong: never write them, write the form it gives instead):
+To avoid (the reasoning found these wrong; it may be mistaken: try to avoid them, and check with clingo what you write instead):
 {avoid}
 Open:
 {open}

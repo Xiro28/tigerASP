@@ -193,7 +193,7 @@ In that turn the schema allows only the answer. A tool result is cut at 6,000 ch
 **The reasoning before a step, in two passes** (2026-12-13). Before each step of `REASON_STEPS` (WRITE, FIX and DEBUG; FIX since 2026-12-13), of the direct encoding, of the final one and of a subtask, the state machine makes the model reason, in two calls:
 
 1. Reasoning on, no tools, no schema, `num_predict` = `REASON_TOKENS` (8192). The message is the briefing of the step (the files of the folder, its task, its plan; in FIX and DEBUG also the code of the last encoding), what the step will ask and what to reason about (WRITE: how the plan becomes rules, and where safety or grounding may go wrong; FIX: what the error means and the change that fixes it; DEBUG: from the run, the rule at fault and the fix), and it ends with the conclusions and with what to avoid. The reasoning is kept whole, also when the limit cuts it.
-2. Reasoning off, under a schema `{"conclusions": string (1500), "avoid": string (800), "open": string (600)}`: it reads what the first call wrote and writes only what it reached: its decisions; what it found wrong or dropped on the way (syntax clingo does not accept, unsafe or too large rules, rejected ideas), each with the form chosen instead; and what it left open. It is told when the reasoning was cut.
+2. Reasoning off, under a schema `{"conclusions": string (1500), "avoid": string (800), "open": string (600)}`: it reads what the first call wrote and writes only what it reached: its decisions; what it found wrong or dropped on the way (syntax clingo does not accept, unsafe or too large rules, rejected ideas), as things to try to avoid, without stating a fix for them (the reasoning may be wrong about them: in v4j it listed `(I1 != I2 ; J1 != J2)` as the way to write an "or", which clingo rejects); and what it left open. It is told when the reasoning was cut.
 
 The result is saved in `notes/reasoning_<where>.md` and shown in the first message of the step, after the plan and before what the step asks; the first call is saved as a conversation (`NNN_<where>_reason.json`, with its reasoning).
 
@@ -201,7 +201,7 @@ The result is saved in `notes/reasoning_<where>.md` and shown in the first messa
 Your reasoning before this step (saved in notes/reasoning_direct.md), cut before its end: its conclusions may be partial:
 Conclusions:
 ...
-Avoid (it found these wrong: never write them, write the form it gives instead):
+To avoid (the reasoning found these wrong; it may be mistaken: try to avoid them, and check with clingo what you write instead):
 ...
 Open:
 ...

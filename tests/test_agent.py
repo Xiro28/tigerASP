@@ -480,7 +480,7 @@ def test_before_write_and_debug_the_model_reasons_in_two_passes(folder):
     assert [think for think, _ in llm.distills] == ["false", "false"] and "long reasoning" in llm.distills[0][1]
     shown = (folder.path / "notes" / "reasoning_direct.md").read_text()
     assert "Conclusions:\nreach/1 from start/1 along edge/2" in shown and "cut before its end" not in shown
-    assert "never write them" in shown and "not (Y=A, X=B): two literals" in shown
+    assert "try to avoid them" in shown and "not (Y=A, X=B): two literals" in shown
     step = [m for m in saved(folder, 1) if m["role"] == "user"][0]["content"]  # the conversation of the WRITE
     assert "Your reasoning before this step" in step and "reach/1 from start/1" in step
     assert step.index("Your reasoning before this step") < step.index("Write the code now")

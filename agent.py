@@ -202,8 +202,8 @@ class Distilled(BaseModel):
     """What a reasoning reached: its conclusions and what it left open."""
     conclusions: str = Field(description="the decisions the reasoning reached, concrete: predicates, rules, the fault and its fix",
                              json_schema_extra={"maxLength": 1500})
-    avoid: str = Field(description="what the reasoning found wrong or dropped: syntax clingo does not accept, unsafe or too "
-                                   "large rules, ideas it rejected, each with the form to write instead; empty when nothing",
+    avoid: str = Field(description="what the reasoning found wrong or dropped, to try to avoid (no fix stated): syntax clingo "
+                                   "does not accept, unsafe or too large rules, ideas it rejected; empty when nothing",
                        json_schema_extra={"maxLength": 800})
     open: str = Field(description="what it had not settled yet, or doubted; empty when nothing",
                       json_schema_extra={"maxLength": 600})
