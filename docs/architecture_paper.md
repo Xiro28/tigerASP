@@ -120,7 +120,7 @@ A *piece of code* is the direct encoding, one subtask, or the final encoding. Ea
   - after 3 wrong direct encodings the next state is DECOMPOSE;
   - after 5 wrong final encodings it is STOP.
 
-**Branching instead of patching.** After 2 failed attempts on one plan, the code does not keep debugging the same encoding. It takes the next plan of the vote, the most voted of those not followed yet, and restarts in WRITE with a clean context: the task, the new plan and the number of attempts, without the abandoned code or its failure list. Only when no plan is left do DEBUG and GROUND continue on the same line. This applies to the direct encoding and to the subtasks. It counters anchoring: after one or two failures the model tends to make local patches on a wrong modelling.
+**No branching to another plan.** A variant restarted the code from the next plan of the vote, with a clean context, after 2 failed attempts on one plan, to counter anchoring on a wrong modelling. It was removed: in one benchmark run it restarted 7 times, all on the direct encoding, and no restart produced a correct encoding, while it took the third attempt away from the best plan (one problem solved on the third attempt of the best plan in an earlier run ended unsolved).
 
 The state machine is two transition tables: one for what the model may name, one for where the code may go after the plan and after a run. Any move outside the tables raises an error rather than silently changing state. The direct encoding, each subtask and the final encoding all run on the same machine. They differ only in what a failed attempt means: wrong instances, failing tests, or a failure blamed on a subtask.
 
@@ -167,7 +167,7 @@ The temperature depends on the step, set per turn:
 | 4 | a state that changes over a sequence of steps, or several parts that must agree |
 | 5 | several such parts together: a state over steps with counts, reachability or an optimum depending on it |
 
-The majority level is the difficulty, the lower one on a tie. From a threshold (default 4) the problem is decomposed at once. Below it, the direct encoding is written. An earlier design asked the model whether it could write the problem directly, and the answer was almost always yes. Rating what the plan contains avoids this self-assessment bias.
+The majority level is the difficulty, the lower one on a tie. From a threshold (default 5) the problem is decomposed at once. Below it, the direct encoding is written. An earlier design asked the model whether it could write the problem directly, and the answer was almost always yes. Rating what the plan contains avoids this self-assessment bias.
 
 The chosen plan is saved as a note. The conversation is then reset: every later step on that code starts from the system prompt, the file list, the task and the plan. A new plan clears the list of failures before it.
 
@@ -303,7 +303,7 @@ It also times every tool call and every run of the code, so cost can be broken d
 |---|---|---|
 | plans per analysis | 3 | diverse plans; a vote picks one |
 | voters | 3 | for the best plan and for the difficulty |
-| decomposition threshold | 4 | difficulty (1–5) from which the problem is decomposed at once |
+| decomposition threshold | 5 | difficulty (1–5) from which the problem is decomposed at once |
 | direct attempts | 3 | wrong direct encodings before decomposing |
 | attempts (subtask, final) | 5 | wrong encodings before stopping |
 | error fixes in a row | 3 | before an error counts as a failed attempt |
@@ -313,7 +313,6 @@ It also times every tool call and every run of the code, so cost can be broken d
 | tokens per LLM answer | 8192 | reasoning included |
 | tool run limits | 30 s grounding, 30 s solving | the agent's `clingo` tool |
 | sampling | temperature 0.6, top-p 0.95, top-k 20 | per-conversation seeds; per-step overrides below |
-| failed attempts before branching to the next plan | 2 | 0: never |
 | failed attempts on one plan before DEBUG explores | 2 | |
 | temperature of WRITE and FIX | 0.25 | |
 | exploring temperature / top-k | 0.85 / 40 | plans after the first; a stuck DEBUG or GROUND |
@@ -335,7 +334,6 @@ It also times every tool call and every run of the code, so cost can be broken d
 | blame plus a new test from the failing run | a blamed subtask that still passed its old tests was rewritten blindly |
 | best encoding kept, not the last | runs ended on a final encoding worse than an earlier direct one |
 | repeated-error notice | the same unsafe rule reappeared in 10 of 18 encodings |
-| branch to the next plan after 2 failures, with a clean context | repeated DEBUG steps patched a wrong modelling locally (5 wrong final encodings in a row on two problems) |
 | low temperature to write, high to plan and to unstick | hypothesis, to be measured: one fixed temperature everywhere flattens the exploration where it is needed and adds noise where it is not |
 | a bounded thought before the code | hypothesis, to be measured: without hidden reasoning the model writes code with no diagnosis, while hidden reasoning ran past the token limit |
 | no hidden reasoning in the agent's turns | long hidden reasoning ran into the token limit and returned empty answers; as a tool, about 40% of the reasoning calls were cut and another 40% returned a tool call instead of conclusions |

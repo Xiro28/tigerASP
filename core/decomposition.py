@@ -161,9 +161,6 @@ def implement(agent, subtask: Subtask, llm, blamed: dict | None = None, procedur
         agent.folder.add_failure(f"{strategy} -> its tests fail: {failure[:600]}", "subtask", None, subtask.id)
         if attempts >= a.MAX_ATTEMPTS:
             return "STOP"
-        if not blamed and agent.branch(subtask.id):  # the next plan of its vote, without its code and its failures
-            last, problems, reading = "", "", None
-            return "WRITE"
         problems = f"Its tests fail: {failure}" + (f"\nYou said a test is wrong; {said}" if said else "")
         reading = (["ground"] if "takes more than" in failure else []) + \
                   (["debug"] if re.search(r"the test fails|clingo error", failure) else [])

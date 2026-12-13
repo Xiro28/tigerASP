@@ -5,7 +5,7 @@ tigerASP writes ASP encodings for clingo from the text of a combinatorial proble
 The specification is [docs/pipeline_v2_finale.md](docs/pipeline_v2_finale.md). The implementation, step by step with real excerpts, is [docs/pipeline.md](docs/pipeline.md); the same in Italian, for the web page, is [docs/come_funziona.md](docs/come_funziona.md).
 
 ```
-ANALYZE ─► PLAN × 3 ─► vote {"best"} ─► vote {"difficulty": 1..5} ─► from DECOMPOSE_FROM=4: B at once
+ANALYZE ─► PLAN × 3 ─► vote {"best"} ─► vote {"difficulty": 1..5} ─► from DECOMPOSE_FROM=5: B at once
                │
                └─► below: A: direct encoding ─► run on the instances ─► correct: DONE
                │ clingo error: fixed at once (ERROR_FIXES=3 in a row), not an attempt
@@ -33,7 +33,7 @@ corrects it (does not run: FIX; right: DONE; wrong: DEBUG or GROUND, an attempt;
 encodings, DECOMPOSE). The task of a step holds its procedure (no skills, no `read_skill`). In ANALYZE the model reads (commands only,
 next_step ANALYZE or PLAN) and moves to PLAN when it wants; from that one analysis `PLANS` (3) plans are written, each
 with its seed and each different from the one before it (it sees it), and a vote (`{"best": N}`) chooses the one written in `notes/<where>.md`. The direct encoding is always
-written first unless a vote on the difficulty of the plan (`{"difficulty": 1..5}`) reaches `DECOMPOSE_FROM` (4): then it decomposes at once. Every conversation on the code has its own seed (the seed + the number of the
+written first unless a vote on the difficulty of the plan (`{"difficulty": 1..5}`) reaches `DECOMPOSE_FROM` (5): then it decomposes at once. Every conversation on the code has its own seed (the seed + the number of the
 earlier ones), so every fix is sampled anew. Then the history is reset to the task and the
 plan, which stays until the code is written; never back to ANALYZE (the schema of each turn has only the steps that
 can follow; DEBUG and GROUND only after a failed attempt).
@@ -156,7 +156,7 @@ python debugger.py            # http://0.0.0.0:8502, token WEB_TOKEN
 | what | variables |
 |---|---|
 | LLM | `PROVIDER`, `MODEL_NAME`, `PROVIDER_BASE_URL` (not set: the local Ollama, when it answers), `PROVIDER_API_KEY`, `TEMPERATURE` (0.6), `TOP_P` (0.95), `TOP_K` (20), `SEED`, `THINK` (the agent does not reason; the roles that do: the decomposer, its checker, the test generator), `VOTE_THINK` (low: the votes reason briefly; false: not at all), `NUM_CTX` (32768), `LLM_TIMEOUT`, `MAX_TOKENS` (tokens of an answer, reasoning included, 8192; 0: no limit) |
-| agent | `TOOL_CALLS` (tool turns per step, 12), `MAX_CHARS` (characters of a text field of a message, 2048), `PLANS` (plans from one analysis, 3), `DIRECT_ATTEMPTS` (direct attempts before decomposing, 3), `DECOMPOSE_FROM` (difficulty of the plan that decomposes at once, 4; 6: never), `BRANCH_AFTER` (failed attempts on one plan, then the next plan of the vote from a clean start, 2; 0: never), `STUCK_AFTER` (failed attempts on one plan from which DEBUG and GROUND explore, 2), `CODE_TEMPERATURE` (WRITE and FIX, 0.25), `EXPLORE_TEMPERATURE` / `EXPLORE_TOP_K` (the plans after the first and a stuck DEBUG or GROUND, 0.85 / 40), `THOUGHT_CHARS` (the reasoning an answer writes before its code, 1000), `MAX_ATTEMPTS` (attempts of a subtask and of the final encoding, 5), `DECOMPOSER_REVIEWS` (checker rounds, 3), `DECOMPOSER_RETRIES` (3) |
+| agent | `TOOL_CALLS` (tool turns per step, 12), `MAX_CHARS` (characters of a text field of a message, 2048), `PLANS` (plans from one analysis, 3), `DIRECT_ATTEMPTS` (direct attempts before decomposing, 3), `DECOMPOSE_FROM` (difficulty of the plan that decomposes at once, 5; 6: never), `STUCK_AFTER` (failed attempts on one plan from which DEBUG and GROUND explore, 2), `CODE_TEMPERATURE` (WRITE and FIX, 0.25), `EXPLORE_TEMPERATURE` / `EXPLORE_TOP_K` (the plans after the first and a stuck DEBUG or GROUND, 0.85 / 40), `THOUGHT_CHARS` (the reasoning an answer writes before its code, 1000), `MAX_ATTEMPTS` (attempts of a subtask and of the final encoding, 5), `DECOMPOSER_REVIEWS` (checker rounds, 3), `DECOMPOSER_RETRIES` (3) |
 | cache | `LLM_CACHE` (default `off`: no cache; an SQLite file, e.g. `cache/llm.sqlite`, turns it on) |
 | template search | `EMBED_MODEL` (default `qwen3-embedding:8b`), `EMBED_URL` (default: the LLM's server) |
 | more | `ERROR_FIXES`, `TOOL_GROUND`, `TOOL_SOLVE`, `RESULT_CHARS`, `CAT_CHARS`, `CONVERSATION`, `LLM_STREAM`: the console's `help` lists them all, with default and meaning |

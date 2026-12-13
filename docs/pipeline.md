@@ -137,7 +137,7 @@ A hard problem is split into subtasks, each implemented and tested alone before 
 written directly. Answer in JSON: {"difficulty": N}, N from 1 to 5.
 ```
 
-The most voted level is the difficulty (the lower on a tie). From `DECOMPOSE_FROM` (4) the state machine goes from PLAN to DECOMPOSE, and the decomposer starts from that plan with no failed attempt; below it, to WRITE. `DECOMPOSE_FROM=6` always writes directly first. The vote is saved with `"after": "plan"` and the event says the decision:
+The most voted level is the difficulty (the lower on a tie). From `DECOMPOSE_FROM` (5) the state machine goes from PLAN to DECOMPOSE, and the decomposer starts from that plan with no failed attempt; below it, to WRITE. `DECOMPOSE_FROM=6` always writes directly first. The vote is saved with `"after": "plan"` and the event says the decision:
 
 ```
 vote 2: difficulty 4 of 5 ([4, 4, 3]): decompose
@@ -151,7 +151,7 @@ Why: on 2026-12-09 gemma4:31b, implementing a subtask of ball_sort, ran clingo w
 
 **The failures stay until the new plan.** The task of every step lists the failed attempts of its code (`Attempts done: 2. List of failures since your last plan:`), those after the last plan. A new plan drops the failures before it.
 
-**Branching to the next plan** (2026-12-12). After `BRANCH_AFTER` (2) failed attempts on one plan, the code does not go on debugging it: it takes the next plan of the vote (the plans it did not choose, by their votes, the first on a tie), writes it as the plan of the piece of code, and starts again in WRITE. The new conversation has the task, the new plan and `Attempts done: N.` only: neither the code of the plan left nor its failures. The decision is an event (`direct: 2 attempts failed on its plan: the next plan of the vote, from a clean start`). When no plan is left, DEBUG and GROUND go on as before. It holds for the direct encoding (before `DIRECT_ATTEMPTS`, which still decomposes) and for a subtask (not for a blamed one, which starts from its code); the final encoding has no plans of a vote. Why: after one or two failed attempts on one encoding the model patches its rules locally on a modelling that is wrong; in v4e crazy_frog wrote 5 final encodings and centered_door 5, all wrong, each a DEBUG of the one before.
+**No branching to the next plan** (2026-12-13). From 2026-12-12 to 2026-12-13, after 2 failed attempts on one plan the code took the next plan of the vote and started again in WRITE without the code and the failures of the plan left; it is removed, and every attempt goes on from the plan of the vote. Why: in v4f (qwen3.8:27b, `DECOMPOSE_FROM=4`) it started again 7 times, all on the direct encoding, and no new start gave a right direct encoding; it took the third attempt from the best plan: slant, solved by v4c on its third direct encoding, went to the decomposition and ended 0/10. The bench was 66/126 against 93/126 for v4c (without water_sort, which v4c did not score). `DECOMPOSE_FROM` is back to 5: with 4, 7 of the 18 problems were decomposed at once, and 3 of the 13 decomposed problems ended right.
 
 **Sampling by step** (2026-12-12). The temperature is not the same everywhere. WRITE and FIX sample at `CODE_TEMPERATURE` (0.25): the code follows the plan, a fix changes only what it needs. The plans after the first, and DEBUG or GROUND after `STUCK_AFTER` (2) failed attempts on one plan, sample at `EXPLORE_TEMPERATURE` (0.85) with top_k `EXPLORE_TOP_K` (40): they must find another way. The rest (ANALYZE, the first plan, a DEBUG not stuck, the decisions, the votes, the decomposer, the checker, the test generator) keeps `TEMPERATURE` and `TOP_K` (0.6, 20). The temperature is set per turn by the step the conversation is in.
 
@@ -881,8 +881,7 @@ Why: the run v3l (qwen3.8:27b, 2026-12-09) was stopped for its cost (ball_sort 2
 | `TOOL_CALLS` | 12 | tool calls in one step (only a new plan starts the count again) before only the answer can be written |
 | `MAX_CHARS` | 2048 | the most characters of a text field of a message (`maxLength` in the schema) |
 | `PLANS` | 3 | plans written from one analysis, each with its seed; a vote chooses the best |
-| `DECOMPOSE_FROM` | 4 | difficulty (1-5) of the direct plan from which it decomposes at once; 6: never |
-| `BRANCH_AFTER` | 2 | failed attempts on one plan; then the next plan of the vote, from a clean start (0: never) |
+| `DECOMPOSE_FROM` | 5 | difficulty (1-5) of the direct plan from which it decomposes at once; 6: never |
 | `STUCK_AFTER` | 2 | failed attempts on one plan from which DEBUG and GROUND sample at the exploring temperature |
 | `CODE_TEMPERATURE` | 0.25 | temperature of WRITE and FIX |
 | `EXPLORE_TEMPERATURE` / `EXPLORE_TOP_K` | 0.85 / 40 | sampling of the plans after the first and of a stuck DEBUG or GROUND |

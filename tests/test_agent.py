@@ -852,31 +852,11 @@ def test_every_conversation_on_the_code_has_a_seed_of_its_own(folder):
     assert llm.seed == 0
 
 
-def test_after_branch_after_failures_the_code_starts_again_from_the_next_plan(folder, monkeypatch):
+def test_failed_attempts_go_on_debugging_the_chosen_plan(folder, monkeypatch):
     monkeypatch.setattr(loop, "PLANS", 3)
-    assert Agent(folder, PlansLLM(codes=[WRONG, WRONG, RIGHT])).solve() == 3  # the vote chose plan 2: plans 1 and 3 are left
-    assert [folder.encoding_info(k)["state"] for k in (1, 2, 3)] == ["WRITE", "DEBUG", "WRITE"]
-    assert (folder.path / "notes" / "direct.md").read_text().endswith("seed 0")  # plan 1: the most voted of those left
-    assert any("2 attempts failed on its plan: the next plan of the vote" in e["text"] for e in events(folder, "decision"))
-    task = saved(folder, 3)[1]["content"]  # a clean start: the plan, no code and no failure of the plan left
-    assert task.rstrip().count("seed 0") and "seed 1" not in task
-    assert "Outcome: wrong" not in task and "F1:" not in task and "F2:" not in task and "Attempts done: 2." in task
-
-
-def test_without_a_plan_left_the_code_goes_on_debugging(folder):
-    assert Agent(folder, FakeLLM(codes=[WRONG, WRONG, RIGHT])).solve() == 3  # one plan: no branch
+    assert Agent(folder, PlansLLM(codes=[WRONG, WRONG, RIGHT])).solve() == 3  # other plans voted: no new start
     assert [folder.encoding_info(k)["state"] for k in (1, 2, 3)] == ["WRITE", "DEBUG", "DEBUG"]
-
-
-def test_a_subtask_branches_on_its_own_failures(folder):
-    agent = Agent(folder, FakeLLM())
-    agent.branches["S1"], agent.since["S1"] = ["the other plan"], 0
-    folder.add_failure("try 1 -> its tests fail", "subtask", None, "S1")
-    assert not agent.branch("S1")  # one failure: it goes on
-    folder.add_failure("try 2 -> its tests fail", "subtask", None, "S1")
-    folder.add_failure("an encoding -> wrong", "direct", 1)  # another piece of code: not counted
-    assert agent.branch("S1") and (folder.path / "notes" / "S1.md").read_text() == "the other plan"
-    assert agent.attempts("S1") == "Attempts done: 2." and not agent.branches["S1"] and not agent.branch("S1")
+    assert (folder.path / "notes" / "direct.md").read_text().endswith("seed 1")  # the plan of the vote, all along
 
 
 class SamplingLLM(PlansLLM):
@@ -889,7 +869,6 @@ class SamplingLLM(PlansLLM):
 
 def test_each_step_samples_at_its_temperature(folder, monkeypatch):
     monkeypatch.setattr(loop, "PLANS", 3)
-    monkeypatch.setattr(loop, "BRANCH_AFTER", 0)  # no branch: DEBUG gets stuck
     llm = SamplingLLM(codes=[WRONG, WRONG, RIGHT])
     llm.top_k = 20
     assert Agent(folder, llm).solve() == 3

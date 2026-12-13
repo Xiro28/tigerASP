@@ -12,8 +12,7 @@ the step the model wants next. The steps of a piece of code (direct, a subtask, 
     DECOMPOSE  subtasks as tested templates, then the final encoding (core/decomposition.py)
     DONE       right
     STOP       out of attempts: the best encoding is kept
-After BRANCH_AFTER failed attempts on one plan, the code starts again in WRITE from the next plan of the vote, without
-the code and the failures of the plan left. WRITE and FIX sample at CODE_TEMPERATURE; the plans after the first, and
+WRITE and FIX sample at CODE_TEMPERATURE; the plans after the first, and
 DEBUG or GROUND after STUCK_AFTER failures on one plan, at EXPLORE_TEMPERATURE and EXPLORE_TOP_K. An answer writes
 first its "thought" (at most THOUGHT_CHARS characters), then its code or its choice.
 Tables: MOVES (what the model may name in a conversation), AFTER_PLAN and AFTER_RUN (where the state machine of
@@ -57,8 +56,7 @@ TOOL_GROUND = int(env("TOOL_GROUND", "30"))  # seconds of grounding of a run of 
 TOOL_SOLVE = int(env("TOOL_SOLVE", "30"))  # seconds of solving of a run of the tools
 MAX_CHARS = int(env("MAX_CHARS", "2048"))  # characters of a text field of a message
 PLANS = int(env("PLANS", "3"))  # plans from one analysis; a vote chooses the best
-DECOMPOSE_FROM = int(env("DECOMPOSE_FROM", "4"))  # difficulty (1-5) of the direct plan from which it decomposes at once (6: never)
-BRANCH_AFTER = int(env("BRANCH_AFTER", "2"))  # failed attempts on one plan; then the next plan of its vote, from a clean start (0: never)
+DECOMPOSE_FROM = int(env("DECOMPOSE_FROM", "5"))  # difficulty (1-5) of the direct plan from which it decomposes at once (6: never)
 STUCK_AFTER = int(env("STUCK_AFTER", "2"))  # failed attempts on one plan from which DEBUG and GROUND sample as the plans do
 CODE_TEMPERATURE = float(env("CODE_TEMPERATURE", "0.25"))  # temperature of WRITE and FIX
 EXPLORE_TEMPERATURE = float(env("EXPLORE_TEMPERATURE", "0.85"))  # temperature of the plans after the first and of a stuck DEBUG or GROUND
@@ -283,8 +281,6 @@ class Agent:
     votes: int = VOTES
     errors: dict = field(default_factory=dict)
     since: dict = field(default_factory=dict)  # per piece of code, the failures before its last plan (not shown)
-    branches: dict = field(default_factory=dict)  # per piece of code, the plans of its vote not followed yet, the best first
-    left: dict = field(default_factory=dict)  # per piece of code, its last encoding before a branch (not shown)
 
     @cached_property
     def library(self) -> list:
@@ -335,7 +331,7 @@ class Agent:
         def attempted(k: int, result: dict) -> str | None:
             self.failed(k, result, "direct")
             if len(self.folder.failures("direct")) < DIRECT_ATTEMPTS:
-                return "WRITE" if self.branch("direct") else None
+                return None
             self.folder.event("decision", f"{DIRECT_ATTEMPTS} attempts failed: decompose")
             return "DECOMPOSE"
 
@@ -425,7 +421,6 @@ class Agent:
         notes/<where>.md; the failures shown from then on are those after it."""
         llm = llm or self.llm
         history, plans, n = self.analyzed(where, subject, llm), [], 0
-        self.branches[where] = []
         while len(plans) < PLANS and n < PLANS + ERROR_FIXES:
             n += 1
             if n > 1:  # the first plan goes on in the PLAN the analysis moved to
@@ -455,8 +450,7 @@ class Agent:
         return messages
 
     def best_plan(self, where: str, subject: str, plans: list[str], llm: LLM) -> str:
-        """The vote among the plans: the one with the most votes (the first on a tie); the others, by their votes, are
-        the branches of the piece of code."""
+        """The vote among the plans: the one with the most votes (the first on a tie)."""
         task = self.folder.problem() if where == "direct" else subject
         shown = "\n\n".join(f"### Plan {i}\n{p}" for i, p in enumerate(plans, 1))
         question = prompt("agent", "vote_best_plan", task=task, count=str(len(plans)), plans=shown)
@@ -464,21 +458,7 @@ class Agent:
             found = choose(llm, self.voter(), question, "best", len(plans), self.votes)
         n = self.folder.add_vote(found | {"after": "plans", "where": where, "plans": plans})
         self.folder.event("vote", f"vote {n}: {where}, plan {found['decision']} of {len(plans)} ({found['answers']})")
-        ranked = sorted(found["counts"], key=lambda k: (-found["counts"][k], k))
-        self.branches[where] = [plans[k - 1] for k in ranked if k != found["decision"]]
         return plans[found["decision"] - 1]
-
-    def branch(self, where: str) -> bool:
-        """After BRANCH_AFTER failed attempts on its plan, the next plan of its vote, when there is one: written as its
-        plan, and the code starts again from it, without the failures and the code of the plan left (True)."""
-        failed = len(self.failures_of(where)) - self.since.get(where, 0)
-        if not BRANCH_AFTER or failed < BRANCH_AFTER or not self.branches.get(where):
-            return False
-        self.folder.write(notes_of(where), self.branches[where].pop(0))
-        self.since[where] = len(self.failures_of(where))
-        self.left[where] = max(self.written(where), default=0)
-        self.folder.event("decision", f"{where}: {failed} attempts failed on its plan: the next plan of the vote, from a clean start")
-        return True
 
     def stuck(self, where: str) -> bool:
         """STUCK_AFTER failed attempts or more on its plan."""
@@ -576,7 +556,7 @@ class Agent:
     def last_fields(self, where: str) -> dict:
         """The fields of last.md: the last encoding of a phase, when it ran with wrong results."""
         run = self.last_run(where)
-        if not run or run["status"] != "wrong" or run["encoding"] <= self.left.get(where, 0):  # nothing of a plan left
+        if not run or run["status"] != "wrong":
             return {"last": False}
         k = run["encoding"]
         return {"last": True, "path": f"encodings/encoding_{k}.lp", "run_path": f"runs/encoding_{k}.json", "report": runner.report(run)}
