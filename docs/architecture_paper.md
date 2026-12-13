@@ -84,7 +84,7 @@ The agent does not use the server's native tool-calling. Each turn is sent with 
   {"thought": "reach/1 is a closure: the start node, then one edge at a time", "tool": "answer", "next_step": "DONE",
    "strategy": "recursion on edge from start", "code": "reach(X) :- start(X).\nreach(Y) :- reach(X), edge(X,Y)."}
   ```
-- **Reasoning before a step, in two passes.** Before WRITE and DEBUG the state machine runs two calls. The first reasons freely (reasoning on, no tools, no schema, at most 6144 tokens) on the briefing of the step, with the last code in DEBUG. The second, without reasoning and under a schema, distills what the first wrote, even when cut by the limit, into `conclusions` and `open` points, which are saved as a note and shown in the step. This separates long free reasoning, which the model is trained for, from the structured turn, where a grammar and a token limit would cut it: with reasoning inside a schema-constrained turn, a reasoning that hit the limit left an empty answer.
+- **Reasoning before a step, in two passes.** Before WRITE and DEBUG the state machine runs two calls. The first reasons freely (reasoning on, no tools, no schema, at most 8192 tokens) on the briefing of the step, with the last code in DEBUG. The second, without reasoning and under a schema, distills what the first wrote, even when cut by the limit, into `conclusions` and `open` points, which are saved as a note and shown in the step. This separates long free reasoning, which the model is trained for, from the structured turn, where a grammar and a token limit would cut it: with reasoning inside a schema-constrained turn, a reasoning that hit the limit left an empty answer.
 - **Tools.** The tools are `ls`, `cat`, `grep`, `echo` (write a note or a test file), `time` (grounding and solving time of an encoding), `clingo` (run code or a file on an instance) and `search_templates` (retrieval over the library).
 - **Tool-call limit.** After 12 tool calls in a step, the schema allows only the answer.
 - **Repeated calls are not run.** A call identical to an earlier one in the step, with no file written since, is answered with a note that its result is unchanged.
@@ -318,7 +318,7 @@ It also times every tool call and every run of the code, so cost can be broken d
 | temperature of WRITE and FIX | 0.25 | |
 | exploring temperature / top-k | 0.85 / 40 | plans after the first; a stuck DEBUG or GROUND |
 | thought length | 1000 / 400 characters | the first field of an answer / of a call of clingo, echo or search_templates |
-| reasoning before WRITE and DEBUG | 6144 tokens | then distilled into conclusions and open points |
+| reasoning before WRITE and DEBUG | 8192 tokens | then distilled into conclusions and open points |
 
 ---
 
