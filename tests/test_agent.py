@@ -1015,6 +1015,7 @@ def test_the_votes_get_the_plan_and_no_tools():
 def test_the_plan_sees_every_template_of_the_library(folder):
     agent = Agent(folder, FakeLLM())
     asked = agent.decide("direct", "PLAN")
-    assert all(f'- "@dumbo/{t.name}":' in asked for t in agent.library)
+    assert all(f'- "{t.call}":' in asked for t in agent.library)
+    assert any(t.call.startswith("@lib/") for t in agent.library)  # the supplementary templates too
     assert "applied, not written" in asked and "rename its predicates" in asked
     assert "@dumbo/" not in agent.decide("direct", "ANALYZE")  # ANALYZE searches, if it wants

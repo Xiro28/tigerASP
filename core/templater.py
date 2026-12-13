@@ -72,7 +72,7 @@ def tagged(code: str, tag: str) -> str:
 
 
 def applied_templates(code: str) -> list[str]:
-    """The names of the templates an encoding applies, in order (tiger/S1, @dumbo/...)."""
+    """The names of the templates an encoding applies, in order (tiger/S1, @dumbo/..., @lib/...)."""
     return list(dict.fromkeys(CALL.findall(code)))
 
 
@@ -125,10 +125,16 @@ def unended_calls(code: str) -> str:
 def expanded_call(call: str, templates: dict[str, str]) -> tuple[str, str]:
     """One __apply_template__ call expanded by dumbo-asp, and why it cannot be ("" when it can)."""
     name = CALL.match(call).group(1)
-    if not name.startswith("@dumbo/") and name not in templates:
+    if name.startswith("@lib/"):
+        from core.library import supplementary_template  # imported here: core.library imports what imports this file
+        if (defined := supplementary_template(name)) is None:
+            return "", f"there is no template {name} in the library (search_templates shows them)"
+    elif not name.startswith("@dumbo/") and name not in templates:
         return "", f"there is no template {name} (the templates of the folder: {', '.join(templates) or 'none'})"
+    else:
+        defined = templates.get(name, "")
     try:
-        rules = DumboTemplate.expand_program(SymbolicProgram.parse(templates.get(name, "") + call), register_templates=False)
+        rules = DumboTemplate.expand_program(SymbolicProgram.parse(defined + call), register_templates=False)
     except Exception as e:  # noqa: BLE001 - what dumbo-asp says is an error of the encoding
         said = str(e).splitlines()[0][:300] if str(e) else type(e).__name__
         if "no nesting" in said:
@@ -167,5 +173,5 @@ def located(error: str, code: str, templates: dict[str, str]) -> tuple[str, list
 
 
 def origin_of(call: str) -> str:
-    """The origin of the rules of a call: S1 for tiger/S1, the library template's name for @dumbo/<name>."""
-    return CALL.match(call).group(1).removeprefix("tiger/").removeprefix("@dumbo/")
+    """The origin of the rules of a call: S1 for tiger/S1, the library template's name for @dumbo/<name> and @lib/<name>."""
+    return CALL.match(call).group(1).removeprefix("tiger/").removeprefix("@dumbo/").removeprefix("@lib/")

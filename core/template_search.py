@@ -25,7 +25,7 @@ _lock = threading.Lock()
 def catalogue(templates: list) -> str:
     """The templates as the decomposer sees them: name, description, and the predicates read and defined in the form
     of the template's code (assign((Row,Col),Value): 2 arguments, the first a pair)."""
-    return "\n".join(f'- "{t.name}": {t.description} Reads {written(t, t.inputs)}; defines {written(t, t.outputs)}.' for t in templates)
+    return "\n".join(f'- "{getattr(t, "call", t.name)}": {t.description} Reads {written(t, t.inputs)}; defines {written(t, t.outputs)}.' for t in templates)
 
 
 def written(template, signatures: list[str]) -> str:

@@ -181,7 +181,8 @@ def code_answer(fields: dict):
 
 def implement_text(agent, subtask: Subtask, last: str, problems: str, blamed: dict | None = None) -> str:
     """The task of a step on a subtask: interface, library templates, tests, attempts, last code, blame."""
-    library = {"library": bool(subtask.templates), "names": ", ".join(subtask.templates)}
+    calls = {t.name: t.call for t in agent.library}  # the names as they are applied (@dumbo/..., @lib/...)
+    library = {"library": bool(subtask.templates), "names": ", ".join(f'"{calls.get(n, n)}"' for n in subtask.templates)}
     tests = "\n".join(f"- {test_text(t)}" for t in runnable_tests(subtask)[0] or subtask.tests) or "(none)"
     return prompt("agent", "implement", id=subtask.id, goal=subtask.goal, description=subtask.description,
                   inputs=", ".join(subtask.inputs) or "none", outputs=", ".join(subtask.outputs) or "none (a constraint)",

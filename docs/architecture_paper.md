@@ -56,7 +56,7 @@ problem text + example instances
 | **Decomposer** | splits the problem into subtasks with their interfaces and wiring; may consult the template library | on |
 | **Decomposition checker** | reviews each subtask alone, then the whole decomposition; may return a corrected one | on |
 | **Test generator** | writes unit tests for a subtask from its description alone; re-checks a test the agent disputes | on |
-| **Template library** | 30 tested ASP templates (graph closures, reachability, orderings, puzzles, ...) retrievable by embedding similarity | – |
+| **Template library** | 30 tested ASP templates of dumbo-asp (graph closures, reachability, orderings, puzzles, ...) and 21 supplementary ones, common modelling patterns from ASP textbooks and guides, each citing its source (generate-and-test assignments, graph problems, grid adjacency, STRIPS-style change, resources and optimization); retrievable by embedding similarity | – |
 | **Template engine** | expands template applications into plain ASP with fresh local names (dumbo-asp) | – |
 | **Runner** | runs clingo on instances, compares with the expected outputs, and produces the diagnostics | – |
 | **State machine** | holds the legal moves between steps and runs the step actions | – |
@@ -332,6 +332,7 @@ It also times every tool call and every run of the code, so cost can be broken d
 | several plans, each asked to differ from the previous | under a grammar, the same seed-varied prompt produced nearly identical plans |
 | difficulty rated on what the plan contains | asked whether it could write the problem directly, the model nearly always said yes |
 | wiring written by the decomposer and checked in code | final encodings passed templates predicates of the wrong arity, so the templates' rules silently never fired |
+| supplementary templates taken from textbooks and guides, each citing its source, switchable off | dumbo-asp's library has none of the generate-and-test patterns most encodings start from; taking them from external sources, not from the benchmark problems, keeps the library general, and the switch allows the ablation with and without them |
 | the wiring cannot be redefined | the model re-solved the whole problem beside the templates |
 | blame plus a new test from the failing run | a blamed subtask that still passed its old tests was rewritten blindly |
 | best encoding kept, not the last | runs ended on a final encoding worse than an earlier direct one |

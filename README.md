@@ -66,7 +66,7 @@ A subtask never defines what it reads (a state: `state/3` in, `next/3` out). A t
 | `core/template_test_generator.py` | the tests of a subtask (the template designer of v1) |
 | `core/validate.py`, `core/asp.py` | clingo checks and runs with limits |
 | `core/llm.py`, `core/conversation.py` | LLM calls (Ollama or OpenAI-compatible, structured output, SQLite cache); the native tool turns of the decomposer and the test generator |
-| `core/template_search.py`, `core/library/` | the library of templates and its search by embeddings |
+| `core/template_search.py`, `core/library/` | the library of templates (dumbo-asp's, `@dumbo/`; the supplementary ones from ASP textbooks, `@lib/`) and its search by embeddings |
 | `core/prompts/<role>/` | the prompts: `agent/`, `decomposer/`, `decomposer_checker/`, `template_test_generator/`, `clingo.md` |
 
 ## The problem folder

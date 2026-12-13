@@ -1,0 +1,212 @@
+# Supplementary templates: common modelling patterns of ASP, written for tigerASP (2026-12-13) from textbooks and guides,
+# applied as "@lib/<name>". Each names its source: where the pattern is a standard example or idiom.
+#   [Potassco]  M. Gebser, R. Kaminski, B. Kaufmann, M. Lindauer, M. Ostrowski, J. Romero, T. Schaub, S. Thiele,
+#               Potassco User Guide (2019), https://potassco.org/guide/
+#   [ASiP]      M. Gebser, R. Kaminski, B. Kaufmann, T. Schaub, Answer Set Solving in Practice, Morgan & Claypool (2012)
+#   [Lifschitz] V. Lifschitz, Answer Set Programming, Springer (2019)
+#   [Primer]    T. Eiter, G. Ianni, T. Krennwallner, Answer Set Programming: A Primer, Reasoning Web (2009)
+#   [AIMag]     M. Gebser, T. Schaub, Modeling and Language Extensions, AI Magazine 37(3) (2016)
+# The code follows the generate-define-test methodology of these sources; local predicates start with __ (renamed at
+# every application). Tests: core/library/supplementary_tests.yaml.
+
+# ---------------------------------------------------------------- generate: assignments and subsets
+
+- name: assign exactly one value
+  source: "[Potassco] choice rules with cardinality bounds (the generate part of graph colouring); [ASiP] generate-and-test"
+  description: Guess, for every element (`element/1`), exactly one value (`value/1`); the assignment is `assign/2`
+    (element, value). Two elements may get the same value.
+  code: |
+    1 = { assign(E,V): value(V) } :- element(E).
+
+- name: assign distinct values
+  source: "[Lifschitz] injective functions with choice rules and constraints; [Primer] guess and check"
+  description: Guess, for every element (`element/1`), exactly one value (`value/1`), no two elements with the same value
+    (an injective assignment); the assignment is `assign/2` (element, value).
+  code: |
+    1 = { assign(E,V): value(V) } :- element(E).
+    :- value(V); 2 <= #count { E: assign(E,V) }.
+
+- name: bijection
+  source: "[Lifschitz] permutations as one-to-one correspondences; [ASiP] Hamiltonian cycle (each node one successor and one predecessor)"
+  description: Guess a one-to-one correspondence between the elements (`element/1`) and the positions (`position/1`), as
+    `assign/2` (element, position); unsatisfiable when they are not as many.
+  code: |
+    1 = { assign(E,P): position(P) } :- element(E).
+    1 = { assign(E,P): element(E) } :- position(P).
+
+- name: subset with bounded size
+  source: "[Potassco] cardinality constraints and #count aggregates"
+  description: Guess a subset (`chosen/1`) of the elements (`element/1`) with at least `min_size/1` and at most
+    `max_size/1` elements (each bound only when given).
+  code: |
+    { chosen(E): element(E) }.
+    :- min_size(M); #count { E: chosen(E) } < M.
+    :- max_size(M); #count { E: chosen(E) } > M.
+
+- name: order respecting precedences
+  source: "[Lifschitz] ordering and sequencing with constraints; [Potassco] bijections with cardinality bounds"
+  description: Guess a total order of the elements (`element/1`) as positions 1..N (`position/2`, element, position)
+    such that X comes before Y for every precedence `before/2` (X, Y); unsatisfiable when the precedences form a cycle.
+  code: |
+    __slot(1..N) :- N = #count { E: element(E) }.
+    1 = { position(E,P): __slot(P) } :- element(E).
+    1 = { position(E,P): element(E) } :- __slot(P).
+    :- before(X,Y); position(X,PX); position(Y,PY); PX >= PY.
+
+# ---------------------------------------------------------------- graphs
+
+- name: graph colouring
+  source: "[Potassco] graph colouring, the guide's introductory example; [Primer] 3-colourability"
+  description: Guess a colour (`colour/1`) for every node (`node/1`), as `coloured/2` (node, colour), such that the two
+    ends of every link (`link/2`) have different colours.
+  code: |
+    1 = { coloured(N,C): colour(C) } :- node(N).
+    :- link(X,Y); coloured(X,C); coloured(Y,C).
+
+- name: hamiltonian cycle
+  source: "[Potassco] Hamiltonian cycle and traveling salesperson; [ASiP] Hamiltonian cycle; [AIMag] traveling salesperson"
+  description: Guess a directed cycle that visits every node (`node/1`) exactly once along the links (`link/2`), as its
+    links `cycle/2` (from, to).
+  code: |
+    1 = { cycle(X,Y): link(X,Y) } :- node(X).
+    1 = { cycle(X,Y): link(X,Y) } :- node(Y).
+    __start(X) :- X = #min { Y: node(Y) }.
+    __reach(X) :- __start(X).
+    __reach(Y) :- __reach(X); cycle(X,Y).
+    :- node(X); not __reach(X).
+
+- name: hamiltonian path
+  source: "[Primer] Hamiltonian path; [Lifschitz] Hamiltonian cycles and paths"
+  description: Guess a directed path that visits every node (`node/1`) exactly once along the links (`link/2`), as its
+    links `path/2` (from, to) and its first node `first/1`.
+  code: |
+    { path(X,Y): link(X,Y), X != Y }.
+    :- node(X); #count { Y: path(X,Y) } > 1.
+    :- node(Y); #count { X: path(X,Y) } > 1.
+    __entered(Y) :- path(_,Y).
+    first(X) :- node(X); not __entered(X).
+    :- #count { X: first(X) } != 1.
+    __reach(X) :- first(X).
+    __reach(Y) :- __reach(X); path(X,Y).
+    :- node(X); not __reach(X).
+
+- name: independent set
+  source: "[Lifschitz] independent sets; [Primer] guess and check on graphs"
+  description: Guess a set of nodes (`independent/1`, among `node/1`) no two of which are joined by a link (`link/2`).
+  code: |
+    { independent(N): node(N) }.
+    :- link(X,Y); independent(X); independent(Y).
+
+- name: vertex cover
+  source: "[Lifschitz] vertex covers; [Primer] guess and check on graphs"
+  description: Guess a set of nodes (`cover/1`, among `node/1`) that contains at least one end of every link (`link/2`).
+  code: |
+    { cover(N): node(N) }.
+    :- link(X,Y); not cover(X); not cover(Y).
+
+- name: clique
+  source: "[Lifschitz] cliques; [Potassco] generate-and-test"
+  description: Guess a set of nodes (`clique/1`, among `node/1`) every two of which are joined by a link (`link/2`, in
+    either direction).
+  code: |
+    { clique(N): node(N) }.
+    :- clique(X); clique(Y); X < Y; not link(X,Y); not link(Y,X).
+
+- name: matching
+  source: "[Lifschitz] matchings; [Potassco] #count aggregates"
+  description: Guess a set of links (`matched/2`, among `link/2`) no two of which share a node.
+  code: |
+    { matched(X,Y): link(X,Y), X != Y }.
+    :- node(N); #count { Y,out: matched(N,Y); Y,in: matched(Y,N) } > 1.
+
+- name: distances from the start
+  source: "[Potassco] recursive rules and #min aggregates; [ASiP] reachability"
+  description: Compute the number of links (`link/2`) on a shortest path from the start node(s) (`start/1`) to every
+    node (`node/1`) reached, as `distance/2` (node, distance); nodes not reached have none.
+  code: |
+    __bound(N) :- N = #count { X: node(X) }.
+    __dist(X,0) :- start(X).
+    __dist(Y,D+1) :- __dist(X,D); link(X,Y); __bound(B); D < B.
+    distance(X,D) :- __dist(X,_); D = #min { E: __dist(X,E) }.
+
+# ---------------------------------------------------------------- grids
+
+- name: grid adjacency (4 neighbours)
+  source: "[Potassco] grid puzzles; [Lifschitz] cells of a grid and their neighbours"
+  description: Compute the orthogonally adjacent cells (up, down, left, right) of a grid (`grid/2`, row and column), as
+    `adjacent/2` between cells written as pairs (adjacent((R,C),(R2,C2))).
+  code: |
+    __delta(-1,0). __delta(1,0). __delta(0,-1). __delta(0,1).
+    adjacent((R,C),(R2,C2)) :- grid(R,C); __delta(DR,DC); R2 = R+DR; C2 = C+DC; grid(R2,C2).
+
+- name: grid adjacency (8 neighbours)
+  source: "[Potassco] grid puzzles; [Lifschitz] cells of a grid and their neighbours"
+  description: Compute the adjacent cells of a grid (`grid/2`, row and column), diagonals included, as `adjacent/2`
+    between cells written as pairs (adjacent((R,C),(R2,C2))).
+  code: |
+    __delta(DR,DC) :- DR = -1..1; DC = -1..1; (DR,DC) != (0,0).
+    adjacent((R,C),(R2,C2)) :- grid(R,C); __delta(DR,DC); R2 = R+DR; C2 = C+DC; grid(R2,C2).
+
+# ---------------------------------------------------------------- actions and change
+
+- name: one action per step
+  source: "[Lifschitz] planning: actions at each time step; [Potassco] Towers of Hanoi and planning with a horizon"
+  description: Compute the steps 1..H of a horizon (`horizon/1`, H) as `step/1`, and guess exactly one action
+    (`action/1`) at each step, as `occurs/2` (action, step).
+  code: |
+    step(1..H) :- horizon(H).
+    1 = { occurs(A,T): action(A) } :- step(T).
+
+- name: STRIPS state transition
+  source: "[Lifschitz] the commonsense law of inertia and STRIPS-like action descriptions; [Potassco] planning encodings"
+  description: Compute the fluents that hold at each time 0..H (`holds/2`, fluent, time) from the initial fluents
+    (`init/1`) and the actions that occur (`occurs/2`, action, step 1..H), with STRIPS effects (`add/2` and `del/2`,
+    action, fluent) and inertia; an action needs its preconditions (`pre/2`, action, fluent) at the time before it, and
+    the goal fluents (`goal/1`) must hold at the horizon (`horizon/1`, H). An add wins over a del of the same action.
+  code: |
+    __time(0..H) :- horizon(H).
+    holds(F,0) :- init(F).
+    holds(F,T) :- occurs(A,T); add(A,F).
+    holds(F,T) :- holds(F,T-1); __time(T); T > 0; not __deleted(F,T).
+    __deleted(F,T) :- occurs(A,T); del(A,F).
+    :- occurs(A,T); pre(A,F); not holds(F,T-1).
+    :- goal(F); horizon(H); not holds(F,H).
+
+# ---------------------------------------------------------------- resources and optimization
+
+- name: knapsack
+  source: "[Potassco] #sum aggregates and #maximize statements"
+  description: Guess a set of items (`chosen/1`, the items of `weight/2`) whose weights (`weight/2`, item, weight) sum
+    to at most the capacity (`capacity/1`), with the largest sum of values (`value/2`, item, value).
+  code: |
+    { chosen(I): weight(I,_) }.
+    :- capacity(C); #sum { W,I: chosen(I), weight(I,W) } > C.
+    #maximize { V,I: chosen(I), value(I,V) }.
+
+- name: bin packing
+  source: "[Potassco] #sum aggregates in constraints; [ASiP] generate-and-test with aggregates"
+  description: Guess a bin (`bin/1`) for every item of `size/2` (item, size), as `in_bin/2` (item, bin), such that the
+    sizes in each bin sum to at most the capacity (`capacity/1`).
+  code: |
+    1 = { in_bin(I,B): bin(B) } :- size(I,_).
+    :- bin(B); capacity(C); #sum { S,I: in_bin(I,B), size(I,S) } > C.
+
+- name: minimum set cover
+  source: "[Lifschitz] set cover; [Potassco] #minimize statements"
+  description: Guess sets (`selected/1`, among the sets of `member/2`, set, element) that together contain every element
+    (`element/1`), as few as possible.
+  code: |
+    { selected(S): member(S,_) }.
+    __covered(E) :- selected(S); member(S,E).
+    :- element(E); not __covered(E).
+    #minimize { 1,S: selected(S) }.
+
+- name: no overlap on one resource
+  source: "[Potassco] scheduling with integer variables over time; [AIMag] modeling with aggregates"
+  description: Guess a start time (`starts_at/2`, task, time 0..H) for every task of `duration/2` (task, duration), such
+    that every task ends by the horizon (`horizon/1`, H) and no two tasks overlap in time.
+  code: |
+    __slot(0..H) :- horizon(H).
+    1 = { starts_at(T,S): __slot(S) } :- duration(T,_).
+    :- starts_at(T,S); duration(T,D); horizon(H); S + D > H.
+    :- starts_at(T1,S1); starts_at(T2,S2); T1 < T2; duration(T1,D1); duration(T2,D2); S1 < S2 + D2; S2 < S1 + D1.

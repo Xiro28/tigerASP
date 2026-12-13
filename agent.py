@@ -43,7 +43,7 @@ from core.fsm import FSM, State
 from support import progress, runner
 from core.asp import run_limited, shorten, strip_think
 from core.folder import FRAMEWORK, INPUTS, Folder
-from core.library import load_library
+from core.library import load_libraries
 from core.llm import LLM, ROOT, env, prompt
 from core.template_search import DESCRIPTION as SEARCH, Search, catalogue
 from core.templater import applied_templates, expand, located, unwrapped
@@ -71,6 +71,7 @@ REASON_STEPS = tuple(s for s in env("REASON_STEPS", "WRITE,FIX,DEBUG").replace("
 REASON_TOKENS = int(env("REASON_TOKENS", "8192"))  # tokens of that reasoning (then it is cut, and what it wrote is distilled)
 MODELS, ATOMS = 3, 80  # answer sets shown by the tool clingo, atoms shown of each
 LIBRARY = ROOT / "core" / "library" / "templates.yaml"
+SUPPLEMENTARY = env("LIBRARY_SUPPLEMENTARY", "on") != "off"  # the supplementary templates (@lib/) too ("off": dumbo-asp's only)
 WORK = ("ANALYZE", "PLAN", "WRITE", "FIX", "DEBUG", "GROUND")  # the steps a tool call can move to
 CODE = ("WRITE", "FIX", "DEBUG", "GROUND")  # the steps that write code
 
@@ -316,7 +317,7 @@ class Agent:
     @cached_property
     def library(self) -> list:
         """The templates of the library."""
-        return load_library(LIBRARY)
+        return load_libraries(LIBRARY, SUPPLEMENTARY)
 
     @cached_property
     def search(self) -> Search:
@@ -596,7 +597,7 @@ class Agent:
         """The keywords searched in a phase, when none of its encodings applies a library template."""
         mine = [self.folder.encoding_info(k) for k in self.folder.encodings()]
         mine = [i for i in mine if i.get("phase") == where]
-        if any(t.startswith("@dumbo/") for i in mine for t in i.get("templates", [])):
+        if any(t.startswith(("@dumbo/", "@lib/")) for i in mine for t in i.get("templates", [])):
             return []
         calls = [read(m.get("content") or "", [SearchTemplates]) for i in mine if i.get("conversation")
                  for m in self.folder.read(i["conversation"]) or [] if m.get("role") == "assistant"]
@@ -877,16 +878,11 @@ class Agent:
 
     def tool_search_templates(self, keywords: str) -> str:
         found = self.search(keywords)
-        return dumbo_names(found) + ADAPT if found.startswith("- ") else found
+        return found + ADAPT if found.startswith("- ") else found
 
     def catalogue(self) -> str:
         """Every template of the library, as search_templates shows them (PLAN sees them all)."""
-        return dumbo_names(catalogue(self.library))
-
-
-def dumbo_names(text: str) -> str:
-    """Templates of the catalogue named as they are applied: "@dumbo/<name>"."""
-    return re.sub(r'^- "', '- "@dumbo/', text, flags=re.M)
+        return catalogue(self.library)
 
 
 # ---------------------------------------------------------------- the procedures of a step

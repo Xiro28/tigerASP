@@ -1,10 +1,13 @@
-"""The library of templates (core/library/templates.yaml): the decomposer finds them with search_templates and names
-those that implement a subtask. Each has dumbo-asp's tests (core/library/tests.yaml, read on its own predicates:
-dumbo_test) or tests written for tigerASP; a subtask applying one template alone runs them, renamed."""
+"""The library of templates (core/library/templates.yaml, dumbo-asp's, applied as "@dumbo/<name>"; and
+core/library/supplementary.yaml, common patterns of ASP from textbooks and guides, applied as "@lib/<name>"): the
+decomposer finds them with search_templates and names those that implement a subtask. Each has dumbo-asp's tests
+(core/library/tests.yaml, read on its own predicates: dumbo_test) or tests written for tigerASP
+(core/library/supplementary_tests.yaml for the supplementary ones); a subtask applying one template alone runs them,
+renamed."""
 
 import re
 from dataclasses import dataclass, field
-from functools import cached_property
+from functools import cache, cached_property
 from pathlib import Path
 
 import yaml
@@ -22,6 +25,13 @@ class Template:
     description: str
     code: str
     tests: list[dict] = field(default_factory=list)  # its dumbo-asp tests, on its own predicates (template_test)
+    prefix: str = "@dumbo/"  # what its name is applied with: "@dumbo/" (dumbo-asp's), "@lib/" (supplementary)
+    source: str = ""  # where its pattern comes from (the supplementary ones)
+
+    @property
+    def call(self) -> str:
+        """Its name as __apply_template__ takes it."""
+        return self.prefix + self.name
 
     @cached_property
     def outputs(self) -> list[str]:
@@ -35,14 +45,35 @@ class Template:
         return sorted(s for s in info.used - info.heads if not s.startswith("__"))
 
 
-def load_library(path: Path) -> list[Template]:
-    """The templates of a library file, each with its tests (tests.yaml next to it)."""
-    templates = [Template(e["name"], e["description"], e["code"]) for e in yaml.safe_load(path.read_text(encoding="utf-8"))]
-    found = path.parent / "tests.yaml"
+SUPPLEMENTARY = Path(__file__).resolve().parent / "library" / "supplementary.yaml"  # the supplementary templates
+
+
+def load_library(path: Path, prefix: str = "@dumbo/", tests: str = "tests.yaml") -> list[Template]:
+    """The templates of a library file, applied with prefix, each with its tests (the file tests next to it)."""
+    templates = [Template(e["name"], e["description"], e["code"], prefix=prefix, source=e.get("source", ""))
+                 for e in yaml.safe_load(path.read_text(encoding="utf-8"))]
+    found = path.parent / tests
     tests = yaml.safe_load(found.read_text(encoding="utf-8")) if found.exists() else []
     for t in templates:
         t.tests = [template_test(t, test) for test in tests if test["template"] == t.name]
     return templates
+
+
+def load_libraries(path: Path, supplementary: bool = True) -> list[Template]:
+    """dumbo-asp's templates (path), and the supplementary ones ("@lib/") when supplementary."""
+    return load_library(path) + (load_library(SUPPLEMENTARY, "@lib/", "supplementary_tests.yaml") if supplementary else [])
+
+
+@cache
+def supplementary_codes() -> dict[str, str]:
+    """The code of each supplementary template, by its name as applied ("@lib/<name>")."""
+    return {f"@lib/{e['name']}": e["code"] for e in yaml.safe_load(SUPPLEMENTARY.read_text(encoding="utf-8"))}
+
+
+def supplementary_template(call: str) -> str | None:
+    """A supplementary template as dumbo-asp reads it, defined in the program that applies it (None: no such one)."""
+    code = supplementary_codes().get(call)
+    return None if code is None else f'__template__("{call}").\n{code.rstrip()}\n__end__.\n'
 
 
 def template_test(template: Template, test: dict) -> dict:
@@ -56,7 +87,7 @@ def template_test(template: Template, test: dict) -> dict:
 def dumbo_test(template: Template, test: dict) -> dict:
     """A dumbo-asp test on the template's own predicates: the facts of its inputs, from the test program without the
     call, renamed back; what it expects on its outputs."""
-    call = re.search(rf'__apply_template__\(\s*"@dumbo/{re.escape(template.name)}"(.*?)\)\s*\.', test["program"], re.S)
+    call = re.search(rf'__apply_template__\(\s*"{re.escape(template.call)}"(.*?)\)\s*\.', test["program"], re.S)
     pairs = dict(PAIR.findall(call.group(1)))
     setup = DumboTemplate.expand_program(SymbolicProgram.parse(test["program"].replace(call.group(0), "")))
     model = run(str(setup))["answers"][0]
