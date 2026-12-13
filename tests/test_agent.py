@@ -75,6 +75,8 @@ class FakeLLM:
     def ask(self, system, user, think=None, schema=None):
         self.calls += 1
         self.asked.append(user)
+        if schema and "conclusions" in schema["properties"]:  # the distillation of a reasoning
+            return json.dumps({"conclusions": "reach/1 from start/1 along edge/2", "open": ""})
         if schema:
             return json.dumps({"difficulty": self.difficulty} if "difficulty" in schema["properties"] else {"best": 1})
         return "OK"  # the checker of the decomposition, on each subtask alone
@@ -168,14 +170,21 @@ def test_every_message_is_a_tool_or_the_answer_with_its_next_step(folder):
     tools = ["ls", "cat", "grep", "echo", "time", "clingo", "search_templates"]
     assert [o["properties"]["tool"]["const"] for o in analyze] == tools  # ANALYZE: only commands
     assert analyze[0]["properties"]["next_step"]["enum"] == ["ANALYZE", "PLAN"]
-    assert plan[-1]["required"] == ["tool", "next_step", "plan"] and plan[0]["properties"]["next_step"]["enum"] == ["PLAN"]
+    assert plan[-1]["required"] == ["thought", "tool", "next_step", "plan"] and plan[0]["properties"]["next_step"]["enum"] == ["PLAN"]
     assert [o["properties"]["tool"]["const"] for o in write] == tools + ["answer"]
-    assert all(o["required"][:2] == ["tool", "next_step"] for o in write)
-    assert write[-1]["required"] == ["tool", "next_step", "thought", "strategy", "code"]
-    assert list(write[-1]["properties"])[2:5] == ["thought", "strategy", "code"]  # the thought first, then the code
+    thinking = ["echo", "clingo", "search_templates", "answer"]  # ls, cat, grep and time only read: no thought
+    for o in analyze + write:
+        name = o["properties"]["tool"]["const"]
+        assert (o["required"][:3] == ["thought", "tool", "next_step"] and list(o["properties"])[0] == "thought") == (name in thinking)
+        assert o["required"][:2] == ["tool", "next_step"] or name in thinking
+    clingo = next(o for o in write if o["properties"]["tool"]["const"] == "clingo")
+    assert clingo["properties"]["thought"]["maxLength"] == loop.TOOL_THOUGHT_CHARS  # a tool call: a short thought
+    assert write[-1]["required"] == ["thought", "tool", "next_step", "strategy", "code"]
+    assert list(write[-1]["properties"])[:5] == ["thought", "tool", "next_step", "strategy", "code"]  # the thought first of all
     assert write[0]["properties"]["next_step"]["enum"] == ["WRITE", "FIX", "DONE"]  # nothing wrong yet: no DEBUG, no GROUND
     system = saved(folder, 1)[0]["content"]
     assert '"next_step"' in system and '- cat: Read a whole file' in system and '"path" (optional): a folder in it' in system
+    assert 'a call of clingo, echo or search_templates start with "thought"' in system and '"thought" (optional)' not in system
 
 
 def test_once_the_plan_is_written_the_history_is_the_task_and_the_plan(folder):
@@ -436,14 +445,70 @@ def test_after_the_limit_of_tool_calls_only_the_answer(folder, monkeypatch):
     assert [o["properties"]["tool"]["const"] for o in llm.schemas[-1]["anyOf"]] == ["answer"]
 
 
+class Recording(FakeLLM):
+    """Records every chat: its reasoning setting, its schema, its limit of tokens and its messages."""
+
+    max_tokens, cut_next = 0, False
+
+    def chat(self, messages, tools, think=None, schema=None):
+        self.chats = getattr(self, "chats", []) + [(think, schema, self.max_tokens, messages)]
+        said = super().chat(messages, tools, think, schema)
+        self.cut = self.cut_next and schema is None
+        return said
+
+    def ask(self, system, user, think=None, schema=None):
+        self.distills = getattr(self, "distills", []) + ([(think, user)] if schema and "conclusions" in schema["properties"] else [])
+        return super().ask(system, user, think, schema)
+
+
 def test_no_turn_of_the_agent_reasons(folder):
-    class Recording(FakeLLM):
-        def chat(self, messages, tools, think=None, schema=None):
-            self.thinks = getattr(self, "thinks", []) + [think]
-            return super().chat(messages, tools, think, schema)
     llm = Recording()
     assert Agent(folder, llm).solve() == 1
-    assert set(llm.thinks) == {"false"} and "think" not in [c.__name__.lower() for c in loop.TOOLS]
+    turns = [think for think, schema, _, _ in llm.chats if schema]
+    assert set(turns) == {"false"} and "think" not in [c.__name__.lower() for c in loop.TOOLS]
+
+
+def test_before_write_and_debug_the_model_reasons_in_two_passes(folder):
+    llm = Recording(codes=[WRONG, RIGHT])
+    assert Agent(folder, llm).solve() == 2
+    reasons = [(think, tokens, messages) for think, schema, tokens, messages in llm.chats if not schema]
+    assert len(reasons) == 2 and all(think != "false" and tokens == loop.REASON_TOKENS for think, tokens, _ in reasons)
+    assert llm.max_tokens == 0  # its own limit again after the reasoning
+    write, debug = (messages[1]["content"] for _, _, messages in reasons)
+    assert "This step writes the encoding" in write and "Write the code now" in write and '"tool"' not in write
+    assert "The code of encodings/encoding_1.lp" in debug and WRONG in debug and "Find the rule at fault" in debug
+    assert [think for think, _ in llm.distills] == ["false", "false"] and "long reasoning" in llm.distills[0][1]
+    shown = (folder.path / "notes" / "reasoning_direct.md").read_text()
+    assert "Conclusions:\nreach/1 from start/1 along edge/2" in shown and "cut before its end" not in shown
+    step = [m for m in saved(folder, 1) if m["role"] == "user"][0]["content"]  # the conversation of the WRITE
+    assert "Your reasoning before this step" in step and "reach/1 from start/1" in step
+    assert step.index("Your reasoning before this step") < step.index("Write the code now")
+    assert len(list((folder.path / "conversations").glob("*_direct_reason.json"))) == 2
+    assert sum("reasoned before" in e["text"] for e in events(folder, "step")) == 2
+
+
+def test_a_reasoning_cut_by_its_limit_is_distilled_as_partial(folder):
+    llm = Recording()
+    llm.cut_next = True
+    assert Agent(folder, llm).solve() == 1
+    assert "cut before its end" in (folder.path / "notes" / "reasoning_direct.md").read_text()
+    assert "cut before its end" in llm.distills[0][1]
+
+
+def test_without_reason_steps_no_step_reasons_before(folder, monkeypatch):
+    monkeypatch.setattr(loop, "REASON_STEPS", ())
+    llm = Recording()
+    assert Agent(folder, llm).solve() == 1
+    assert all(schema for _, schema, _, _ in llm.chats) and not getattr(llm, "distills", [])
+    assert not (folder.path / "notes" / "reasoning_direct.md").exists()
+
+
+def test_the_thought_of_a_tool_call_is_not_an_argument(folder):
+    agent, done = Agent(folder, FakeLLM()), {}
+    first = loop.Clingo(thought="a fact", tool="clingo", next_step="WRITE", code="a.")
+    again = loop.Clingo(thought="the same fact", tool="clingo", next_step="WRITE", code="a.")
+    assert agent.execute(first, agent.llm, [], done) != loop.SAME
+    assert agent.execute(again, agent.llm, [], done) == loop.SAME  # the same call: the thought does not count
 
 
 class RepeatingLLM(FakeLLM):
@@ -881,8 +946,8 @@ def test_each_step_samples_at_its_temperature(folder, monkeypatch):
 def test_an_answer_thinks_first_within_its_bound():
     from agent import THOUGHT_CHARS
     answer = schema_of([Code])["anyOf"][0]
-    assert list(answer["properties"])[:5] == ["tool", "next_step", "thought", "strategy", "code"]
-    assert answer["required"][:3] == ["tool", "next_step", "thought"]
+    assert list(answer["properties"])[:5] == ["thought", "tool", "next_step", "strategy", "code"]
+    assert answer["required"][:3] == ["thought", "tool", "next_step"]
     assert answer["properties"]["thought"]["maxLength"] == THOUGHT_CHARS and answer["properties"]["code"]["maxLength"] == MAX_CHARS
     assert Code.model_validate({"tool": "answer", "next_step": "DONE", "strategy": "s", "code": "a."}).thought == ""
 

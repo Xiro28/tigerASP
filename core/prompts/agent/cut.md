@@ -1,0 +1,1 @@
+, cut before its end: its conclusions may be partial

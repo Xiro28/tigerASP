@@ -182,14 +182,33 @@ You reached the limit of tool calls: answer now, with "tool": "answer", with wha
 
 In that turn the schema allows only the answer. A tool result is cut at 6,000 characters (`cat` excepted).
 
-**The thought of an answer** (2026-12-12). Every answer that writes code has, before `strategy` and `code`, a field `thought`: at most `THOUGHT_CHARS` (1000) characters, how the plan becomes rules (WRITE), or the diagnosis, the rule at fault and why (FIX, DEBUG, GROUND). The choice of the subtasks and the blame have it too, before `implement` and `subtask`. The schema makes it required and the first field after `next_step`, so the grammar writes it before the code and closes it at its bound. It is a short explicit reasoning in place of the hidden one; it is saved with the encoding (`"thought"` in its information).
+**The thought of a message** (2026-12-12; first of all, also in the tool calls, 2026-12-13). Every answer, and every call of `clingo`, `echo` and `search_templates`, has a field `thought`, required and the first property of its schema, so the grammar writes it before the tool, the step and the rest, and closes it at its bound. In an answer it is at most `THOUGHT_CHARS` (1000) characters: how the plan becomes rules (WRITE), or the diagnosis, the rule at fault and why (FIX, DEBUG, GROUND); the choice of the subtasks and the blame have it too. In a tool call it is at most `TOOL_THOUGHT_CHARS` (400) characters: why this call and what it expects from it. `ls`, `cat`, `grep` and `time` only read, and have none: their reason is plain, and the thought would only lengthen the conversation. It is not an argument of the tool: a call made again with another thought is the same call (not run again). The thought of an answer is saved with the encoding (`"thought"` in its information). Why first: with the thought after `tool` and `next_step`, the model chose the tool and the step before it reasoned.
 
 ```
-{"tool": "answer", "next_step": "DONE", "thought": "reach/1 is a closure: start nodes, then one edge at a time...",
+{"thought": "Is the closure right on the example?", "tool": "clingo", "next_step": "WRITE", "path": "notes/try.lp", "instance": "example.lp"}
+{"thought": "reach/1 is a closure: start nodes, then one edge at a time...", "tool": "answer", "next_step": "DONE",
  "strategy": "recursion on edge from start", "code": "reach(X) :- start(X).\nreach(Y) :- reach(X), edge(X,Y)."}
 ```
 
-**The agent does not reason.** Every turn of the agent is sent with reasoning off (`think: false`): ANALYZE, the plans, the code of WRITE, FIX, DEBUG and GROUND, the decisions of a decomposition. Until 2026-12-12 it had a `think` tool, a call with reasoning on the conversation and a question, whose conclusions were the tool's result; it was removed at the user's request, when the benchmarks were set to reason only where reasoning is on (the votes, the decomposer, its checker and the test generator). Every call has `num_predict` = `MAX_TOKENS` (8192), reasoning included; a call of the decomposer cut by it is an empty answer, asked again without reasoning (§6).
+**The reasoning before a step, in two passes** (2026-12-13). Before each step of `REASON_STEPS` (WRITE and DEBUG), of the direct encoding, of the final one and of a subtask, the state machine makes the model reason, in two calls:
+
+1. Reasoning on, no tools, no schema, `num_predict` = `REASON_TOKENS` (6144). The message is the briefing of the step (the files of the folder, its task, its plan; in DEBUG also the code of the last encoding), what the step will ask and what to reason about (WRITE: how the plan becomes rules, and where safety or grounding may go wrong; DEBUG: from the run, the rule at fault and the fix), and it ends with the conclusions. The reasoning is kept whole, also when the limit cuts it.
+2. Reasoning off, under a schema `{"conclusions": string (1500), "open": string (600)}`: it reads what the first call wrote and writes only what it reached, its decisions and what it left open; told when the reasoning was cut.
+
+The result is saved in `notes/reasoning_<where>.md` and shown in the first message of the step, after the plan and before what the step asks; the first call is saved as a conversation (`NNN_<where>_reason.json`, with its reasoning).
+
+```
+Your reasoning before this step (saved in notes/reasoning_direct.md), cut before its end: its conclusions may be partial:
+Conclusions:
+...
+Open:
+...
+Start from it: check its conclusions with clingo, and settle what it left open.
+```
+
+Why: without the `think` tool, the share of right encodings fell from 13% (v4c, 12/92) to about 5% (v4e 3/55, v4f 8/145, v4g 6/122 while running), and the right direct encodings from 17% to 6-11%. In v4c the tool was asked 194 times: 90 were cut at 8192 tokens and gave back only the end of the reasoning; the others gave conclusions (27), a whole answer (36) or conclusions written as a `think` call (30). The second pass reads all of it, also when cut, and the state machine, not the model, decides when to reason. Why 6144: of the 173 reasonings of the agent's turns in v4c, 90 ended within 8192 tokens, 76 within 6144, 49 within 3072 (median of those that ended: about 3,000).
+
+**The turns of the agent do not reason.** Every turn of the agent is sent with reasoning off (`think: false`): ANALYZE, the plans, the code of WRITE, FIX, DEBUG and GROUND, the decisions of a decomposition. The model reasons before WRITE and DEBUG, in a call of its own (above). Until 2026-12-12 it had a `think` tool, a call with reasoning on the conversation and a question, whose conclusions were the tool's result; it was removed at the user's request, when the benchmarks were set to reason only where reasoning is on (the votes, the decomposer, its checker and the test generator). Every call has `num_predict` = `MAX_TOKENS` (8192), reasoning included; a call of the decomposer cut by it is an empty answer, asked again without reasoning (§6).
 
 Why the limit: in the runs of 2026-12-09 (v3f, ball_sort), 95% of the calls stayed under 4,000 tokens, and fewer than 10 per problem went over 8,000. Those few took hours and gave nothing. gemma4:31b, writing the decomposition, repeated the same block ("Final check on the move condition ... (OK)", "I'm done. Wait, one more thing") for 48,551 tokens, until the 1800 s timeout, twice. qwen3.8:27b, in DEBUG, reasoned 92,005 characters in circles ("I'm completely stuck", then again), and never saw that its rule `{ move(K,f,t) : bottle(f), bottle(t), f != t }` names constants, not variables.
 
@@ -886,6 +905,9 @@ Why: the run v3l (qwen3.8:27b, 2026-12-09) was stopped for its cost (ball_sort 2
 | `CODE_TEMPERATURE` | 0.25 | temperature of WRITE and FIX |
 | `EXPLORE_TEMPERATURE` / `EXPLORE_TOP_K` | 0.85 / 40 | sampling of the plans after the first and of a stuck DEBUG or GROUND |
 | `THOUGHT_CHARS` | 1000 | the most characters of the `thought` of an answer |
+| `TOOL_THOUGHT_CHARS` | 400 | the most characters of the `thought` of a call of clingo, echo or search_templates |
+| `REASON_STEPS` | WRITE,DEBUG | the steps before which the model reasons in two passes (empty: none) |
+| `REASON_TOKENS` | 6144 | the tokens of that reasoning; then it is cut, and what it wrote is distilled |
 | `MAX_TOKENS` | 8192 | tokens of one LLM answer, reasoning included (0: no limit) |
 | `RESULT_CHARS` / `CAT_CHARS` | 6000 / 20000 | a tool result is cut at this length / `cat` gives a file whole up to this |
 | `TOOL_GROUND` / `TOOL_SOLVE` | 30 / 30 | seconds of grounding / of solving of the tool `clingo` |

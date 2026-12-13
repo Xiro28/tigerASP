@@ -13,8 +13,12 @@ the step the model wants next. The steps of a piece of code (direct, a subtask, 
     DONE       right
     STOP       out of attempts: the best encoding is kept
 WRITE and FIX sample at CODE_TEMPERATURE; the plans after the first, and
-DEBUG or GROUND after STUCK_AFTER failures on one plan, at EXPLORE_TEMPERATURE and EXPLORE_TOP_K. An answer writes
-first its "thought" (at most THOUGHT_CHARS characters), then its code or its choice.
+DEBUG or GROUND after STUCK_AFTER failures on one plan, at EXPLORE_TEMPERATURE and EXPLORE_TOP_K. Every answer, and
+every call of clingo, echo and search_templates, writes first its "thought" (an answer at most THOUGHT_CHARS characters,
+a call TOOL_THOUGHT_CHARS), then its tool, its step and the rest; ls, cat, grep and time only read, and have none. Before the steps of REASON_STEPS (WRITE, DEBUG) the framework makes the model reason in two passes:
+a call with reasoning, without tools and without a schema, up to REASON_TOKENS; then a call without reasoning, under a
+schema, that distills what it wrote (also when cut) into conclusions and open points, saved in
+notes/reasoning_<where>.md and shown in the step.
 Tables: MOVES (what the model may name in a conversation), AFTER_PLAN and AFTER_RUN (where the state machine of
 core/fsm.py goes after the plan and after a run). Settings are environment variables (the LLM's: core/llm.py)."""
 
@@ -62,6 +66,9 @@ CODE_TEMPERATURE = float(env("CODE_TEMPERATURE", "0.25"))  # temperature of WRIT
 EXPLORE_TEMPERATURE = float(env("EXPLORE_TEMPERATURE", "0.85"))  # temperature of the plans after the first and of a stuck DEBUG or GROUND
 EXPLORE_TOP_K = int(env("EXPLORE_TOP_K", "40"))  # their top_k
 THOUGHT_CHARS = int(env("THOUGHT_CHARS", "1000"))  # characters of the thought an answer writes before its code or its choice
+TOOL_THOUGHT_CHARS = int(env("TOOL_THOUGHT_CHARS", "400"))  # characters of the thought a tool call writes before its tool
+REASON_STEPS = tuple(s for s in env("REASON_STEPS", "WRITE,DEBUG").replace(" ", "").split(",") if s)  # steps reasoned before (none: "")
+REASON_TOKENS = int(env("REASON_TOKENS", "6144"))  # tokens of that reasoning (then it is cut, and what it wrote is distilled)
 MODELS, ATOMS = 3, 80  # answer sets shown by the tool clingo, atoms shown of each
 LIBRARY = ROOT / "core" / "library" / "templates.yaml"
 WORK = ("ANALYZE", "PLAN", "WRITE", "FIX", "DEBUG", "GROUND")  # the steps a tool call can move to
@@ -80,6 +87,11 @@ ACT = {"WRITE": "Write the code now, following your plan",  # what each step ask
        "FIX": "Fix the error, changing only what it needs",
        "DEBUG": "Find the rule at fault and fix it: the code must be right on every case",
        "GROUND": "Make its grounding smaller, and fix what is wrong: it must be right, and in time, on every case"}
+REASON_WHAT = {"WRITE": "how the plan becomes rules: the predicates, the choices, the derived predicates and the constraints, "
+                         "and where safety or grounding may go wrong",
+               "FIX": "what the error means and the change that fixes it",
+               "DEBUG": "the diagnosis: from the run, which rule (or missing rule) gives the wrong results, and the fix",
+               "GROUND": "which rules make the grounding large, and how to make it smaller while staying right"}
 ENCODING = {"it": "your encoding", "whole": "the whole encoding"}  # the answer of a step that writes an encoding
 LAST = 'You reached the limit of tool calls: answer now, with "tool": "answer", with what you have.'
 UNREAD = "Your message could not be read as one JSON object (it was cut): nothing ran. Write it again, shorter."
@@ -103,6 +115,13 @@ class Call(BaseModel):
     next_step: Step = Field(description="the step after this message: the one you are in, or the one to move to")
 
 
+class Thought(Call):
+    """A message that writes first its thought (the schema makes it the first field): the calls of clingo, echo and
+    search_templates, and every answer; ls, cat, grep and time only read, and have none."""
+    thought: str = Field("", description=f"first, in at most {TOOL_THOUGHT_CHARS} characters, why this call and what you expect from it",
+                         json_schema_extra={"maxLength": TOOL_THOUGHT_CHARS})
+
+
 class Ls(Call):
     """List the files of the problem folder, with their size."""
     tool: Literal["ls"]
@@ -124,7 +143,7 @@ class Grep(Call):
     path: str = Field("", description="a file or folder in it (default: all)")
 
 
-class Echo(Call):
+class Echo(Thought):
     """Write a file in the folder (created or replaced): notes, facts to try. Never problem.md, instances/ or a file of
     the framework (encodings/, runs/, subtasks/, templates/, votes/, failures.json)."""
     tool: Literal["echo"]
@@ -139,7 +158,7 @@ class Time(Call):
     instance: str = Field("", description=INSTANCE)
 
 
-class Clingo(Call):
+class Clingo(Thought):
     """Run ASP code with clingo on an instance (templates applied with __apply_template__ are expanded by dumbo-asp
     first): status, answer sets, errors, seconds, ground rules."""
     tool: Literal["clingo"]
@@ -148,7 +167,7 @@ class Clingo(Call):
     instance: str = Field("", description=INSTANCE)
 
 
-class SearchTemplates(Call):
+class SearchTemplates(Thought):
     tool: Literal["search_templates"]
     keywords: str = Field(description="keywords of the piece you need, comma separated")
 
@@ -156,7 +175,7 @@ class SearchTemplates(Call):
 SearchTemplates.__doc__ = SEARCH
 
 
-class Answer(Call):
+class Answer(Thought):
     """Your answer, which ends the step."""
     tool: Literal["answer"]
 
@@ -168,7 +187,7 @@ class Planned(Answer):
 
 def thought(what: str):
     """The field "thought" of an answer: the reasoning written before the rest, at most THOUGHT_CHARS characters (the
-    schema makes it the first field after next_step, so the grammar writes it first and closes it)."""
+    schema makes it the first field, so the grammar writes it first and closes it)."""
     return Field("", description=f"first, in at most {THOUGHT_CHARS} characters, {what}", json_schema_extra={"maxLength": THOUGHT_CHARS})
 
 
@@ -177,6 +196,14 @@ class Code(Answer):
     thought: str = thought("your reasoning: how the plan becomes rules (WRITE), or your diagnosis: the rule at fault and why (FIX, DEBUG, GROUND)")
     strategy: str = Field(description="what the code does, in one line")
     code: str = Field(description="the whole code, as clingo reads it (without ``` marks)")
+
+
+class Distilled(BaseModel):
+    """What a reasoning reached: its conclusions and what it left open."""
+    conclusions: str = Field(description="the decisions the reasoning reached, concrete: predicates, rules, the fault and its fix",
+                             json_schema_extra={"maxLength": 1500})
+    open: str = Field(description="what it had not settled yet, or doubted; empty when nothing",
+                      json_schema_extra={"maxLength": 600})
 
 
 class Test(BaseModel):
@@ -206,9 +233,10 @@ def schema_of(classes: list[type[Call]], steps: tuple[str, ...] | None = None) -
             return node
         return [limited(v) for v in node] if isinstance(node, list) else node
     schemas = [limited(inlined(c.model_json_schema())) for c in classes]
-    for schema in schemas:  # the thought is written, and first: required (in the class it may be missing)
-        if "thought" in schema["properties"] and "thought" not in schema.get("required", []):
-            schema["required"] = schema["required"][:2] + ["thought"] + schema["required"][2:]
+    for schema in schemas:  # the thought is written, and first of all: required, and the first property
+        if "thought" in schema["properties"]:
+            schema["required"] = ["thought"] + [r for r in schema.get("required", []) if r != "thought"]
+            schema["properties"] = {"thought": schema["properties"]["thought"]} | {k: v for k, v in schema["properties"].items() if k != "thought"}
     if steps:
         for schema in schemas:
             schema["properties"]["next_step"]["enum"] = list(steps)
@@ -263,7 +291,7 @@ def listed(classes: list[type[Call]]) -> str:
     lines = []
     for c in classes:
         arguments = [f'"{n}"{"" if f.is_required() else " (optional)"}: {f.description}' for n, f in c.model_fields.items()
-                     if n not in ("tool", "next_step")]
+                     if n not in ("thought", "tool", "next_step")]
         lines.append(f"- {name_of(c)}: {' '.join((c.__doc__ or '').split())} Arguments: {', '.join(arguments) or 'none'}.")
     return "\n".join(lines)
 
@@ -573,7 +601,8 @@ class Agent:
 
     def system(self) -> str:
         """The system prompt, with the tools."""
-        return prompt("agent", tools=listed(TOOLS), max_chars=MAX_CHARS)
+        return prompt("agent", tools=listed(TOOLS), max_chars=MAX_CHARS, tool_thought_chars=str(TOOL_THOUGHT_CHARS),
+                      thought_chars=str(THOUGHT_CHARS))
 
     @staticmethod
     def voter() -> str:
@@ -589,7 +618,8 @@ class Agent:
         llm = llm or self.llm
         if state:
             self.state(where, state)
-        messages = self.opening(where, state, subject, procedures, fields)
+        reasoning = self.reasoned(where, state, subject, llm) if state in REASON_STEPS else ""
+        messages = self.opening(where, state, subject, procedures, fields, reasoning)
         call, state = self.converse(where, state, messages, answer, llm, fields)
         return call, state, self.folder.save_conversation(where, messages)
 
@@ -629,14 +659,67 @@ class Agent:
                 if state == until:
                     return None, state
 
-    def opening(self, where: str, state: str | None, subject: str, procedures: list[str] | None, fields: dict | None) -> list[dict]:
-        """The history a step starts from: the system prompt and one message with the files, the subject, the plan and
-        what the step asks."""
-        plan = self.plan(where) if state and state not in ("ANALYZE", "PLAN") else ""
-        text = (f"The files of the problem folder (your memory):\n{self.folder.listing()}\n\n{subject}\n" +
-                (prompt("agent", "plan", notes=notes_of(where), written_plan=plan) if plan else "") +
-                (self.decide(where, state, procedures, fields) if state else ""))
+    def opening(self, where: str, state: str | None, subject: str, procedures: list[str] | None, fields: dict | None,
+                reasoning: str = "") -> list[dict]:
+        """The history a step starts from: the system prompt and one message with the files, the subject, the plan,
+        the reasoning before the step (REASON_STEPS) and what the step asks."""
+        text = self.briefing(where, state, subject) + reasoning + (self.decide(where, state, procedures, fields) if state else "")
         return [{"role": "system", "content": self.system()}, {"role": "user", "content": text}]
+
+    def briefing(self, where: str, state: str | None, subject: str) -> str:
+        """The files, the subject and the plan of a step."""
+        plan = self.plan(where) if state and state not in ("ANALYZE", "PLAN") else ""
+        return (f"The files of the problem folder (your memory):\n{self.folder.listing()}\n\n{subject}\n" +
+                (prompt("agent", "plan", notes=notes_of(where), written_plan=plan) if plan else ""))
+
+    # ------------------------------------------------------------ the reasoning before a step (two passes)
+
+    def reasoned(self, where: str, state: str, subject: str, llm: LLM) -> str:
+        """Before a step of REASON_STEPS: a call with reasoning, without tools and without a schema, on the briefing
+        of the step (in DEBUG with the code of the last encoding), up to REASON_TOKENS; then a call without reasoning
+        that distills what it wrote, also when cut, into conclusions and open points (Distilled). Saved in
+        notes/reasoning_<where>.md and the conversation; the text shown in the step ("" when nothing was written)."""
+        text = self.briefing(where, state, subject)
+        run = self.last_run(where) if where in ("direct", "final") and state == "DEBUG" else None
+        if run:
+            text += prompt("agent", "reason_code", path=f"encodings/encoding_{run['encoding']}.lp", source=self.folder.encoding(run["encoding"]))
+        messages = [{"role": "system", "content": prompt("agent", "reason_system")},
+                    {"role": "user", "content": text + prompt("agent", "reason", act=ACT[state], what=REASON_WHAT[state])}]
+        level = getattr(llm, "think", "")
+        saved, llm.max_tokens = getattr(llm, "max_tokens", 0), REASON_TOKENS
+        try:
+            with llm.tagged(where=where, state="REASON"):
+                reply = llm.chat(messages, [], think=level if level in ("low", "medium", "high") else "true")
+        finally:
+            llm.max_tokens = saved
+        cut = bool(getattr(llm, "cut", False))
+        reasoning = (reply.get("thinking") or reply.get("reasoning_content") or "").strip()
+        written = strip_think(reply.get("content") or "").strip()
+        messages.append(reply)
+        self.folder.save_conversation(f"{where}_reason", messages)
+        whole = reasoning + (f"\n\nYour conclusions:\n{written}" if written else "")
+        if not whole.strip():
+            self.folder.event("error", f"{where}: the reasoning before {state} wrote nothing")
+            return ""
+        found = self.distilled(whole, cut, llm)
+        shown = prompt("agent", "reasoned", notes=reasoning_of(where), cut=cut, conclusions=found.conclusions.strip() or "(none)",
+                       open=found.open.strip() or "(none)")
+        self.folder.write(reasoning_of(where), shown)
+        self.folder.event("step", f"{where}: reasoned before {state} ({'cut at ' + str(REASON_TOKENS) + ' tokens, ' if cut else ''}"
+                                  f"distilled in {reasoning_of(where)})")
+        return "\n" + shown + "\n"
+
+    def distilled(self, text: str, cut: bool, llm: LLM) -> "Distilled":
+        """The conclusions and the open points of a reasoning, from a call without reasoning under a schema; when it
+        cannot be read, the end of the reasoning as its open points."""
+        question = prompt("agent", "distill", cut=cut, reasoning=text)
+        schema = schema_of([Distilled])["anyOf"][0]
+        with llm.tagged(where="distill", state="REASON"):
+            answer = llm.ask(prompt("agent", "distill_system"), question, think="false", schema=schema)
+        try:
+            return Distilled.model_validate(json.loads(strip_think(answer).strip().strip("`").removeprefix("json")))
+        except (json.JSONDecodeError, ValidationError, TypeError):
+            return Distilled(conclusions="", open=text[-RESULT_CHARS // 3:])
 
     def attempts(self, where: str) -> str:
         """The attempts of a piece of code and its failures since its last plan."""
@@ -687,7 +770,7 @@ class Agent:
 
     def execute(self, call: Call, llm: LLM, messages: list[dict], done: dict) -> str:
         """The result of a tool call; a repeated call does not run."""
-        args = call.model_dump(exclude={"tool", "next_step"})
+        args = call.model_dump(exclude={"thought", "tool", "next_step"})
         key = f"{call.tool} {json.dumps(args, sort_keys=True)}"
         progress.step("tool", f"{call.tool}: {args.get('code') or args.get('keywords') or json.dumps(args)}", tool=call.tool)
         if key in done:
@@ -851,6 +934,11 @@ def error_key(error: str, code: str) -> str:
 def notes_of(where: str) -> str:
     """The file of the plan of a piece of code."""
     return f"notes/{where}.md"
+
+
+def reasoning_of(where: str) -> str:
+    """The file of the reasoning before the last step of a piece of code."""
+    return f"notes/reasoning_{where}.md"
 
 
 def state_of(procedures: list[str], otherwise: str) -> str:

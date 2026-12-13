@@ -21,7 +21,9 @@ The folder:
 
 Each message of yours is one JSON object: the call of one tool, with its arguments, for example
 {"tool": "cat", "next_step": "ANALYZE", "path": "problem.md"}, whose result comes in the next message; or your answer,
-{"tool": "answer", "next_step": ..., ...}, with the fields the task asks for, which ends the step. The tools:
+{"thought": ..., "tool": "answer", "next_step": ..., ...}, with the fields the task asks for, which ends the step. Your
+answer and a call of clingo, echo or search_templates start with "thought": your reasoning before you choose the tool,
+the step and the rest (at most {thought_chars} characters in an answer, {tool_thought_chars} in a call). The tools:
 {tools}
 Every text field of a message holds at most {max_chars} characters (a longer one is cut): keep code, notes and
 arguments compact.

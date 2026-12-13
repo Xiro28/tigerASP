@@ -51,7 +51,7 @@ problem text + example instances
 
 | component | role | reasoning |
 |---|---|---|
-| **Agent** | analyses, plans, writes and repairs code; chooses the subtasks to implement; blames a subtask | no hidden reasoning; a bounded explicit `thought` before each code or decision (§4.1) |
+| **Agent** | analyses, plans, writes and repairs code; chooses the subtasks to implement; blames a subtask no hidden reasoning in its turns; a bounded explicit `thought` first in every answer and in the calls that run or write; before WRITE and DEBUG, a reasoning call distilled into notes (§4.1) |
 | **Voters** | choose the best of several plans; estimate the difficulty of a plan | short (low) |
 | **Decomposer** | splits the problem into subtasks with their interfaces and wiring; may consult the template library | on |
 | **Decomposition checker** | reviews each subtask alone, then the whole decomposition; may return a corrected one | on |
@@ -78,12 +78,13 @@ The agent does not use the server's native tool-calling. Each turn is sent with 
 
 - **Every message names its next step.** `next_step` is the step the model wants after this message. The schema of each turn allows only the steps that can legally follow the current one.
 - **Every string field is capped.** Text fields have a maximum length of 2048 characters, so the grammar always closes the object. A message can never run on without end, and a cut code simply fails to run.
-- **A bounded thought comes first.** Every answer that writes code, and every decision, has a required `thought` field placed right after `next_step`, at most 1000 characters. In WRITE it says how the plan becomes rules; in FIX, DEBUG and GROUND it is the diagnosis: the rule at fault and why. The grammar makes the model write this short chain of thought before the code, and closes it at its bound, so the reasoning can never consume the answer.
+- **A bounded thought comes first.** Every answer, and every call of the tools that run or write (`clingo`, `echo`, `search_templates`), has a required `thought` field, the first property of its schema: at most 1000 characters in an answer, 400 in a tool call; the read-only tools have none. In WRITE it says how the plan becomes rules; in FIX, DEBUG and GROUND it is the diagnosis: the rule at fault and why; in a tool call, why the call. The grammar makes the model write this short chain of thought before it chooses the tool, the next step and the code, and closes it at its bound, so the reasoning can never consume the answer.
 
   ```json
-  {"tool": "answer", "next_step": "DONE", "thought": "reach/1 is a closure: the start node, then one edge at a time",
+  {"thought": "reach/1 is a closure: the start node, then one edge at a time", "tool": "answer", "next_step": "DONE",
    "strategy": "recursion on edge from start", "code": "reach(X) :- start(X).\nreach(Y) :- reach(X), edge(X,Y)."}
   ```
+- **Reasoning before a step, in two passes.** Before WRITE and DEBUG the state machine runs two calls. The first reasons freely (reasoning on, no tools, no schema, at most 6144 tokens) on the briefing of the step, with the last code in DEBUG. The second, without reasoning and under a schema, distills what the first wrote, even when cut by the limit, into `conclusions` and `open` points, which are saved as a note and shown in the step. This separates long free reasoning, which the model is trained for, from the structured turn, where a grammar and a token limit would cut it: with reasoning inside a schema-constrained turn, a reasoning that hit the limit left an empty answer.
 - **Tools.** The tools are `ls`, `cat`, `grep`, `echo` (write a note or a test file), `time` (grounding and solving time of an encoding), `clingo` (run code or a file on an instance) and `search_templates` (retrieval over the library).
 - **Tool-call limit.** After 12 tool calls in a step, the schema allows only the answer.
 - **Repeated calls are not run.** A call identical to an earlier one in the step, with no file written since, is answered with a note that its result is unchanged.
@@ -316,7 +317,8 @@ It also times every tool call and every run of the code, so cost can be broken d
 | failed attempts on one plan before DEBUG explores | 2 | |
 | temperature of WRITE and FIX | 0.25 | |
 | exploring temperature / top-k | 0.85 / 40 | plans after the first; a stuck DEBUG or GROUND |
-| thought length | 1000 characters | the first field of an answer |
+| thought length | 1000 / 400 characters | the first field of an answer / of a call of clingo, echo or search_templates |
+| reasoning before WRITE and DEBUG | 6144 tokens | then distilled into conclusions and open points |
 
 ---
 
@@ -336,4 +338,5 @@ It also times every tool call and every run of the code, so cost can be broken d
 | repeated-error notice | the same unsafe rule reappeared in 10 of 18 encodings |
 | low temperature to write, high to plan and to unstick | hypothesis, to be measured: one fixed temperature everywhere flattens the exploration where it is needed and adds noise where it is not |
 | a bounded thought before the code | hypothesis, to be measured: without hidden reasoning the model writes code with no diagnosis, while hidden reasoning ran past the token limit |
+| reasoning in two passes before WRITE and DEBUG | without any free reasoning the share of correct encodings fell from 13% to about 5%; a reasoning tool chosen by the model was cut at the token limit in 46% of its calls, and only the end of the reasoning came back |
 | no hidden reasoning in the agent's turns | long hidden reasoning ran into the token limit and returned empty answers; as a tool, about 40% of the reasoning calls were cut and another 40% returned a tool call instead of conclusions |
