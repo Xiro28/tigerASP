@@ -151,6 +151,10 @@ Why: on 2026-12-09 gemma4:31b, implementing a subtask of ball_sort, ran clingo w
 
 **The failures stay until the new plan.** The task of every step lists the failed attempts of its code (`Attempts done: 2. List of failures since your last plan:`), those after the last plan. A new plan drops the failures before it.
 
+**Branching to the next plan** (2026-12-12). After `BRANCH_AFTER` (2) failed attempts on one plan, the code does not go on debugging it: it takes the next plan of the vote (the plans it did not choose, by their votes, the first on a tie), writes it as the plan of the piece of code, and starts again in WRITE. The new conversation has the task, the new plan and `Attempts done: N.` only: neither the code of the plan left nor its failures. The decision is an event (`direct: 2 attempts failed on its plan: the next plan of the vote, from a clean start`). When no plan is left, DEBUG and GROUND go on as before. It holds for the direct encoding (before `DIRECT_ATTEMPTS`, which still decomposes) and for a subtask (not for a blamed one, which starts from its code); the final encoding has no plans of a vote. Why: after one or two failed attempts on one encoding the model patches its rules locally on a modelling that is wrong; in v4e crazy_frog wrote 5 final encodings and centered_door 5, all wrong, each a DEBUG of the one before.
+
+**Sampling by step** (2026-12-12). The temperature is not the same everywhere. WRITE and FIX sample at `CODE_TEMPERATURE` (0.25): the code follows the plan, a fix changes only what it needs. The plans after the first, and DEBUG or GROUND after `STUCK_AFTER` (2) failed attempts on one plan, sample at `EXPLORE_TEMPERATURE` (0.85) with top_k `EXPLORE_TOP_K` (40): they must find another way. The rest (ANALYZE, the first plan, a DEBUG not stuck, the decisions, the votes, the decomposer, the checker, the test generator) keeps `TEMPERATURE` and `TOP_K` (0.6, 20). The temperature is set per turn by the step the conversation is in.
+
 **The decomposition starts from the plan.** The decomposer gets the problem, the plan of the encoding written without a decomposition, and its failures:
 
 ```
@@ -177,6 +181,13 @@ You reached the limit of tool calls: answer now, with "tool": "answer", with wha
 ```
 
 In that turn the schema allows only the answer. A tool result is cut at 6,000 characters (`cat` excepted).
+
+**The thought of an answer** (2026-12-12). Every answer that writes code has, before `strategy` and `code`, a field `thought`: at most `THOUGHT_CHARS` (1000) characters, how the plan becomes rules (WRITE), or the diagnosis, the rule at fault and why (FIX, DEBUG, GROUND). The choice of the subtasks and the blame have it too, before `implement` and `subtask`. The schema makes it required and the first field after `next_step`, so the grammar writes it before the code and closes it at its bound. It is a short explicit reasoning in place of the hidden one; it is saved with the encoding (`"thought"` in its information).
+
+```
+{"tool": "answer", "next_step": "DONE", "thought": "reach/1 is a closure: start nodes, then one edge at a time...",
+ "strategy": "recursion on edge from start", "code": "reach(X) :- start(X).\nreach(Y) :- reach(X), edge(X,Y)."}
+```
 
 **The agent does not reason.** Every turn of the agent is sent with reasoning off (`think: false`): ANALYZE, the plans, the code of WRITE, FIX, DEBUG and GROUND, the decisions of a decomposition. Until 2026-12-12 it had a `think` tool, a call with reasoning on the conversation and a question, whose conclusions were the tool's result; it was removed at the user's request, when the benchmarks were set to reason only where reasoning is on (the votes, the decomposer, its checker and the test generator). Every call has `num_predict` = `MAX_TOKENS` (8192), reasoning included; a call of the decomposer cut by it is an empty answer, asked again without reasoning (§6).
 
@@ -871,10 +882,15 @@ Why: the run v3l (qwen3.8:27b, 2026-12-09) was stopped for its cost (ball_sort 2
 | `MAX_CHARS` | 2048 | the most characters of a text field of a message (`maxLength` in the schema) |
 | `PLANS` | 3 | plans written from one analysis, each with its seed; a vote chooses the best |
 | `DECOMPOSE_FROM` | 4 | difficulty (1-5) of the direct plan from which it decomposes at once; 6: never |
+| `BRANCH_AFTER` | 2 | failed attempts on one plan; then the next plan of the vote, from a clean start (0: never) |
+| `STUCK_AFTER` | 2 | failed attempts on one plan from which DEBUG and GROUND sample at the exploring temperature |
+| `CODE_TEMPERATURE` | 0.25 | temperature of WRITE and FIX |
+| `EXPLORE_TEMPERATURE` / `EXPLORE_TOP_K` | 0.85 / 40 | sampling of the plans after the first and of a stuck DEBUG or GROUND |
+| `THOUGHT_CHARS` | 1000 | the most characters of the `thought` of an answer |
 | `MAX_TOKENS` | 8192 | tokens of one LLM answer, reasoning included (0: no limit) |
 | `RESULT_CHARS` / `CAT_CHARS` | 6000 / 20000 | a tool result is cut at this length / `cat` gives a file whole up to this |
 | `TOOL_GROUND` / `TOOL_SOLVE` | 30 / 30 | seconds of grounding / of solving of the tool `clingo` |
-| `THINK` / `TEMPERATURE` / `TOP_P` / `TOP_K` / `SEED` | `true` / 0.6 / 0.95 / 20 / 0 | reasoning of the decomposer, checker and test generator (the agent does not reason); sampling |
+| `THINK` / `TEMPERATURE` / `TOP_P` / `TOP_K` / `SEED` | `true` / 0.6 / 0.95 / 20 / 0 | reasoning of the decomposer, checker and test generator (the agent does not reason); sampling of the steps that do not set their own |
 | `VOTE_THINK` | `low` | reasoning of the votes (best plan, difficulty): `low` keeps gpt-oss's short; `false`: none |
 | `NUM_CTX` | 32768 | context size of Ollama, in tokens |
 | `LLM_CACHE` | `off` | no cache; an SQLite file (`cache/llm.sqlite`) turns it on |

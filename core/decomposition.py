@@ -102,6 +102,7 @@ def choose(agent, found: Decomposition) -> list[str]:
     """The subtasks the agent chooses to implement; a subtask that reuses another is never implemented."""
     ids = [s.id for s in found.subtasks if not s.reuse]
     Chosen = create_model("Chosen", __base__=agent_module().Answer, __doc__="Your answer, which ends the step.",
+                          thought=(str, agent_module().thought("your reasoning on which subtasks are worth a tested template")),
                           implement=(list[str], Field(description="the ids of the subtasks to implement as templates")))
     answer, _, _ = agent.step("choose", None, prompt("agent", "choose", **direct_fields(agent)) + "\n" + decomposition_text(found), Chosen)
     chosen = [i for i in answer.implement if i in ids] if answer else ids
@@ -160,6 +161,9 @@ def implement(agent, subtask: Subtask, llm, blamed: dict | None = None, procedur
         agent.folder.add_failure(f"{strategy} -> its tests fail: {failure[:600]}", "subtask", None, subtask.id)
         if attempts >= a.MAX_ATTEMPTS:
             return "STOP"
+        if not blamed and agent.branch(subtask.id):  # the next plan of its vote, without its code and its failures
+            last, problems, reading = "", "", None
+            return "WRITE"
         problems = f"Its tests fail: {failure}" + (f"\nYou said a test is wrong; {said}" if said else "")
         reading = (["ground"] if "takes more than" in failure else []) + \
                   (["debug"] if re.search(r"the test fails|clingo error", failure) else [])
@@ -414,6 +418,7 @@ def blame(agent, k: int, result: dict) -> tuple[str | None, str]:
         agent.folder.event("decision", f"encoding {k}: its failure is put on {heavy}, which makes most of the ground rules")
         return heavy, "it makes most of the ground rules of the runs that are too large or too slow"
     Culprit = create_model("Culprit", __base__=agent_module().Answer, __doc__="Your answer, which ends the step.",
+                           thought=(str, agent_module().thought("your diagnosis: what in the run points to which subtask")),
                            subtask=(str, Field(description='the subtask whose template is wrong, or "none"')))
     text = prompt("agent", "blame", path=f"encodings/encoding_{k}.lp", report=runner.report(result), source=agent.folder.encoding(k),
                   applied=", ".join(applied))

@@ -12,6 +12,10 @@ the step the model wants next. The steps of a piece of code (direct, a subtask, 
     DECOMPOSE  subtasks as tested templates, then the final encoding (core/decomposition.py)
     DONE       right
     STOP       out of attempts: the best encoding is kept
+After BRANCH_AFTER failed attempts on one plan, the code starts again in WRITE from the next plan of the vote, without
+the code and the failures of the plan left. WRITE and FIX sample at CODE_TEMPERATURE; the plans after the first, and
+DEBUG or GROUND after STUCK_AFTER failures on one plan, at EXPLORE_TEMPERATURE and EXPLORE_TOP_K. An answer writes
+first its "thought" (at most THOUGHT_CHARS characters), then its code or its choice.
 Tables: MOVES (what the model may name in a conversation), AFTER_PLAN and AFTER_RUN (where the state machine of
 core/fsm.py goes after the plan and after a run). Settings are environment variables (the LLM's: core/llm.py)."""
 
@@ -54,6 +58,12 @@ TOOL_SOLVE = int(env("TOOL_SOLVE", "30"))  # seconds of solving of a run of the 
 MAX_CHARS = int(env("MAX_CHARS", "2048"))  # characters of a text field of a message
 PLANS = int(env("PLANS", "3"))  # plans from one analysis; a vote chooses the best
 DECOMPOSE_FROM = int(env("DECOMPOSE_FROM", "4"))  # difficulty (1-5) of the direct plan from which it decomposes at once (6: never)
+BRANCH_AFTER = int(env("BRANCH_AFTER", "2"))  # failed attempts on one plan; then the next plan of its vote, from a clean start (0: never)
+STUCK_AFTER = int(env("STUCK_AFTER", "2"))  # failed attempts on one plan from which DEBUG and GROUND sample as the plans do
+CODE_TEMPERATURE = float(env("CODE_TEMPERATURE", "0.25"))  # temperature of WRITE and FIX
+EXPLORE_TEMPERATURE = float(env("EXPLORE_TEMPERATURE", "0.85"))  # temperature of the plans after the first and of a stuck DEBUG or GROUND
+EXPLORE_TOP_K = int(env("EXPLORE_TOP_K", "40"))  # their top_k
+THOUGHT_CHARS = int(env("THOUGHT_CHARS", "1000"))  # characters of the thought an answer writes before its code or its choice
 MODELS, ATOMS = 3, 80  # answer sets shown by the tool clingo, atoms shown of each
 LIBRARY = ROOT / "core" / "library" / "templates.yaml"
 WORK = ("ANALYZE", "PLAN", "WRITE", "FIX", "DEBUG", "GROUND")  # the steps a tool call can move to
@@ -158,8 +168,15 @@ class Planned(Answer):
     plan: str = Field(description="your plan, in the sections the task asks for")
 
 
+def thought(what: str):
+    """The field "thought" of an answer: the reasoning written before the rest, at most THOUGHT_CHARS characters (the
+    schema makes it the first field after next_step, so the grammar writes it first and closes it)."""
+    return Field("", description=f"first, in at most {THOUGHT_CHARS} characters, {what}", json_schema_extra={"maxLength": THOUGHT_CHARS})
+
+
 class Code(Answer):
     """Your answer, which ends the step: the code."""
+    thought: str = thought("your reasoning: how the plan becomes rules (WRITE), or your diagnosis: the rule at fault and why (FIX, DEBUG, GROUND)")
     strategy: str = Field(description="what the code does, in one line")
     code: str = Field(description="the whole code, as clingo reads it (without ``` marks)")
 
@@ -186,11 +203,14 @@ def schema_of(classes: list[type[Call]], steps: tuple[str, ...] | None = None) -
     def limited(node):
         if isinstance(node, dict):
             node = {k: limited(v) for k, v in node.items()}
-            if node.get("type") == "string" and "const" not in node and "enum" not in node:
+            if node.get("type") == "string" and "const" not in node and "enum" not in node and "maxLength" not in node:
                 node["maxLength"] = MAX_CHARS
             return node
         return [limited(v) for v in node] if isinstance(node, list) else node
     schemas = [limited(inlined(c.model_json_schema())) for c in classes]
+    for schema in schemas:  # the thought is written, and first: required (in the class it may be missing)
+        if "thought" in schema["properties"] and "thought" not in schema.get("required", []):
+            schema["required"] = schema["required"][:2] + ["thought"] + schema["required"][2:]
     if steps:
         for schema in schemas:
             schema["properties"]["next_step"]["enum"] = list(steps)
@@ -263,6 +283,8 @@ class Agent:
     votes: int = VOTES
     errors: dict = field(default_factory=dict)
     since: dict = field(default_factory=dict)  # per piece of code, the failures before its last plan (not shown)
+    branches: dict = field(default_factory=dict)  # per piece of code, the plans of its vote not followed yet, the best first
+    left: dict = field(default_factory=dict)  # per piece of code, its last encoding before a branch (not shown)
 
     @cached_property
     def library(self) -> list:
@@ -313,7 +335,7 @@ class Agent:
         def attempted(k: int, result: dict) -> str | None:
             self.failed(k, result, "direct")
             if len(self.folder.failures("direct")) < DIRECT_ATTEMPTS:
-                return None
+                return "WRITE" if self.branch("direct") else None
             self.folder.event("decision", f"{DIRECT_ATTEMPTS} attempts failed: decompose")
             return "DECOMPOSE"
 
@@ -357,7 +379,8 @@ class Agent:
         code = decomposition.wired(self, code) if where == "final" else code  # the decomposer's wiring at its head
         wrote = state
         info = {"step": ("code" if where == "direct" else "final") + ("_error" if wrote == "FIX" else ""), "phase": where,
-                "state": wrote, "strategy": answer.strategy if answer else "", "conversation": path, "templates": applied_templates(code)}
+                "state": wrote, "strategy": answer.strategy if answer else "", "thought": answer.thought if answer else "",
+                "conversation": path, "templates": applied_templates(code)}
         k = self.folder.add_encoding(code or f"% {NO_CODE}", info)
         self.folder.event("encoding", f"encoding {k} ({where}, {wrote}): {info['strategy'] or '-'}", encoding=k, phase=where, state=wrote)
         if code and not clash:
@@ -402,6 +425,7 @@ class Agent:
         notes/<where>.md; the failures shown from then on are those after it."""
         llm = llm or self.llm
         history, plans, n = self.analyzed(where, subject, llm), [], 0
+        self.branches[where] = []
         while len(plans) < PLANS and n < PLANS + ERROR_FIXES:
             n += 1
             if n > 1:  # the first plan goes on in the PLAN the analysis moved to
@@ -409,7 +433,7 @@ class Agent:
             messages = list(history)
             if plans:  # the plan before, and a different one asked
                 messages.append({"role": "user", "content": prompt("agent", "plan_other", previous=plans[-1])})
-            with seeded(llm, n - 1):
+            with seeded(llm, n - 1), sampled(llm, *((EXPLORE_TEMPERATURE, EXPLORE_TOP_K) if plans else (None, None))):
                 answer, _ = self.converse(where, "PLAN", messages, Planned, llm)
             self.folder.save_conversation(f"{where}_plan_{n}", messages)
             if answer and answer.plan.strip():
@@ -431,7 +455,8 @@ class Agent:
         return messages
 
     def best_plan(self, where: str, subject: str, plans: list[str], llm: LLM) -> str:
-        """The vote among the plans: the one with the most votes (the first on a tie)."""
+        """The vote among the plans: the one with the most votes (the first on a tie); the others, by their votes, are
+        the branches of the piece of code."""
         task = self.folder.problem() if where == "direct" else subject
         shown = "\n\n".join(f"### Plan {i}\n{p}" for i, p in enumerate(plans, 1))
         question = prompt("agent", "vote_best_plan", task=task, count=str(len(plans)), plans=shown)
@@ -439,7 +464,34 @@ class Agent:
             found = choose(llm, self.voter(), question, "best", len(plans), self.votes)
         n = self.folder.add_vote(found | {"after": "plans", "where": where, "plans": plans})
         self.folder.event("vote", f"vote {n}: {where}, plan {found['decision']} of {len(plans)} ({found['answers']})")
+        ranked = sorted(found["counts"], key=lambda k: (-found["counts"][k], k))
+        self.branches[where] = [plans[k - 1] for k in ranked if k != found["decision"]]
         return plans[found["decision"] - 1]
+
+    def branch(self, where: str) -> bool:
+        """After BRANCH_AFTER failed attempts on its plan, the next plan of its vote, when there is one: written as its
+        plan, and the code starts again from it, without the failures and the code of the plan left (True)."""
+        failed = len(self.failures_of(where)) - self.since.get(where, 0)
+        if not BRANCH_AFTER or failed < BRANCH_AFTER or not self.branches.get(where):
+            return False
+        self.folder.write(notes_of(where), self.branches[where].pop(0))
+        self.since[where] = len(self.failures_of(where))
+        self.left[where] = max(self.written(where), default=0)
+        self.folder.event("decision", f"{where}: {failed} attempts failed on its plan: the next plan of the vote, from a clean start")
+        return True
+
+    def stuck(self, where: str) -> bool:
+        """STUCK_AFTER failed attempts or more on its plan."""
+        return len(self.failures_of(where)) - self.since.get(where, 0) >= STUCK_AFTER
+
+    def sampling(self, where: str, state: str | None) -> tuple[float | None, int | None]:
+        """The temperature and top_k of a turn (None: the LLM's): low to write and to fix, high to unstick DEBUG or
+        GROUND."""
+        if state in ("WRITE", "FIX"):
+            return CODE_TEMPERATURE, None
+        if state in ("DEBUG", "GROUND") and self.stuck(where):
+            return EXPLORE_TEMPERATURE, EXPLORE_TOP_K
+        return None, None
 
     def difficulty(self) -> int:
         """The difficulty of the problem (1-5), voted on problem.md and the direct plan; the decision is an event."""
@@ -485,7 +537,7 @@ class Agent:
             return prompt("agent", "state_plan", notes=notes_of(where), catalogue=self.catalogue(), adapt=ADAPT)
         names = procedures if procedures is not None else self.procedures_of(where, state)
         procedure = {"procedure": bool(names), "text": procedure_text(names)}
-        return prompt("agent", "state", act=ACT[state], **procedure, **(answer or ENCODING))
+        return prompt("agent", "state", act=ACT[state], thought_chars=str(THOUGHT_CHARS), **procedure, **(answer or ENCODING))
 
     def procedures_of(self, where: str, state: str) -> list[str]:
         """The procedures of a step: WRITE write; FIX, DEBUG, GROUND those of the last run."""
@@ -524,7 +576,7 @@ class Agent:
     def last_fields(self, where: str) -> dict:
         """The fields of last.md: the last encoding of a phase, when it ran with wrong results."""
         run = self.last_run(where)
-        if not run or run["status"] != "wrong":
+        if not run or run["status"] != "wrong" or run["encoding"] <= self.left.get(where, 0):  # nothing of a plan left
             return {"last": False}
         k = run["encoding"]
         return {"last": True, "path": f"encodings/encoding_{k}.lp", "run_path": f"runs/encoding_{k}.json", "report": runner.report(run)}
@@ -578,7 +630,7 @@ class Agent:
             if last:
                 messages.append({"role": "user", "content": LAST})
             classes = TOOLS if state == "ANALYZE" else ([] if last else TOOLS) + [answer]  # ANALYZE: commands only
-            with llm.tagged(where=where, state=state or "DECIDE"):  # the usage of the turn (support/stats.py)
+            with llm.tagged(where=where, state=state or "DECIDE"), sampled(llm, *self.sampling(where, state)):  # usage: support/stats.py
                 call = self.turn(llm, messages, classes, "last (answer only)" if last else str(calls + 1), self.steps(where, state), state)
             if isinstance(call, Answer) or (call is None and last):
                 return call, state
@@ -783,6 +835,20 @@ def seeded(llm: LLM, n: int):
         yield llm
     finally:
         llm.seed = seed
+
+
+@contextmanager
+def sampled(llm: LLM, temperature: float | None = None, top_k: int | None = None):
+    """The LLM with this temperature and top_k (None: its own) during a turn or a conversation."""
+    saved = {"temperature": getattr(llm, "temperature", None), "top_k": getattr(llm, "top_k", None)}
+    for name, value in (("temperature", temperature), ("top_k", top_k)):
+        if value is not None:
+            setattr(llm, name, value)
+    try:
+        yield llm
+    finally:
+        for name, value in saved.items():
+            setattr(llm, name, value)
 
 
 def procedure_text(names: list[str]) -> str:

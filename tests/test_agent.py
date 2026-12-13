@@ -171,7 +171,8 @@ def test_every_message_is_a_tool_or_the_answer_with_its_next_step(folder):
     assert plan[-1]["required"] == ["tool", "next_step", "plan"] and plan[0]["properties"]["next_step"]["enum"] == ["PLAN"]
     assert [o["properties"]["tool"]["const"] for o in write] == tools + ["answer"]
     assert all(o["required"][:2] == ["tool", "next_step"] for o in write)
-    assert write[-1]["required"] == ["tool", "next_step", "strategy", "code"]
+    assert write[-1]["required"] == ["tool", "next_step", "thought", "strategy", "code"]
+    assert list(write[-1]["properties"])[2:5] == ["thought", "strategy", "code"]  # the thought first, then the code
     assert write[0]["properties"]["next_step"]["enum"] == ["WRITE", "FIX", "DONE"]  # nothing wrong yet: no DEBUG, no GROUND
     system = saved(folder, 1)[0]["content"]
     assert '"next_step"' in system and '- cat: Read a whole file' in system and '"path" (optional): a folder in it' in system
@@ -849,6 +850,72 @@ def test_every_conversation_on_the_code_has_a_seed_of_its_own(folder):
     assert Agent(folder, llm).solve() == 3
     assert [seed for step, seed in llm.seen if step in ("WRITE", "DEBUG")] == [0, 0, 1, 1, 2, 2]  # clingo, then the answer
     assert llm.seed == 0
+
+
+def test_after_branch_after_failures_the_code_starts_again_from_the_next_plan(folder, monkeypatch):
+    monkeypatch.setattr(loop, "PLANS", 3)
+    assert Agent(folder, PlansLLM(codes=[WRONG, WRONG, RIGHT])).solve() == 3  # the vote chose plan 2: plans 1 and 3 are left
+    assert [folder.encoding_info(k)["state"] for k in (1, 2, 3)] == ["WRITE", "DEBUG", "WRITE"]
+    assert (folder.path / "notes" / "direct.md").read_text().endswith("seed 0")  # plan 1: the most voted of those left
+    assert any("2 attempts failed on its plan: the next plan of the vote" in e["text"] for e in events(folder, "decision"))
+    task = saved(folder, 3)[1]["content"]  # a clean start: the plan, no code and no failure of the plan left
+    assert task.rstrip().count("seed 0") and "seed 1" not in task
+    assert "Outcome: wrong" not in task and "F1:" not in task and "F2:" not in task and "Attempts done: 2." in task
+
+
+def test_without_a_plan_left_the_code_goes_on_debugging(folder):
+    assert Agent(folder, FakeLLM(codes=[WRONG, WRONG, RIGHT])).solve() == 3  # one plan: no branch
+    assert [folder.encoding_info(k)["state"] for k in (1, 2, 3)] == ["WRITE", "DEBUG", "DEBUG"]
+
+
+def test_a_subtask_branches_on_its_own_failures(folder):
+    agent = Agent(folder, FakeLLM())
+    agent.branches["S1"], agent.since["S1"] = ["the other plan"], 0
+    folder.add_failure("try 1 -> its tests fail", "subtask", None, "S1")
+    assert not agent.branch("S1")  # one failure: it goes on
+    folder.add_failure("try 2 -> its tests fail", "subtask", None, "S1")
+    folder.add_failure("an encoding -> wrong", "direct", 1)  # another piece of code: not counted
+    assert agent.branch("S1") and (folder.path / "notes" / "S1.md").read_text() == "the other plan"
+    assert agent.attempts("S1") == "Attempts done: 2." and not agent.branches["S1"] and not agent.branch("S1")
+
+
+class SamplingLLM(PlansLLM):
+    """Records the temperature and top_k of every message by its step."""
+
+    def agent(self, messages, fields):
+        self.seen = getattr(self, "seen", []) + [(current(messages), self.temperature, getattr(self, "top_k", None))]
+        return super().agent(messages, fields)
+
+
+def test_each_step_samples_at_its_temperature(folder, monkeypatch):
+    monkeypatch.setattr(loop, "PLANS", 3)
+    monkeypatch.setattr(loop, "BRANCH_AFTER", 0)  # no branch: DEBUG gets stuck
+    llm = SamplingLLM(codes=[WRONG, WRONG, RIGHT])
+    llm.top_k = 20
+    assert Agent(folder, llm).solve() == 3
+    seen = list(dict.fromkeys(llm.seen))
+    assert seen == [("ANALYZE", 0.0, 20), ("PLAN", 0.0, 20), ("PLAN", 0.85, 40),  # the plans after the first explore
+                    ("WRITE", 0.25, 20), ("DEBUG", 0.0, 20), ("DEBUG", 0.85, 40)]  # DEBUG explores after 2 failures
+    assert (llm.temperature, llm.top_k) == (0.0, 20)
+
+
+def test_an_answer_thinks_first_within_its_bound():
+    from agent import THOUGHT_CHARS
+    answer = schema_of([Code])["anyOf"][0]
+    assert list(answer["properties"])[:5] == ["tool", "next_step", "thought", "strategy", "code"]
+    assert answer["required"][:3] == ["tool", "next_step", "thought"]
+    assert answer["properties"]["thought"]["maxLength"] == THOUGHT_CHARS and answer["properties"]["code"]["maxLength"] == MAX_CHARS
+    assert Code.model_validate({"tool": "answer", "next_step": "DONE", "strategy": "s", "code": "a."}).thought == ""
+
+
+def test_the_thought_of_an_answer_is_saved_with_its_encoding(folder):
+    class ThinkingLLM(FakeLLM):
+        def agent(self, messages, fields):
+            said = super().agent(messages, fields)
+            content = json.loads(said["content"])
+            return answer(**{k: v for k, v in content.items() if k != "tool"}, thought="recursion on edge") if content["tool"] == "answer" else said
+    assert Agent(folder, ThinkingLLM()).solve() == 1
+    assert folder.encoding_info(1)["thought"] == "recursion on edge"
 
 
 def test_a_clingo_error_made_before_in_the_same_rule_is_shown_as_repeated(folder):
