@@ -84,7 +84,7 @@ The agent does not use the server's native tool-calling. Each turn is sent with 
   {"thought": "reach/1 is a closure: the start node, then one edge at a time", "tool": "answer", "next_step": "DONE",
    "strategy": "recursion on edge from start", "code": "reach(X) :- start(X).\nreach(Y) :- reach(X), edge(X,Y)."}
   ```
-- **Reasoning before a step, in two passes.** Before WRITE and DEBUG the state machine runs two calls. The first reasons freely (reasoning on, no tools, no schema, at most 8192 tokens) on the briefing of the step, with the last code in DEBUG. The second, without reasoning and under a schema, distills what the first wrote, even when cut by the limit, into `conclusions` and `open` points, which are saved as a note and shown in the step. This separates long free reasoning, which the model is trained for, from the structured turn, where a grammar and a token limit would cut it: with reasoning inside a schema-constrained turn, a reasoning that hit the limit left an empty answer.
+- **Reasoning before a step, in two passes.** Before WRITE, FIX and DEBUG the state machine runs two calls. The first reasons freely (reasoning on, no tools, no schema, at most 8192 tokens) on the briefing of the step, with the last code in FIX and DEBUG. The second, without reasoning and under a schema, distills what the first wrote, even when cut by the limit, into `conclusions`, what to `avoid` (syntax and rules the reasoning found wrong, with the form chosen instead) and `open` points, which are saved as a note and shown in the step. This separates long free reasoning, which the model is trained for, from the structured turn, where a grammar and a token limit would cut it: with reasoning inside a schema-constrained turn, a reasoning that hit the limit left an empty answer.
 - **Tools.** The tools are `ls`, `cat`, `grep`, `echo` (write a note or a test file), `time` (grounding and solving time of an encoding), `clingo` (run code or a file on an instance) and `search_templates` (retrieval over the library).
 - **Tool-call limit.** After 12 tool calls in a step, the schema allows only the answer.
 - **Repeated calls are not run.** A call identical to an earlier one in the step, with no file written since, is answered with a note that its result is unchanged.
@@ -318,7 +318,7 @@ It also times every tool call and every run of the code, so cost can be broken d
 | temperature of WRITE and FIX | 0.25 | |
 | exploring temperature / top-k | 0.85 / 40 | plans after the first; a stuck DEBUG or GROUND |
 | thought length | 1000 / 400 characters | the first field of an answer / of a call of clingo, echo or search_templates |
-| reasoning before WRITE and DEBUG | 8192 tokens | then distilled into conclusions and open points |
+| reasoning before WRITE, FIX and DEBUG | 8192 tokens | then distilled into conclusions, what to avoid and open points |
 
 ---
 
@@ -338,5 +338,6 @@ It also times every tool call and every run of the code, so cost can be broken d
 | repeated-error notice | the same unsafe rule reappeared in 10 of 18 encodings |
 | low temperature to write, high to plan and to unstick | hypothesis, to be measured: one fixed temperature everywhere flattens the exploration where it is needed and adds noise where it is not |
 | a bounded thought before the code | hypothesis, to be measured: without hidden reasoning the model writes code with no diagnosis, while hidden reasoning ran past the token limit |
-| reasoning in two passes before WRITE and DEBUG | without any free reasoning the share of correct encodings fell from 13% to about 5%; a reasoning tool chosen by the model was cut at the token limit in 46% of its calls, and only the end of the reasoning came back |
+| reasoning in two passes before WRITE, FIX and DEBUG | without any free reasoning the share of correct encodings fell from 13% to about 5%; a reasoning tool chosen by the model was cut at the token limit in 46% of its calls, and only the end of the reasoning came back |
+| what to avoid kept in the distillation | the reasoning found an invalid syntax and chose another form; the distilled conclusions kept the form but not the warning, and the code was written with the invalid syntax, then fixed twice into the same error |
 | no hidden reasoning in the agent's turns | long hidden reasoning ran into the token limit and returned empty answers; as a tool, about 40% of the reasoning calls were cut and another 40% returned a tool call instead of conclusions |

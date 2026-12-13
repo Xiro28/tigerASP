@@ -76,7 +76,7 @@ class FakeLLM:
         self.calls += 1
         self.asked.append(user)
         if schema and "conclusions" in schema["properties"]:  # the distillation of a reasoning
-            return json.dumps({"conclusions": "reach/1 from start/1 along edge/2", "open": ""})
+            return json.dumps({"conclusions": "reach/1 from start/1 along edge/2", "avoid": "not (Y=A, X=B): two literals", "open": ""})
         if schema:
             return json.dumps({"difficulty": self.difficulty} if "difficulty" in schema["properties"] else {"best": 1})
         return "OK"  # the checker of the decomposition, on each subtask alone
@@ -480,11 +480,22 @@ def test_before_write_and_debug_the_model_reasons_in_two_passes(folder):
     assert [think for think, _ in llm.distills] == ["false", "false"] and "long reasoning" in llm.distills[0][1]
     shown = (folder.path / "notes" / "reasoning_direct.md").read_text()
     assert "Conclusions:\nreach/1 from start/1 along edge/2" in shown and "cut before its end" not in shown
+    assert "never write them" in shown and "not (Y=A, X=B): two literals" in shown
     step = [m for m in saved(folder, 1) if m["role"] == "user"][0]["content"]  # the conversation of the WRITE
     assert "Your reasoning before this step" in step and "reach/1 from start/1" in step
     assert step.index("Your reasoning before this step") < step.index("Write the code now")
     assert len(list((folder.path / "conversations").glob("*_direct_reason.json"))) == 2
     assert sum("reasoned before" in e["text"] for e in events(folder, "step")) == 2
+
+
+def test_fix_reasons_on_the_code_that_does_not_run(folder):
+    broken = "reach(X) :- start(X"
+    llm = Recording(codes=[broken, RIGHT])
+    assert Agent(folder, llm).solve() == 2
+    reasons = [messages[1]["content"] for _, schema, _, messages in llm.chats if not schema]
+    assert len(reasons) == 2 and "Fix the error" in reasons[1]  # WRITE, then FIX
+    assert "The code of encodings/encoding_1.lp" in reasons[1] and broken in reasons[1]
+    assert folder.encoding_info(2)["state"] == "FIX"
 
 
 def test_a_reasoning_cut_by_its_limit_is_distilled_as_partial(folder):

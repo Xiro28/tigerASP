@@ -15,9 +15,9 @@ the step the model wants next. The steps of a piece of code (direct, a subtask, 
 WRITE and FIX sample at CODE_TEMPERATURE; the plans after the first, and
 DEBUG or GROUND after STUCK_AFTER failures on one plan, at EXPLORE_TEMPERATURE and EXPLORE_TOP_K. Every answer, and
 every call of clingo, echo and search_templates, writes first its "thought" (an answer at most THOUGHT_CHARS characters,
-a call TOOL_THOUGHT_CHARS), then its tool, its step and the rest; ls, cat, grep and time only read, and have none. Before the steps of REASON_STEPS (WRITE, DEBUG) the framework makes the model reason in two passes:
-a call with reasoning, without tools and without a schema, up to REASON_TOKENS; then a call without reasoning, under a
-schema, that distills what it wrote (also when cut) into conclusions and open points, saved in
+a call TOOL_THOUGHT_CHARS), then its tool, its step and the rest; ls, cat, grep and time only read, and have none. Before the steps of REASON_STEPS (WRITE, FIX, DEBUG) the framework makes the model reason in two
+passes: a call with reasoning, without tools and without a schema, up to REASON_TOKENS; then a call without reasoning,
+under a schema, that distills what it wrote (also when cut) into conclusions, what to avoid and open points, saved in
 notes/reasoning_<where>.md and shown in the step.
 Tables: MOVES (what the model may name in a conversation), AFTER_PLAN and AFTER_RUN (where the state machine of
 core/fsm.py goes after the plan and after a run). Settings are environment variables (the LLM's: core/llm.py)."""
@@ -67,7 +67,7 @@ EXPLORE_TEMPERATURE = float(env("EXPLORE_TEMPERATURE", "0.85"))  # temperature o
 EXPLORE_TOP_K = int(env("EXPLORE_TOP_K", "40"))  # their top_k
 THOUGHT_CHARS = int(env("THOUGHT_CHARS", "1000"))  # characters of the thought an answer writes before its code or its choice
 TOOL_THOUGHT_CHARS = int(env("TOOL_THOUGHT_CHARS", "400"))  # characters of the thought a tool call writes before its tool
-REASON_STEPS = tuple(s for s in env("REASON_STEPS", "WRITE,DEBUG").replace(" ", "").split(",") if s)  # steps reasoned before (none: "")
+REASON_STEPS = tuple(s for s in env("REASON_STEPS", "WRITE,FIX,DEBUG").replace(" ", "").split(",") if s)  # steps reasoned before (none: "")
 REASON_TOKENS = int(env("REASON_TOKENS", "8192"))  # tokens of that reasoning (then it is cut, and what it wrote is distilled)
 MODELS, ATOMS = 3, 80  # answer sets shown by the tool clingo, atoms shown of each
 LIBRARY = ROOT / "core" / "library" / "templates.yaml"
@@ -202,6 +202,9 @@ class Distilled(BaseModel):
     """What a reasoning reached: its conclusions and what it left open."""
     conclusions: str = Field(description="the decisions the reasoning reached, concrete: predicates, rules, the fault and its fix",
                              json_schema_extra={"maxLength": 1500})
+    avoid: str = Field(description="what the reasoning found wrong or dropped: syntax clingo does not accept, unsafe or too "
+                                   "large rules, ideas it rejected, each with the form to write instead; empty when nothing",
+                       json_schema_extra={"maxLength": 800})
     open: str = Field(description="what it had not settled yet, or doubted; empty when nothing",
                       json_schema_extra={"maxLength": 600})
 
@@ -676,11 +679,11 @@ class Agent:
 
     def reasoned(self, where: str, state: str, subject: str, llm: LLM) -> str:
         """Before a step of REASON_STEPS: a call with reasoning, without tools and without a schema, on the briefing
-        of the step (in DEBUG with the code of the last encoding), up to REASON_TOKENS; then a call without reasoning
-        that distills what it wrote, also when cut, into conclusions and open points (Distilled). Saved in
+        of the step (in FIX and DEBUG with the code of the last encoding), up to REASON_TOKENS; then a call without
+        reasoning that distills what it wrote, also when cut, into conclusions, what to avoid and open points (Distilled). Saved in
         notes/reasoning_<where>.md and the conversation; the text shown in the step ("" when nothing was written)."""
         text = self.briefing(where, state, subject)
-        run = self.last_run(where) if where in ("direct", "final") and state == "DEBUG" else None
+        run = self.last_run(where) if where in ("direct", "final") and state in ("FIX", "DEBUG") else None
         if run:
             text += prompt("agent", "reason_code", path=f"encodings/encoding_{run['encoding']}.lp", source=self.folder.encoding(run["encoding"]))
         messages = [{"role": "system", "content": prompt("agent", "reason_system")},
@@ -703,15 +706,15 @@ class Agent:
             return ""
         found = self.distilled(whole, cut, llm)
         shown = prompt("agent", "reasoned", notes=reasoning_of(where), cut=cut, conclusions=found.conclusions.strip() or "(none)",
-                       open=found.open.strip() or "(none)")
+                       avoid=found.avoid.strip() or "(none)", open=found.open.strip() or "(none)")
         self.folder.write(reasoning_of(where), shown)
         self.folder.event("step", f"{where}: reasoned before {state} ({'cut at ' + str(REASON_TOKENS) + ' tokens, ' if cut else ''}"
                                   f"distilled in {reasoning_of(where)})")
         return "\n" + shown + "\n"
 
     def distilled(self, text: str, cut: bool, llm: LLM) -> "Distilled":
-        """The conclusions and the open points of a reasoning, from a call without reasoning under a schema; when it
-        cannot be read, the end of the reasoning as its open points."""
+        """The conclusions, what to avoid and the open points of a reasoning, from a call without reasoning under a
+        schema; when it cannot be read, the end of the reasoning as its open points."""
         question = prompt("agent", "distill", cut=cut, reasoning=text)
         schema = schema_of([Distilled])["anyOf"][0]
         with llm.tagged(where="distill", state="REASON"):
@@ -719,7 +722,7 @@ class Agent:
         try:
             return Distilled.model_validate(json.loads(strip_think(answer).strip().strip("`").removeprefix("json")))
         except (json.JSONDecodeError, ValidationError, TypeError):
-            return Distilled(conclusions="", open=text[-RESULT_CHARS // 3:])
+            return Distilled(conclusions="", avoid="", open=text[-RESULT_CHARS // 3:])
 
     def attempts(self, where: str) -> str:
         """The attempts of a piece of code and its failures since its last plan."""

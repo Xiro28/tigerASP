@@ -190,10 +190,10 @@ In that turn the schema allows only the answer. A tool result is cut at 6,000 ch
  "strategy": "recursion on edge from start", "code": "reach(X) :- start(X).\nreach(Y) :- reach(X), edge(X,Y)."}
 ```
 
-**The reasoning before a step, in two passes** (2026-12-13). Before each step of `REASON_STEPS` (WRITE and DEBUG), of the direct encoding, of the final one and of a subtask, the state machine makes the model reason, in two calls:
+**The reasoning before a step, in two passes** (2026-12-13). Before each step of `REASON_STEPS` (WRITE, FIX and DEBUG; FIX since 2026-12-13), of the direct encoding, of the final one and of a subtask, the state machine makes the model reason, in two calls:
 
-1. Reasoning on, no tools, no schema, `num_predict` = `REASON_TOKENS` (8192). The message is the briefing of the step (the files of the folder, its task, its plan; in DEBUG also the code of the last encoding), what the step will ask and what to reason about (WRITE: how the plan becomes rules, and where safety or grounding may go wrong; DEBUG: from the run, the rule at fault and the fix), and it ends with the conclusions. The reasoning is kept whole, also when the limit cuts it.
-2. Reasoning off, under a schema `{"conclusions": string (1500), "open": string (600)}`: it reads what the first call wrote and writes only what it reached, its decisions and what it left open; told when the reasoning was cut.
+1. Reasoning on, no tools, no schema, `num_predict` = `REASON_TOKENS` (8192). The message is the briefing of the step (the files of the folder, its task, its plan; in FIX and DEBUG also the code of the last encoding), what the step will ask and what to reason about (WRITE: how the plan becomes rules, and where safety or grounding may go wrong; FIX: what the error means and the change that fixes it; DEBUG: from the run, the rule at fault and the fix), and it ends with the conclusions and with what to avoid. The reasoning is kept whole, also when the limit cuts it.
+2. Reasoning off, under a schema `{"conclusions": string (1500), "avoid": string (800), "open": string (600)}`: it reads what the first call wrote and writes only what it reached: its decisions; what it found wrong or dropped on the way (syntax clingo does not accept, unsafe or too large rules, rejected ideas), each with the form chosen instead; and what it left open. It is told when the reasoning was cut.
 
 The result is saved in `notes/reasoning_<where>.md` and shown in the first message of the step, after the plan and before what the step asks; the first call is saved as a conversation (`NNN_<where>_reason.json`, with its reasoning).
 
@@ -201,14 +201,16 @@ The result is saved in `notes/reasoning_<where>.md` and shown in the first messa
 Your reasoning before this step (saved in notes/reasoning_direct.md), cut before its end: its conclusions may be partial:
 Conclusions:
 ...
+Avoid (it found these wrong: never write them, write the form it gives instead):
+...
 Open:
 ...
 Start from it: check its conclusions with clingo, and settle what it left open.
 ```
 
-Why: without the `think` tool, the share of right encodings fell from 13% (v4c, 12/92) to about 5% (v4e 3/55, v4f 8/145, v4g 6/122 while running), and the right direct encodings from 17% to 6-11%. In v4c the tool was asked 194 times: 90 were cut at 8192 tokens and gave back only the end of the reasoning; the others gave conclusions (27), a whole answer (36) or conclusions written as a `think` call (30). The second pass reads all of it, also when cut, and the state machine, not the model, decides when to reason. Why 8192: it was 6144 in v4h (2026-12-13), chosen on the 173 reasonings of the agent's turns in v4c (76 ended within 6144, 90 within 8192); but those were narrow questions in the middle of a step, and the reasoning before a WRITE is on the whole problem and its plan: in v4h the first 4 reasonings, all before WRITE, were all cut at 6144.
+Why: without the `think` tool, the share of right encodings fell from 13% (v4c, 12/92) to about 5% (v4e 3/55, v4f 8/145, v4g 6/122 while running), and the right direct encodings from 17% to 6-11%. In v4c the tool was asked 194 times: 90 were cut at 8192 tokens and gave back only the end of the reasoning; the others gave conclusions (27), a whole answer (36) or conclusions written as a `think` call (30). The second pass reads all of it, also when cut, and the state machine, not the model, decides when to reason. Why 8192: it was 6144 in v4h (2026-12-13), chosen on the 173 reasonings of the agent's turns in v4c (76 ended within 6144, 90 within 8192); but those were narrow questions in the middle of a step, and the reasoning before a WRITE is on the whole problem and its plan: in v4h the first 4 reasonings, all before WRITE, were all cut at 6144. Why FIX and `avoid` (2026-12-13): in v4i centered_door wrote 14 encodings, 10 of them with clingo errors; the reasoning before the first WRITE had written `not (Y=A, X=B)`, then "in clingo, `not (Y=A, X=B)` is not valid syntax", and chose a predicate `forbidden(A,B,Y,X)`; the distillation kept the predicate but not the warning, and WRITE wrote `not (y=a, x=b)`; then two FIX, without reasoning, gave the same error again.
 
-**The turns of the agent do not reason.** Every turn of the agent is sent with reasoning off (`think: false`): ANALYZE, the plans, the code of WRITE, FIX, DEBUG and GROUND, the decisions of a decomposition. The model reasons before WRITE and DEBUG, in a call of its own (above). Until 2026-12-12 it had a `think` tool, a call with reasoning on the conversation and a question, whose conclusions were the tool's result; it was removed at the user's request, when the benchmarks were set to reason only where reasoning is on (the votes, the decomposer, its checker and the test generator). Every call has `num_predict` = `MAX_TOKENS` (8192), reasoning included; a call of the decomposer cut by it is an empty answer, asked again without reasoning (§6).
+**The turns of the agent do not reason.** Every turn of the agent is sent with reasoning off (`think: false`): ANALYZE, the plans, the code of WRITE, FIX, DEBUG and GROUND, the decisions of a decomposition. The model reasons before WRITE, FIX and DEBUG, in a call of its own (above). Until 2026-12-12 it had a `think` tool, a call with reasoning on the conversation and a question, whose conclusions were the tool's result; it was removed at the user's request, when the benchmarks were set to reason only where reasoning is on (the votes, the decomposer, its checker and the test generator). Every call has `num_predict` = `MAX_TOKENS` (8192), reasoning included; a call of the decomposer cut by it is an empty answer, asked again without reasoning (§6).
 
 Why the limit: in the runs of 2026-12-09 (v3f, ball_sort), 95% of the calls stayed under 4,000 tokens, and fewer than 10 per problem went over 8,000. Those few took hours and gave nothing. gemma4:31b, writing the decomposition, repeated the same block ("Final check on the move condition ... (OK)", "I'm done. Wait, one more thing") for 48,551 tokens, until the 1800 s timeout, twice. qwen3.8:27b, in DEBUG, reasoned 92,005 characters in circles ("I'm completely stuck", then again), and never saw that its rule `{ move(K,f,t) : bottle(f), bottle(t), f != t }` names constants, not variables.
 
@@ -906,7 +908,7 @@ Why: the run v3l (qwen3.8:27b, 2026-12-09) was stopped for its cost (ball_sort 2
 | `EXPLORE_TEMPERATURE` / `EXPLORE_TOP_K` | 0.85 / 40 | sampling of the plans after the first and of a stuck DEBUG or GROUND |
 | `THOUGHT_CHARS` | 1000 | the most characters of the `thought` of an answer |
 | `TOOL_THOUGHT_CHARS` | 400 | the most characters of the `thought` of a call of clingo, echo or search_templates |
-| `REASON_STEPS` | WRITE,DEBUG | the steps before which the model reasons in two passes (empty: none) |
+| `REASON_STEPS` | WRITE,FIX,DEBUG | the steps before which the model reasons in two passes (empty: none) |
 | `REASON_TOKENS` | 8192 | the tokens of that reasoning; then it is cut, and what it wrote is distilled |
 | `MAX_TOKENS` | 8192 | tokens of one LLM answer, reasoning included (0: no limit) |
 | `RESULT_CHARS` / `CAT_CHARS` | 6000 / 20000 | a tool result is cut at this length / `cat` gives a file whole up to this |
