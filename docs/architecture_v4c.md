@@ -378,12 +378,32 @@ subtask costs tests and at least one implementation.
 
 ### 10.5 Blame and repair
 
-A final encoding that runs with wrong answers has its failure assigned to one subtask:
+A final encoding that runs with wrong answers has its failure assigned to one subtask. The assignment rests on the
+abstract syntax tree (AST) of the program, from clingo's own parser (`clingo.ast`), which links every predicate, and
+so every ground rule, to the piece of code it comes from:
 
-1. **By statistics**: when instances are too large or too slow and one subtask makes at least half of their ground
-   rules, that subtask.
-2. **By the agent** otherwise: it reads the encoding, the run report and the applied subtasks and answers
-   `{"subtask": "Sk" | "none"}` (`none`: the encoding's own rules).
+- **Origin of every predicate.** Each template application of the encoding is expanded alone by dumbo-asp. The
+  expanded rules are parsed into their AST, and every predicate in a rule head is given the origin of that
+  application: the subtask `Sk`, or the library template. The encoding's own rules (everything but the applications)
+  are parsed the same way and get the origin "encoding"; predicates given only as facts of the instance get
+  "instance". Since dumbo-asp gives the local predicates of each application fresh names, no two origins share one.
+- **Ground rules per origin.** The expanded program is grounded with clingo's text output (`--text`). Every ground
+  rule is keyed by the predicate of its head; a ground constraint, which has no head, by its first local predicate
+  (`__name`, which only a template defines), else its first predicate. The counts per predicate are summed per origin.
+- **Rules of the encoding, with lines.** The AST of the encoding's own rules keys every rule by the predicates it
+  defines (or, for a constraint, those it reads), with its line. The ground counts then name the 5 rules of the
+  encoding, and the 5 of the templates, that ground the most, each with its line in the encoding or in `templates/Sk.lp`.
+- **Constraints, from the AST.** The constraints are the AST rules whose head is `#false`. The UNSAT analysis (§11)
+  removes them one at a time and reports those without which an answer set exists, again with their line and origin.
+
+From these the failure is assigned:
+
+1. **By statistics**: on the instances too large or too slow, the ground rules per origin are summed; when one
+   subtask makes at least half of them, that subtask is blamed, with no LLM call.
+2. **By the agent** otherwise: it reads the encoding, the run report (ground rules per origin, the heaviest rules with
+   their lines, the UNSAT constraints and what they lack) and the list of applied subtasks, and answers
+   `{"subtask": "Sk" | "none"}` (`none`: the encoding's own rules). An answer naming no applied subtask counts as
+   `none`.
 
 A blamed subtask is told that its tests pass, so the failing case is one they miss: it writes that case as a new test
 from the failing run, then fixes its code (DEBUG or GROUND, from its last code) until all its tests pass. Then a new
