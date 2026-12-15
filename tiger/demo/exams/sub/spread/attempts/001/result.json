@@ -1,0 +1,20 @@
+[
+ {
+  "example": "apart",
+  "status": "pass",
+  "reason": "",
+  "details": []
+ },
+ {
+  "example": "next",
+  "status": "pass",
+  "reason": "",
+  "details": []
+ },
+ {
+  "example": "other_way",
+  "status": "pass",
+  "reason": "",
+  "details": []
+ }
+]

@@ -67,3 +67,24 @@ def test_pools_define_their_predicate(tmp_path):
     n = init(tmp_path / "n", "N", ["p/1"], ["a/2"])
     n.write_solution("dir(u;d).\na(X,D) :- p(X), dir(D).\n")
     assert "dir/1" not in texts(n, WARNING)
+
+
+def test_every_kind_of_head_defines(tmp_path):
+    n = init(tmp_path / "n", "N", ["p/1"], ["a/1"])
+    n.write_solution("b(X) ; c(X) :- p(X).\n#count { X : d(X) : p(X) } = 1.\nok :- b(1).\n"
+                     "a(X) :- b(X), c(X), d(X), ok.\n")
+    assert "never defined" not in texts(n, WARNING) and texts(n, ERROR) == ""
+
+
+def test_an_interface_that_is_not_a_list(tmp_path):
+    n = init(tmp_path / "n", "N", ["p/1"], ["a/1"])
+    (n.path / "problem.md").write_text("---\ninput: p/1\noutput: [a/1]\n---\n# N\n")
+    assert issues(n) == {(ERROR, "problem.md", "input: expected a list of predicates, e.g. [node/1, edge/2]")}
+
+
+def test_a_predicate_never_defined_breaks_the_template(tmp_path):
+    root = init(tmp_path / "r", "R", ["p/1"], ["a/1"])
+    n = init(root.path / "sub" / "n", "N", ["p/1"], ["a/1"])  # only a subproblem is a template
+    n.write_solution("a(X) :- p(X), h(X).\n")
+    assert "h/1 is used but never defined" in texts(n, WARNING)
+    assert "as a template, h/1 is never defined" in texts(n, ERROR)

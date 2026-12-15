@@ -1,0 +1,5 @@
+# a can only be in slot 2, and b not with it
+all:
+  - "at(a,2). at(b,1)."
+  - "at(a,2). at(b,3)."
+never: "at(b,2)."

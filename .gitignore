@@ -6,3 +6,8 @@ cache/
 .idea
 # tiger: the LLM exchanges of a node (heavy); everything else of a problem folder goes in git
 **/conversations/
+# tiger: the cache of the constraints no example tests (recomputed when missing)
+**/attempts/*/mutants.json
+# coverage data (poetry run pytest tiger/tests --cov)
+.coverage
+.coverage.*

@@ -54,9 +54,16 @@ def _child(program: str, options: list[str], conn) -> None:
         conn.close()
 
 
+# A child is forked by a server process that has no threads (forkserver), not by this process: the agent's
+# commands run clingo while rich draws a spinner in a thread, and forking a process with threads can deadlock
+# the child. The server is started once, with clingo and this module already imported.
+_CONTEXT = multiprocessing.get_context("forkserver")
+_CONTEXT.set_forkserver_preload(["clingo", "tiger.asp"])
+
+
 def solve(program: str, models: int = 1, timeout: float = TIMEOUT, options: tuple[str, ...] = ()) -> Result:
     """Ground and solve program: up to `models` answer sets (0: all), with clingo's options."""
-    context = multiprocessing.get_context("fork")
+    context = _CONTEXT
     receive, send = context.Pipe(duplex=False)
     child = context.Process(target=_child, args=(program, [str(models), *options], send), daemon=True)
     child.start()

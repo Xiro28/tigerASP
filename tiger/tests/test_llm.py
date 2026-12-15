@@ -97,3 +97,129 @@ def test_decisions_do_not_reason_by_default(monkeypatch):
     monkeypatch.setattr(llm, "load_dotenv", lambda *a, **k: None)
     s = Settings.from_env()
     assert s.think_for("decide") is False and s.think_for("encode") is True
+
+
+# ---------------------------------------------------------------- the server's answers, one case each
+
+def streams(*answers, status=200, sent=None):
+    """httpx.stream answering each call with the next list of parts (raw lines when a part is a str)."""
+    queue = list(answers)
+
+    @contextmanager
+    def stream(method, url, json=None, headers=None, timeout=None):
+        if sent is not None:
+            sent.append(json)
+        parts = queue.pop(0)
+        if isinstance(parts, Exception):
+            raise parts
+
+        class Response:
+            status_code = status
+            text = "the server says no"
+
+            def read(self):
+                return b""
+
+            def iter_lines(self):
+                return (p if isinstance(p, str) else __import__("json").dumps(p) for p in parts)
+        yield Response()
+    return stream
+
+
+def answer(content: str) -> list:
+    return [{"message": {"content": content}}, {"done": True, "done_reason": "stop"}]
+
+
+def ask(monkeypatch, *answers, settings=None, **kwargs):
+    monkeypatch.setattr(llm.httpx, "stream", streams(*answers, **kwargs))
+    return Ollama(settings or Settings(model="m", url="u")).ask(Conversation(), "q", {})
+
+
+@pytest.mark.parametrize("value, think", [("", None), ("default", None), ("ON", True), ("no", False),
+                                          ("medium", "medium")])
+def test_think_values(value, think):
+    assert llm._think(value) == think
+
+
+def test_check(monkeypatch):
+    class Tags:
+        def __init__(self, names):
+            self.names = names
+
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"models": [{"name": n} for n in self.names]}
+
+    def down(*args, **kwargs):
+        raise llm.httpx.ConnectError("refused")
+    ollama = Ollama(Settings(model="qwen", url="http://x"))
+    monkeypatch.setattr(llm.httpx, "get", down)
+    assert "does not answer: refused" in ollama.check()
+    monkeypatch.setattr(llm.httpx, "get", lambda *a, **k: Tags(["other:7b"]))
+    assert ollama.check() == "the server at http://x has no model qwen"
+    monkeypatch.setattr(llm.httpx, "get", lambda *a, **k: Tags(["qwen:latest"]))
+    assert ollama.check() == ""
+
+
+def test_a_second_loop_fails(monkeypatch):
+    loop = [{"message": {"thinking": "Let me recall the syntax of the aggregates, again.\n"}}] * 400
+    with pytest.raises(llm.Repeating, match="repeats itself after 200 tokens"):
+        ask(monkeypatch, loop, loop)
+
+
+def test_an_answer_that_is_not_json_is_asked_again_once(monkeypatch):
+    assert ask(monkeypatch, answer("not json"), answer('{"a": 1}')) == {"a": 1}
+    with pytest.raises(LLMError, match="did not answer with a JSON object"):
+        ask(monkeypatch, answer("[1, 2]"), answer("still not"))
+
+
+def test_the_seed_changes_with_each_call(monkeypatch):
+    sent = []
+    monkeypatch.setattr(llm.httpx, "stream", streams(answer('{"a": 1}'), answer('{"a": 2}'), sent=sent))
+    ollama, conversation = Ollama(Settings(model="m", url="u", seed=7)), Conversation()
+    ollama.ask(conversation, "q", {})
+    ollama.ask(conversation, "q", {})
+    assert [s["options"]["seed"] for s in sent] == [7, 8]
+
+
+def test_server_errors(monkeypatch):
+    with pytest.raises(LLMError, match="Ollama answered 500: the server says no"):
+        ask(monkeypatch, [], status=500)
+    with pytest.raises(LLMError, match="Ollama: model not found"):
+        ask(monkeypatch, ["", {"error": "model not found"}])
+    with pytest.raises(LLMError, match="the Ollama server at u: refused"):
+        ask(monkeypatch, llm.httpx.ConnectError("refused"))
+    with pytest.raises(LLMError, match="no answer within"):
+        ask(monkeypatch, answer('{"a": 1}'), settings=Settings(model="m", url="u", timeout=-1))
+
+
+def test_progress(monkeypatch):
+    seen = []
+    monkeypatch.setattr(llm.httpx, "stream", streams([{"message": {"thinking": "hm"}}, *answer('{"a": 1}')]))
+    Ollama(Settings(model="m", url="u", max_tokens=50)).ask(Conversation(), "q", {}, progress=seen.append)
+    assert seen[0].startswith("m: thinking, 1 of 50 tokens") and seen[1].startswith("m: writing, 2 of 50 tokens")
+
+
+def test_only_ollama_is_spoken(monkeypatch):
+    monkeypatch.setattr(llm.httpx, "get", lambda *a, **k: pytest.fail("no call to a server tiger cannot speak to"))
+    assert "tiger speaks only to an Ollama server" in Ollama(Settings(model="m", url="u", provider="openai")).check()
+    assert "without /v1" in Ollama(Settings(model="m", url="https://api.example.org/v1")).check()
+
+
+def test_top_p_and_top_k(monkeypatch):
+    for name in ("TIGER_TOP_P", "TOP_P", "TIGER_TOP_K", "TOP_K", "TIGER_PROVIDER", "PROVIDER"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(llm, "load_dotenv", lambda *a, **k: None)
+    monkeypatch.setenv("TOP_P", "0.95")
+    monkeypatch.setenv("TOP_K", "20")
+    monkeypatch.setenv("PROVIDER", "Ollama")
+    s = Settings.from_env()
+    assert (s.top_p, s.top_k, s.provider) == (0.95, 20, "ollama")
+    sent = []
+    monkeypatch.setattr(llm.httpx, "stream", streams(answer('{"a": 1}'), answer('{"a": 1}'), sent=sent))
+    Ollama(s).ask(Conversation(), "q", {})
+    Ollama(Settings(model="m", url="u")).ask(Conversation(), "q", {})
+    assert (sent[0]["options"]["top_p"], sent[0]["options"]["top_k"]) == (0.95, 20)
+    assert "top_p" not in sent[1]["options"] and "top_k" not in sent[1]["options"]

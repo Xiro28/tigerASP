@@ -1,0 +1,5 @@
+# six exams, four slots, two teachers unavailable: one pair has to be in consecutive slots
+optimum: 1
+models: 6
+cautious: "at(physics,1)."
+never: "at(math,1). at(art,4)."

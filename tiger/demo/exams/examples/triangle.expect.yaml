@@ -1,0 +1,3 @@
+# three exams sharing students pairwise, three slots: any order, and the one in the middle costs 2
+optimum: 2
+models: 6

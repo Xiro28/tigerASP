@@ -38,6 +38,12 @@ Inside a template, map every predicate of an applied template explicitly, e.g.
 See `demo/hamiltonian`: the root applies `tiger/guess` and `tiger/connected` (in `sub/guess`, `sub/connected`); the latter applies
 `@dumbo/reachable nodes`.
 
+`demo/exams` optimizes: `tiger/schedule` (in `sub/schedule`) gives every exam a slot under the hard constraints, and
+`tiger/spread` (in `sub/spread`) has only a weak constraint, so its examples test a cost (`optimum`) and nothing
+else. The examples of the root expect the optimal timetables (`optimum`, `all`, `models`, `cautious`, `rejects`
+with a timetable that is valid but not optimal), and `holdout/week` is a larger instance. Try
+`tiger status demo/exams`, `tiger check -r demo/exams`, `tiger expand demo/exams --show`.
+
 ## Examples
 
 An example is two files: `NAME.in.lp`, the input facts, which clingo can read directly, and `NAME.expect.yaml`,
@@ -198,6 +204,7 @@ Settings (environment or `.env`; `TIGER_*` first, then the names the rest of the
 
 | variable | default |
 |---|---|
+| `TIGER_PROVIDER` / `PROVIDER` | `ollama`, the only one: tiger uses Ollama's native API (another is refused, saying so) |
 | `TIGER_MODEL` / `MODEL_NAME` | `gpt-oss:20b` |
 | `TIGER_OLLAMA_URL` / `PROVIDER_BASE_URL` | `http://localhost:11434` |
 | `TIGER_OLLAMA_KEY` / `PROVIDER_API_KEY` | none |
@@ -205,7 +212,16 @@ Settings (environment or `.env`; `TIGER_*` first, then the names the rest of the
 | `TIGER_THINK_<ACTION>` | `TIGER_THINK`, for one action: `DECIDE`, `ENCODE`, `REFINE`, `COMPOSE`, `DECOMPOSE`, `EXAMPLES`; `DECIDE` is `false` unless set |
 | `TIGER_PRESENCE_PENALTY` / `PRESENCE_PENALTY` | the model's; an answer caught repeating itself is asked again once with 1.5 |
 | `TIGER_TEMPERATURE` / `TEMPERATURE` | 0.6 |
+| `TIGER_TOP_P` / `TOP_P`, `TIGER_TOP_K` / `TOP_K` | the model's |
 | `TIGER_NUM_CTX` / `NUM_CTX` | 65536 |
 | `TIGER_MAX_TOKENS` / `MAX_TOKENS` | 32768 (reasoning included; 0: no cap) |
 | `TIGER_LLM_TIMEOUT` / `LLM_TIMEOUT` | 900 seconds |
 | `TIGER_SEED` / `SEED` | none |
+
+## Tests of tiger itself
+
+```bash
+poetry install --with dev
+poetry run pytest tiger/tests            # the tests of the tool (the agent's with a scripted LLM: no server needed)
+poetry run pytest tiger/tests --cov      # with coverage of tiger/ (settings in pyproject.toml)
+```

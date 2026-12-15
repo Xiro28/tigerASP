@@ -218,3 +218,54 @@ def test_pools_are_renamed_in_templates(tmp_path):
     sub.write_solution("dir(u;d).\nq(X,D) :- p(X), dir(D).\n")
     text = templates.template_of(sub)
     assert "__dir(u;d)." in text or "__dir((u;d))." in text, text
+
+
+def test_optimum_zero_when_no_weak_constraint_applies(tmp_path):
+    n = init(tmp_path / "n", "N", ["at/2", "shares/2"], [])
+    n.write_solution(":~ shares(A,B), at(A,S), at(B,S+1). [1@1,A,B]\n")
+    (n.path / "examples" / "apart.in.lp").write_text("at(a,1). at(b,3). shares(a,b).\n")
+    (n.path / "examples" / "apart.expect.yaml").write_text("optimum: 0\n")
+    (n.path / "examples" / "wrong.in.lp").write_text("at(a,1). at(b,3). shares(a,b).\n")
+    (n.path / "examples" / "wrong.expect.yaml").write_text("optimum: 1\n")
+    outcomes = {o.example: o for o in checks.check_all(n)}
+    assert outcomes["apart"].ok and "found 0" in outcomes["wrong"].reason
+
+
+@pytest.mark.parametrize("data, error", [
+    ([1], "expected a mapping of expectations"),
+    ({"contains": [1]}, "expected a text of facts, got 1"),
+    ({"rejects": 5}, "expected a list of texts of facts"),
+])
+def test_malformed_expectations(data, error):
+    with pytest.raises(ValueError, match=error):
+        checks.spec_of_data(data)
+
+
+def test_sat_with_no_models_is_a_contradiction():
+    assert "sat: true, but models: 0" in checks.contradictions(checks.spec_of_data({"sat": True, "models": 0}))
+
+
+def test_expectations_on_an_instance_with_no_answer_set(tmp_path):
+    n = node(tmp_path, CHOICE + ":- p(1).\n")
+    example(n, "contains", contains="a(1).")
+    example(n, "optimum", optimum=1)
+    assert outcome(n, "contains").reason == "not an answer set: a(1).  [there is no answer set at all]"
+    assert outcome(n, "optimum").reason == "expected optimum [1], but there is no answer set"
+
+
+def test_all_reports_the_unexpected_ones(tmp_path):
+    n = node(tmp_path, "{ a(1..2) } = 1.\n")
+    example(n, all=["a(1)."])
+    assert outcome(n).reason == "an answer set not expected: a(2)."
+
+
+def test_no_solution_is_a_skip(tmp_path):
+    n = init(tmp_path / "n", "N", ["p/1"], ["a/1"])
+    example(n, sat=True)
+    assert outcome(n).status == checks.SKIP and checks.check_all(n)[0].reason == "no solution.lp"
+
+
+def test_consequences_with_no_answer_set(tmp_path):
+    n = node(tmp_path, CHOICE + ":- p(1).\n")
+    example(n, cautious="a(1).")
+    assert outcome(n).reason == "cautious: there is no answer set"

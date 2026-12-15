@@ -250,6 +250,7 @@ class Agent:
                     asp.parse_atoms(str(e.get("expect", {}).get(key) or ""))
             except ValueError as error:
                 problems.append(f"example {name}: {error}")
+                continue  # the expectations would report the same error
             expect = expectations(e.get("expect", {}))
             if not expect:
                 problems.append(f"example {name}: no expectations")

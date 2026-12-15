@@ -3,6 +3,8 @@
 Settings, from the environment or a .env file (the one in the current folder or above it, as for the rest of the
 repository; TIGER_* first, then the names the rest of the repository uses):
 
+    TIGER_PROVIDER / PROVIDER                     ollama, the only one tiger speaks (its native API, where the context
+                                                  size can be set); another one is refused with a clear message
     TIGER_MODEL / MODEL_NAME                      the model (default gpt-oss:20b)
     TIGER_OLLAMA_URL / PROVIDER_BASE_URL          the server, without /v1 (default http://localhost:11434)
     TIGER_OLLAMA_KEY / PROVIDER_API_KEY           sent as a Bearer key, when the server wants one
@@ -12,6 +14,7 @@ repository; TIGER_* first, then the names the rest of the repository uses):
                                                   choice among a few steps does not need reasoning, and with it a
                                                   decision took up to 9 minutes)
     TIGER_TEMPERATURE / TEMPERATURE               (default 0.6)
+    TIGER_TOP_P / TOP_P, TIGER_TOP_K / TOP_K      (default: the model's)
     TIGER_NUM_CTX / NUM_CTX                       context window in tokens (default 65536)
     TIGER_MAX_TOKENS / MAX_TOKENS                 tokens of an answer, reasoning included (default 32768; 0: no cap)
     TIGER_LLM_TIMEOUT / LLM_TIMEOUT               seconds for an answer (default 900)
@@ -79,8 +82,11 @@ class Settings:
     model: str
     url: str
     key: str = ""
+    provider: str = "ollama"
     think: bool | str | None = None
     temperature: float = 0.6
+    top_p: float | None = None
+    top_k: int | None = None
     num_ctx: int = 65536
     max_tokens: int = 32768
     timeout: float = 900.0
@@ -96,11 +102,15 @@ class Settings:
         load_dotenv(find_dotenv(usecwd=True))
         seed = _env("TIGER_SEED", "SEED")
         penalty = _env("TIGER_PRESENCE_PENALTY", "PRESENCE_PENALTY")
+        top_p, top_k = _env("TIGER_TOP_P", "TOP_P"), _env("TIGER_TOP_K", "TOP_K")
         return cls(model=model or _env("TIGER_MODEL", "MODEL_NAME", default="gpt-oss:20b"),
                    url=_env("TIGER_OLLAMA_URL", "PROVIDER_BASE_URL", default="http://localhost:11434").rstrip("/"),
                    key=_env("TIGER_OLLAMA_KEY", "PROVIDER_API_KEY"),
+                   provider=_env("TIGER_PROVIDER", "PROVIDER", default="ollama").strip().lower(),
                    think=_think(_env("TIGER_THINK", "THINK")),
                    temperature=float(_env("TIGER_TEMPERATURE", "TEMPERATURE", default="0.6")),
+                   top_p=float(top_p) if top_p else None,
+                   top_k=int(top_k) if top_k else None,
                    num_ctx=int(_env("TIGER_NUM_CTX", "NUM_CTX", default="65536")),
                    max_tokens=int(_env("TIGER_MAX_TOKENS", "MAX_TOKENS", default="32768")),
                    timeout=float(_env("TIGER_LLM_TIMEOUT", "LLM_TIMEOUT", default="900")),
@@ -133,6 +143,13 @@ class Ollama:
 
     def check(self) -> str:
         """'' when the server answers and has the model; else what is wrong."""
+        if self.settings.provider != "ollama":
+            return (f"PROVIDER={self.settings.provider}: tiger speaks only to an Ollama server (its native API, "
+                    "where the context size can be set); set PROVIDER=ollama, or TIGER_PROVIDER=ollama to leave "
+                    "PROVIDER to the rest of the repository, with TIGER_OLLAMA_URL the server's URL without /v1")
+        if self.settings.url.endswith("/v1"):
+            return (f"{self.settings.url} is an OpenAI-compatible endpoint: tiger needs the Ollama server's URL, "
+                    "without /v1 (TIGER_OLLAMA_URL or PROVIDER_BASE_URL)")
         try:
             response = httpx.get(f"{self.settings.url}/api/tags", headers=self.headers, timeout=10)
             response.raise_for_status()
@@ -176,6 +193,10 @@ class Ollama:
               penalty: float | None = None, action: str | None = None) -> dict:
         s = self.settings
         options = {"temperature": s.temperature, "num_ctx": s.num_ctx}
+        if s.top_p is not None:
+            options["top_p"] = s.top_p
+        if s.top_k is not None:
+            options["top_k"] = s.top_k
         if penalty is not None or s.presence_penalty is not None:
             options["presence_penalty"] = penalty if penalty is not None else s.presence_penalty
         if s.max_tokens > 0:

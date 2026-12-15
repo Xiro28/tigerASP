@@ -1,0 +1,20 @@
+[
+ {
+  "example": "clash",
+  "status": "pass",
+  "reason": "",
+  "details": []
+ },
+ {
+  "example": "free",
+  "status": "pass",
+  "reason": "",
+  "details": []
+ },
+ {
+  "example": "one_slot",
+  "status": "pass",
+  "reason": "",
+  "details": []
+ }
+]

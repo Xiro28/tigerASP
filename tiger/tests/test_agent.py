@@ -177,3 +177,52 @@ def test_a_solved_node_is_done_whatever_its_subproblems(tmp_path):
     assert checks.status(root) == "solved" and Agent.choices(root) == ["done"]  # the root itself is fine
     (root.path / "solution.lp").unlink()  # not solved: its subproblems are looked at, guess has to be reviewed
     assert "child:guess" in Agent.choices(root)
+
+
+def test_malformed_examples_are_reported():
+    problems = Agent.example_problems([
+        {"name": "Bad", "input": "p(1).", "expect": {"sat": True}},
+        {"name": "facts", "input": "p(1).", "expect": {"contains": ["a(."]}},
+        {"name": "brave", "input": "p(1).", "expect": {"brave": "b(."}},
+        {"name": "empty", "input": "p(1).", "expect": {"contains": []}},
+        {"name": "malformed", "input": "p(1).", "expect": {"models": "many"}},
+    ])
+    assert problems[0] == "example Bad: the name must be lowercase letters, digits and _"
+    assert problems[1].startswith("example facts: not a set of facts") and problems[2].startswith("example brave: not a")
+    assert problems[3:] == ["example empty: no expectations",
+                            "example malformed: expect: models must be a number or {min: N, max: M}"]
+
+
+def test_malformed_decompositions_are_reported():
+    subs = [dict(SUB, name="x", input=["bad"]), dict(SUB, name="x", output=["Q/1"])]
+    assert Agent.decomposition_problems(None, {"subproblems": subs}) == [
+        "x: input: not a predicate signature (name/arity): 'bad'", "x: two subproblems with this name",
+        "x: output: not a predicate signature (name/arity): 'Q/1'"]
+    assert Agent.decomposition_problems(None, {"subproblems": []}) == ["no subproblems"]
+
+
+def test_a_decomposition_still_wrong_is_written_without_the_wrong_parts(tmp_path):
+    root = init(tmp_path / "r", "R", ["node/1", "edge/2"], ["cycle/2"])
+    seen = []
+    report = Agent(Scripted({"reason": "r", "plan": "p", "subproblems": [SUB, dict(SUB, name="Bad")]}),
+                   progress=seen.append, fixes=0).decompose(root)
+    assert [c.path.name for c in report.created] == ["deg"]
+    assert report.lines[-1] == "not written: Bad: the name must be lowercase letters, digits and _"
+    assert seen  # the agent says what it is doing
+
+
+def test_refine_and_compose_need_something_to_start_from(tmp_path, guess):
+    with pytest.raises(ValueError, match="has no solution to refine"):
+        Agent(Scripted()).refine(guess)
+    with pytest.raises(ValueError, match="has no subproblems to compose"):
+        Agent(Scripted()).compose(guess)
+    shutil.copytree(DEMO, tmp_path / "h", ignore=shutil.ignore_patterns("attempts*"))
+    root = Node(tmp_path / "h")
+    code = root.solution
+    report = Agent(Scripted({"reason": "apply both", "code": code})).compose(root)
+    assert report.tried[0].info["action"] == "compose" and report.tried[0].passed == 3
+
+
+def test_choices_of_a_leaf_with_a_solution(guess):
+    guess.write_solution("#show cycle/2.\n")
+    assert Agent.choices(guess) == ["refine", "encode", "decompose", "examples"]

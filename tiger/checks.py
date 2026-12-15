@@ -23,6 +23,7 @@ rejected one may be an answer set that is not optimal, models/all/brave/cautious
 from dataclasses import dataclass, field
 
 import yaml
+from clingo import ast
 
 from tiger import asp
 from tiger.node import Example, Node
@@ -186,12 +187,23 @@ class _Failed(Exception):
         self.status = status
 
 
+def _has_weak_constraints(program: str) -> bool:
+    """Whether program has a weak constraint, or #minimize or #maximize."""
+    found = []
+    try:
+        ast.parse_string(program, lambda s: found.append(s.ast_type == ast.ASTType.Minimize))
+    except RuntimeError:
+        return False  # the first solve reports the error
+    return any(found)
+
+
 class _Run:
     """The checks of one example: every clingo call on the program with its input."""
 
     def __init__(self, node: Node, program: str, facts: str, timeout: float):
         self.outputs = node.outputs
         self.base = program + "\n" + facts + "\n"
+        self.weak = _has_weak_constraints(program)
         self.timeout = timeout
         self.problems: list[str] = []
         self.first = self.solve("")  # an (optimal) answer set, or none
@@ -224,8 +236,13 @@ class _Run:
     def optimum_is(self, expected: list[int]) -> None:
         if self.first.status != "SAT":
             self.fail(f"expected optimum {expected}, but there is no answer set")
-        elif not self.optimizing:
+        elif not self.optimizing and not self.weak:
             self.fail(f"expected optimum {expected}, but the solution does not optimize")
+        elif not self.optimizing:
+            # the weak constraints are all gone after grounding, as none applies to this input: the cost is 0,
+            # which clingo reports as no cost at all
+            if any(expected):
+                self.fail(f"expected optimum {expected}, found 0: no weak constraint applies to this input")
         elif self.optimum != expected:
             self.fail(f"expected optimum {expected}, found {self.optimum}")
 
@@ -265,16 +282,13 @@ class _Run:
             self.fail(f"expected {wanted} answer sets, found {n}{' or more' if more else ''}")
 
     def all_are(self, expected: list[list[str]]) -> None:
-        found, more = self.outputs_of_all(len(expected) + 1)
+        # one more than expected is enough: if clingo finds it, it is one not expected
+        found, _ = self.outputs_of_all(len(expected) + 1)
         wanted = {frozenset(e) for e in expected}
-        lacking = [sorted(e) for e in wanted - found]
-        extra = [sorted(e) for e in found - wanted]
-        for e in lacking:
+        for e in [sorted(e) for e in wanted - found]:
             self.fail(f"not an answer set: {_facts_text(e)}")
-        for e in extra:
+        for e in [sorted(e) for e in found - wanted]:
             self.fail(f"an answer set not expected: {_facts_text(e)}")
-        if more and not extra:
-            self.fail("more answer sets than expected")
 
     def consequences(self, mode: str, atoms: list[str]) -> None:
         if self.first.status != "SAT":

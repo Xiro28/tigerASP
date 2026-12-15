@@ -144,3 +144,99 @@ def test_holdout_is_checked_but_never_shown_to_the_agent(tree):
     assert "special_marker_atom" in " ".join(i.text for i in lint.lint(tree, holdout=True))  # not an input
     assert "special_marker_atom" not in " ".join(i.text for i in lint.lint(tree))
     assert "secret" not in context.describe(tree) and "special_marker_atom" not in context.describe(tree)
+
+
+@pytest.mark.parametrize("program, status, costs", [
+    ("{ a }. :~ a. [1]", "SAT", [[0]]),  # optN: the optimal one, proven
+    ("a. :- a.", "UNSAT", []),
+    ("a(.", "ERROR", []),
+])
+def test_what_the_child_process_sends(program, status, costs):
+    """The function each clingo child runs, here in this process (coverage does not follow the children)."""
+    import multiprocessing
+    receive, send = multiprocessing.Pipe(duplex=False)
+    asp._child(program, ["0", "--opt-mode=optN"], send)
+    result = receive.recv()
+    assert result.status == status
+    assert [m.cost for m in result.models if m.proven] == costs
+    if status == "ERROR":
+        assert "syntax error" in result.error
+
+
+def test_mutants_edge_cases(tmp_path):
+    from tiger import mutants
+    n = init(tmp_path / "n", "N", ["p/1"], ["a/1"])
+    assert mutants.untested(n) == []  # no solution
+    n.write_solution("{ a(1) }.\n#minimize { X : a(X) }.\n:- not a(1).\n")
+    (n.path / "examples" / "e.in.lp").write_text("p(1).\n")
+    (n.path / "examples" / "e.expect.yaml").write_text("contains: \"a(2).\"\n")
+    assert mutants.untested(n) == []  # it does not pass: nothing to say
+    (n.path / "examples" / "e.expect.yaml").write_text("all: [\"a(1).\"]\n")
+    # a(1) is forced anyway: the cost does not matter (the constraint does: without it, the optimum is no a(1))
+    assert mutants.untested(n) == [":~ a(X). [X@0]"]  # the #minimize, as clingo prints it
+    n.write_solution('__apply_template__("tiger/nothing").\n')
+    assert mutants._key(n, n.solution)  # an expansion that fails still has a key
+
+
+def test_template_edge_cases(tree, tmp_path):
+    guess = Node(tree.path / "sub" / "guess")
+    guess.write_solution(guess.solution + "ok :- node(1).\n:- not ok.\n")  # a helper of arity 0
+    assert "__ok :- node(1)." in templates.template_of(guess)
+    assert templates._doc("no documentation here") == ""
+    tree.library.mkdir()
+    (tree.library / "plain.lp").write_text('__template__("lib/plain").\na :- b.\n__end__.\n')
+    assert ("lib/plain", "") in templates.available(tree)
+    bare = init(tmp_path / "bare", "Bare", [], [])
+    with pytest.raises(ValueError, match="has no solution.lp: it cannot be a template"):
+        templates.template_of(bare)
+    with pytest.raises(ValueError, match="has no solution"):
+        templates.expand(bare)
+
+
+def test_templates_applying_each_other(tmp_path):
+    root = init(tmp_path / "r", "R", [], [])
+    a = init(root.path / "sub" / "a", "A", [], [])
+    b = init(root.path / "sub" / "b", "B", [], [])
+    a.write_solution('__apply_template__("tiger/b").\n')
+    b.write_solution('__apply_template__("tiger/a").\n')
+    root.write_solution('__apply_template__("tiger/a").\n')
+    with pytest.raises(ValueError, match="templates applying each other: tiger/a -> tiger/b -> tiger/a"):
+        templates.expand(root)
+
+
+def test_node_basics(tmp_path):
+    folder = tmp_path / "plain"
+    folder.mkdir()
+    (folder / "problem.md").write_text("No front matter and no heading.\n")
+    n = Node(folder)
+    assert n.meta == {} and n.title == "plain" and repr(n) == f"Node({folder})"
+    assert n == Node(folder) and len({n, Node(folder)}) == 1
+
+
+def test_attempt_numbers_never_collide(tree, monkeypatch):
+    from tiger import attempts
+    first = attempts.record(tree, tree.solution, "manual")
+    monkeypatch.setattr(attempts, "all_of", lambda node: [])  # as if another tiger made 001 meanwhile
+    assert attempts.record(tree, tree.solution, "manual").number == first.number + 1
+    (first.path / "result.json").unlink()
+    assert attempts.Attempt(first.path).outcomes == []
+
+
+def test_the_best_attempt_is_shown_when_it_is_not_the_solution(tree):
+    from tiger import attempts, context
+    good = tree.solution
+    attempts.record(tree, good, "manual")
+    tree.write_solution("#show cycle/2.\n")  # a hand-written, worse solution
+    attempts.sync(tree)
+    assert "The best attempt so far is 1 (3/3)" in context.describe(tree)
+
+
+def test_predicates_in_comparisons_are_collected():
+    from tiger.dumbo import SymbolicProgram
+    [rule] = SymbolicProgram.parse(":- p(X), X = f(1).")
+    assert {(p.name, p.arity) for p in rule.predicates} >= {("p", 1)}
+
+
+def test_the_predicate_of_an_atom():
+    assert asp.predicate("move(1,u,2)") == ("move", 3) and asp.predicate("done") == ("done", 0)
+    assert asp.predicate("42") == ("", -1)

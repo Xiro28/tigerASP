@@ -1,0 +1,7 @@
+# b shares a student with a and with c: in the middle slot it would be next to both
+optimum: 0
+all:
+  - "at(a,3). at(b,1). at(c,3)."
+  - "at(a,1). at(b,3). at(c,1)."
+rejects:
+  - "at(a,1). at(b,2). at(c,3)."   # a valid timetable, but it costs 2

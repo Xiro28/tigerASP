@@ -1,0 +1,5 @@
+# b can only be in slot 2, next to both a and c, whatever slot they take
+optimum: 2
+models: 4
+cautious: "at(b,2)."
+contains: "at(a,1). at(b,2). at(c,3)."

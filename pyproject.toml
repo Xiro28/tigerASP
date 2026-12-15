@@ -28,6 +28,16 @@ sympy = "^1.14"
 [tool.poetry.group.dev.dependencies]
 pytest = "^9.0"
 pyflakes = "^4.0"
+pytest-cov = "^7.1.0"
+
+# coverage of tiger/: poetry run pytest tiger/tests --cov (clingo's child processes are not followed: that takes
+# four times longer; tiger/tests/test_tiger.py runs their function in the tests' process instead)
+[tool.coverage.run]
+source = ["tiger"]
+omit = ["tiger/tests/*", "tiger/__main__.py"]
+
+[tool.coverage.report]
+show_missing = true
 
 [build-system]
 requires = ["poetry-core>=2.0"]

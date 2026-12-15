@@ -1,0 +1,26 @@
+[
+ {
+  "example": "busy_teacher",
+  "status": "pass",
+  "reason": "",
+  "details": []
+ },
+ {
+  "example": "chain",
+  "status": "pass",
+  "reason": "",
+  "details": []
+ },
+ {
+  "example": "too_few_slots",
+  "status": "pass",
+  "reason": "",
+  "details": []
+ },
+ {
+  "example": "triangle",
+  "status": "pass",
+  "reason": "",
+  "details": []
+ }
+]
