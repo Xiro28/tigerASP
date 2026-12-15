@@ -32,7 +32,7 @@ PROBLEMS = ROOT / "benchmarks" / "problems"
 SOURCES = [ROOT / "agent.py", *sorted((ROOT / "core").glob("*.py")), *sorted((ROOT / "support").glob("*.py"))]
 SETTING = re.compile(r'\benv\("([A-Z][A-Z0-9_]*)",\s*(?:"([^"]*)"|([\w.]+))\)(?:.*#\s*(.*))?')  # env("NAME", default)  # meaning
 SECRET = re.compile(r"(KEY|TOKEN|SECRET|PASSWORD)$")  # values never shown (MAX_TOKENS is not one)
-COMMAND = re.compile(r"^(solve|decompose|code|run)(?:\s+(?:--encoding-n[= ])?(\d+))?$")
+COMMAND = re.compile(r"^(solve|decompose|code|run)(?:\s+(?:--encoding-n[= ])?(\d+))?(?:\s+(?:--)?use[= ]([\w,-]*))?$")
 TICK = 200  # ms between two looks at the files followed
 BACKLOG = 40  # actions shown when the log starts following a folder
 TAIL = 2_000_000  # bytes read from the end of a history.jsonl for them
@@ -60,6 +60,10 @@ l'agente, qui, in background
   solve           un giro completo fino all'encoding finale
   decompose       solo la decomposizione
   code            l'encoding finale (dalla decomposizione)
+  solve use=1,4,5 dopo decompose: continua dalla decomposizione
+  code use=1,4,5  con questi subtask come template (numeri da 1
+                  o id), senza scelta; gli altri li scrive
+                  l'encoding finale (use= : nessuno)
   run [K]         istanze sull'encoding K (senza: l'ultimo)
   stop            ferma il comando, anche lanciato altrove
                   (un'altra console, run.py); Ctrl-C quello di qui
@@ -367,7 +371,7 @@ class Console:
             if word in actions:
                 actions[word](rest)
             elif match := COMMAND.match(" ".join(line.split())):
-                self.command(match[1], int(match[2]) if match[2] else None)
+                self.command(match[1], int(match[2]) if match[2] else None, match[3])
             elif line:
                 self.say(f"comando sconosciuto: {line} (help per l'elenco)", "yellow")
         except Exception as e:  # noqa: BLE001 - a line that fails never ends the console
@@ -523,8 +527,8 @@ class Console:
 
     # ------------------------------------------------------------ a command of the agent (the job)
 
-    def command(self, command: str, k: int | None) -> None:
-        """Start a command of run.py on the folder the console is in, in the background."""
+    def command(self, command: str, k: int | None, use: str | None = None) -> None:
+        """Start a command of run.py on the folder the console is in, in the background (use: its --use)."""
         folder = self.folder
         if self.job:
             return self.say(f"è già in corso {self.job.line} su {short(self.job.folder.path)} (stop per fermarlo)", "yellow")
@@ -532,7 +536,7 @@ class Console:
             return self.say("qui non c'è problem.md: vai con cd nella cartella di un problema, o new PROBLEMA", "yellow")
         if running := running_of(folder):
             return self.say(f"su questa cartella è già in corso {running['command']} (da un altro processo)", "yellow")
-        line = command + (f" --encoding-n={k}" if k else "")
+        line = command + (f" --encoding-n={k}" if k else "") + (f" --use={use}" if use is not None else "")
         log_file = folder.path / "terminal.log"
         with log_file.open("a", encoding="utf-8") as log:
             log.write(f"\n$ {line}\n")

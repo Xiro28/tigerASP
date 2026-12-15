@@ -46,7 +46,7 @@ A subtask never defines what it reads (a state: `state/3` in, `next/3` out). A t
 
 | file | role |
 |---|---|
-| `run.py` | `python run.py FOLDER {solve,decompose,code,run} [--encoding-n K] [--votes N] [--workers FILE]` |
+| `run.py` | `python run.py FOLDER {solve,decompose,code,run} [--encoding-n K] [--use 1,4,5] [--votes N] [--workers FILE]` |
 | `bench.py` | the benchmark: a folder per problem (problem text, example, 2 seen instances), `solve`, scoring on every instance |
 | `chat.py` | the console in the terminal (curses), in two panes: commands on the left (`cd`/`ls` through the folders, the agent's commands on the folder you are in, `cmd` for the shell, `set`/`load`/`env` for the environment variables), on the right what the agent does |
 | `debugger.py`, `debugger.html` | the web page (it only shows): run graph, history, live view, "Come funziona" |

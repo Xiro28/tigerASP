@@ -4,4 +4,5 @@ tested on its own; a piece too small for that (one constraint, one rule) is bett
 encoding. Each subtask you choose costs its tests and at least one implementation, minutes each: choose those whose
 code is hard to get right without testing it alone, and write the rest in the final encoding.
 {direct}
-Then answer, with "tool": "answer": "implement", the list of the ids of the subtasks to implement as templates.
+Then answer, with "tool": "answer": "implement", the list of the ids of the subtasks to implement as templates, and
+"skipped", each other subtask with its id and the reason it is not implemented as a template, in one line.

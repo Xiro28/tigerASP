@@ -5,6 +5,9 @@
     python run.py FOLDER code                  the final encoding: from the decomposition if any, else direct
     python run.py FOLDER run [--encoding-n=K]  the instances on encoding K (default the last one)
 
+    --use 1,4,5        solve, code: from the decomposition, with these subtasks (numbers from 1 or ids) as templates,
+                       no choice; the others are written in the final encoding (solve: no direct encoding first)
+
     --votes N          the votes on the plans (default 3)
     --workers FILE     the LLM servers and the strategy (workers.example.json); default: the LLM of the .env
 
@@ -25,6 +28,7 @@ from dotenv import load_dotenv
 
 from support import progress, runner
 from agent import Agent
+from core import decomposition
 from core.folder import Folder
 from core.llm import LLM, ROOT
 from core.vote import VOTES
@@ -42,6 +46,7 @@ OPTIONS = [
     (("folder",), {"type": Path, "help": "the folder of the problem (problem.md and the instances, instances/*.lp)"}),
     (("command",), {"choices": COMMANDS, "help": "what to do"}),
     (("--encoding-n",), {"type": int, "help": "run: the number of the encoding (default: the last one)"}),
+    (("--use",), {"help": "solve, code: the subtasks of the decomposition to use, numbers from 1 or ids (1,4,5)"}),
 ] + COMMON_OPTIONS
 
 
@@ -135,10 +140,12 @@ def running(folder: Folder, command: str):
         (folder.path / "running.json").unlink(missing_ok=True)
 
 
-def execute(folder: Folder, command: str, llm: LLM, workers: workers_of.Workers, votes: int = VOTES, k: int | None = None) -> dict:
-    """Run a command on a folder; what it gave: the final encoding and its run, the decomposition or the run."""
-    agent = Agent(folder, llm, workers, votes)
-    with running(folder, command + (f" --encoding-n={k}" if k else "")):
+def execute(folder: Folder, command: str, llm: LLM, workers: workers_of.Workers, votes: int = VOTES, k: int | None = None,
+            use: str | None = None) -> dict:
+    """Run a command on a folder; what it gave: the final encoding and its run, the decomposition or the run.
+    use: the subtasks given to solve and code (--use)."""
+    agent = Agent(folder, llm, workers, votes, use=used(folder, command, use))
+    with running(folder, command + (f" --encoding-n={k}" if k else "") + (f" --use={use}" if use is not None else "")):
         try:
             if command == "run":
                 folder.event("command", f"run --encoding-n={k}" if k else "run")
@@ -149,7 +156,7 @@ def execute(folder: Folder, command: str, llm: LLM, workers: workers_of.Workers,
                 found = agent.decompose()
                 return {"subtasks": [s.id for s in found.subtasks]}
             if command == "code":
-                folder.event("command", "code")
+                folder.event("command", "code" if agent.use is None else f"code --use={','.join(agent.use)}")
             k = agent.solve() if command == "solve" else agent.code()
         except Exception as e:
             folder.event("error", f"{command} stopped: {e!r}")
@@ -158,6 +165,21 @@ def execute(folder: Folder, command: str, llm: LLM, workers: workers_of.Workers,
             folder.event("end", f"{command} ended: {llm.calls} LLM calls, {llm.tokens} tokens, {llm.cached} from the cache")
     run = folder.run(k) if k else None
     return {"encoding": k, "status": run["status"] if run else "none", "report": runner.report(run) if run else "no encoding"}
+
+
+def used(folder: Folder, command: str, use: str | None) -> list[str] | None:
+    """The ids of the subtasks given by --use (None without it); it needs solve or code and a decomposition."""
+    if use is None:
+        return None
+    if command not in ("solve", "code"):
+        raise SystemExit(f"--use is for solve and code, not {command}")
+    found = folder.decomposition()
+    if found is None:
+        raise SystemExit("--use: the problem has no decomposition yet (decompose first)")
+    try:
+        return decomposition.used(found, use)
+    except ValueError as e:
+        raise SystemExit(str(e)) from None
 
 
 def main() -> None:
@@ -169,7 +191,7 @@ def main() -> None:
     if not (folder.path / "problem.md").exists():
         raise SystemExit(f"{folder.path} has no problem.md")
     logging.info("%s on %s: model %s, %d workers (%s), %d votes", args.command, folder.path, llm.model, len(workers.llms), workers.strategy, args.votes)
-    found = execute(folder, args.command, llm, workers, args.votes, args.encoding_n)
+    found = execute(folder, args.command, llm, workers, args.votes, args.encoding_n, args.use)
     print(json.dumps({k: v for k, v in found.items() if k != "report"}), found.get("report", ""), sep="\n", flush=True)
 
 

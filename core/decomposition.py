@@ -7,7 +7,7 @@ The functions take the agent, whose loop runs every conversation."""
 import re
 from functools import partial
 
-from pydantic import Field, create_model
+from pydantic import BaseModel, Field, create_model
 
 from support import runner
 from core.asp import analyze, run_limited
@@ -60,6 +60,20 @@ def earlier_plan(agent) -> str:
     return prompt("agent", "earlier_plan", notes="notes/direct.md", written_plan=plan or "(none)", attempts=agent.attempts("direct"))
 
 
+def used(found: Decomposition, given: str) -> list[str]:
+    """The ids of the subtasks given by --use: ids or numbers from 1 in the order of the decomposition, by commas
+    (empty: none)."""
+    ids, chosen = [s.id for s in found.subtasks], []
+    for item in (x.strip() for x in given.split(",") if x.strip()):
+        if item.isdigit() and 1 <= int(item) <= len(ids):
+            chosen.append(ids[int(item) - 1])
+        elif item in ids:
+            chosen.append(item)
+        else:
+            raise ValueError(f"--use: no subtask {item} (subtasks 1..{len(ids)}: {', '.join(ids)})")
+    return list(dict.fromkeys(chosen))
+
+
 def decomposition_text(found: Decomposition) -> str:
     """The decomposition as text: the plan of the choice of the subtasks and of the final encoding."""
     lines = [f"The decomposition (subtasks/), output {', '.join(found.output) or '-'}:"]
@@ -87,8 +101,14 @@ def decomposed(agent) -> int | None:
 
 def implement_chosen(agent, found: Decomposition, only_missing: bool = False) -> None:
     """The chosen subtasks implemented on all the workers (only_missing: those without a template yet)."""
-    chosen = agent.folder.read("subtasks/chosen.json") if only_missing else None
-    chosen = chosen if chosen is not None else choose(agent, found)
+    if agent.use is not None:  # given by the command (--use): no choice
+        chosen = list(dict.fromkeys(i for s in found.subtasks if s.id in agent.use for i in (s.reuse or s.id,)))
+        agent.folder.write_json("subtasks/chosen.json", chosen)
+        skipped(agent, found, chosen, {s.id: f"not given by the command (use={','.join(agent.use)})" for s in found.subtasks})
+        agent.folder.event("decision", f"subtasks to implement (given): {', '.join(chosen) or 'none'}")
+    else:
+        chosen = agent.folder.read("subtasks/chosen.json") if only_missing else None
+        chosen = chosen if chosen is not None else choose(agent, found)
     todo = [s for s in found.subtasks if s.id in chosen and not s.reuse and not (only_missing and f"tiger/{s.id}" in agent.folder.templates())]
     if agent.workers.strategy == "subtasks" and len(agent.workers.llms) > 1 and len(todo) > 1:
         agent.folder.event("step", f"implementing {', '.join(s.id for s in todo)} on {len(agent.workers.llms)} workers")
@@ -102,12 +122,30 @@ def choose(agent, found: Decomposition) -> list[str]:
     """The subtasks the agent chooses to implement; a subtask that reuses another is never implemented."""
     ids = [s.id for s in found.subtasks if not s.reuse]
     Chosen = create_model("Chosen", __base__=agent_module().Answer, __doc__="Your answer, which ends the step.",
-                          implement=(list[str], Field(description="the ids of the subtasks to implement as templates")))
+                          implement=(list[str], Field(description="the ids of the subtasks to implement as templates")),
+                          skipped=(list[Skipped], Field(description="each subtask not implemented, with why")))
     answer, _, _ = agent.step("choose", None, prompt("agent", "choose", **direct_fields(agent)) + "\n" + decomposition_text(found), Chosen)
     chosen = [i for i in answer.implement if i in ids] if answer else ids
     agent.folder.write_json("subtasks/chosen.json", chosen)
-    agent.folder.event("decision", f"subtasks to implement: {', '.join(chosen) or 'none'}")
+    why = skipped(agent, found, chosen, {k.id: k.reason for k in answer.skipped} if answer else {})
+    agent.folder.event("decision", f"subtasks to implement: {', '.join(chosen) or 'none'}" +
+                       "".join(f"; {i} not implemented: {r}" for i, r in why.items()))
     return chosen
+
+
+class Skipped(BaseModel):
+    """A subtask not implemented as a template, and why."""
+    id: str = Field(description="the id of the subtask")
+    reason: str = Field(description="why it is not implemented as a template, in one line")
+
+
+def skipped(agent, found: Decomposition, chosen: list[str], reasons: dict[str, str]) -> dict[str, str]:
+    """Why each subtask not chosen is not implemented (subtasks/skipped.json, id -> reason): a subtask that reuses
+    another applies its template; the others take the reason given (else "no reason given")."""
+    why = {s.id: f"it applies the template of {s.reuse} again" if s.reuse else " ".join(reasons.get(s.id, "").split()) or "no reason given"
+           for s in found.subtasks if s.id not in chosen}
+    agent.folder.write_json("subtasks/skipped.json", why)
+    return why
 
 
 def implement(agent, subtask: Subtask, llm, blamed: dict | None = None, procedures: list[str] = ()) -> bool:
@@ -267,6 +305,8 @@ def done(agent, subtask: Subtask, passed: bool) -> bool:
     if not passed and f"tiger/{subtask.id}" not in agent.folder.templates():
         chosen = agent.folder.read("subtasks/chosen.json") or []
         agent.folder.write_json("subtasks/chosen.json", [i for i in chosen if i != subtask.id])
+        agent.folder.write_json("subtasks/skipped.json", (agent.folder.read("subtasks/skipped.json") or {}) |
+                                {subtask.id: "its tests do not pass and no template could be written: the final encoding writes its rules"})
         agent.folder.event("decision", f"{subtask.id}: no template could be written, it leaves the templates to use", subtask=subtask.id)
     return passed
 
@@ -313,7 +353,10 @@ def final_text(agent) -> str:
 
 
 def wired_template(agent, s: Subtask) -> str | None:
-    """The template a subtask's wiring applies (its own or the reused one's), when its tests pass."""
+    """The template a subtask's wiring applies (its own or the reused one's), when its tests pass and, with --use,
+    the subtask is one given."""
+    if agent.use is not None and s.id not in agent.use:
+        return None
     sid = s.reuse or s.id
     report = agent.folder.read(f"templates/{sid}.json") or {}
     return f"tiger/{sid}" if f"tiger/{sid}" in agent.folder.templates() and report.get("passed") else None

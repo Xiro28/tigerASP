@@ -585,7 +585,7 @@ function nodeView(n) {
   if (n.kind === "subtask") {
     const r = n.report, st = !n.chosen ? "idle" : !r ? "not run" : r.passed ? "passed" : "failed";
     const rules = r && r.measured ? r.measured.reduce((a, m) => a + (m.rules || 0), 0) : null;
-    return { color: COLOR[st], dim: !n.chosen, lines: [n.subtask.goal, !n.chosen ? "non scelto" : !r ? "da implementare" : `${r.passed ? "test ok" : "test falliti"} (${r.tests})${rules != null ? ` · ${fmt(rules)} regole ground` : ""}${n.failures.length ? " · " + n.failures.length + " tent." : ""}`] };
+    return { color: COLOR[st], dim: !n.chosen, lines: [n.subtask.goal, !n.chosen ? "non scelto" + (n.skipped ? ": " + n.skipped : "") : !r ? "da implementare" : `${r.passed ? "test ok" : "test falliti"} (${r.tests})${rules != null ? ` · ${fmt(rules)} regole ground` : ""}${n.failures.length ? " · " + n.failures.length + " tent." : ""}`] };
   }
   return { color: COLOR.idle, lines: [] };
 }
@@ -735,7 +735,7 @@ async function bodyOf(n, tab) {
   }
   if (n.kind === "subtask") {
     const s = n.subtask, r = n.report;
-    if (tab === "Panoramica") return kv([["scelto", n.chosen ? "sì" : "no"], ["input", s.inputs.map(i => `<span class="badge tin">${esc(i)}</span>`).join(" ")], ["output", s.outputs.map(o => `<span class="badge tout">${esc(o)}</span>`).join(" ")],
+    if (tab === "Panoramica") return kv([["scelto", n.chosen ? "sì" : "no"], !n.chosen && n.skipped && ["perché no", esc(n.skipped)], ["input", s.inputs.map(i => `<span class="badge tin">${esc(i)}</span>`).join(" ")], ["output", s.outputs.map(o => `<span class="badge tout">${esc(o)}</span>`).join(" ")],
       ["template libreria", (s.templates || []).map(t => `<span class="badge">${esc(t)}</span>`).join(" ") || "–"], r && ["test", `${r.passed ? '<span class="badge ok">passano</span>' : '<span class="badge bad">falliscono</span>'} (${r.tests})`], r && ["strategia", esc(r.strategy || "")]]) +
       `<div class="md">${md(s.description)}</div>` + (r && r.measured ? `<h4>Misure sui test</h4><table><tr><th>test</th><th>ground s</th><th>solve s</th><th>regole ground</th></tr>${r.measured.map(m => `<tr><td>${esc(m.case)}</td><td>${fmt(m.ground_s)}</td><td>${fmt(m.solve_s)}</td><td>${fmt(m.rules)}</td></tr>`).join("")}</table>` : "") +
       (r && r.failure ? `<h4>Errore</h4>${pre(r.failure)}` : "");

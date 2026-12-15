@@ -188,9 +188,10 @@ def chain_nodes(folder: Folder, decomposition) -> list[dict]:
 def subtask_nodes(folder: Folder, decomposition) -> list[dict]:
     """The subtasks of the decomposition: what the decomposer wrote, their template, tests, results and attempts."""
     chosen = folder.read("subtasks/chosen.json") or []
+    skipped = folder.read("subtasks/skipped.json") or {}  # why a subtask is not implemented
     templates = folder.templates()
     return [{"id": f"sub:{s.id}", "kind": "subtask", "title": s.id, "subtask": {"id": s.id, "goal": s.goal, "description": s.description,
-             "inputs": s.inputs, "outputs": s.outputs, "templates": s.templates}, "chosen": s.id in chosen,
+             "inputs": s.inputs, "outputs": s.outputs, "templates": s.templates}, "chosen": s.id in chosen, "skipped": skipped.get(s.id, ""),
              "template": templates.get(f"tiger/{s.id}", ""), "report": folder.read(f"templates/{s.id}.json"), "tests": folder.tests(s.id),
              "failures": folder.failures(subtask=s.id), "conversations": conversations_of(folder, f"implement_{s.id}") + conversations_of(folder, f"tests_{s.id}")}
             for s in decomposition.subtasks]

@@ -30,7 +30,7 @@ ANALYZE ─► PLAN × 3 ─► voto {"best"} ─► voto {"difficulty": 1..5} �
               │  risultato sbagliato: tentativo F<n> ─► DEBUG o GROUND (un altro encoding diretto, con la lista dei fallimenti)
               │         └─ dopo 3 tentativi (DIRECT_ATTEMPTS): DECOMPOSE
           └─► B: decomposizione (decomposer + checker della v1, con il cablaggio controllato dal codice) ─► subtasks/
-                     │  l'agente sceglie quali subtask implementare ─► subtasks/chosen.json
+                     │  l'agente sceglie quali subtask implementare ─► subtasks/chosen.json, skipped.json (perché no)
                      │  per ogni subtask scelto: test (libreria o template_test_generator) ─► codice ─► template tiger/S<k>
                      ▼
                encoding finale: in testa il cablaggio del decomposer (adapter + chiamate), l'agente scrive il resto ─► run
@@ -52,7 +52,7 @@ ANALYZE ─► PLAN × 3 ─► voto {"best"} ─► voto {"difficulty": 1..5} �
 | `kept.json` | `{"encoding": K}`: il migliore finora, quello con cui finisce il giro se nessuno è giusto |
 | `failures.json` | i tentativi falliti: `F1`, `F2`, ... con la strategia e cosa è andato storto |
 | `votes/vote_K.json` | i voti sul piano migliore: le N risposte, i conteggi, il piano scelto e i piani |
-| `subtasks/` | la decomposizione (un json per subtask) e `chosen.json` |
+| `subtasks/` | la decomposizione (un json per subtask), `chosen.json` e `skipped.json` (per ogni subtask non implementato, il perché) |
 | `templates/S<k>.lp` | il template di un subtask, con i suoi test (`.tests.yaml`) e le misure (`.json`) |
 | `conversations/` | ogni conversazione con il LLM, in ordine (l'agente non la vede) |
 | `history.jsonl` | i comandi e le azioni, mostrati in diretta dalla pagina (l'agente non la vede) |
@@ -61,7 +61,7 @@ L'agente può scrivere file suoi (note, prove) ma non i file del framework: gli 
 
 ## I passi
 
-**Analisi.** L'agente legge il problema e le istanze una volta (ANALYZE), passa a PLAN quando vuole e da lì scrive 3 piani con seed diversi; un voto sceglie il migliore. Poi un voto stima la difficoltà del piano scelto (1-5): da `DECOMPOSE_FROM` (4) si va subito alla decomposizione (B); sotto si scrive l'encoding diretto (A), e la decomposizione arriva dopo `DIRECT_ATTEMPTS` encoding diretti sbagliati. Nella v2 questa scelta era un passo a parte con una risposta JSON `{"decompose": bool, "why": string}`; nella prima v3 era il `next_step` del modello alla fine di ANALYZE, poi un voto dopo il piano. La scelta dei subtask e la colpa sono risposte del ciclo (`"implement": [...]`, `"subtask": "S2"`), senza ragionamento come ogni turno: il modello ragiona con `think`.
+**Analisi.** L'agente legge il problema e le istanze una volta (ANALYZE), passa a PLAN quando vuole e da lì scrive 3 piani con seed diversi; un voto sceglie il migliore. Poi un voto stima la difficoltà del piano scelto (1-5): da `DECOMPOSE_FROM` (4) si va subito alla decomposizione (B); sotto si scrive l'encoding diretto (A), e la decomposizione arriva dopo `DIRECT_ATTEMPTS` encoding diretti sbagliati. Nella v2 questa scelta era un passo a parte con una risposta JSON `{"decompose": bool, "why": string}`; nella prima v3 era il `next_step` del modello alla fine di ANALYZE, poi un voto dopo il piano. La scelta dei subtask e la colpa sono risposte del ciclo (`"implement": [...], "skipped": [{"id", "reason"}]`, `"subtask": "S2"`); il perché di ogni subtask non implementato (dato dal modello, oppure: riusa il template di un altro, non è in `use=`, i suoi test non passano e non c'è template) va in `subtasks/skipped.json` e nel debugger, senza ragionamento come ogni turno: il modello ragiona con `think`.
 
 **A: encoding diretto.** Prima l'analisi (stati ANALYZE e PLAN, vedi i tool): l'agente cerca i template della libreria (`search_templates`, i k più vicini) e fa il piano. Poi, in una conversazione nuova che parte dal piano, li applica e scrive il resto (WRITE), provando il codice con il tool `clingo`. L'encoding finale della risposta viene salvato e girato su tutte le istanze della cartella.
 - Un errore di clingo (sintassi, grounding) **non è un tentativo**: l'agente lo corregge subito, al massimo 3 volte di fila; poi l'encoding conta come tentativo fallito.
@@ -111,6 +111,7 @@ Si danno dalla console nel terminale (`python chat.py`, sotto), oppure con `pyth
 | `decompose` | solo la decomposizione |
 | `code` | l'encoding finale: dalla decomposizione, se c'è (implementa solo i subtask scelti che non hanno ancora un template), altrimenti un encoding diretto |
 | `run --encoding-n=K` | gira l'encoding K sulle istanze (senza `--encoding-n`, l'ultimo) |
+| `solve use=1,4,5`, `code use=1,4,5` | dopo `decompose`: i subtask dati (numeri da 1 nell'ordine della decomposizione, o id) diventano template senza la scelta dell'agente e sono gli unici nel wiring; gli altri li scrive l'encoding finale (`use=`: nessuno). `solve` salta l'encoding diretto e fa i tentativi sull'encoding finale; `code` lo scrive una volta. Con run.py: `--use=1,4,5` |
 
 I tentativi si contano dai file, quindi si sommano tra comandi diversi sulla stessa cartella.
 

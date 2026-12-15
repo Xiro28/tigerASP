@@ -103,7 +103,7 @@ class FakeLLM:
         answering; the decisions answer with S1."""
         task, last = messages[1]["content"], messages[-1]["content"]
         if "implement" in fields:
-            return answer(implement=["S1"])
+            return answer(implement=["S1"], skipped=[])
         if "subtask" in fields and "code" not in fields:
             return answer(subtask="S1")
         if "This is the step ANALYZE" in last:
@@ -944,3 +944,45 @@ def test_a_clingo_error_comes_with_the_rules_of_clingo_it_breaks(folder, monkeyp
     assert "The rules of clingo it breaks" in text and "- Names: " in text and "never Ns(N)" in text
     monkeypatch.setattr(loop, "CLINGO_RULES", False)
     assert "The rules of clingo it breaks" not in agent.subject("direct", "FIX")
+
+
+def test_a_subtask_not_implemented_has_its_reason(folder, monkeypatch):
+    from core.decomposer import Decomposition
+    found = Decomposition([Subtask("S1", "a"), Subtask("S2", "b"), Subtask("S3", "c", reuse="S1")], [])
+    agent = Agent(folder, FakeLLM(codes=[]))
+    reply = {"tool": "answer", "next_step": "DONE", "implement": ["S1"], "skipped": [{"id": "S2", "reason": "one  constraint"}]}
+    monkeypatch.setattr(agent, "step", lambda *a: (a[-1](**reply), None, None))
+    assert decomposing.choose(agent, found) == ["S1"]
+    assert folder.read("subtasks/skipped.json") == {"S2": "one constraint", "S3": "it applies the template of S1 again"}
+    decomposing.done(agent, Subtask("S1", "a"), False)  # no template: it leaves the templates to use, with why
+    assert folder.read("subtasks/chosen.json") == [] and "tests do not pass" in folder.read("subtasks/skipped.json")["S1"]
+
+
+def test_use_gives_the_subtasks_without_a_choice(folder):
+    from core.decomposer import Decomposition
+    found = Decomposition([Subtask("A", "a"), Subtask("B", "b"), Subtask("C", "c")], [])
+    assert decomposing.used(found, "1,C,1") == ["A", "C"] and decomposing.used(found, "") == []
+    with pytest.raises(ValueError):
+        decomposing.used(found, "4")
+    found, s1 = decomposed_folder(folder, [])
+    folder.write_json("templates/S1.json", {"passed": True})
+    agent = Agent(folder, FakeLLM(codes=[]), use=[])
+    decomposing.implement_chosen(agent, found, only_missing=True)  # no LLM call: nothing given, nothing implemented
+    assert folder.read("subtasks/chosen.json") == [] and folder.read("subtasks/skipped.json") == {"S1": "not given by the command (use=)"}
+    assert decomposing.wired_template(agent, s1) is None and "- S1:" in decomposing.missing(agent)  # the final encoding writes it
+    agent.use = ["S1"]
+    assert decomposing.wired_template(agent, s1) == "tiger/S1"
+
+
+def test_run_and_the_console_take_use(folder):
+    import chat
+    import run
+    with pytest.raises(SystemExit):
+        run.used(folder, "solve", "1")  # no decomposition yet
+    decomposed_folder(folder, [])
+    assert run.used(folder, "code", "1") == ["S1"] and run.used(folder, "solve", None) is None
+    for command, use in (("run", "1"), ("solve", "2")):
+        with pytest.raises(SystemExit):
+            run.used(folder, command, use)
+    assert chat.COMMAND.match("solve use=1,4,5")[3] == "1,4,5" and chat.COMMAND.match("code use=")[3] == ""
+    assert chat.COMMAND.match("run 3")[2] == "3" and chat.COMMAND.match("solve")[3] is None

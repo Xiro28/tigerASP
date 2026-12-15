@@ -8,7 +8,7 @@
     kept.json                   the best encoding so far: the one the round ends with
     failures.json               the failed attempts: [{"id": "F1", "encoding", "phase", "subtask", "text"}]
     votes/vote_K.json           the votes: best plan, difficulty (core/vote.py)
-    subtasks/                   decomposition.json, S1.json one per subtask, chosen.json
+    subtasks/                   decomposition.json, S1.json one per subtask, chosen.json, skipped.json
     notes/<where>.md            the plan of the direct encoding, the final encoding or a subtask
     templates/S1.lp             a subtask's template; S1.tests.yaml its tests; S1.json their results
     conversations/NNN_step.json every conversation with the LLM

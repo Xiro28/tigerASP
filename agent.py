@@ -267,6 +267,7 @@ class Agent:
     votes: int = VOTES
     errors: dict = field(default_factory=dict)
     since: dict = field(default_factory=dict)  # per piece of code, the failures before its last plan (not shown)
+    use: list[str] | None = None  # the subtasks given by the command (--use): implemented and wired, no choice
 
     @cached_property
     def library(self) -> list:
@@ -291,9 +292,10 @@ class Agent:
     # ------------------------------------------------------------ the commands (run.py)
 
     def solve(self) -> int | None:
-        """A whole round, up to a final encoding (also wrong): its number (None when there is none)."""
-        self.folder.event("command", "solve")
-        return self.direct()
+        """A whole round, up to a final encoding (also wrong): its number (None when there is none). With the subtasks
+        given (--use), from the decomposition: they are implemented, then the final encoding."""
+        self.folder.event("command", "solve" if self.use is None else f"solve --use={','.join(self.use)}")
+        return self.direct() if self.use is None else decomposition.decomposed(self)
 
     def decompose(self):
         """Only the decomposition of problem.md (subtasks/)."""
