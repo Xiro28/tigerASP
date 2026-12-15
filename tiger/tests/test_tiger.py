@@ -240,3 +240,63 @@ def test_predicates_in_comparisons_are_collected():
 def test_the_predicate_of_an_atom():
     assert asp.predicate("move(1,u,2)") == ("move", 3) and asp.predicate("done") == ("done", 0)
     assert asp.predicate("42") == ("", -1)
+
+
+def hide(root: Node, *patterns: str) -> Node:
+    """The root, read again, with these templates hidden."""
+    text = (root.path / "problem.md").read_text()
+    (root.path / "problem.md").write_text(text.replace("---\n", f"---\nhide_templates: {list(patterns)}\n", 1))
+    return Node(root.path)
+
+
+def test_hidden_templates_cannot_be_applied(tree, monkeypatch):
+    from tiger import context, lint
+    connected = Node(tree.path / "sub" / "connected")
+    assert "@dumbo/reachable nodes" in context.catalogue(tree)
+    tree = hide(tree, "@dumbo/reachable*")
+    assert "reachable" not in context.catalogue(tree) and "reachable" not in context.catalogue(connected)
+    with pytest.raises(ValueError, match='the template "@dumbo/reachable nodes", which is hidden in this tree'):
+        templates.expand(connected)
+    with pytest.raises(ValueError, match='tiger/connected applies the template "@dumbo/reachable nodes"'):
+        templates.expand(tree)  # through a subproblem
+    assert "which is hidden" in " ".join(i.text for i in lint.lint(connected) if i.level == lint.ERROR)
+    assert [o.status for o in checks.check_all(connected)] == [checks.ERROR, checks.ERROR]
+
+
+def test_hidden_templates_from_the_environment(tree, monkeypatch):
+    monkeypatch.setenv("TIGER_HIDE_TEMPLATES", "lib/*, @dumbo/reachable nodes")
+    assert templates.hidden_patterns(tree) == ["lib/*", "@dumbo/reachable nodes"]
+    assert templates.is_hidden(Node(tree.path / "sub" / "guess"), "@dumbo/reachable nodes")
+    assert not templates.is_hidden(tree, "@dumbo/exact copy (arity 1)")
+
+
+def test_hidden_templates_are_linted(tree):
+    from tiger import lint
+    tree = hide(tree, "@dumbo/reachable*", "@dumbo/no such thing")
+    found = {i.text for i in lint.lint(tree)}
+    assert "hide_templates: '@dumbo/no such thing' matches no template (tiger templates lists them)" in found
+    (tree.path / "problem.md").write_text((tree.path / "problem.md").read_text().replace(
+        "hide_templates: ['@dumbo/reachable*', '@dumbo/no such thing']", "hide_templates: 3"))
+    assert any("hide_templates: expected a list" in i.text for i in lint.lint(Node(tree.path)) if i.level == lint.ERROR)
+
+
+def test_solving_from_a_program_with_no_file():
+    """python - (or an interactive session, a notebook): the main program has no file for the children to import."""
+    import subprocess
+    import sys
+    code = "from tiger import asp\nprint(asp.solve('a. b :- a.').status)\n"
+    done = subprocess.run([sys.executable, "-"], input=code, capture_output=True, text=True, timeout=60)
+    assert done.stdout.strip() == "SAT", done.stderr[-500:]
+
+
+def test_a_script_without_a_main_guard_runs_once(tmp_path):
+    """The clingo children must not run the caller's script again (no `if __name__ == "__main__"` in it)."""
+    import subprocess
+    import sys
+    log = tmp_path / "runs.log"
+    script = tmp_path / "script.py"
+    script.write_text(f"from tiger import asp\nopen({str(log)!r}, 'a').write('run\\n')\n"
+                      "print([asp.solve('a. b :- a.').status for _ in range(3)])\n")
+    done = subprocess.run([sys.executable, str(script)], capture_output=True, text=True, timeout=120)
+    assert done.stdout.strip() == "['SAT', 'SAT', 'SAT']", done.stderr[-500:]
+    assert log.read_text() == "run\n"

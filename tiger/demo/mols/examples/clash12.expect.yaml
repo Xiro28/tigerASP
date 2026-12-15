@@ -1,0 +1,2 @@
+# each square alone can be completed, but squares 1 and 2 would repeat the pair (1,1)
+sat: false

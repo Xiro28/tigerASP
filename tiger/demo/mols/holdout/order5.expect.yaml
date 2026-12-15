@@ -1,0 +1,3 @@
+# order 5, first rows fixed and one more clue per square
+models: 36
+cautious: "square(1,2,1,3). square(2,2,1,4). square(3,2,1,5)."

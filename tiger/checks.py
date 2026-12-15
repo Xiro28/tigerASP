@@ -27,7 +27,7 @@ from clingo import ast
 
 from tiger import asp
 from tiger.node import Example, Node
-from tiger.templates import expand
+from tiger.templates import CALLED, expand
 
 PASS, FAIL, ERROR, TIMEOUT, SKIP = "pass", "fail", "error", "timeout", "skip"
 KEYS = {"sat", "models", "contains", "rejects", "all", "optimum", "brave", "cautious", "never", "timeout"}
@@ -191,7 +191,8 @@ def _has_weak_constraints(program: str) -> bool:
     """Whether program has a weak constraint, or #minimize or #maximize."""
     found = []
     try:
-        ast.parse_string(program, lambda s: found.append(s.ast_type == ast.ASTType.Minimize))
+        ast.parse_string(program, lambda s: found.append(s.ast_type == ast.ASTType.Minimize),
+                         logger=lambda code, message: None)
     except RuntimeError:
         return False  # the first solve reports the error
     return any(found)
@@ -364,9 +365,14 @@ def check_all(node: Node, timeout: float | None = None, code: str | None = None,
 
 
 def status(node: Node, outcomes: list[Outcome] | None = None) -> str:
-    """open (no solution), decomposed (subproblems, no solution yet), solved, failing, untested (no examples)."""
+    """open (no solution), decomposed (subproblems, and no solution yet or one applying a subproblem that is not
+    solved yet), solved, failing, untested (no examples)."""
     if node.solution is None:
         return "decomposed" if node.children else "open"
+    waiting = [c for c in node.children if c.template_name in CALLED.findall(node.solution)
+               and status(c) != "solved"]
+    if waiting:
+        return "decomposed"
     outcomes = check_all(node) if outcomes is None else outcomes
     if not [o for o in outcomes if o.status != SKIP]:
         return "untested"

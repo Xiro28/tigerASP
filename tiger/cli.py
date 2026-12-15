@@ -296,12 +296,17 @@ def transpile(path: PathArg = Path("."),
 @app.command("templates")
 def list_templates(path: PathArg = Path("."),
                    search: Annotated[str, typer.Option(help="only those whose name or doc contains this")] = ""):
-    """The templates a solution of PATH may apply: dumbo-asp's, the library's, its subproblems'."""
+    """The templates a solution of PATH may apply: dumbo-asp's, the library's, its subproblems'; not the hidden ones
+    (hide_templates in the root's problem.md, TIGER_HIDE_TEMPLATES)."""
+    node = node_at(path)
     table = Table("template", "documentation")
-    for name, doc in templates.available(node_at(path)):
+    for name, doc in templates.available(node):
         if search.lower() in (name + doc).lower():
             table.add_row(name, doc)
     console.print(table)
+    hidden = [n for n in templates.all_names(node) if templates.is_hidden(node, n)]
+    if hidden:
+        console.print(f"[dim]{len(hidden)} hidden: {', '.join(hidden)}[/dim]", soft_wrap=True)
 
 
 @app.command()

@@ -1,6 +1,8 @@
 """Running clingo: in a child process, so that a time limit also stops a grounding that does not end."""
 
+import contextlib
 import multiprocessing
+import sys
 from dataclasses import dataclass, field
 
 import clingo
@@ -61,12 +63,33 @@ _CONTEXT = multiprocessing.get_context("forkserver")
 _CONTEXT.set_forkserver_preload(["clingo", "tiger.asp"])
 
 
+@contextlib.contextmanager
+def _no_main():
+    """A child of the forkserver imports the main program again (its file, or its module), as __mp_main__: a script
+    with no `if __name__ == "__main__"` guard would then run again in every child, and a main program with no file
+    (python -, a notebook) would make every child fail. The children need only this module, so the main program is
+    hidden from them while one starts."""
+    main = sys.modules.get("__main__")
+    if main is None:
+        yield
+        return
+    path, spec = main.__dict__.pop("__file__", None), getattr(main, "__spec__", None)
+    main.__spec__ = None  # multiprocessing reads it: None, not missing
+    try:
+        yield
+    finally:
+        main.__spec__ = spec
+        if path is not None:
+            main.__file__ = path
+
+
 def solve(program: str, models: int = 1, timeout: float = TIMEOUT, options: tuple[str, ...] = ()) -> Result:
     """Ground and solve program: up to `models` answer sets (0: all), with clingo's options."""
     context = _CONTEXT
     receive, send = context.Pipe(duplex=False)
     child = context.Process(target=_child, args=(program, [str(models), *options], send), daemon=True)
-    child.start()
+    with _no_main():
+        child.start()
     send.close()
     try:
         if receive.poll(timeout):

@@ -1,0 +1,32 @@
+[
+ {
+  "example": "column",
+  "status": "pass",
+  "reason": "",
+  "details": []
+ },
+ {
+  "example": "conflict",
+  "status": "pass",
+  "reason": "",
+  "details": []
+ },
+ {
+  "example": "forced",
+  "status": "pass",
+  "reason": "",
+  "details": []
+ },
+ {
+  "example": "rows_only",
+  "status": "pass",
+  "reason": "",
+  "details": []
+ },
+ {
+  "example": "two",
+  "status": "pass",
+  "reason": "",
+  "details": []
+ }
+]

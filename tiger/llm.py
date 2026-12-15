@@ -68,12 +68,19 @@ LOOP_LINES = 6  # the same line this many times among the last 12 lines: a loop
 LOOP_CHECK = 200  # look every this many tokens
 
 
+LOOP_TAIL, LOOP_SPAN, LOOP_TIMES = 200, 4000, 3  # or: the last 200 characters 3 times in the last 4000
+
+
 def repeating(text: str) -> str:
-    """The line repeated in a loop at the end of text, if any."""
+    """The text repeated in a loop at the end of text, if any: the same line again and again, or the same passage
+    again and again with no line break."""
     lines = [line.strip() for line in text.splitlines() if len(line.strip()) > 15][-2 * LOOP_LINES:]
     for line in set(lines):
         if lines.count(line) >= LOOP_LINES:
             return line
+    tail = text[-LOOP_TAIL:]
+    if len(text) >= LOOP_SPAN and len(set(tail)) > 10 and text[-LOOP_SPAN:].count(tail) >= LOOP_TIMES:
+        return " ".join(tail.split())
     return ""
 
 
@@ -178,12 +185,9 @@ class Ollama:
                 penalty = 1.5  # once more, with a penalty against repetition
                 continue
             conversation.messages.append(message)
-            try:
-                answer = json.loads(message["content"])
-                if isinstance(answer, dict):
-                    return answer
-            except json.JSONDecodeError:
-                pass
+            answer = answer_of(message)
+            if answer is not None:
+                return answer
             if retry == 0:
                 conversation.messages.append({"role": "user", "content": "That was not one JSON object under the schema. "
                                                                           "Answer again, only the JSON object."})
@@ -256,6 +260,19 @@ class Ollama:
             raise LLMError(f"the answer was cut after {last.get('eval_count')} tokens"
                            f"{' of reasoning' if not ''.join(content) else ''}: it reached {limit}")
         return message
+
+
+def answer_of(message: dict) -> dict | None:
+    """The JSON object a message answers with: its content, or, when the content is empty, its reasoning if that is
+    one JSON object (the server sometimes puts the whole answer there: seen with qwen4 on Ollama 0.40)."""
+    content = message.get("content", "").strip()
+    for text in (content,) if content else (message.get("thinking", "").strip(),):
+        try:
+            answer = json.loads(text)
+        except json.JSONDecodeError:
+            return None
+        return answer if isinstance(answer, dict) else None
+    return None
 
 
 def _sent(message: dict) -> dict:

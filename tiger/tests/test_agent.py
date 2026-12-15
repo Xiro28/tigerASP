@@ -84,24 +84,30 @@ SUB = {"name": "deg", "title": "Degrees", "description": "One in, one out.", "in
            {"name": "stuck", "input": "node(1..2). edge(1,2).", "expect": {"sat": False, "contains": []}}]}
 
 
+APPLY_DEG = '__apply_template__("tiger/deg").\n#show cycle/2.\n'
+
+
 def test_decompose_writes_subproblems(tmp_path):
     root = init(tmp_path / "r", "R", ["node/1", "edge/2"], ["cycle/2"])
     bad = dict(SUB, name="Deg", examples=[dict(SUB["examples"][0], expect={"sat": False, "models": 1})])
-    llm = Scripted({"reason": "r", "plan": "p", "subproblems": [bad]},
-                   {"reason": "split", "plan": "apply tiger/deg", "subproblems": [SUB]})
+    llm = Scripted({"reason": "r", "subproblems": [bad], "code": APPLY_DEG},
+                   {"reason": "degrees are a general problem", "subproblems": [SUB], "code": APPLY_DEG})
     report = Agent(llm).decompose(root)
     assert "lowercase" in llm.questions[1] and "contradict" in llm.questions[1]
     [child] = report.created
     assert child.template_name == "tiger/deg" and child.inputs == ["node/1", "edge/2"]
     assert [e.name for e in child.examples] == ["stuck", "tri"]
     assert (child.path / "examples" / "stuck.expect.yaml").read_text() == "sat: false\n"
-    assert "## Decomposition into deg" in root.attempts and "apply tiger/deg" in root.attempts
+    assert "## Decomposition into deg" in root.attempts and "degrees are a general problem" in root.attempts
+    # the code is the solution of the node already: it waits for its subproblem
+    assert root.solution == APPLY_DEG and report.tried[0].info["action"] == "decompose"
+    assert checks.status(root) == "decomposed"
 
 
 def test_decompose_keeps_existing_subproblems(tmp_path):
     root = init(tmp_path / "r", "R", ["node/1", "edge/2"], ["cycle/2"])
     init(root.path / "sub" / "deg", "Mine", ["a/1"], [])
-    report = Agent(Scripted({"reason": "", "plan": "", "subproblems": [SUB]})).decompose(root)
+    report = Agent(Scripted({"reason": "", "subproblems": [SUB], "code": APPLY_DEG})).decompose(root)
     assert report.created == [] and "exists already" in report.lines[0]
     assert Node(root.path / "sub" / "deg").title == "Mine"
 
@@ -195,16 +201,17 @@ def test_malformed_examples_are_reported():
 
 def test_malformed_decompositions_are_reported():
     subs = [dict(SUB, name="x", input=["bad"]), dict(SUB, name="x", output=["Q/1"])]
-    assert Agent.decomposition_problems(None, {"subproblems": subs}) == [
+    assert Agent.decomposition_problems(None, {"subproblems": subs, "code": '__apply_template__("tiger/x").'}) == [
         "x: input: not a predicate signature (name/arity): 'bad'", "x: two subproblems with this name",
         "x: output: not a predicate signature (name/arity): 'Q/1'"]
-    assert Agent.decomposition_problems(None, {"subproblems": []}) == ["no subproblems"]
+    assert Agent.decomposition_problems(None, {"subproblems": []}) == []  # a decision not to decompose
 
 
 def test_a_decomposition_still_wrong_is_written_without_the_wrong_parts(tmp_path):
     root = init(tmp_path / "r", "R", ["node/1", "edge/2"], ["cycle/2"])
     seen = []
-    report = Agent(Scripted({"reason": "r", "plan": "p", "subproblems": [SUB, dict(SUB, name="Bad")]}),
+    code = APPLY_DEG + '__apply_template__("tiger/Bad").\n'
+    report = Agent(Scripted({"reason": "r", "subproblems": [SUB, dict(SUB, name="Bad")], "code": code}),
                    progress=seen.append, fixes=0).decompose(root)
     assert [c.path.name for c in report.created] == ["deg"]
     assert report.lines[-1] == "not written: Bad: the name must be lowercase letters, digits and _"
@@ -226,3 +233,69 @@ def test_refine_and_compose_need_something_to_start_from(tmp_path, guess):
 def test_choices_of_a_leaf_with_a_solution(guess):
     guess.write_solution("#show cycle/2.\n")
     assert Agent.choices(guess) == ["refine", "encode", "decompose", "examples"]
+
+
+def test_the_decomposer_may_decline(tmp_path):
+    root = init(tmp_path / "r", "R", ["node/1", "edge/2"], ["cycle/2"])
+    assert "decompose" in Agent.choices(root)
+    report = Agent(Scripted({"reason": "one structure: encode it directly", "subproblems": [], "code": ""})).decompose(root)
+    assert report.lines == ["no decomposition: one structure: encode it directly"] and not root.children
+    assert "decompose" not in Agent.choices(root)  # not offered again...
+    attempts.record(root, "#show cycle/2.\n", "manual")
+    assert "decompose" in Agent.choices(root)  # ...until something else was tried
+
+
+def test_the_code_of_a_decomposition_is_checked(tmp_path):
+    root = init(tmp_path / "r", "R", ["size/1", "clue/4"], ["cell/4"])
+    latin = dict(SUB, name="latin", input=["size/1", "given/3"], output=["value/3"])
+
+    def problems(code):
+        return Agent.code_problems(root, {"subproblems": [latin], "code": code})
+    good = ('__apply_template__("tiger/latin", (given, first_clue), (value, first)).\n'
+            '__apply_template__("tiger/latin", (given, second_clue), (value, second)).\n'
+            'first_clue(R,C,A) :- clue(R,C,A,_).\nsecond_clue(R,C,B) :- clue(R,C,_,B).\n'
+            'cell(R,C,A,B) :- first(R,C,A), second(R,C,B).\n')
+    assert problems(good) == []
+    assert problems("") == ["code: missing: the program of this node, applying the templates of the subproblems"]
+    assert problems("a(.")[0].startswith("code: ")
+    assert problems('__apply_template__("tiger/latin", (cell, first)).') == [
+        'code: in "tiger/latin", (cell, first): cell is not an input or output of latin (given, size, value)']
+    assert problems('__apply_template__("tiger/square").') == [
+        'code: "tiger/square" is not a subproblem of this node (they are: "tiger/latin")',
+        'code: the subproblem latin is never applied (__apply_template__("tiger/latin", ...))']
+    assert problems('__apply_template__("tiger/latin", (value, f(1))).') == [
+        'code: in "tiger/latin", a mapping is a pair of predicate names: (predicate of the subproblem, predicate here)']
+    assert problems('__apply_template__("@dumbo/exact copy (arity 1)", (input, a), (output, b)).\n'
+                    '__apply_template__("tiger/latin").') == []
+
+
+def test_the_status_line_says_what_a_decomposition_waits_for(tmp_path):
+    from tiger import context
+    root = init(tmp_path / "r", "R", ["node/1", "edge/2"], ["cycle/2"])
+    Agent(Scripted({"reason": "r", "subproblems": [SUB], "code": APPLY_DEG})).decompose(root)
+    assert context.status_line(root).startswith(
+        "the solution (attempt 1) applies subproblems not solved yet (tiger/deg): it cannot run until they are")
+    assert Agent.choices(root)[0] == "child:deg"
+
+
+def test_a_decomposition_may_not_apply_a_hidden_template(tmp_path):
+    root = init(tmp_path / "r", "R", ["node/1", "edge/2"], ["cycle/2"])
+    text = (root.path / "problem.md").read_text()
+    (root.path / "problem.md").write_text(text.replace("---\n", "---\nhide_templates: ['@dumbo/*']\n", 1))
+    code = APPLY_DEG + '__apply_template__("@dumbo/reachable nodes", (start, s), (link, cycle), (reach, r)).\n'
+    [problem] = Agent.code_problems(root, {"subproblems": [SUB], "code": code})
+    assert problem.startswith('code: the template "@dumbo/reachable nodes", which is hidden in this tree')
+
+
+def test_a_decline_with_a_program_is_an_encode_attempt(guess):
+    report = Agent(Scripted({"reason": "one structure", "subproblems": [], "code": GOOD})).decompose(guess)
+    assert report.tried[0].info["action"] == "encode" and report.tried[0].passed == 2
+    assert guess.solution == GOOD and "decompose" not in Agent.choices(guess)
+
+
+def test_a_declined_program_that_does_not_run_is_fixed(guess):
+    llm = Scripted({"reason": "one structure", "subproblems": [], "code": "cycle(X,Y) :- node(X)."},
+                   {"reason": "safe now", "code": GOOD})
+    report = Agent(llm).decompose(guess)
+    assert [a.info["action"] for a in report.tried] == ["encode", "fix"] and report.tried[-1].passed == 2
+    assert "unsafe" in llm.questions[1]

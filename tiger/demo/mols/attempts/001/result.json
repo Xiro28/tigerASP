@@ -1,0 +1,26 @@
+[
+ {
+  "example": "clash12",
+  "status": "pass",
+  "reason": "",
+  "details": []
+ },
+ {
+  "example": "clash23",
+  "status": "pass",
+  "reason": "",
+  "details": []
+ },
+ {
+  "example": "order3",
+  "status": "pass",
+  "reason": "",
+  "details": []
+ },
+ {
+  "example": "standard4",
+  "status": "pass",
+  "reason": "",
+  "details": []
+ }
+]

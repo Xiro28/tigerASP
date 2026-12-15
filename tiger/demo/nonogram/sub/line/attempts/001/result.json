@@ -1,0 +1,32 @@
+[
+ {
+  "example": "extra",
+  "status": "pass",
+  "reason": "",
+  "details": []
+ },
+ {
+  "example": "fits",
+  "status": "pass",
+  "reason": "",
+  "details": []
+ },
+ {
+  "example": "missing",
+  "status": "pass",
+  "reason": "",
+  "details": []
+ },
+ {
+  "example": "order",
+  "status": "pass",
+  "reason": "",
+  "details": []
+ },
+ {
+  "example": "unclued",
+  "status": "pass",
+  "reason": "",
+  "details": []
+ }
+]

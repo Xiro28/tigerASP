@@ -101,9 +101,11 @@ def current(node: Node) -> Attempt | None:
 
 
 def record(node: Node, code: str, action: str, outcomes: list[checks.Outcome] | None = None, *, reason: str = "",
-           hint: str = "", parent: int | None = None, model: str = "", conversation: str = "") -> Attempt:
+           hint: str = "", parent: int | None = None, model: str = "", conversation: str = "",
+           replace: bool = False) -> Attempt:
     """A new attempt with code: checked (unless outcomes are given), saved, logged in attempts.md; it becomes the
-    solution when no earlier attempt passes more examples."""
+    solution when no earlier attempt passes more examples, or always with replace (a decomposition: a new way to
+    solve the node, which passes nothing until its subproblems are solved)."""
     if outcomes is None:
         outcomes = checks.check_all(node, code=code)
     earlier = best(node)
@@ -127,7 +129,7 @@ def record(node: Node, code: str, action: str, outcomes: list[checks.Outcome] | 
     (path / "info.md").write_text(f"---\n{yaml.safe_dump(info, sort_keys=False)}---\n{reason.strip()}\n")
     attempt = Attempt(path)
     already = node.solution is not None and same(node.solution, code)  # a hand-written one: kept as it is
-    replaces = already or earlier is None or passed >= earlier.passed
+    replaces = replace or already or earlier is None or passed >= earlier.passed
     if replaces:
         node.write_solution(code)
     node.log(_summary(attempt, outcomes, replaces))

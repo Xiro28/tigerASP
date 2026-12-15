@@ -1,0 +1,2 @@
+# two orthogonal Latin squares of order 3 exist, three do not: needs all three pairs checked
+sat: false

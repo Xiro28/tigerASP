@@ -187,7 +187,7 @@ def test_agent_for_checks_the_server(monkeypatch):
 def test_agent_actions_and_their_reports(demo, tmp_path, scripted):
     from tiger.tests.test_agent import SUB
     run("init", tmp_path / "r", "--input", "node/1,edge/2", "--output", "cycle/2")
-    scripted.answers = [{"reason": "split", "plan": "apply tiger/deg", "subproblems": [SUB]}]
+    scripted.answers = [{"reason": "split", "subproblems": [SUB], "code": '__apply_template__("tiger/deg").'}]
     assert "created" in run("decompose", tmp_path / "r")
 
     guess = demo / "sub" / "guess"
@@ -220,3 +220,11 @@ def test_the_plugin_reports_other_errors_as_pytest_does(demo, monkeypatch, capsy
     assert pytest.main(["-p", "tiger.pytest_plugin", "-p", "no:cacheprovider", "-q", "--rootdir", str(demo),
                         str(demo / "sub" / "guess")]) == 1
     assert "RuntimeError: something else broke" in capsys.readouterr().out
+
+
+def test_templates_lists_the_hidden_ones_apart(demo):
+    text = (demo / "problem.md").read_text()
+    (demo / "problem.md").write_text(text.replace("---\n", "---\nhide_templates: ['@dumbo/reachable*']\n", 1))
+    out = run("templates", demo)
+    assert "1 hidden: @dumbo/reachable nodes" in out.replace("\n", " ")
+    assert "reachable" not in out.split("hidden")[0]

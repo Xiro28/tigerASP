@@ -35,14 +35,49 @@ A subproblem's template is named after the subproblem names from the root, witho
 Inside a template, map every predicate of an applied template explicitly, e.g.
 `(reach, reached)`. Otherwise the predicate it defines keeps its global name.
 
-See `demo/hamiltonian`: the root applies `tiger/guess` and `tiger/connected` (in `sub/guess`, `sub/connected`); the latter applies
-`@dumbo/reachable nodes`.
+`demo/mols` is a split that pays off: three mutually orthogonal Latin squares. A Latin square (`sub/latin`) and the
+orthogonality of two squares (`sub/orthogonal`) are general problems, each solved and tested once and applied
+three times with different mappings (three squares, three pairs); the root only connects them. Every application
+matters: without any one of the six, some example fails (three orthogonal squares of order 3 do not exist, so
+`order3` needs all three pairs checked). dumbo-asp has `@dumbo/Latin Square`, which the root could apply instead of
+`sub/latin`; the demo writes its own to show a subproblem made and reused, and a fair test of the agent hides
+dumbo-asp's (`hide_templates: ["@dumbo/*Latin*", "@dumbo/Sudoku"]`).
+
+`demo/nonogram` is a larger tree, split for readability as much as for correctness: rows and columns obey the
+same rule, so that rule is one subproblem (`sub/line`: every line reads as its clue) applied twice, to the rows
+and, through a transposition, to the columns; reading a line as runs is general too (`sub/line/sub/runs`, a
+run-length encoding), so `line` applies it. No node has more than 5 rules, and nothing is written twice; a direct
+encoding writes the run logic once for the rows and once for the columns. The expectations come from a separate
+reference encoding (it places each block of each clue); the holdout has 10x10, 15x15 and 20x20 grids.
+
+`demo/hamiltonian` shows the mechanics on a small tree: the root applies `tiger/guess` and `tiger/connected` (in
+`sub/guess`, `sub/connected`); the latter applies `@dumbo/reachable nodes`. As a decomposition it does not pay
+off (one structure split into its guess and its checks, each applied once), and the decomposition prompt asks the agent to decline such a split.
 
 `demo/exams` optimizes: `tiger/schedule` (in `sub/schedule`) gives every exam a slot under the hard constraints, and
 `tiger/spread` (in `sub/spread`) has only a weak constraint, so its examples test a cost (`optimum`) and nothing
 else. The examples of the root expect the optimal timetables (`optimum`, `all`, `models`, `cautious`, `rejects`
 with a timetable that is valid but not optimal), and `holdout/week` is a larger instance. Try
 `tiger status demo/exams`, `tiger check -r demo/exams`, `tiger expand demo/exams --show`.
+
+## Hidden templates
+
+To see whether the tool can reinvent a template, hide it: the root's `problem.md` lists names or glob patterns in
+its front matter, for the whole tree.
+
+```yaml
+---
+input: [node/1, edge/2]
+output: [cycle/2]
+hide_templates: ["@dumbo/reachable*", "lib/*"]
+---
+```
+
+`TIGER_HIDE_TEMPLATES` adds patterns for one run (comma-separated). A hidden template is left out of the prompts
+and of `tiger templates` (which lists the hidden ones apart), and it cannot be applied: the model may know
+dumbo-asp's templates by heart, so applying one anyway, directly or through a subproblem or a library template, is
+an error, which the fix loop and the decomposition's check give back to the model. `tiger lint` warns about a
+pattern that matches no template (a typo).
 
 ## Examples
 
@@ -181,13 +216,23 @@ tiger ping                                  # the server answers and has the mod
   interface; the parent's text, for a
   subproblem; the examples; the subproblems with their status; the solution and its results; the best attempt
   when it is not the solution; the lint issues; the last entries of `attempts.md`; the templates it can apply.
+- **Readability counts**: the system prompt asks for rules grouped under a comment, predicates named for what they
+  mean, and each thing said once; the context gives the size of the current solution (rules, template calls,
+  predicates), `tiger lint` warns about a solution of more than 30 rules, and the decomposition prompts count
+  logic written twice (rows and columns) and long programs mixing concerns as reasons to split.
 - **The prompts** are Markdown files in `tiger/prompts/`, one per action plus `system.md`.
 - **Code actions** (`encode`, `refine`, `compose`) record each program as an attempt. A program that does not run
   (clingo error, template error, lint error of the solution) is given back to the model to fix, up to `--fixes`
   times (default 2). Each fix is an attempt of its own.
-- **`decompose`** checks the subproblems before writing them: names, predicates, examples that parse and do not
-  contradict themselves. When something is wrong, it asks again. Existing subproblems are kept, and the plan goes
-  in `attempts.md`.
+- **`decompose`** first decides whether a split pays off: a general problem inside this one (above all one
+  applied more than once, with different mappings), or a part hard alone and easy to test alone; not one structure
+  split into its guess and its checks. When none pays off, it declines, and `decompose` is not offered again
+  until another attempt is made; a decline may come with the direct program, recorded as an `encode` attempt. A split comes with the node's program, which applies the subproblems' templates
+  and adds the rules that connect them: it is recorded as the node's solution at once (the node is `decomposed`
+  until the subproblems it applies are solved), so no `compose` is needed when they are. Before writing anything
+  it checks the subproblems (names, predicates, examples that parse and do not contradict themselves) and the code
+  (it parses, applies only subproblems and each new one, and maps only their input and output predicates); when
+  something is wrong, it asks again. Existing subproblems are kept.
 - **`examples`** never replaces a correct example, only one with errors.
 - **`step`** first lists the actions that make sense, then asks the model to pick one:
   - a solved node has nothing to do (no LLM call);

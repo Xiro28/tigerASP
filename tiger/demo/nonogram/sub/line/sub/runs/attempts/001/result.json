@@ -1,0 +1,26 @@
+[
+ {
+  "example": "gaps",
+  "status": "pass",
+  "reason": "",
+  "details": []
+ },
+ {
+  "example": "long",
+  "status": "pass",
+  "reason": "",
+  "details": []
+ },
+ {
+  "example": "nothing",
+  "status": "pass",
+  "reason": "",
+  "details": []
+ },
+ {
+  "example": "two_lines",
+  "status": "pass",
+  "reason": "",
+  "details": []
+ }
+]

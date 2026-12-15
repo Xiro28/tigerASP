@@ -5,6 +5,7 @@ not an output, a solution that defines its own input); warnings are likely mista
 defined, a subproblem not applied, examples that cannot reject a solution that accepts too much).
 """
 
+import fnmatch
 from dataclasses import dataclass
 
 import clingo
@@ -130,11 +131,36 @@ def _examples(node: Node, inputs: set, outputs: set, issues: list[Issue], kind: 
                                                "rejects, models (with a maximum), all, optimum, cautious or never"))
 
 
+LONG = 30  # rules: more than this in one solution is hard to read at once
+
+
+def size(code: str) -> tuple[int, int, int]:
+    """(rules, template calls, predicates) of a program as written, not expanded; ValueError when it does not
+    parse. A rule is any statement but #show and a template call: a fact, a rule, a constraint, a weak one."""
+    rules = calls = 0
+    for s in templates.statements(code):
+        if s.ast_type not in (ast.ASTType.Rule, ast.ASTType.Minimize):
+            continue  # comments, #show, #program, ...
+        if s.ast_type == ast.ASTType.Rule and s.head.ast_type == ast.ASTType.Literal \
+                and s.head.atom.ast_type == ast.ASTType.SymbolicAtom \
+                and s.head.atom.symbol.ast_type == ast.ASTType.Function and s.head.atom.symbol.name == templates.APPLY:
+            calls += 1
+        else:
+            rules += 1
+    named = {p for p in templates.predicates(code) if p[0] != templates.APPLY and p[1] is not None}
+    return rules, calls, len(named)
+
+
 def _solution(node: Node, code: str | None, inputs: set, outputs: set, issues: list[Issue]) -> None:
     if code is None:
         return
     try:
         templates.statements(code)
+        rules, _, _ = size(code)
+        if rules > LONG:
+            issues.append(Issue(WARNING, "solution.lp", f"{rules} rules: long to read at once; a part said twice "
+                                                        f"(for rows and for columns, say) or a separate concern "
+                                                        f"could be a subproblem, applied where it is needed"))
         program = templates.expand(node, code)
         heads, used = defined_and_used(program)
     except ValueError as e:
@@ -172,6 +198,22 @@ def _as_template(node: Node, code: str, inputs: set, issues: list[Issue]) -> Non
             issues.append(Issue(ERROR, "solution.lp", f"as a template, {_sig((p[0][2:], p[1]))} is never defined"))
 
 
+def _hidden(root: Node, issues: list[Issue]) -> None:
+    """The hidden templates of the tree: a list of names or patterns, each matching some template."""
+    value = root.meta.get(templates.HIDE)
+    if value is None:
+        return
+    if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+        issues.append(Issue(ERROR, "problem.md", f"{templates.HIDE}: expected a list of template names or patterns, "
+                                                 f'e.g. ["@dumbo/reachable nodes", "lib/*"]'))
+        return
+    names = templates.all_names(root)
+    for pattern in value:
+        if not any(fnmatch.fnmatchcase(n, pattern) for n in names):
+            issues.append(Issue(WARNING, "problem.md", f"{templates.HIDE}: {pattern!r} matches no template "
+                                                       f"(tiger templates lists them)"))
+
+
 def lint(node: Node, code: str | None = None, holdout: bool = False) -> list[Issue]:
     """The issues of node; of code as its solution, when given. The holdout instances only with holdout: the agent
     sees the issues, and must not see those."""
@@ -179,6 +221,8 @@ def lint(node: Node, code: str | None = None, holdout: bool = False) -> list[Iss
     interface = _interface(node, issues)
     if interface is None:
         return issues
+    if node.parent is None:
+        _hidden(node, issues)
     _examples(node, *interface, issues)
     if holdout:
         _examples(node, *interface, issues, kind=HOLDOUT)

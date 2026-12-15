@@ -4,7 +4,8 @@ decompose, examples). Everything it knows comes from the folder; everything it d
     encode, refine, compose   write a solution: recorded as an attempt (tiger/attempts.py); a program that does not
                               run (syntax, safety, templates) is given back to fix, up to `fixes` times, each fix an
                               attempt of its own
-    decompose                 write subproblems, sub/<name>/ with problem.md and examples; the plan goes in attempts.md
+    decompose                 write subproblems, sub/<name>/ with problem.md and examples, and the node's program that
+                              applies them (its solution, waiting for them); or decline, when no split pays off
     examples                  write new examples
     step                      the LLM chooses one of these (or a subproblem to work on) and it is done
 
@@ -17,7 +18,7 @@ from dataclasses import dataclass, field
 
 import yaml
 
-from tiger import asp, attempts, checks, context, lint, mutants
+from tiger import asp, attempts, checks, context, lint, mutants, templates
 from tiger.llm import Conversation, Ollama, Progress
 from tiger.node import EXAMPLES, Node, init
 
@@ -42,8 +43,10 @@ SUBPROBLEM = {"type": "object", "required": ["name", "title", "description", "in
     "name": {"type": "string"}, "title": {"type": "string"}, "description": {"type": "string"},
     "input": {"type": "array", "items": {"type": "string"}}, "output": {"type": "array", "items": {"type": "string"}},
     "examples": {"type": "array", "items": EXAMPLE}}}
-DECOMPOSITION = {"type": "object", "required": ["reason", "plan", "subproblems"], "properties": {
-    "reason": {"type": "string"}, "plan": {"type": "string"}, "subproblems": {"type": "array", "items": SUBPROBLEM}}}
+DECOMPOSITION = {"type": "object", "required": ["reason", "subproblems", "code"], "properties": {
+    "reason": {"type": "string"}, "subproblems": {"type": "array", "items": SUBPROBLEM}, "code": {"type": "string"}}}
+APPLY = "__apply_template__"
+DECLINED = "## Decomposition declined"  # in attempts.md: the decomposer found no split worth making
 EXAMPLES_SCHEMA = {"type": "object", "required": ["reason", "examples"], "properties": {
     "reason": {"type": "string"}, "examples": {"type": "array", "items": EXAMPLE}}}
 
@@ -137,27 +140,33 @@ class Agent:
         try:
             answer = self.ask(conversation, text, CODE, action)
             parent = attempts.current(node)
-            parent_number = parent.number if parent and action == "refine" else None
-            for fix in range(self.fixes + 1):
-                code = clean_code(str(answer.get("code", "")))
-                reason = str(answer.get("reason", "")).strip()
-                self.note(f"testing the {'fix' if fix else action} of {node.template_name}")
-                outcomes = checks.check_all(node, code=code)
-                attempt = attempts.record(node, code, action if fix == 0 else "fix", outcomes, reason=reason,
-                                          hint=hint if fix == 0 else "", parent=parent_number,
-                                          model=self.llm.settings.model, conversation=name)
-                report.tried.append(attempt)
-                report.reason = report.reason or reason
-                errors = self.errors(node, code, outcomes)
-                if not errors or fix == self.fixes:
-                    break
-                report.lines.append(f"attempt {attempt.number} does not run; asking for a fix")
-                parent_number = attempt.number
-                answer = self.ask(conversation, context.prompt("fix", errors="\n".join(f"- {e}" for e in errors)), CODE,
-                                  action)
+            self._record(node, conversation, name, answer, action, hint,
+                         parent.number if parent and action == "refine" else None, report)
         finally:
             self.save(node, name, conversation)
         return report
+
+    def _record(self, node: Node, conversation: Conversation, name: str, answer: dict, action: str, hint: str,
+                parent_number: int | None, report: Report) -> None:
+        """Records the program of answer as an attempt; while it does not run, asks for a fix (up to self.fixes),
+        each fix an attempt of its own."""
+        for fix in range(self.fixes + 1):
+            code = clean_code(str(answer.get("code", "")))
+            reason = str(answer.get("reason", "")).strip()
+            self.note(f"testing the {'fix' if fix else action} of {node.template_name}")
+            outcomes = checks.check_all(node, code=code)
+            attempt = attempts.record(node, code, action if fix == 0 else "fix", outcomes, reason=reason,
+                                      hint=hint if fix == 0 else "", parent=parent_number,
+                                      model=self.llm.settings.model, conversation=name)
+            report.tried.append(attempt)
+            report.reason = report.reason or reason
+            errors = self.errors(node, code, outcomes)
+            if not errors or fix == self.fixes:
+                break
+            report.lines.append(f"attempt {attempt.number} does not run; asking for a fix")
+            parent_number = attempt.number
+            answer = self.ask(conversation, context.prompt("fix", errors="\n".join(f"- {e}" for e in errors)), CODE,
+                              action)
 
     @staticmethod
     def errors(node: Node, code: str, outcomes: list[checks.Outcome]) -> list[str]:
@@ -178,7 +187,7 @@ class Agent:
         conversation = Conversation()
         self.note(f"decompose {node.template_name}")
         text = context.prompt("decompose", context=context.describe(node), templates=context.catalogue(node),
-                              hint=context.hint_text(hint))
+                              hint=context.hint_text(hint), prefix=node.template_name)
         try:
             answer = self.ask(conversation, text, DECOMPOSITION, "decompose")
             for retry in range(self.fixes + 1):
@@ -191,6 +200,16 @@ class Agent:
                                   DECOMPOSITION, "decompose")
             problems = self.decomposition_problems(node, answer)
             report.reason = str(answer.get("reason", "")).strip()
+            if not answer.get("subproblems"):
+                report.lines.append("no decomposition: " + " ".join(report.reason.split()))
+                node.log(f"{DECLINED}\n{report.reason}")
+                code = clean_code(str(answer.get("code", "")))
+                if code.strip() and APPLY not in code:  # it wrote the direct program anyway: an encode attempt
+                    self._record(node, conversation, name, answer, "encode", hint, None, report)
+                return report
+            if [p for p in problems if p.startswith("code:")]:
+                report.lines += [f"not written: {p}" for p in problems]
+                return report
             existing = {c.path.name for c in node.children}
             for sub in answer.get("subproblems", []):
                 sub_problems = [p for p in problems if p.startswith(f"{sub.get('name')}:")]
@@ -206,14 +225,19 @@ class Agent:
                 report.created.append(child)
                 report.lines.append(f"{child.template_name}: {written} examples")
             if report.created:
-                node.log(f"## Decomposition into {', '.join(c.path.name for c in report.created)}\n"
-                         f"{report.reason}\n\nPlan: {str(answer.get('plan', '')).strip()}")
+                node.log(f"## Decomposition into {', '.join(c.path.name for c in report.created)}\n{report.reason}")
+                code = clean_code(str(answer.get("code", "")))
+                report.tried.append(attempts.record(node, code, "decompose", reason=report.reason, replace=True,
+                                                    model=self.llm.settings.model, conversation=name))
         finally:
             self.save(node, name, conversation)
         return report
 
     @staticmethod
     def decomposition_problems(node: Node, answer: dict) -> list[str]:
+        """What prevents writing the decomposition: in its subproblems (each problem starts with the name of the
+        subproblem) and in its code (each starts with "code:"). No subproblems is no problem: a decision not to
+        decompose."""
         problems = []
         names = set()
         for sub in answer.get("subproblems", []):
@@ -230,8 +254,60 @@ class Agent:
                     except ValueError as e:
                         problems.append(f"{n}: {key}: {e}")
             problems += [f"{n}: {p}" for p in Agent.example_problems(sub.get("examples", []))]
-        if not answer.get("subproblems"):
-            problems.append("no subproblems")
+        if answer.get("subproblems"):
+            problems += Agent.code_problems(node, answer)
+        return problems
+
+    @staticmethod
+    def code_problems(node: Node, answer: dict) -> list[str]:
+        """The code of a decomposition: it parses, applies only subproblems, each new one at least once, and maps
+        only predicates of their interfaces."""
+        code = clean_code(str(answer.get("code", "")))
+        if not code.strip():
+            return ["code: missing: the program of this node, applying the templates of the subproblems"]
+        try:
+            found = templates.calls(code)
+        except ValueError as e:
+            return [f"code: {e}"]
+        children = node.children if node is not None else []
+        interfaces = {c.path.name: {asp.signature(s)[0] for s in c.inputs + c.outputs} for c in children}
+        for sub in answer.get("subproblems", []):
+            names = set()
+            for s in sub.get("input", []) + sub.get("output", []):
+                try:
+                    names.add(asp.signature(s)[0])
+                except ValueError:
+                    pass  # reported with the subproblem
+            interfaces.setdefault(str(sub.get("name", "")), names)
+        prefix = f"{node.template_name}/" if node is not None else "tiger/"
+        problems, applied = [], set()
+        for name, pairs in found:
+            if name is None:
+                problems.append("code: the first argument of __apply_template__ must be the template's name, a string")
+                continue
+            if node is not None and templates.is_hidden(node, name):
+                problems.append(f"code: {templates.hidden_error(name)}")
+                continue
+            if name.startswith("@") or name.startswith("lib/"):
+                continue  # a template of dumbo-asp or of the library
+            sub = name[len(prefix):] if name.startswith(prefix) else None
+            if sub not in interfaces:
+                known = ", ".join(f'"{prefix}{n}"' for n in interfaces)
+                problems.append(f'code: "{name}" is not a subproblem of this node (they are: {known})')
+                continue
+            applied.add(sub)
+            for here_and_there in pairs:
+                there, here = here_and_there
+                if there is None or here is None:
+                    problems.append(f'code: in "{name}", a mapping is a pair of predicate names: '
+                                    f'(predicate of the subproblem, predicate here)')
+                elif there not in interfaces[sub]:
+                    problems.append(f'code: in "{name}", ({there}, {here}): {there} is not an input or output of '
+                                    f'{sub} ({", ".join(sorted(interfaces[sub]))})')
+        for sub in answer.get("subproblems", []):
+            if sub.get("name") in interfaces and sub.get("name") not in applied:
+                problems.append(f'code: the subproblem {sub.get("name")} is never applied '
+                                f'(__apply_template__("{prefix}{sub.get("name")}", ...))')
         return problems
 
     @staticmethod
@@ -336,8 +412,17 @@ class Agent:
             found.append("encode" if node.solution is None else "refine")
             if node.solution is not None:
                 found.append("encode")
-        found += ["decompose", "examples"]
+        if not Agent.declined(node):
+            found.append("decompose")
+        found.append("examples")
         return found
+
+    @staticmethod
+    def declined(node: Node) -> bool:
+        """The decomposer found no split worth making, and no attempt came after: not offered again."""
+        log = node.attempts or ""
+        at = log.rfind(DECLINED)
+        return at >= 0 and log.find("## Attempt", at) < 0
 
     def decide(self, node: Node, hint: str = "") -> Decision:
         choices = self.choices(node)

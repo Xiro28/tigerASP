@@ -1,0 +1,3 @@
+# three runs of 1: each index once
+all:
+  - "run(2,1,1). run(2,2,1). run(2,3,1)."

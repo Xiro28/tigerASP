@@ -16,8 +16,15 @@ The rules of a node:
   conditions }` adds W once for each distinct tuple (W,T2,...,Tn), so add an identifier after the weight
   (`S = #sum { V,I : end(I,A), value(I,V) }`); `#min` and `#max` likewise on the first term. The elements are
   separated by `;`, never `|`. There is no other aggregate syntax: no square brackets.
+- Comparisons are `=`, `!=`, `<`, `<=`, `>`, `>=` (never `=<` or `==`).
 - Disjunction in a body does not exist: write one rule per case, or use a fact domain (`dir(u;d;l;r).`) and a
   variable over it.
+
+Write for a reader, too: a solution is kept, read and reused, not only run.
+- Group the rules by what they do, each group under a one-line comment (`% every row reads as its clue`).
+- Name predicates for what they mean (`reached(X)`, `run(L,I,K)`), not `aux1` or `p2`.
+- Say each thing once: the same rule written twice for different predicates (for rows and for columns) is one
+  rule of a template, applied twice; a long program that mixes several concerns reads better as subproblems.
 
 Templates (dumbo-asp) are pieces of ASP you can reuse instead of writing them again:
     __apply_template__("NAME", (template_predicate, your_predicate), ...).

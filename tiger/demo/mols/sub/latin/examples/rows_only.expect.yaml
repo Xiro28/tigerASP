@@ -1,0 +1,3 @@
+# every row is right, the columns repeat
+rejects:
+  - "value(1,1,1). value(1,2,2). value(2,1,1). value(2,2,2)."

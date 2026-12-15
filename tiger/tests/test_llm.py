@@ -223,3 +223,21 @@ def test_top_p_and_top_k(monkeypatch):
     Ollama(Settings(model="m", url="u")).ask(Conversation(), "q", {})
     assert (sent[0]["options"]["top_p"], sent[0]["options"]["top_k"]) == (0.95, 20)
     assert "top_p" not in sent[1]["options"] and "top_k" not in sent[1]["options"]
+
+
+def test_a_loop_without_line_breaks_is_caught():
+    passage = "Node3 pred=4, node4 pred=3, node1 pred=2? Then succ 1->2, 2->3, 3->4, 4->3: node3 has two preds. "
+    assert llm.repeating("We need to decide. " * 3 + passage * 60)
+    assert not llm.repeating("".join(f"step {i}: the value of cell {i} is {i * 7 % 13}. " for i in range(400)))
+
+
+def test_an_answer_put_in_the_reasoning_is_taken(monkeypatch):
+    parts = [{"message": {"thinking": '{"reason": "one structure",'}}, {"message": {"thinking": ' "subproblems": []}'}},
+             {"done": True, "done_reason": "stop"}]
+    sent = []
+    monkeypatch.setattr(llm.httpx, "stream", streams(parts, sent=sent))
+    assert Ollama(Settings(model="m", url="u")).ask(Conversation(), "q", {}) == {"reason": "one structure",
+                                                                               "subproblems": []}
+    assert len(sent) == 1  # not asked again
+    assert llm.answer_of({"content": "", "thinking": "let me think {not json}"}) is None
+    assert llm.answer_of({"content": '{"a": 1}', "thinking": '{"b": 2}'}) == {"a": 1}

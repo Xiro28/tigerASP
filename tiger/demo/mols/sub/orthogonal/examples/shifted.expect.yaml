@@ -1,0 +1,2 @@
+# the rows shifted: each pair (A,A+1) three times, no pair (A,A)
+sat: false

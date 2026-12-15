@@ -14,9 +14,10 @@ The templates available to a node: dumbo-asp's ("@dumbo/..."), those of the libr
 and those of its descendants. Only the ones applied are defined, each after the templates it applies.
 """
 
-from pathlib import Path
-
+import fnmatch
+import os
 import re
+from pathlib import Path
 
 import clingo
 from clingo import ast
@@ -101,6 +102,30 @@ def _constant(term) -> str | None:
     return None
 
 
+def calls(code: str) -> list[tuple[str | None, list[tuple[str | None, str | None]]]]:
+    """The template calls of code, in order: (template name, [(predicate of the template, predicate here), ...]);
+    None for a part that is not a name. ValueError when code does not parse."""
+    found = []
+    for s in statements(code):
+        if s.ast_type != ast.ASTType.Rule or s.head.ast_type != ast.ASTType.Literal \
+                or s.head.atom.ast_type != ast.ASTType.SymbolicAtom:
+            continue
+        symbol = s.head.atom.symbol
+        if symbol.ast_type != ast.ASTType.Function or symbol.name != APPLY or not symbol.arguments:
+            continue
+        first = symbol.arguments[0]
+        name = first.symbol.string if first.ast_type == ast.ASTType.SymbolicTerm \
+            and first.symbol.type == clingo.SymbolType.String else None
+        pairs = []
+        for argument in symbol.arguments[1:]:
+            if argument.ast_type == ast.ASTType.Function and not argument.name and len(argument.arguments) == 2:
+                pairs.append((_constant(argument.arguments[0]), _constant(argument.arguments[1])))
+            else:
+                pairs.append((None, None))
+        found.append((name, pairs))
+    return found
+
+
 def predicates(code: str) -> set[tuple[str, int | None]]:
     """The predicates of code, (name, arity); (name, None) for a new name in an __apply_template__ call."""
     collect = _Predicates()
@@ -151,6 +176,27 @@ def library_templates(node: Node) -> dict[str, str]:
 CALLED = re.compile(r'__apply_template__\(\s*"([^"]+)"')  # the name of an applied template
 
 
+HIDE = "hide_templates"  # in the front matter of the root's problem.md: templates no node of the tree may apply
+HIDE_ENV = "TIGER_HIDE_TEMPLATES"  # more of them, for one run: comma-separated
+
+
+def hidden_patterns(node: Node) -> list[str]:
+    """The names (or glob patterns: @dumbo/reachable*, lib/*) of the templates hidden in node's tree."""
+    value = node.root.meta.get(HIDE) or []
+    found = [value] if isinstance(value, str) else [str(v) for v in value] if isinstance(value, list) else []
+    found += [p.strip() for p in os.environ.get(HIDE_ENV, "").split(",") if p.strip()]
+    return found
+
+
+def is_hidden(node: Node, name: str) -> bool:
+    return any(fnmatch.fnmatchcase(name, p) for p in hidden_patterns(node))
+
+
+def hidden_error(name: str, by: str = "") -> ValueError:
+    return ValueError(f'{by + " applies " if by else ""}the template "{name}", which is hidden in this tree '
+                      f'({HIDE} in the root\'s problem.md, or {HIDE_ENV}): write what it does instead')
+
+
 def definitions(node: Node, code: str) -> str:
     """The definitions of the templates code applies, also through other templates, each after those it applies:
     from the library and the subproblems of node (dumbo-asp's are known to dumbo-asp). Others are not looked at, so
@@ -174,11 +220,15 @@ def definitions(node: Node, code: str) -> str:
             return
         text = known[name]()
         for applied in CALLED.findall(text):
+            if is_hidden(node, applied):
+                raise hidden_error(applied, name)
             visit(applied, path + [name])
         done.add(name)
         ordered.append(text)
 
     for name in CALLED.findall(code):
+        if is_hidden(node, name):
+            raise hidden_error(name)
         visit(name, [])
     return "\n".join(ordered)
 
@@ -240,7 +290,7 @@ def _short(error: Exception) -> str:
 
 
 def available(node: Node) -> list[tuple[str, str]]:
-    """(name, documentation) of every template node's solution may apply."""
+    """(name, documentation) of every template node's solution may apply: the hidden ones left out."""
     found = [(str(name), Template.core_template(name).documentation or "")
              for name in Template.core_template_names()]
     for name, text in library_templates(node).items():
@@ -248,7 +298,13 @@ def available(node: Node) -> list[tuple[str, str]]:
     for d in node.descendants():
         if d.solution is not None:
             found.append((d.template_name, f"{d.title}  (input {', '.join(d.inputs)}; output {', '.join(d.outputs)})"))
-    return found
+    return [(name, doc) for name, doc in found if not is_hidden(node, name)]
+
+
+def all_names(node: Node) -> list[str]:
+    """Every template of node's tree, the hidden ones included."""
+    return ([str(n) for n in Template.core_template_names()] + list(library_templates(node))
+            + [d.template_name for d in node.descendants() if d.solution is not None])
 
 
 def _doc(text: str) -> str:

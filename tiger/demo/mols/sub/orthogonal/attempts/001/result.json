@@ -1,0 +1,20 @@
+[
+ {
+  "example": "graeco",
+  "status": "pass",
+  "reason": "",
+  "details": []
+ },
+ {
+  "example": "same",
+  "status": "pass",
+  "reason": "",
+  "details": []
+ },
+ {
+  "example": "shifted",
+  "status": "pass",
+  "reason": "",
+  "details": []
+ }
+]

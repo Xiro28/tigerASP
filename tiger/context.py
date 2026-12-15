@@ -66,8 +66,14 @@ def describe(node: Node, *, results: bool = True) -> str:
 def status_line(node: Node) -> str:
     """Where the node is now, in one line: the history below is about the past."""
     examples = len(node.examples)
+    waiting = [c.template_name for c in node.children if node.solution is not None
+               and c.template_name in templates.CALLED.findall(node.solution) and checks.status(c) != "solved"]
     if node.solution is None:
         text = "no solution yet"
+    elif waiting:
+        now = attempts.current(node)
+        text = (f"the solution{f' (attempt {now.number})' if now else ''} applies subproblems not solved yet "
+                f"({', '.join(waiting)}): it cannot run until they are")
     else:
         outcomes = checks.check_all(node)
         passed = sum(o.ok for o in outcomes)
@@ -104,6 +110,11 @@ def _solution(node: Node, results: bool) -> str:
     now = attempts.current(node)
     title = "## Current solution" + (f" (attempt {now.number})" if now else "")
     text = f"{title}\n\n{fenced(node.solution, 'asp')}"
+    try:
+        rules, calls, names = lint.size(node.solution)
+        text += f"\n\nSize: {rules} rules, {calls} template calls, {names} predicates."
+    except ValueError:
+        pass
     if results:
         text += "\n\nResults on the examples:\n" + outcome_lines(checks.check_all(node))
     best = attempts.best(node)

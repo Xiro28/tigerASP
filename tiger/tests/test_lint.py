@@ -88,3 +88,14 @@ def test_a_predicate_never_defined_breaks_the_template(tmp_path):
     n.write_solution("a(X) :- p(X), h(X).\n")
     assert "h/1 is used but never defined" in texts(n, WARNING)
     assert "as a template, h/1 is never defined" in texts(n, ERROR)
+
+
+def test_size_and_long_programs(tmp_path):
+    from tiger import lint as linting
+    code = '% a comment\n__apply_template__("tiger/x", (a, b)).\nb(X) :- p(X).\n:- b(1).\n:~ b(X). [1,X]\n#show b/1.\n'
+    assert linting.size(code) == (3, 1, 2)  # b, p; not the comment, #show, nor the call
+    n = init(tmp_path / "n", "N", ["p/1"], ["a/1"])
+    n.write_solution("".join(f"a({i}) :- p({i}).\n" for i in range(linting.LONG + 1)))
+    assert f"{linting.LONG + 1} rules: long to read at once" in texts(n, WARNING)
+    n.write_solution("a(X) :- p(X).\n")
+    assert "long to read" not in texts(n, WARNING)
