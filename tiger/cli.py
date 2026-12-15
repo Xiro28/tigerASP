@@ -310,9 +310,16 @@ def list_templates(path: PathArg = Path("."),
 
 
 @app.command()
-def template(path: PathArg = Path(".")):
-    """Print the template a solved node gives to its parent."""
-    console.print(Syntax(templates.template_of(node_at(path)), "prolog", word_wrap=True))
+def template(path: PathArg = Path("."),
+             alone: Annotated[bool, typer.Option("--alone", help="only this node's template, not those it applies")] = False):
+    """Print the template a solved node gives to its parent, after the templates it applies (its subproblems',
+    the library's): with dumbo-asp, all a program needs to apply it."""
+    node = node_at(path)
+    text = templates.template_of(node) if alone else templates.with_definitions(node)
+    if sys.stdout.isatty():
+        console.print(Syntax(text, "prolog", word_wrap=True))
+    else:
+        print(text, end="")
 
 
 @app.command()

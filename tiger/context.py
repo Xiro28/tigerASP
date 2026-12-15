@@ -3,6 +3,8 @@
 from string import Template as Text
 from pathlib import Path
 
+import yaml
+
 from tiger import attempts, checks, lint, mutants, templates
 from tiger.node import Node
 
@@ -87,12 +89,33 @@ def status_line(node: Node) -> str:
     return text + f"; {examples} examples; {tried} attempts so far"
 
 
+def _meaning(expect: str) -> str:
+    """The count an expectation fixes, said in words: the model then has no reason to work it out by hand."""
+    try:
+        data = yaml.safe_load(expect) or {}
+    except yaml.YAMLError:
+        return ""
+    if not isinstance(data, dict):
+        return ""
+    said = []
+    if data.get("sat") is False:
+        said.append("no answer set")
+    if isinstance(data.get("all"), list):
+        n = len(data["all"])
+        said.append(f"exactly these {n} answer set{'s' if n != 1 else ''}")
+    elif isinstance(data.get("models"), int):
+        n = data["models"]
+        said.append(f"exactly {n} answer set{'s' if n != 1 else ''}")
+    return f" ({'; '.join(said)}: a fact, checked by tiger)" if said else ""
+
+
 def _examples(node: Node) -> str:
     found = []
     for e in node.examples:
         expect = e.expect.read_text() if e.expect else "(no expectations)"
+        meaning = _meaning(expect) if e.expect else ""
         found.append(f"### {e.name}\n\nInput:\n{fenced(cut(e.input.read_text()), 'asp')}\n\n"
-                     f"Expected:\n{fenced(cut(expect), 'yaml')}")
+                     f"Expected{meaning}:\n{fenced(cut(expect), 'yaml')}")
     return "\n\n".join(found)
 
 

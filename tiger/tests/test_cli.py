@@ -228,3 +228,17 @@ def test_templates_lists_the_hidden_ones_apart(demo):
     out = run("templates", demo)
     assert "1 hidden: @dumbo/reachable nodes" in out.replace("\n", " ")
     assert "reachable" not in out.split("hidden")[0]
+
+
+def test_template_brings_the_templates_it_applies(tmp_path):
+    import shutil
+    from typer.testing import CliRunner
+    from tiger.cli import app
+    tree = tmp_path / "nonogram"
+    shutil.copytree(Path(__file__).parents[1] / "demo" / "nonogram", tree)
+    done = CliRunner().invoke(app, ["template", str(tree / "sub" / "line")])
+    assert done.exit_code == 0, done.output
+    assert done.output.index('__template__("tiger/line/runs")') < done.output.index('__template__("tiger/line")')
+    assert "\n    __doc__(" in done.output and "\n    #false :- clue(" in done.output
+    alone = CliRunner().invoke(app, ["template", "--alone", str(tree / "sub" / "line")])
+    assert "tiger/line/runs\")." not in alone.output.replace('__apply_template__("tiger/line/runs"', "")

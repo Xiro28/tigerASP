@@ -7,6 +7,8 @@ The rules of a node:
 - The solution defines every output predicate. Any other predicate is a helper: name it as you like.
 - A solution is tested on the examples: its answer sets, restricted to the output predicates, must meet each
   example's expectations. When the solution optimizes (weak constraints), only its optimal answer sets count.
+- tiger runs the examples and tells you the results: do not solve an example or count its answer sets by hand.
+  An expectation shown cut short ("... more characters") is complete in the file.
 - No #include, no #script, no Python or Lua. #show is not needed. Write plain clingo: facts, rules, choice rules
   (`{ p(X) : q(X) } = 1 :- r(Y).`), integrity constraints (`:- body.`), aggregates (`#count { X : p(X) }`,
   `#sum { W,X : w(X,W) }`), weak constraints (`:~ p(X), cost(X,C). [C@1,X]`), arithmetic, ranges (`1..N`).

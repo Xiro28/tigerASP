@@ -300,3 +300,11 @@ def test_a_script_without_a_main_guard_runs_once(tmp_path):
     done = subprocess.run([sys.executable, str(script)], capture_output=True, text=True, timeout=120)
     assert done.stdout.strip() == "['SAT', 'SAT', 'SAT']", done.stderr[-500:]
     assert log.read_text() == "run\n"
+
+
+def test_an_expectation_says_its_count():
+    from tiger.context import _meaning
+    assert _meaning('all:\n  - "a."\n  - "b."\n') == " (exactly these 2 answer sets: a fact, checked by tiger)"
+    assert _meaning("sat: false\n") == " (no answer set: a fact, checked by tiger)"
+    assert _meaning("models: 1\n") == " (exactly 1 answer set: a fact, checked by tiger)"
+    assert _meaning("contains: [a]\n") == _meaning(": [") == _meaning("- a") == ""

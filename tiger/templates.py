@@ -150,9 +150,18 @@ def template_of(node: Node) -> str:
         raise ValueError(f"in the template {node.template_name} ({node.path / 'solution.lp'}): {e}") from None
 
 
+def with_definitions(node: Node) -> str:
+    """node's template after the definitions of the templates it applies (its subproblems', the library's): all
+    a parent needs, but dumbo-asp's own templates, which dumbo-asp knows."""
+    own = template_of(node)
+    used = definitions(node, node.solution or "")
+    return f"{used}\n{own}" if used else own
+
+
 def _template(node: Node, code: str) -> str:
     doc = " ".join(node.title.split()).replace('"', "'")
-    return f'__template__("{node.template_name}").\n__doc__("{doc}").\n{template_body(node, code)}\n__end__.\n'
+    body = "\n".join("    " + line if line.strip() else line for line in template_body(node, code).splitlines())
+    return f'__template__("{node.template_name}").\n    __doc__("{doc}").\n{body}\n__end__.\n'
 
 
 def template_body(node: Node, code: str) -> str:
@@ -309,8 +318,8 @@ def all_names(node: Node) -> list[str]:
 
 def _doc(text: str) -> str:
     for line in text.splitlines():
-        if line.startswith("__doc__("):
-            return line[len('__doc__("'):].rstrip(").").rstrip('"')
+        if line.strip().startswith("__doc__("):
+            return line.strip()[len('__doc__("'):].rstrip(").").rstrip('"')
     return ""
 
 

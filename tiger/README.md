@@ -35,20 +35,28 @@ A subproblem's template is named after the subproblem names from the root, witho
 Inside a template, map every predicate of an applied template explicitly, e.g.
 `(reach, reached)`. Otherwise the predicate it defines keeps its global name.
 
-`demo/mols` is a split that pays off: three mutually orthogonal Latin squares. A Latin square (`sub/latin`) and the
+`demo/mols` shows a split made and reused, though not one that is needed: three mutually orthogonal Latin squares. A Latin square (`sub/latin`) and the
 orthogonality of two squares (`sub/orthogonal`) are general problems, each solved and tested once and applied
 three times with different mappings (three squares, three pairs); the root only connects them. Every application
 matters: without any one of the six, some example fails (three orthogonal squares of order 3 do not exist, so
 `order3` needs all three pairs checked). dumbo-asp has `@dumbo/Latin Square`, which the root could apply instead of
 `sub/latin`; the demo writes its own to show a subproblem made and reused, and a fair test of the agent hides
 dumbo-asp's (`hide_templates: ["@dumbo/*Latin*", "@dumbo/Sudoku"]`).
+Run from its text and examples alone, the agent encodes it directly (twice in two runs, all examples and the
+holdout passed): one Latin rule quantified over the squares and one orthogonality rule over the pairs `K < L` say it
+in 9 rules, as readable as the split, which needs six template calls. An index over the copies gives the reuse a
+template would.
 
-`demo/nonogram` is a larger tree, split for readability as much as for correctness: rows and columns obey the
+`demo/nonogram` is a larger tree, split by hand for readability: rows and columns obey the
 same rule, so that rule is one subproblem (`sub/line`: every line reads as its clue) applied twice, to the rows
 and, through a transposition, to the columns; reading a line as runs is general too (`sub/line/sub/runs`, a
 run-length encoding), so `line` applies it. No node has more than 5 rules, and nothing is written twice; a direct
 encoding writes the run logic once for the rows and once for the columns. The expectations come from a separate
 reference encoding (it places each block of each clue); the holdout has 10x10, 15x15 and 20x20 grids.
+Run from its text and examples alone, the agent encodes it directly in 11 rules (all examples and the holdout
+passed, and the four examples it added were right): rows and columns each get their own copy of the run rules,
+side by side, and at that size the copies read as easily as the split. Splitting pays off only past what one
+encoding gets right; neither demo reaches that.
 
 `demo/hamiltonian` shows the mechanics on a small tree: the root applies `tiger/guess` and `tiger/connected` (in
 `sub/guess`, `sub/connected`); the latter applies `@dumbo/reachable nodes`. As a decomposition it does not pay
