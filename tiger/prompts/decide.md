@@ -8,14 +8,16 @@ $choices
 
 Guidance:
 - encode: write a solution from scratch. Good when the problem is small or a direct encoding is clear.
-- refine: change the current solution to pass the failing examples. Good when it is close (few failures, clear cause).
+- refine: change the current solution to pass the failing examples. Good when it is close (few failures, clear cause:
+  the diagnosis under a failing example names it). Not when the node is stuck (see "Stuck"): the same kind of
+  change has already failed.
 - decompose: split the problem into subproblems (each with its own examples), solved one by one and combined
   through their templates. Good when a general problem appears inside this one, above all more than once (two
   colourings of a graph that must differ on every node are one colouring applied twice, and a constraint), or when a part is hard alone and easy to test alone.
   Also when the same logic would be written twice (for rows and for columns) or the program grows long and
   mixes several concerns: a split says each thing once, in a program that reads at once. Not for splitting one
-  structure into its guess and its checks: encode that directly. After several failed
-  attempts, a split may help if it isolates the part that keeps failing.
+  structure into its guess and its checks: encode that directly. But when the node is stuck
+  (see "Stuck"), split the program into its parts to find the wrong one: each part tested alone on small examples.
 - compose: write this node's solution by applying the templates of its solved subproblems.
 - child:NAME: work on the subproblem NAME (it is not solved yet, or its examples do not test all its constraints).
 - done: the node passes all its examples. Offered with "examples" when some constraints are tested by no example

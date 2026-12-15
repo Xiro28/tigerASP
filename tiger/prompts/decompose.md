@@ -17,9 +17,15 @@ only when it makes the whole easier to get right. In ASP that is mostly one of t
   grid, through a transposition): one subproblem, applied twice, says it once and is read once. Readability
   counts, not only correctness: a reader should take in each node's program at once (a short program with one
   concern).
-Do not split one structure into its guess and its checks (choose edges, then check that they form a cycle; choose
-a value per cell, then check the rows): that only adds interfaces to something one program says directly. If no
-subproblem would be applied more than once, is a general problem, or is hard alone, do not split: answer with no
+- The node is stuck (see "Stuck"): attempts keep failing and nobody knows which part is wrong. Split the current
+  program into its parts (what may be chosen, and each check or derived structure), starting from its rules, each
+  part a subproblem with a few small examples you can check at a glance; this node's program applies them. The
+  part that fails its own examples is the wrong one, and it is fixed alone.
+Unless the node is stuck, do not split one structure into its guess and its checks (choose edges, then check that
+they form a cycle; choose a value per cell, then check the rows): that only adds interfaces to something one
+program says directly. If no
+subproblem would be applied more than once, is a general problem, or is hard alone, and the node is not stuck, do
+not split: answer with no
 subproblems and say why in "reason".
 
 How a subproblem is applied. The code of this node applies the template of subproblem NAME with

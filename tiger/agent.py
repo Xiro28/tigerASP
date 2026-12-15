@@ -362,6 +362,48 @@ class Agent:
             written += 1
         return written
 
+    DISPUTED = "## Example {} kept against the solution"  # in attempts.md
+
+    @staticmethod
+    def disputed(node: Node, names: list[str]) -> list[tuple[checks.Outcome, list[str]]]:
+        """The new examples (of names) that the solution fails, with the outputs of its answer sets on them (some):
+        it passed all the other examples, so either it or the example is wrong."""
+        found = []
+        for o in checks.check_all(node):
+            if o.example in names and not o.ok:
+                example = next(e for e in node.examples if e.name == o.example)
+                found.append((o, checks.outputs(node, example.input.read_text(), 5)))
+        return found
+
+    def recheck(self, node: Node, conversation: Conversation, disputed) -> list[str]:
+        """Asks once whether each disputed example is right, given what the solution answers; rewrites those that
+        are corrected, and logs those that are kept."""
+        shown = []
+        for o, outputs in disputed:
+            answers = "\n".join(f"  - {checks.facts_text(out)}" for out in outputs) or "  (none: no answer set)"
+            shown.append(f"- {o.text()}\n  The solution's answer sets on it (up to 5):\n{answers}")
+        answer = self.ask(conversation, context.prompt("recheck", disputed="\n".join(shown)), EXAMPLES_SCHEMA,
+                          "examples")
+        names = {o.example for o, _ in disputed}
+        corrected = [e for e in answer.get("examples", []) if str(e.get("name", "")) in names]
+        lines = Agent.example_problems(corrected)
+        fixed = 0
+        for e in corrected:
+            if Agent.example_problems([e]):
+                continue
+            n = str(e["name"])
+            old = (node.path / EXAMPLES / f"{n}.expect.yaml").read_text()
+            new = yaml.safe_dump(expectations(e["expect"]), sort_keys=False)
+            (node.path / EXAMPLES / f"{n}.in.lp").write_text(str(e["input"]).strip() + "\n")
+            (node.path / EXAMPLES / f"{n}.expect.yaml").write_text(new)
+            fixed += old != new
+        kept = [n for n in sorted(names) if n in {o.example for o in checks.check_all(node) if not o.ok}]
+        for n in kept:
+            node.log(f"{self.DISPUTED.format(n)}\n{str(answer.get('reason', '')).strip()}")
+        lines.append(f"rechecked {len(names)} disputed examples: {len(names) - len(kept)} now agree with the "
+                     f"solution" + (f", kept against it: {', '.join(kept)}" if kept else ""))
+        return lines
+
     def examples(self, node: Node, hint: str = "") -> Report:
         report = Report(node, "examples")
         name = self.conversation_file(node, "examples")
@@ -373,10 +415,14 @@ class Agent:
             report.reason = str(answer.get("reason", "")).strip()
             given = answer.get("examples", [])
             report.lines += Agent.example_problems(given)
+            solved = checks.status(node) == "solved"  # before the new ones: the solution passes all the others
             written = self.write_examples(node, given)
             report.lines.append(f"{written} new examples of {len(given)}")
             if written:
                 node.log(f"## New examples ({written})\n{report.reason}")
+            disputed = self.disputed(node, [str(e.get("name", "")) for e in given]) if solved and written else []
+            if disputed:
+                report.lines += self.recheck(node, conversation, disputed)
         finally:
             self.save(node, name, conversation)
         return report

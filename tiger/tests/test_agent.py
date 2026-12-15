@@ -299,3 +299,43 @@ def test_a_declined_program_that_does_not_run_is_fixed(guess):
     report = Agent(llm).decompose(guess)
     assert [a.info["action"] for a in report.tried] == ["encode", "fix"] and report.tried[-1].passed == 2
     assert "unsafe" in llm.questions[1]
+
+
+def test_stuck_after_attempts_that_do_not_improve(guess):
+    from tiger import context
+    worse = "#show cycle/2."
+    attempts.record(guess, worse, "encode")
+    assert context.stuck(guess)[0] == 0 and context.stuck_text(guess) == ""
+    attempts.record(guess, worse + "\n% again", "refine")
+    attempts.record(guess, worse + "\n% and again", "refine")
+    count, failing = context.stuck(guess)
+    assert count == 2 and failing
+    assert "## Stuck" in context.describe(guess) and "failing in all of them" in context.stuck_text(guess)
+    attempts.record(guess, (DEMO / "sub" / "guess" / "solution.lp").read_text(), "refine")
+    assert context.stuck(guess) == (0, [])
+
+
+def test_a_new_example_the_solution_disputes_is_rechecked(guess):
+    guess.write_solution(GOOD)
+    assert checks.status(guess) == "solved"
+    wrong = {"name": "pair", "input": "node(1..2). edge(1,2). edge(2,1).", "expect": {"models": 2}}
+    right = dict(wrong, expect={"models": 1})
+    llm = Scripted({"reason": "two nodes", "examples": [wrong]}, {"reason": "one way only", "examples": [right]})
+    report = Agent(llm).examples(guess)
+    assert "The solution's answer sets on it" in llm.questions[1] and "cycle(1,2). cycle(2,1)." in llm.questions[1]
+    assert (guess.path / "examples" / "pair.expect.yaml").read_text() == "models: 1\n"
+    assert "rechecked 1 disputed examples: 1 now agree with the solution" in report.lines
+    assert checks.status(guess) == "solved"
+
+    other = dict(wrong, name="pair2")
+    report = Agent(Scripted({"reason": "", "examples": [other]}, {"reason": "it is two", "examples": [other]})) \
+        .examples(guess)
+    assert "kept against it: pair2" in report.lines[-1]
+    assert "## Example pair2 kept against the solution" in guess.attempts
+
+
+def test_no_recheck_when_the_solution_was_not_solved(guess):
+    wrong = {"name": "pair", "input": "node(1..2). edge(1,2). edge(2,1).", "expect": {"models": 2}}
+    llm = Scripted({"reason": "", "examples": [wrong]})
+    Agent(llm).examples(guess)
+    assert len(llm.questions) == 1

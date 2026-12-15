@@ -177,6 +177,20 @@ def forcing(atoms: list[str], outputs: list[str]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def outputs(node: Node, facts: str, cap: int) -> list[list[str]]:
+    """The outputs of up to cap (optimal) answer sets of node's solution on facts; [] when it does not run."""
+    try:
+        run = _Run(node, expand(node), facts, asp.TIMEOUT)
+        found, _ = run.outputs_of_all(cap)
+    except Exception:
+        return []
+    return sorted(sorted(f) for f in found)
+
+
+def facts_text(atoms: list[str]) -> str:
+    return _facts_text(atoms)
+
+
 def _facts_text(atoms: list[str]) -> str:
     return " ".join(f"{a}." for a in atoms) if atoms else "(empty)"
 
@@ -198,12 +212,35 @@ def _has_weak_constraints(program: str) -> bool:
     return any(found)
 
 
+DIAGNOSE_CONSTRAINTS = 60  # a program with more constraints is not diagnosed
+DIAGNOSE_TIMEOUT = 5.0  # seconds for each clingo call of a diagnosis
+
+
+def _constraints(program: str) -> tuple[list[str], list[str]]:
+    """The statements of program that are not integrity constraints, and those that are (as clingo prints them)."""
+    rules: list[str] = []
+    constraints: list[str] = []
+
+    def take(s) -> None:
+        if s.ast_type == ast.ASTType.Program:
+            return
+        is_constraint = (s.ast_type == ast.ASTType.Rule and s.head.ast_type == ast.ASTType.Literal
+                         and s.head.atom.ast_type == ast.ASTType.BooleanConstant and not s.head.atom.value)
+        (constraints if is_constraint else rules).append(str(s))
+
+    ast.parse_string(program, take, logger=lambda code, message: None)
+    return rules, constraints
+
+
 class _Run:
     """The checks of one example: every clingo call on the program with its input."""
 
     def __init__(self, node: Node, program: str, facts: str, timeout: float):
         self.outputs = node.outputs
+        self.program, self.facts = program, facts
         self.base = program + "\n" + facts + "\n"
+        self.details: list[str] = []
+        self.diagnosed = False
         self.weak = _has_weak_constraints(program)
         self.timeout = timeout
         self.problems: list[str] = []
@@ -221,8 +258,62 @@ class _Run:
             raise _Failed(TIMEOUT, result.error)
         return result
 
-    def fail(self, text: str) -> None:
+    def fail(self, text: str, details: list[str] | None = None) -> None:
         self.problems.append(text)
+        self.details += details or []
+
+    def why_not(self, output: list[str] | None) -> list[str]:
+        """Why the program has no answer set with output (with none at all, for None): the constraints that reject
+        it, or else what the other rules do. What the model would find by running parts of its program."""
+        if self.diagnosed:
+            return []  # once per example: it costs a solve per constraint
+        self.diagnosed = True
+        try:
+            rules, constraints = _constraints(self.program)
+        except RuntimeError:
+            return []
+        if not constraints or len(constraints) > DIAGNOSE_CONSTRAINTS:
+            return []
+        wanted = "" if output is None else forcing(output, self.outputs)
+        timeout = min(self.timeout, DIAGNOSE_TIMEOUT)
+
+        def possible(kept: list[str], extra: str = "") -> bool | None:
+            text = "\n".join(rules + kept) + "\n" + self.facts + "\n" + wanted + extra
+            result = asp.solve(text, 1, timeout, OPTN)
+            return {"SAT": True, "UNSAT": False}.get(result.status)
+
+        what = "the expected answer set" if output is not None else "an answer set"
+        if not possible([]):
+            if output is None:
+                return ["why: even without any constraint (`:- ...`) there is no answer set: the other rules "
+                        "(choices, definitions) are contradictory on this input"]
+            return [f"why: even without any constraint (`:- ...`) the other rules (choices, definitions) cannot "
+                    f"produce {what}"] + self._forced(rules, output, timeout)
+        culprits = [c for i, c in enumerate(constraints) if possible(constraints[:i] + constraints[i + 1:])]
+        if culprits:
+            return [f"why: {what} is rejected only by "
+                    + ("this constraint" if len(culprits) == 1 else "each of these constraints") + " (without it, "
+                    + ("it is an answer set" if output is not None else "there is one") + "):"] + \
+                   [f"  {c}" for c in culprits]
+        return [f"why: {what} breaks several constraints (removing any one of them is not enough)"]
+
+    def _forced(self, rules: list[str], output: list[str], timeout: float) -> list[str]:
+        """Without constraints, what keeps the rules from producing output: atoms never derived, or atoms forced."""
+        base = "\n".join(rules) + "\n" + self.facts + "\n"
+        brave = asp.solve(base, 0, timeout, OPTN + ("--enum-mode=brave",))
+        if brave.status != "SAT":
+            return []
+        derivable = set(brave.optimal[-1].atoms)
+        never = [a for a in output if a not in derivable]
+        if never:
+            return [f"  never derived by any rule: {_facts_text(never)}"]
+        pinned = asp.solve(base + "".join(f":- not {a}.\n" for a in output), 1, timeout, OPTN)
+        if pinned.status == "SAT":
+            extra = sorted(set(asp.project(pinned.optimal[0].atoms, self.outputs)) - set(output))
+            if extra:
+                return [f"  with all of its atoms, the rules also derive: {_facts_text(extra[:20])}"
+                        + (" ..." if len(extra) > 20 else "")]
+        return ["  its atoms cannot all be true together under the rules"]
 
     def sample_text(self) -> str:
         if self.sample is None:
@@ -232,7 +323,10 @@ class _Run:
     def sat(self, expected: bool) -> None:
         found = self.first.status == "SAT"
         if found != expected:
-            self.fail("expected no answer set; " + self.sample_text() if found else "expected an answer set, found none")
+            if found:
+                self.fail("expected no answer set; " + self.sample_text())
+            else:
+                self.fail("expected an answer set, found none", self.why_not(None))
 
     def optimum_is(self, expected: list[int]) -> None:
         if self.first.status != "SAT":
@@ -253,7 +347,7 @@ class _Run:
             missing = sorted(set(output) - set(self.sample or []))
             extra = sorted(set(self.sample or []) - set(output))
             diff = f"; missing: {_facts_text(missing)}; not expected: {_facts_text(extra)}" if self.sample is not None else ""
-            self.fail(f"not an answer set: {_facts_text(output)}  [{self.sample_text()}{diff}]")
+            self.fail(f"not an answer set: {_facts_text(output)}  [{self.sample_text()}{diff}]", self.why_not(output))
         elif self.optimizing:
             cost = result.optimal[0].cost
             if cost != self.optimum:
@@ -286,8 +380,14 @@ class _Run:
         # one more than expected is enough: if clingo finds it, it is one not expected
         found, _ = self.outputs_of_all(len(expected) + 1)
         wanted = {frozenset(e) for e in expected}
+        if not found:
+            self.fail(f"the program has no answer set: {len(expected)} expected",
+                      self.why_not(sorted(expected[0])) if expected else [])
+            return
+        has = f"{len(found)}{'+' if len(found) > len(expected) else ''}"
         for e in [sorted(e) for e in wanted - found]:
-            self.fail(f"not an answer set: {_facts_text(e)}")
+            self.fail(f"missing: an expected answer set the program does not have (it has {has}): {_facts_text(e)}",
+                      self.why_not(e))
         for e in [sorted(e) for e in found - wanted]:
             self.fail(f"an answer set not expected: {_facts_text(e)}")
 
@@ -347,7 +447,7 @@ def check(node: Node, example: Example, program: str | None = None, timeout: flo
     except _Failed as e:
         return Outcome(example.name, e.status, str(e).splitlines()[0] if str(e) else e.status, str(e).splitlines()[1:])
     if run.problems:
-        return Outcome(example.name, FAIL, run.problems[0], run.problems[1:])
+        return Outcome(example.name, FAIL, run.problems[0], run.problems[1:] + run.details)
     return Outcome(example.name, PASS)
 
 

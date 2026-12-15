@@ -9,6 +9,9 @@ The rules of a node:
   example's expectations. When the solution optimizes (weak constraints), only its optimal answer sets count.
 - tiger runs the examples and tells you the results: do not solve an example or count its answer sets by hand.
   An expectation shown cut short ("... more characters") is complete in the file.
+- Write the program once and answer: do not re-check every rule by hand or rewrite it in your head. tiger
+  runs it, and when an expected answer set is missing it tells you which constraint rejects it, or what the other
+  rules force instead.
 - No #include, no #script, no Python or Lua. #show is not needed. Write plain clingo: facts, rules, choice rules
   (`{ p(X) : q(X) } = 1 :- r(Y).`), integrity constraints (`:- body.`), aggregates (`#count { X : p(X) }`,
   `#sum { W,X : w(X,W) }`), weak constraints (`:~ p(X), cost(X,C). [C@1,X]`), arithmetic, ranges (`1..N`).

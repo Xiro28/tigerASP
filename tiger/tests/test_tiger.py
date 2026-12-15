@@ -1,3 +1,4 @@
+import re
 import shutil
 from pathlib import Path
 
@@ -128,7 +129,8 @@ def test_changed_examples_refresh_the_current_attempt(tree):
 
 def test_expansion_is_deterministic(tree):
     first, second = templates.expand(tree), templates.expand(tree)
-    assert first == second and "__reached_1(X)" in first
+    assert first == second and re.search(r"__reached_tiger_\d+\(X\)", first)  # local names: the node's prefix
+    assert templates.prefix(Node(tree.path / "sub" / "guess")) == "tiger_guess"
 
 
 def test_holdout_is_checked_but_never_shown_to_the_agent(tree):
@@ -232,7 +234,7 @@ def test_the_best_attempt_is_shown_when_it_is_not_the_solution(tree):
 
 
 def test_predicates_in_comparisons_are_collected():
-    from tiger.dumbo import SymbolicProgram
+    from dumbo_asp.primitives.programs import SymbolicProgram
     [rule] = SymbolicProgram.parse(":- p(X), X = f(1).")
     assert {(p.name, p.arity) for p in rule.predicates} >= {("p", 1)}
 
@@ -254,7 +256,7 @@ def test_hidden_templates_cannot_be_applied(tree, monkeypatch):
     connected = Node(tree.path / "sub" / "connected")
     assert "@dumbo/reachable nodes" in context.catalogue(tree)
     tree = hide(tree, "@dumbo/reachable*")
-    assert "reachable" not in context.catalogue(tree) and "reachable" not in context.catalogue(connected)
+    assert "@dumbo/reachable nodes" not in context.catalogue(tree) + context.catalogue(connected)
     with pytest.raises(ValueError, match='the template "@dumbo/reachable nodes", which is hidden in this tree'):
         templates.expand(connected)
     with pytest.raises(ValueError, match='tiger/connected applies the template "@dumbo/reachable nodes"'):
@@ -308,3 +310,11 @@ def test_an_expectation_says_its_count():
     assert _meaning("sat: false\n") == " (no answer set: a fact, checked by tiger)"
     assert _meaning("models: 1\n") == " (exactly 1 answer set: a fact, checked by tiger)"
     assert _meaning("contains: [a]\n") == _meaning(": [") == _meaning("- a") == ""
+
+
+def test_the_catalogue_shows_the_best_matches_and_the_tree():
+    from tiger import context
+    text = context.catalogue(Node(Path(__file__).parents[1] / "demo" / "nonogram"))
+    assert "@dumbo/runs in line" in text and "@dumbo/transpose grid" in text  # the problem's words: line, row, column
+    assert '"tiger/line"' in text and '"tiger/line/runs"' in text  # the subproblems of the tree
+    assert "@dumbo/collect arguments" not in text and len(text) < context.CATALOGUE_CHARS + 1500

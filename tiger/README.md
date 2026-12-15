@@ -68,6 +68,12 @@ else. The examples of the root expect the optimal timetables (`optimum`, `all`, 
 with a timetable that is valid but not optimal), and `holdout/week` is a larger instance. Try
 `tiger status demo/exams`, `tiger check -r demo/exams`, `tiger expand demo/exams --show`.
 
+## Templates shown to the agent
+
+The prompts list dumbo-asp's templates that best match the node's problem text (dumbo-asp's catalogue search, about
+2,500 characters: name, summary, interface, example call), then the templates of the tree (library, subproblems).
+`tiger templates PATH` lists them all.
+
 ## Hidden templates
 
 To see whether the tool can reinvent a template, hide it: the root's `problem.md` lists names or glob patterns in
@@ -154,19 +160,19 @@ tiger expand PATH --show | clingo - instance.lp 0    # --show: #show only the ou
 tiger expand PATH -o encoding.lp
 ```
 
-The expansion is the same text every time: the local predicates of an applied template are numbered in order of
-appearance (`__reached_1`), not named with dumbo-asp's random ids.
+The expansion is the same text every time: dumbo-asp names the local predicates of each application with the
+node's prefix and a counter (`__reached_tiger_5` at the root, `__runs_tiger_line_3` in `sub/line`), not with
+random ids, and the expansions of different nodes have different local names.
 
 ## Templates in practice
 
 - Only the templates a solution applies are expanded, also when they apply other templates. A broken
   subproblem that is not applied does not matter.
 - Template errors name the subproblem and its file.
-- Each application of a template pays its own costs. clingo counts a cost tuple only once, so after expansion every
-  weak constraint and `#minimize` element of an application gets that application's number in its tuple. This holds
-  for two templates penalizing the same tuple, one template applied twice, and templates applied inside templates.
-  The solution's own weak constraints are left as they are. dumbo-asp's trace marks where each application starts
-  and ends.
+- Each application of a template pays its own costs. clingo counts a cost tuple only once, so dumbo-asp (from 0.5)
+  adds the application's id to the tuple of every weak constraint and `#minimize` element of an application. This
+  holds for two templates penalizing the same tuple, one template applied twice, and templates applied inside
+  templates. The solution's own weak constraints are left as they are.
 - To share a penalty between applications (count a tuple once), make it part of the interface: the subproblem
   derives it as an output, e.g. `penalty(X)`, and the parent writes one weak constraint on it,
   `:~ penalty(X). [1@1,X]`.
@@ -184,7 +190,7 @@ it passes at least as many examples as every earlier one, but a hand-written sol
 
 ## Commands
 
-`poetry install` installs the `tiger` command (`python -m tiger` works too).
+`poetry install` installs the `tiger` command (`python -m tiger` works too). It needs Python 3.13 or later (dumbo-asp 0.5).
 
 ```bash
 tiger init PATH --input node/1,edge/2 --output cycle/2

@@ -21,9 +21,10 @@ from pathlib import Path
 
 import clingo
 from clingo import ast
+from dumbo_asp.primitives.programs import SymbolicProgram
+from dumbo_asp.primitives.templates import Template
 
 from tiger.asp import signature
-from tiger.dumbo import SymbolicProgram, Template
 from tiger.node import Node
 
 APPLY = "__apply_template__"
@@ -79,17 +80,6 @@ class _Predicates(ast.Transformer):
                     replaced = ast.SymbolicTerm(new.location, clingo.Function(self.by_name[name]))
                     return term.update(arguments=[old, replaced])
         return term
-
-
-class _Tag(ast.Transformer):
-    """Adds a term to the tuple of every weak constraint and #minimize element."""
-
-    def __init__(self, tag: str):
-        self.tag = tag
-
-    def visit_Minimize(self, statement):
-        term = ast.SymbolicTerm(statement.location, clingo.String(self.tag))
-        return statement.update(terms=[*statement.terms, term])
 
 
 def _constant(term) -> str | None:
@@ -252,45 +242,16 @@ def expand(node: Node, code: str | None = None) -> str:
     statements(code)  # a syntax error of the solution itself, said as clingo says it
     defined = definitions(node, code)  # an error in a subproblem's template names it
     try:
-        program = Template.expand_program(SymbolicProgram.parse(defined + "\n" + code), trace=True)
+        program = Template.expand_program(SymbolicProgram.parse(defined + "\n" + code), prefix=prefix(node))
     except Exception as e:  # dumbo-asp: an unknown template, a wrong renaming, ...
         raise ValueError(f"expanding the templates of {node.template_name}: {_short(e)}") from None
-    return numbered("\n".join(separate_costs(str(r) for r in program)) + "\n")
+    return "\n".join(str(r) for r in program) + "\n"
 
 
-UUID = re.compile(r"_[0-9a-f]{8}_[0-9a-f]{4}_[0-9a-f]{4}_[0-9a-f]{4}_[0-9a-f]{12}")  # dumbo-asp's local names
-
-
-def numbered(code: str) -> str:
-    """The random ids dumbo-asp gives local predicates, as numbers in order of appearance: the same program
-    expands to the same text every time."""
-    ids: dict[str, str] = {}
-    return UUID.sub(lambda m: ids.setdefault(m.group(0), f"_{len(ids) + 1}"), code)
-
-
-BEGIN, END = "%* __apply_template__(", "%* __end__. *%"  # how dumbo-asp's trace marks an application
-
-
-def separate_costs(rules) -> list[str]:
-    """The rules of a traced expansion, without the trace, and with the cost tuples of each application of a template
-    made its own: clingo counts a tuple once, so two applications penalizing the same tuple (two templates, or one
-    applied twice) would pay once. Each application, nested ones too, gets a number, added to the tuples of its
-    weak constraints and #minimize elements; the solution's own ones are left as they are."""
-    found: list[str] = []
-    stack: list[int] = []
-    count = 0
-    for rule in rules:
-        if rule.startswith(BEGIN):
-            count += 1
-            stack.append(count)
-        elif rule == END:
-            stack.pop()
-        elif stack and (rule.startswith(":~") or rule.startswith("#minimize") or rule.startswith("#maximize")):
-            tag = _Tag(f"__application_{stack[-1]}")
-            found += [str(tag(s)) for s in statements(rule)]
-        else:
-            found.append(rule)
-    return found
+def prefix(node: Node) -> str:
+    """The prefix of the local names of node's expansion (tiger_line_runs for tiger/line/runs): the same program
+    expands to the same text, and the expansions of different nodes have different local names."""
+    return re.sub(r"[^A-Za-z0-9_]", "_", node.template_name)
 
 
 def _short(error: Exception) -> str:

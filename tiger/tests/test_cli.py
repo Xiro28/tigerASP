@@ -112,7 +112,8 @@ class Answering(Scripted):
     """Scripted, but with no answer left it fails as a server that does not answer."""
 
     def ask(self, *args, **kwargs):
-        if not self.answers:
+        if not self.answers or self.answers[0] is None:  # None: this call fails
+            self.answers[:1] = []
             raise LLMError("no answer within 900s")
         return super().ask(*args, **kwargs)
 
@@ -209,6 +210,13 @@ def test_agent_actions_and_their_reports(demo, tmp_path, scripted):
     scripted.answers = []
     assert "decide: no answer" in run("decide", guess, code=1)
     assert "step: no answer" in run("step", guess, code=1)
+    # one failed call ends its step only; two in a row stop
+    out = run("step", guess, "--steps", "3", code=1)
+    assert out.count("step: no answer") == 2
+    scripted.answers = [None, {"reason": "again", "action": "encode", "hint": ""},
+                        {"reason": "nothing yet", "code": "#show cycle/2."}]
+    out = run("step", guess, "--steps", "2")
+    assert "step: no answer" in out and "chose encode" in out
 
 
 def test_the_plugin_reports_other_errors_as_pytest_does(demo, monkeypatch, capsys):
@@ -227,7 +235,7 @@ def test_templates_lists_the_hidden_ones_apart(demo):
     (demo / "problem.md").write_text(text.replace("---\n", "---\nhide_templates: ['@dumbo/reachable*']\n", 1))
     out = run("templates", demo)
     assert "1 hidden: @dumbo/reachable nodes" in out.replace("\n", " ")
-    assert "reachable" not in out.split("hidden")[0]
+    assert "@dumbo/reachable nodes" not in out.split("hidden")[0]
 
 
 def test_template_brings_the_templates_it_applies(tmp_path):

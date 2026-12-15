@@ -77,7 +77,11 @@ def test_all_answer_sets(tmp_path):
     example(n, "extra", all=["a(1).", "a(2).", "a(1). a(2).", ""])
     assert outcome(n, "exact").ok
     assert outcome(n, "lacking").reason == "an answer set not expected: a(1). a(2)."
-    assert outcome(n, "extra").reason == "not an answer set: (empty)"
+    assert outcome(n, "extra").reason == ("missing: an expected answer set the program does not have (it has 3): "
+                                          "(empty)")
+    none = node(tmp_path / "none", "a. :- a.\n")
+    example(none, "one", all=["a."])
+    assert outcome(none, "one").reason == "the program has no answer set: 1 expected"
 
 
 def test_optimization(tmp_path):
@@ -269,3 +273,24 @@ def test_consequences_with_no_answer_set(tmp_path):
     n = node(tmp_path, CHOICE + ":- p(1).\n")
     example(n, cautious="a(1).")
     assert outcome(n).reason == "cautious: there is no answer set"
+
+
+def test_a_missing_answer_set_says_why(tmp_path):
+    rejecting = node(tmp_path / "r", "{ a(X) : p(X) }.\n:- a(X).\n")
+    example(rejecting, "one", all=["a(1)."])
+    found = outcome(rejecting, "one")
+    assert found.details[-2:] == ["why: the expected answer set is rejected only by this constraint (without it, it is "
+                             "an answer set):", "  #false :- a(X)."]
+    forcing_more = node(tmp_path / "f", "a(X) :- p(X).\na(2).\n:- a(3).\n")
+    example(forcing_more, "one", all=["a(1)."])
+    assert outcome(forcing_more, "one").details[-1] == "  with all of its atoms, the rules also derive: a(2)."
+    never = node(tmp_path / "n", "a(X) :- p(X), X > 5.\n:- a(9).\n")
+    example(never, "one", contains=["a(1)."])
+    assert outcome(never, "one").details[-1] == "  never derived by any rule: a(1)."
+    none = node(tmp_path / "s", "{ a(X) : p(X) } = 1.\n:- a(X), p(X).\n:- a(1), a(2).\n")
+    example(none, "one", sat=True)
+    assert outcome(none, "one").details == ["why: an answer set is rejected only by this constraint (without it, "
+                                           "there is one):", "  #false :- a(X); p(X)."]
+    contradictory = node(tmp_path / "c", "a(1) :- not a(1).\n:- a(2).\n")
+    example(contradictory, "one", sat=True)
+    assert "the other rules (choices, definitions) are contradictory" in outcome(contradictory, "one").details[0]

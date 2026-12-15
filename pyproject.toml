@@ -11,10 +11,10 @@ packages = [{ include = "tiger" }]
 tiger = "tiger.cli:app"
 
 [tool.poetry.dependencies]
-python = "^3.12"
+python = ">=3.13,<4.0"  # dumbo-asp 0.5 needs 3.13
 clingo = "^5.8"
-dumbo-asp = "~0.3.17"  # core/dumbo.py overrides its parser as 0.3.17 writes it
-httpx = "^0.28"
+dumbo-asp = "^0.5.0"  # full clingo syntax, cost tuples per application, prefix ids, catalogue
+httpx = "^0.29"
 numpy = "^2.0"
 pydantic = "^2.0"
 python-dotenv = "^1.2"
@@ -22,7 +22,7 @@ pyyaml = "^6.0"
 ollama = "^0.6"  # main.py
 
 [tool.poetry.group.bench.dependencies]  # the contest checkers of some benchmark problems
-igraph = "^0.11"
+igraph = "^1.0"
 sympy = "^1.14"
 
 [tool.poetry.group.dev.dependencies]

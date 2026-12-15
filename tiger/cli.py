@@ -389,14 +389,22 @@ def step(path: PathArg = Path("."), hint: HintOpt = "", model: ModelOpt = None, 
     or a step on a subproblem."""
     from tiger.llm import LLMError
     node = node_at(path)
+    failed = 0  # model calls failed in a row: one ends its step, the next steps go on; two in a row stop
     for i in range(steps):
         with console.status("starting") as status:
             agent = agent_for(model, fixes, status)
             try:
                 report = agent.step(node, hint if i == 0 else "")
-            except (LLMError, ValueError) as e:
+            except LLMError as e:
+                failed += 1
+                console.print(f"[red]step: {e}[/red]")
+                if failed == 2 or i == steps - 1:
+                    raise typer.Exit(1)
+                continue
+            except ValueError as e:
                 console.print(f"[red]step: {e}[/red]")
                 raise typer.Exit(1)
+        failed = 0
         print_report(report)
         if report.then is None:  # done
             break

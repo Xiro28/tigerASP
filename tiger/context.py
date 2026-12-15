@@ -4,6 +4,7 @@ from string import Template as Text
 from pathlib import Path
 
 import yaml
+from dumbo_asp.primitives.templates import Template
 
 from tiger import attempts, checks, lint, mutants, templates
 from tiger.node import Node
@@ -11,7 +12,6 @@ from tiger.node import Node
 PROMPTS = Path(__file__).parent / "prompts"
 EXAMPLE_CHARS = 1500  # an input or an expectation longer than this is cut
 HISTORY = 6  # entries of attempts.md shown
-NOISE = ("debug", "exact copy", "collect argument ", "fail if")  # dumbo-asp templates not worth listing
 
 
 def prompt(name: str, **fill: str) -> str:
@@ -48,6 +48,9 @@ def describe(node: Node, *, results: bool = True) -> str:
         parts.append("## Subproblems\n\n" + _children(node))
     if node.solution is not None:
         parts.append(_solution(node, results))
+    stuck = stuck_text(node)
+    if stuck:
+        parts.append(stuck)
     untested = mutants.untested_cached(node) if node.solution is not None and checks.status(node) == "solved" else []
     if untested:
         parts.append("## Constraints no example tests\n\nThe solution passes all the examples also without any one of "
@@ -63,6 +66,39 @@ def describe(node: Node, *, results: bool = True) -> str:
         more = f" (the last {len(shown)} of {len(entries)})" if len(shown) < len(entries) else ""
         parts.append(f"## History{more}\n\n" + "\n\n".join(e.replace("## ", "### ", 1) for e in shown))
     return "\n\n".join(parts) + "\n"
+
+
+STUCK = 2  # attempts in a row with no more examples passed than the best before them
+
+
+def stuck(node: Node) -> tuple[int, list[str]]:
+    """How many attempts in a row passed no more examples than the best before them (0 when the last one improved,
+    or the node is solved), and the examples that failed in every one of them since that best."""
+    tried = [a for a in attempts.all_of(node) if a.total]
+    if not tried or checks.status(node) in ("solved", "decomposed"):
+        return 0, []
+    best, at = -1, 0
+    for i, a in enumerate(tried):
+        if a.passed > best:
+            best, at = a.passed, i
+    since = tried[at:]
+    failing = None
+    for a in since:
+        names = {o.example for o in a.outcomes if not o.ok}
+        failing = names if failing is None else failing & names
+    return len(tried) - 1 - at, sorted(failing or [])
+
+
+def stuck_text(node: Node) -> str:
+    count, failing = stuck(node)
+    if count < STUCK:
+        return ""
+    return (f"## Stuck\n\nThe last {count} attempts passed no more examples than the best one before them"
+            + (f"; failing in all of them: {', '.join(failing)}" if failing else "") + ". Another change to the whole "
+            "program is unlikely to find what is wrong. Isolate it: read the diagnosis under the failing examples "
+            "(the constraint that rejects an expected answer set, or what the other rules force), or split the "
+            "program into its parts (decompose), each tested alone on small examples: the part that fails its own "
+            "examples is the wrong one.")
 
 
 def status_line(node: Node) -> str:
@@ -146,14 +182,29 @@ def _solution(node: Node, results: bool) -> str:
     return text
 
 
+CATALOGUE_CHARS = 2500  # the dumbo-asp templates shown, at most (the best matches for the problem first)
+
+
 def catalogue(node: Node) -> str:
-    """The templates a solution of node may apply, one per line."""
-    lines = []
-    for name, doc in templates.available(node):
-        if name.startswith("@dumbo/") and any(word in name for word in NOISE):
+    """The templates a solution of node may apply: dumbo-asp's that best match the problem's text, with interface
+    and an example call, then those of the tree (library, subproblems); hidden ones left out."""
+    shown, length = [], 0
+    for entry in Template.search_entries(f"{node.title} {node.description}", limit=20):
+        if all(templates.is_hidden(node, name) for name in entry.templates or (entry.name,)):
             continue
-        lines.append(f"- \"{name}\": {' '.join(doc.split())}")
-    return "## Templates you can apply\n\n" + "\n".join(lines)
+        text = Template.format_entry(entry)
+        if shown and length + len(text) > CATALOGUE_CHARS:
+            break
+        shown.append(text)
+        length += len(text)
+    own = [f"- \"{name}\": {' '.join(doc.split())}" for name, doc in templates.available(node)
+           if not name.startswith("@dumbo/")]
+    text = ("## Templates you can apply\n\nA template is tested: applying one is safer than writing its logic "
+            "again. Map its predicates to yours; tuples make cells and pairs one term (`node((R,C))`).\n\n"
+            "From dumbo-asp, the best matches for this problem (more exist):\n\n" + "\n".join(shown))
+    if own:
+        text += "\n\nOf this tree:\n" + "\n".join(own)
+    return text
 
 
 def hint_text(hint: str) -> str:
