@@ -1,0 +1,242 @@
+"""The LLM: an Ollama server, asked for one JSON object under a schema (Ollama's structured outputs).
+
+Settings, from the environment or a .env file (the one in the current folder or above it, as for the rest of the
+repository; TIGER_* first, then the names the rest of the repository uses):
+
+    TIGER_MODEL / MODEL_NAME                      the model (default gpt-oss:20b)
+    TIGER_OLLAMA_URL / PROVIDER_BASE_URL          the server, without /v1 (default http://localhost:11434)
+    TIGER_OLLAMA_KEY / PROVIDER_API_KEY           sent as a Bearer key, when the server wants one
+    TIGER_THINK / THINK                           reasoning: true, false, low, medium, high (default: the model's)
+    TIGER_THINK_<ACTION>                          the same, for one action only: DECIDE, ENCODE, REFINE, COMPOSE,
+                                                  DECOMPOSE, EXAMPLES (default: TIGER_THINK; DECIDE: false, as a
+                                                  choice among a few steps does not need reasoning, and with it a
+                                                  decision took up to 9 minutes)
+    TIGER_TEMPERATURE / TEMPERATURE               (default 0.6)
+    TIGER_NUM_CTX / NUM_CTX                       context window in tokens (default 65536)
+    TIGER_MAX_TOKENS / MAX_TOKENS                 tokens of an answer, reasoning included (default 32768; 0: no cap)
+    TIGER_LLM_TIMEOUT / LLM_TIMEOUT               seconds for an answer (default 900)
+    TIGER_SEED / SEED                             (default: none)
+    TIGER_PRESENCE_PENALTY / PRESENCE_PENALTY     against repetition (default: the model's); an answer caught
+                                                  repeating itself is stopped and asked again once with 1.5
+"""
+
+import json
+import os
+import time
+from dataclasses import dataclass, field
+from typing import Callable
+
+import httpx
+from dotenv import find_dotenv, load_dotenv
+
+
+def _env(*names: str, default: str = "") -> str:
+    for name in names:
+        value = os.environ.get(name, "").strip()
+        if value:
+            return value
+    return default
+
+
+def _think(value: str):
+    lowered = value.lower()
+    if lowered in ("", "default"):
+        return None
+    if lowered in ("true", "1", "on", "yes"):
+        return True
+    if lowered in ("false", "0", "off", "no"):
+        return False
+    return lowered  # low, medium, high
+
+
+ACTIONS = ("decide", "encode", "refine", "compose", "decompose", "examples")
+THINK_DEFAULTS = {"decide": False}  # when TIGER_THINK_<ACTION> is not set
+
+
+class LLMError(RuntimeError):
+    pass
+
+
+class Repeating(LLMError):
+    """The answer was caught repeating the same line: a loop it would not leave before the token cap."""
+
+
+LOOP_LINES = 6  # the same line this many times among the last 12 lines: a loop
+LOOP_CHECK = 200  # look every this many tokens
+
+
+def repeating(text: str) -> str:
+    """The line repeated in a loop at the end of text, if any."""
+    lines = [line.strip() for line in text.splitlines() if len(line.strip()) > 15][-2 * LOOP_LINES:]
+    for line in set(lines):
+        if lines.count(line) >= LOOP_LINES:
+            return line
+    return ""
+
+
+@dataclass
+class Settings:
+    model: str
+    url: str
+    key: str = ""
+    think: bool | str | None = None
+    temperature: float = 0.6
+    num_ctx: int = 65536
+    max_tokens: int = 32768
+    timeout: float = 900.0
+    seed: int | None = None
+    presence_penalty: float | None = None
+    think_by_action: dict[str, bool | str | None] = field(default_factory=dict)
+
+    def think_for(self, action: str | None):
+        return self.think_by_action.get(action, self.think) if action else self.think
+
+    @classmethod
+    def from_env(cls, model: str | None = None) -> "Settings":
+        load_dotenv(find_dotenv(usecwd=True))
+        seed = _env("TIGER_SEED", "SEED")
+        penalty = _env("TIGER_PRESENCE_PENALTY", "PRESENCE_PENALTY")
+        return cls(model=model or _env("TIGER_MODEL", "MODEL_NAME", default="gpt-oss:20b"),
+                   url=_env("TIGER_OLLAMA_URL", "PROVIDER_BASE_URL", default="http://localhost:11434").rstrip("/"),
+                   key=_env("TIGER_OLLAMA_KEY", "PROVIDER_API_KEY"),
+                   think=_think(_env("TIGER_THINK", "THINK")),
+                   temperature=float(_env("TIGER_TEMPERATURE", "TEMPERATURE", default="0.6")),
+                   num_ctx=int(_env("TIGER_NUM_CTX", "NUM_CTX", default="65536")),
+                   max_tokens=int(_env("TIGER_MAX_TOKENS", "MAX_TOKENS", default="32768")),
+                   timeout=float(_env("TIGER_LLM_TIMEOUT", "LLM_TIMEOUT", default="900")),
+                   seed=int(seed) if seed else None,
+                   presence_penalty=float(penalty) if penalty else None,
+                   think_by_action=THINK_DEFAULTS | {a: _think(os.environ[f"TIGER_THINK_{a.upper()}"]) for a in ACTIONS
+                                                     if os.environ.get(f"TIGER_THINK_{a.upper()}", "").strip()})
+
+
+@dataclass
+class Conversation:
+    """The messages of one task, kept to be saved (conversations/ of the node) and continued (a fix)."""
+    messages: list[dict] = field(default_factory=list)
+    calls: list[dict] = field(default_factory=list)  # per call: tokens, seconds
+
+    def dump(self) -> dict:
+        return {"messages": self.messages, "calls": self.calls}
+
+
+Progress = Callable[[str], None]  # receives a short status line while the answer comes
+
+
+class Ollama:
+    def __init__(self, settings: Settings):
+        self.settings = settings
+
+    @property
+    def headers(self) -> dict:
+        return {"Authorization": f"Bearer {self.settings.key}"} if self.settings.key else {}
+
+    def check(self) -> str:
+        """'' when the server answers and has the model; else what is wrong."""
+        try:
+            response = httpx.get(f"{self.settings.url}/api/tags", headers=self.headers, timeout=10)
+            response.raise_for_status()
+        except httpx.HTTPError as e:
+            return f"the Ollama server at {self.settings.url} does not answer: {e}"
+        names = {m["name"] for m in response.json().get("models", [])}
+        model = self.settings.model
+        if model not in names and f"{model}:latest" not in names:
+            return f"the server at {self.settings.url} has no model {model}"
+        return ""
+
+    def ask(self, conversation: Conversation, text: str, schema: dict, progress: Progress | None = None,
+            system: str | None = None, action: str | None = None) -> dict:
+        """Adds text as a user message, asks, and returns the answer as JSON under schema. A conversation starts with
+        the system prompt. An answer that is not valid JSON is asked again once."""
+        if system is not None and not conversation.messages:
+            conversation.messages.append({"role": "system", "content": system})
+        conversation.messages.append({"role": "user", "content": text})
+        penalty = None
+        for retry in range(2):
+            try:
+                message = self._chat(conversation, schema, progress, penalty, action)
+            except Repeating:
+                if retry == 1:
+                    raise
+                penalty = 1.5  # once more, with a penalty against repetition
+                continue
+            conversation.messages.append(message)
+            try:
+                answer = json.loads(message["content"])
+                if isinstance(answer, dict):
+                    return answer
+            except json.JSONDecodeError:
+                pass
+            if retry == 0:
+                conversation.messages.append({"role": "user", "content": "That was not one JSON object under the schema. "
+                                                                          "Answer again, only the JSON object."})
+        raise LLMError("the model did not answer with a JSON object")
+
+    def _chat(self, conversation: Conversation, schema: dict, progress: Progress | None,
+              penalty: float | None = None, action: str | None = None) -> dict:
+        s = self.settings
+        options = {"temperature": s.temperature, "num_ctx": s.num_ctx}
+        if penalty is not None or s.presence_penalty is not None:
+            options["presence_penalty"] = penalty if penalty is not None else s.presence_penalty
+        if s.max_tokens > 0:
+            options["num_predict"] = s.max_tokens
+        if s.seed is not None:
+            options["seed"] = s.seed + len(conversation.calls)
+        body = {"model": s.model, "messages": [_sent(m) for m in conversation.messages if "stopped" not in m], "format": schema,
+                "stream": True, "options": options}
+        think = s.think_for(action)
+        if think is not None:
+            body["think"] = think
+        start = time.monotonic()
+        content, thinking, tokens, last = [], [], 0, {}
+        try:
+            with httpx.stream("POST", f"{s.url}/api/chat", json=body, headers=self.headers,
+                              timeout=httpx.Timeout(s.timeout, connect=10)) as response:
+                if response.status_code != 200:
+                    response.read()
+                    raise LLMError(f"Ollama answered {response.status_code}: {response.text[:300]}")
+                for line in response.iter_lines():
+                    if not line:
+                        continue
+                    part = json.loads(line)
+                    if "error" in part:
+                        raise LLMError(f"Ollama: {part['error']}")
+                    message = part.get("message", {})
+                    content.append(message.get("content", ""))
+                    thinking.append(message.get("thinking", ""))
+                    tokens += 1
+                    if progress:
+                        what = "writing" if message.get("content") else "thinking"
+                        cap = f" of {s.max_tokens}" if s.max_tokens > 0 else ""
+                        progress(f"{s.model}: {what}, {tokens}{cap} tokens, {time.monotonic() - start:.0f}s")
+                    if time.monotonic() - start > s.timeout:
+                        raise LLMError(f"no answer within {s.timeout:g}s")
+                    if tokens % LOOP_CHECK == 0 and (line := repeating("".join(thinking) + "".join(content))):
+                        conversation.calls.append({"model": s.model, "seconds": round(time.monotonic() - start, 1),
+                                                   "tokens": tokens, "done_reason": "repeating",
+                                                   "presence_penalty": options.get("presence_penalty")})
+                        conversation.messages.append({"role": "assistant", "content": "".join(content),
+                                                      "thinking": "".join(thinking), "stopped": "repeating"})
+                        raise Repeating(f"the model repeats itself after {tokens} tokens: {line[:120]}")
+                    last = part
+        except httpx.HTTPError as e:
+            raise LLMError(f"the Ollama server at {s.url}: {e}") from None
+        conversation.calls.append({"model": s.model, "seconds": round(time.monotonic() - start, 1),
+                                   "prompt_tokens": last.get("prompt_eval_count"), "tokens": last.get("eval_count"),
+                                   "done_reason": last.get("done_reason"), "think": think})
+        message = {"role": "assistant", "content": "".join(content)}
+        if any(thinking):
+            message["thinking"] = "".join(thinking)
+        if last.get("done_reason") == "length":  # cut: asking again would most likely be cut again
+            conversation.messages.append(message)
+            used = (last.get("prompt_eval_count") or 0) + (last.get("eval_count") or 0)
+            limit = (f"the context window ({s.num_ctx} tokens, TIGER_NUM_CTX)" if used >= s.num_ctx
+                     else f"the cap on an answer ({s.max_tokens} tokens, TIGER_MAX_TOKENS)")
+            raise LLMError(f"the answer was cut after {last.get('eval_count')} tokens"
+                           f"{' of reasoning' if not ''.join(content) else ''}: it reached {limit}")
+        return message
+
+
+def _sent(message: dict) -> dict:
+    """A message as sent: earlier reasoning is not sent back."""
+    return {k: v for k, v in message.items() if k not in ("thinking", "stopped")}

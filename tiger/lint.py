@@ -1,0 +1,191 @@
+"""Mistakes in a node that no test would point at: its interface, its examples, its solution, its subproblems.
+
+Errors make the examples meaningless (an input atom of a predicate that is not an input, an expected atom that is
+not an output, a solution that defines its own input); warnings are likely mistakes (a predicate used and never
+defined, a subproblem not applied, examples that cannot reject a solution that accepts too much).
+"""
+
+from dataclasses import dataclass
+
+import clingo
+from clingo import ast
+
+from tiger import asp, checks, templates
+from tiger.node import EXAMPLES, HOLDOUT, Node
+
+ERROR, WARNING = "error", "warning"
+
+
+@dataclass
+class Issue:
+    level: str
+    where: str
+    text: str
+
+    def line(self) -> str:
+        return f"{self.level}: {self.where}: {self.text}"
+
+
+def _sig(p: tuple[str, int]) -> str:
+    return f"{p[0]}/{p[1]}"
+
+
+def _head_atoms(head) -> list:
+    """The atoms a head may derive (not the conditions of its elements)."""
+    t = head.ast_type
+    if t == ast.ASTType.Literal:
+        return [head.atom] if head.atom.ast_type == ast.ASTType.SymbolicAtom else []
+    if t in (ast.ASTType.Aggregate, ast.ASTType.Disjunction):  # choice, disjunction
+        return [e.literal.atom for e in head.elements if e.literal.atom.ast_type == ast.ASTType.SymbolicAtom]
+    if t == ast.ASTType.HeadAggregate:
+        return [e.condition.literal.atom for e in head.elements
+                if e.condition.literal.atom.ast_type == ast.ASTType.SymbolicAtom]
+    return []
+
+
+def _predicate(atom) -> tuple[str, int] | None:
+    symbol = atom.symbol
+    if symbol.ast_type == ast.ASTType.Pool:  # p(a;b): a pool of atoms of the same predicate
+        symbol = symbol.arguments[0]
+    if symbol.ast_type == ast.ASTType.Function and symbol.name:
+        return symbol.name, len(symbol.arguments)
+    if symbol.ast_type == ast.ASTType.SymbolicTerm and symbol.symbol.type == clingo.SymbolType.Function:
+        return symbol.symbol.name, 0
+    return None
+
+
+def defined_and_used(code: str) -> tuple[set, set]:
+    """The predicates code derives (heads) and those it reads (anywhere else)."""
+    heads, everything = set(), set()
+    for s in templates.statements(code):
+        if s.ast_type == ast.ASTType.Rule:
+            heads |= {p for p in map(_predicate, _head_atoms(s.head)) if p}
+        everything |= {p for p in templates.predicates(str(s)) if p[1] is not None}
+    return heads, everything - heads
+
+
+def _interface(node: Node, issues: list[Issue]) -> tuple[set, set] | None:
+    where = "problem.md"
+    found = []
+    for key in ("input", "output"):
+        value = node.meta.get(key, [])
+        if not isinstance(value, list):
+            issues.append(Issue(ERROR, where, f"{key}: expected a list of predicates, e.g. [node/1, edge/2]"))
+            return None
+        sigs = set()
+        for s in value:
+            try:
+                sigs.add(asp.signature(str(s)))
+            except ValueError as e:
+                issues.append(Issue(ERROR, where, str(e)))
+        found.append(sigs)
+    inputs, outputs = found
+    for p in sorted(inputs & outputs):
+        issues.append(Issue(ERROR, where, f"{_sig(p)} is both an input and an output"))
+    return inputs, outputs
+
+
+def _atoms_of(atoms: list[str], allowed: set, where: str, what: str, issues: list[Issue], level: str = ERROR) -> None:
+    wrong = sorted({asp.predicate(a) for a in atoms} - allowed)
+    if wrong:
+        issues.append(Issue(level, where, f"atoms of {', '.join(map(_sig, wrong))}, which is not {what}"))
+
+
+def _examples(node: Node, inputs: set, outputs: set, issues: list[Issue], kind: str = EXAMPLES) -> None:
+    folder = node.path / kind
+    examples = node.holdout if kind == HOLDOUT else node.examples
+    if not examples:
+        if kind == EXAMPLES:
+            issues.append(Issue(WARNING, EXAMPLES, "no examples: nothing can be tested"))
+        return
+    names = {e.name for e in examples}
+    for f in sorted(folder.iterdir()) if folder.is_dir() else []:
+        if f.name.endswith(".in.lp"):
+            continue
+        if not f.name.endswith(".expect.yaml"):
+            issues.append(Issue(WARNING, f"{kind}/{f.name}", "not read: an example is NAME.in.lp and NAME.expect.yaml"))
+        elif f.name.removesuffix(".expect.yaml") not in names:
+            issues.append(Issue(WARNING, f"{kind}/{f.name}", "not part of an example (no matching NAME.in.lp)"))
+    rejecting = False
+    for e in examples:
+        where = f"{kind}/{e.name}"
+        try:
+            spec = checks.spec_of(e)
+            facts = asp.parse_atoms(e.input.read_text())
+        except ValueError as error:
+            issues.append(Issue(ERROR, where, str(error)))
+            continue
+        if spec.empty:
+            issues.append(Issue(WARNING, where, f"no expectations (no {e.name}.expect.yaml)"))
+        rejecting |= spec.rejecting
+        for c in checks.contradictions(spec):
+            issues.append(Issue(ERROR, where, f"expectations that contradict each other: {c}"))
+        _atoms_of(facts, inputs, where + ".in.lp", "an input", issues)
+        for output in [*spec.contains, *spec.rejects, *(spec.all or [])]:
+            _atoms_of(output, outputs, where, "an output", issues)
+        for key in ("brave", "cautious", "never"):
+            _atoms_of(getattr(spec, key), outputs, f"{where} ({key})", "an output", issues, WARNING)
+    if not rejecting and kind == EXAMPLES:
+        issues.append(Issue(WARNING, EXAMPLES, "no example can reject a solution that accepts too much: add sat: false, "
+                                               "rejects, models (with a maximum), all, optimum, cautious or never"))
+
+
+def _solution(node: Node, code: str | None, inputs: set, outputs: set, issues: list[Issue]) -> None:
+    if code is None:
+        return
+    try:
+        templates.statements(code)
+        program = templates.expand(node, code)
+        heads, used = defined_and_used(program)
+    except ValueError as e:
+        issues.append(Issue(ERROR, "solution.lp", str(e)))
+        return
+    for p in sorted(heads & inputs):
+        issues.append(Issue(ERROR, "solution.lp", f"defines {_sig(p)}, an input: the examples give it"))
+    for p in sorted(used - heads - inputs):
+        if not p[0].startswith("__"):
+            issues.append(Issue(WARNING, "solution.lp", f"{_sig(p)} is used but never defined (nor an input)"))
+    for p in sorted(outputs - heads):
+        issues.append(Issue(WARNING, "solution.lp", f"the output {_sig(p)} is never defined"))
+    if node.parent is not None:
+        _as_template(node, code, inputs, issues)
+    applied = set(templates.CALLED.findall(code))
+    for child in node.children:
+        if child.template_name not in applied:
+            issues.append(Issue(WARNING, "solution.lp", f"the subproblem {child.template_name} is not applied"))
+
+
+def _as_template(node: Node, code: str, inputs: set, issues: list[Issue]) -> None:
+    """The solution as its parent gets it: its helpers made local. A predicate that only a template it applies defines,
+    and that the call does not map, keeps its name there while the solution reads it as local: never defined."""
+    try:
+        heads, used = defined_and_used(templates.expand(node, templates.template_body(node, code)))
+    except ValueError as e:
+        issues.append(Issue(ERROR, "solution.lp", f"as a template: {e}"))
+        return
+    for p in sorted(used - heads - inputs):
+        if p[0].startswith("__") and (p[0][2:], p[1]) in heads:
+            issues.append(Issue(ERROR, "solution.lp", f"as a template, {_sig((p[0][2:], p[1]))} is read as local but "
+                                                      f"defined by an applied template under its own name: map it in "
+                                                      f"the call, e.g. ({p[0][2:]}, {p[0][2:]}_)"))
+        elif p[0].startswith("__"):
+            issues.append(Issue(ERROR, "solution.lp", f"as a template, {_sig((p[0][2:], p[1]))} is never defined"))
+
+
+def lint(node: Node, code: str | None = None, holdout: bool = False) -> list[Issue]:
+    """The issues of node; of code as its solution, when given. The holdout instances only with holdout: the agent
+    sees the issues, and must not see those."""
+    issues: list[Issue] = []
+    interface = _interface(node, issues)
+    if interface is None:
+        return issues
+    _examples(node, *interface, issues)
+    if holdout:
+        _examples(node, *interface, issues, kind=HOLDOUT)
+    _solution(node, node.solution if code is None else code, *interface, issues)
+    return issues
+
+
+def solution_errors(node: Node, code: str) -> list[Issue]:
+    """The errors of code as node's solution (not those of the examples)."""
+    return [i for i in lint(node, code) if i.level == ERROR and i.where == "solution.lp"]

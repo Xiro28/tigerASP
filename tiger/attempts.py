@@ -1,0 +1,181 @@
+"""The attempts of a node: every piece of code that was tried on it, with its results.
+
+    attempts/NNN/solution.lp        the code, exactly as it ran
+    attempts/NNN/result.json        the outcome of every example (status, reason, atoms found and expected)
+    attempts/NNN/info.md            front matter: action, from (the attempt it started from), hint, model, time,
+                                    passed, total; body: the reason given for it
+    attempts.md                     one entry per attempt, written here: what it was, how it went
+
+Every action that writes code records an attempt; so does a solution.lp edited by hand (action "manual"), the next
+time a command looks at the node. solution.lp is the best attempt: a new attempt replaces it when it passes at least as
+many examples as every earlier one (a solution written by hand stays, even when worse). `restore` puts any attempt back as the
+solution.
+"""
+
+import json
+from dataclasses import asdict, dataclass, fields
+from datetime import datetime
+from functools import cached_property
+from pathlib import Path
+
+import yaml
+
+from tiger import checks
+from tiger.node import Node
+
+FOLDER = "attempts"
+
+
+@dataclass
+class Attempt:
+    path: Path
+
+    @property
+    def number(self) -> int:
+        return int(self.path.name)
+
+    @cached_property
+    def code(self) -> str:
+        return (self.path / "solution.lp").read_text()
+
+    @cached_property
+    def info(self) -> dict:
+        text = (self.path / "info.md").read_text()
+        _, front, _ = text.split("---", 2)
+        return yaml.safe_load(front) or {}
+
+    @property
+    def reason(self) -> str:
+        return (self.path / "info.md").read_text().split("---", 2)[2].strip()
+
+    @property
+    def outcomes(self) -> list[checks.Outcome]:
+        file = self.path / "result.json"
+        if not file.exists():
+            return []
+        known = {f.name for f in fields(checks.Outcome)}
+        return [checks.Outcome(**{k: v for k, v in o.items() if k in known}) for o in json.loads(file.read_text())]
+
+    @property
+    def passed(self) -> int:
+        return int(self.info.get("passed", 0))
+
+    @property
+    def total(self) -> int:
+        return int(self.info.get("total", 0))
+
+
+def same(a: str, b: str) -> bool:
+    """The same code, but for trailing spaces and blank lines."""
+    def norm(text: str) -> list[str]:
+        return [line.rstrip() for line in text.strip().splitlines()]
+    return norm(a) == norm(b)
+
+
+def all_of(node: Node) -> list[Attempt]:
+    folder = node.path / FOLDER
+    if not folder.is_dir():
+        return []
+    return [Attempt(d) for d in sorted(folder.iterdir()) if d.is_dir() and d.name.isdigit()]
+
+
+def get(node: Node, number: int) -> Attempt:
+    for a in all_of(node):
+        if a.number == number:
+            return a
+    raise KeyError(f"{node.template_name} has no attempt {number}")
+
+
+def best(node: Node) -> Attempt | None:
+    """The attempt with the most examples passed; the latest among equals."""
+    found = all_of(node)
+    return max(reversed(found), key=lambda a: a.passed) if found else None
+
+
+def current(node: Node) -> Attempt | None:
+    """The attempt whose code is solution.lp (the latest, when more than one), if any."""
+    code = node.solution
+    if code is None:
+        return None
+    return next((a for a in reversed(all_of(node)) if same(a.code, code)), None)
+
+
+def record(node: Node, code: str, action: str, outcomes: list[checks.Outcome] | None = None, *, reason: str = "",
+           hint: str = "", parent: int | None = None, model: str = "", conversation: str = "") -> Attempt:
+    """A new attempt with code: checked (unless outcomes are given), saved, logged in attempts.md; it becomes the
+    solution when no earlier attempt passes more examples."""
+    if outcomes is None:
+        outcomes = checks.check_all(node, code=code)
+    earlier = best(node)
+    folder = node.path / FOLDER
+    folder.mkdir(exist_ok=True)
+    number = max((a.number for a in all_of(node)), default=0) + 1
+    while True:  # another tiger may be recording on the same node: the folder that is made first wins its number
+        path = folder / f"{number:03d}"
+        try:
+            path.mkdir()
+            break
+        except FileExistsError:
+            number += 1
+    (path / "solution.lp").write_text(code if code.endswith("\n") else code + "\n")
+    _write_result(path, outcomes)
+    passed = sum(o.ok for o in outcomes)
+    info = {"action": action, "from": parent, "hint": hint or None, "model": model or None,
+            "conversation": conversation or None,
+            "time": datetime.now().isoformat(timespec="seconds"), "passed": passed, "total": len(outcomes)}
+    info = {k: v for k, v in info.items() if v is not None}
+    (path / "info.md").write_text(f"---\n{yaml.safe_dump(info, sort_keys=False)}---\n{reason.strip()}\n")
+    attempt = Attempt(path)
+    already = node.solution is not None and same(node.solution, code)  # a hand-written one: kept as it is
+    replaces = already or earlier is None or passed >= earlier.passed
+    if replaces:
+        node.write_solution(code)
+    node.log(_summary(attempt, outcomes, replaces))
+    return attempt
+
+
+def _write_result(path: Path, outcomes: list[checks.Outcome]) -> None:
+    (path / "result.json").write_text(json.dumps([asdict(o) for o in outcomes], indent=1))
+
+
+def _summary(attempt: Attempt, outcomes: list[checks.Outcome], solution: bool) -> str:
+    info = attempt.info
+    head = f"## Attempt {attempt.number}: {info['action']}"
+    if info.get("from"):
+        head += f" (from {info['from']})"
+    head += f", {info['passed']}/{info['total']} passed, {info['time'].replace('T', ' ')}"
+    lines = [head + ("" if solution else ", not kept as the solution")]
+    if info.get("hint"):
+        lines.append(f"Hint: {info['hint']}")
+    if attempt.reason:
+        lines.append(attempt.reason)
+    lines += [f"- {o.example}: {o.status}" + (f" ({o.reason})" if o.reason else "") for o in outcomes if not o.ok]
+    return "\n".join(lines)
+
+
+def sync(node: Node, outcomes: list[checks.Outcome] | None = None) -> Attempt | None:
+    """Keep the attempts in step with solution.lp: a solution no attempt has is recorded as a manual one; the result of
+    the current attempt is refreshed (the examples may have changed). Returns the current attempt."""
+    code = node.solution
+    if code is None:
+        return None
+    attempt = current(node)
+    if attempt is None:
+        return record(node, code, "manual", outcomes, reason="solution.lp written outside tiger")
+    outcomes = checks.check_all(node) if outcomes is None else outcomes
+    file = attempt.path / "result.json"
+    if not file.exists() or json.loads(file.read_text()) != [asdict(o) for o in outcomes]:
+        _write_result(attempt.path, outcomes)
+        info = attempt.info | {"passed": sum(o.ok for o in outcomes), "total": len(outcomes)}
+        (attempt.path / "info.md").write_text(f"---\n{yaml.safe_dump(info, sort_keys=False)}---\n{attempt.reason}\n")
+        attempt = Attempt(attempt.path)
+    return attempt
+
+
+def restore(node: Node, number: int) -> Attempt:
+    """Put attempt number back as solution.lp (a hand-written solution is first kept as an attempt)."""
+    attempt = get(node, number)
+    sync(node)
+    node.write_solution(attempt.code)
+    node.log(f"## Restored attempt {number} as the solution, {datetime.now().isoformat(timespec='seconds').replace('T', ' ')}")
+    return attempt

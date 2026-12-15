@@ -1,0 +1,111 @@
+"""Running clingo: in a child process, so that a time limit also stops a grounding that does not end."""
+
+import multiprocessing
+from dataclasses import dataclass, field
+
+import clingo
+
+TIMEOUT = 20.0
+
+
+@dataclass
+class Model:
+    atoms: list[str]  # every atom of the answer set (or of the consequences, in brave/cautious mode)
+    cost: list[int] = field(default_factory=list)  # one per priority level, highest first; [] without optimization
+    proven: bool = False  # an optimal answer set (--opt-mode=optN)
+
+
+@dataclass
+class Result:
+    status: str  # SAT, UNSAT, TIMEOUT, ERROR
+    models: list[Model] = field(default_factory=list)  # in the order clingo found them
+    messages: list[str] = field(default_factory=list)  # clingo's errors and warnings
+
+    @property
+    def error(self) -> str:
+        return "\n".join(self.messages)
+
+    @property
+    def optimizing(self) -> bool:
+        return any(m.cost for m in self.models)
+
+    @property
+    def optimal(self) -> list[Model]:
+        """The answer sets that count: the optimal ones, when the program optimizes."""
+        return [m for m in self.models if m.proven] if self.optimizing else self.models
+
+
+def _child(program: str, options: list[str], conn) -> None:
+    messages: list[str] = []
+    try:
+        ctl = clingo.Control(options, logger=lambda code, text: messages.append(text.strip()))
+        ctl.add("base", [], program)
+        ctl.ground([("base", [])])
+        found: list[Model] = []
+
+        def on_model(m: clingo.Model) -> None:
+            found.append(Model(sorted(str(s) for s in m.symbols(atoms=True)), list(m.cost), m.optimality_proven))
+
+        outcome = ctl.solve(on_model=on_model)
+        conn.send(Result("SAT" if outcome.satisfiable else "UNSAT", found, messages))
+    except Exception as e:  # clingo raises RuntimeError on syntax errors; the logger has the details
+        conn.send(Result("ERROR", [], messages or [str(e)]))
+    finally:
+        conn.close()
+
+
+def solve(program: str, models: int = 1, timeout: float = TIMEOUT, options: tuple[str, ...] = ()) -> Result:
+    """Ground and solve program: up to `models` answer sets (0: all), with clingo's options."""
+    context = multiprocessing.get_context("fork")
+    receive, send = context.Pipe(duplex=False)
+    child = context.Process(target=_child, args=(program, [str(models), *options], send), daemon=True)
+    child.start()
+    send.close()
+    try:
+        if receive.poll(timeout):
+            return receive.recv()
+        return Result("TIMEOUT", [], [f"no answer within {timeout:g}s"])
+    except EOFError:
+        return Result("ERROR", [], ["clingo crashed"])
+    finally:
+        if child.is_alive():
+            child.kill()
+        child.join()
+
+
+def parse_atoms(text: str) -> list[str]:
+    """The ground atoms of a text of facts (`a(1). b.`), via clingo itself; ValueError when it is not that."""
+    messages: list[str] = []
+    ctl = clingo.Control(logger=lambda code, msg: messages.append(msg.strip()))
+    try:
+        ctl.add("base", [], text)
+        ctl.ground([("base", [])])
+    except RuntimeError:
+        raise ValueError("not a set of facts: " + " ".join(messages)) from None
+    atoms = [s for s in ctl.symbolic_atoms]
+    if any(not s.is_fact for s in atoms):
+        raise ValueError(f"not a set of facts: {text.strip()[:80]}")
+    return sorted(str(s.symbol) for s in atoms)
+
+
+def signature(text: str) -> tuple[str, int]:
+    """'move/3' -> ('move', 3); ValueError when it is not one."""
+    name, slash, arity = text.strip().rpartition("/")
+    if not slash or not arity.isdigit() or not name or not (name[0].islower() or name[0] == "_") \
+            or not name.replace("_", "").replace("'", "").isalnum():
+        raise ValueError(f"not a predicate signature (name/arity): {text!r}")
+    return name, int(arity)
+
+
+def predicate(atom: str) -> tuple[str, int]:
+    """The predicate of a ground atom, as (name, arity)."""
+    symbol = clingo.parse_term(atom)
+    if symbol.type != clingo.SymbolType.Function or not symbol.name:
+        return "", -1
+    return symbol.name, len(symbol.arguments)
+
+
+def project(atoms: list[str], signatures: list[str]) -> list[str]:
+    """The atoms (as text) whose predicate is in signatures."""
+    wanted = {signature(s) for s in signatures}
+    return sorted(a for a in atoms if predicate(a) in wanted)

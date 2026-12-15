@@ -1,0 +1,20 @@
+[
+ {
+  "example": "no_way_back",
+  "status": "pass",
+  "reason": "",
+  "details": []
+ },
+ {
+  "example": "square",
+  "status": "pass",
+  "reason": "",
+  "details": []
+ },
+ {
+  "example": "triangle",
+  "status": "pass",
+  "reason": "",
+  "details": []
+ }
+]

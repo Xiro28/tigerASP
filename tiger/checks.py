@@ -1,0 +1,359 @@
+"""Checking a solution on the examples of its node. The same checks run under pytest (tiger/pytest_plugin.py), in
+`tiger check` and in the feedback given to the agent.
+
+An example is examples/NAME.in.lp (input facts) with its expectations in examples/NAME.expect.yaml, any of:
+
+        sat: true | false                    there is an answer set / there is none
+        models: 3 | {min: 1, max: 10}        how many answer sets (distinct on the output predicates)
+        contains: [facts, ...]               each is the output of an answer set
+        rejects: [facts, ...]                none is the output of an answer set
+        all: [facts, ...]                    the outputs of the answer sets are exactly these (enumeration)
+        optimum: 7 | [7, 2]                  the optimal cost (one value per priority level, highest first)
+        brave: facts                         each atom is true in some answer set
+        cautious: facts                      each atom is true in every answer set
+        never: facts                         each atom is false in every answer set
+        timeout: 60                          seconds for each clingo call of this example (default 20)
+    where facts is a text of facts, "cycle(1,2). cycle(2,3)." ("" is the empty output).
+
+Outputs are answer sets projected on the output predicates of the node. When the solution optimizes (weak
+constraints, #minimize), "answer set" means optimal answer set everywhere: an expected output must be optimal, a
+rejected one may be an answer set that is not optimal, models/all/brave/cautious/never count optimal ones only.
+"""
+
+from dataclasses import dataclass, field
+
+import yaml
+
+from tiger import asp
+from tiger.node import Example, Node
+from tiger.templates import expand
+
+PASS, FAIL, ERROR, TIMEOUT, SKIP = "pass", "fail", "error", "timeout", "skip"
+KEYS = {"sat", "models", "contains", "rejects", "all", "optimum", "brave", "cautious", "never", "timeout"}
+OPTN = ("--opt-mode=optN",)
+
+
+@dataclass
+class Spec:
+    """The expectations of an example."""
+    sat: bool | None = None
+    models: tuple[int, int | None] | None = None  # (min, max); max None: no bound
+    contains: list[list[str]] = field(default_factory=list)
+    rejects: list[list[str]] = field(default_factory=list)
+    all: list[list[str]] | None = None
+    optimum: list[int] | None = None
+    brave: list[str] = field(default_factory=list)
+    cautious: list[str] = field(default_factory=list)
+    never: list[str] = field(default_factory=list)
+    timeout: float = asp.TIMEOUT
+
+    @property
+    def empty(self) -> bool:
+        return self == Spec(timeout=self.timeout)
+
+    @property
+    def rejecting(self) -> bool:
+        """Some expectation fails a solution that accepts too much."""
+        return (self.sat is False or bool(self.rejects) or self.all is not None or self.optimum is not None
+                or bool(self.cautious) or bool(self.never) or (self.models is not None and self.models[1] is not None))
+
+
+@dataclass
+class Outcome:
+    example: str
+    status: str
+    reason: str = ""  # the first problem, in a line
+    details: list[str] = field(default_factory=list)  # every problem, with what was found
+
+    @property
+    def ok(self) -> bool:
+        return self.status == PASS
+
+    def text(self) -> str:
+        head = f"{self.example}: {self.status}" + (f" ({self.reason})" if self.reason else "")
+        return "\n".join([head] + [f"  {d}" for d in self.details])
+
+
+def _facts(value, where: str) -> list[str]:
+    if not isinstance(value, str):
+        raise ValueError(f"{where}: expected a text of facts, got {value!r}")
+    return asp.parse_atoms(value)
+
+
+def _list(value, where: str) -> list[list[str]]:
+    if isinstance(value, str):
+        value = [value]
+    if not isinstance(value, list):
+        raise ValueError(f"{where}: expected a list of texts of facts")
+    return [_facts(v, f"{where}[{i}]") for i, v in enumerate(value)]
+
+
+def spec_of(example: Example) -> Spec:
+    """The expectations of an example, from NAME.expect.yaml; ValueError when it is not well formed."""
+    spec = Spec()
+    if example.expect is None:
+        return spec
+    return spec_of_data(yaml.safe_load(example.expect.read_text()) or {}, example.expect.name)
+
+
+def spec_of_data(data, where: str = "expect") -> Spec:
+    """The expectations of a mapping, as NAME.expect.yaml holds them; ValueError when it is not well formed."""
+    spec = Spec()
+    if not isinstance(data, dict):
+        raise ValueError(f"{where}: expected a mapping of expectations")
+    unknown = set(data) - KEYS
+    if unknown:
+        raise ValueError(f"{where}: unknown expectations {sorted(unknown)} (known: {sorted(KEYS)})")
+    if "sat" in data:
+        if not isinstance(data["sat"], bool):
+            raise ValueError(f"{where}: sat must be true or false")
+        spec.sat = data["sat"]
+    if "models" in data:
+        m = data["models"]
+        if isinstance(m, int) and not isinstance(m, bool) and m >= 0:
+            spec.models = (m, m)
+        elif isinstance(m, dict) and set(m) <= {"min", "max"} and all(isinstance(v, int) and v >= 0 for v in m.values()):
+            spec.models = (m.get("min", 0), m.get("max"))
+        else:
+            raise ValueError(f"{where}: models must be a number or {{min: N, max: M}}")
+    spec.contains += _list(data.get("contains", []), f"{where}: contains")
+    spec.rejects += _list(data.get("rejects", []), f"{where}: rejects")
+    if "all" in data:
+        spec.all = _list(data["all"], f"{where}: all")
+    if "optimum" in data:
+        o = data["optimum"]
+        o = [o] if isinstance(o, int) else o
+        if not isinstance(o, list) or not all(isinstance(v, int) for v in o):
+            raise ValueError(f"{where}: optimum must be a number or a list of numbers")
+        spec.optimum = o
+    for key in ("brave", "cautious", "never"):
+        if key in data:
+            setattr(spec, key, _facts(data[key], f"{where}: {key}"))
+    if "timeout" in data:
+        spec.timeout = float(data["timeout"])
+    return spec
+
+
+def contradictions(spec: Spec) -> list[str]:
+    """Expectations of one example that cannot all hold, whatever the solution."""
+    found = []
+    shown = lambda output: _facts_text(sorted(output))  # noqa: E731
+    outputs = [set(o) for o in spec.contains] + [set(o) for o in spec.all or []]
+    some = spec.contains or spec.all or spec.brave or spec.cautious or (spec.models and spec.models[0] > 0)
+    if spec.sat is False and some:
+        found.append("sat: false, but other expectations need an answer set")
+    if spec.sat is True and spec.models == (0, 0):
+        found.append("sat: true, but models: 0")
+    if spec.all is not None:
+        listed = {frozenset(o) for o in spec.all}
+        if spec.models is not None and not (spec.models[0] <= len(listed) <= (spec.models[1] or len(listed))):
+            found.append(f"all lists {len(listed)} answer sets, but models says {spec.models[0]}"
+                         + (f" to {spec.models[1]}" if spec.models[1] != spec.models[0] else ""))
+        found += [f"contains {shown(o)}, which is not in all" for o in spec.contains if frozenset(o) not in listed]
+        found += [f"rejects {shown(o)}, which is in all" for o in spec.rejects if frozenset(o) in listed]
+        found += [f"brave {a}, but no output in all has it" for a in spec.brave
+                  if listed and not any(a in o for o in listed)]
+    found += [f"contains and rejects the same output {shown(o)}" for o in spec.contains if o in spec.rejects]
+    for a in spec.never:
+        holders = [o for o in outputs if a in o]
+        if holders:
+            found.append(f"never {a}, but an expected answer set has it: {shown(holders[0])}")
+    for a in spec.cautious:
+        lacking = [o for o in outputs if a not in o]
+        if lacking:
+            found.append(f"cautious {a}, but an expected answer set lacks it: {shown(lacking[0])}")
+    return found
+
+
+def forcing(atoms: list[str], outputs: list[str]) -> str:
+    """Constraints that keep only the answer sets whose output atoms are exactly atoms."""
+    lines = [f"__expected({a})." for a in atoms] + [f":- not {a}." for a in atoms]
+    for sig in outputs:
+        name, arity = asp.signature(sig)
+        args = ",".join(f"X{i}" for i in range(arity))
+        atom = f"{name}({args})" if arity else name
+        lines.append(f":- {atom}, not __expected({atom}).")
+    return "\n".join(lines) + "\n"
+
+
+def _facts_text(atoms: list[str]) -> str:
+    return " ".join(f"{a}." for a in atoms) if atoms else "(empty)"
+
+
+class _Failed(Exception):
+    def __init__(self, status: str, text: str):
+        super().__init__(text)
+        self.status = status
+
+
+class _Run:
+    """The checks of one example: every clingo call on the program with its input."""
+
+    def __init__(self, node: Node, program: str, facts: str, timeout: float):
+        self.outputs = node.outputs
+        self.base = program + "\n" + facts + "\n"
+        self.timeout = timeout
+        self.problems: list[str] = []
+        self.first = self.solve("")  # an (optimal) answer set, or none
+        self.optimizing = self.first.optimizing
+        best = self.first.optimal[0] if self.first.status == "SAT" else None
+        self.optimum = best.cost if best and self.optimizing else None
+        self.sample = asp.project(best.atoms, self.outputs) if best else None
+
+    def solve(self, extra: str, models: int = 1, options: tuple[str, ...] = ()) -> asp.Result:
+        result = asp.solve(self.base + extra, models, self.timeout, OPTN + options)
+        if result.status == "ERROR":
+            raise _Failed(ERROR, result.error)
+        if result.status == "TIMEOUT":
+            raise _Failed(TIMEOUT, result.error)
+        return result
+
+    def fail(self, text: str) -> None:
+        self.problems.append(text)
+
+    def sample_text(self) -> str:
+        if self.sample is None:
+            return "there is no answer set at all"
+        return "an answer set" + (" (optimal)" if self.optimizing else "") + f" has: {_facts_text(self.sample)}"
+
+    def sat(self, expected: bool) -> None:
+        found = self.first.status == "SAT"
+        if found != expected:
+            self.fail("expected no answer set; " + self.sample_text() if found else "expected an answer set, found none")
+
+    def optimum_is(self, expected: list[int]) -> None:
+        if self.first.status != "SAT":
+            self.fail(f"expected optimum {expected}, but there is no answer set")
+        elif not self.optimizing:
+            self.fail(f"expected optimum {expected}, but the solution does not optimize")
+        elif self.optimum != expected:
+            self.fail(f"expected optimum {expected}, found {self.optimum}")
+
+    def contains(self, output: list[str]) -> None:
+        result = self.solve(forcing(output, self.outputs))
+        if result.status == "UNSAT":
+            missing = sorted(set(output) - set(self.sample or []))
+            extra = sorted(set(self.sample or []) - set(output))
+            diff = f"; missing: {_facts_text(missing)}; not expected: {_facts_text(extra)}" if self.sample is not None else ""
+            self.fail(f"not an answer set: {_facts_text(output)}  [{self.sample_text()}{diff}]")
+        elif self.optimizing:
+            cost = result.optimal[0].cost
+            if cost != self.optimum:
+                self.fail(f"an answer set, but not optimal (cost {cost}, optimum {self.optimum}): {_facts_text(output)}")
+
+    def rejects(self, output: list[str]) -> None:
+        result = self.solve(forcing(output, self.outputs))
+        if result.status == "SAT" and (not self.optimizing or result.optimal[0].cost == self.optimum):
+            self.fail(f"an answer set, expected to be rejected: {_facts_text(output)}")
+
+    def outputs_of_all(self, cap: int) -> tuple[set[frozenset[str]], bool]:
+        """The distinct outputs of the (optimal) answer sets, up to cap of them; and whether there may be more."""
+        if self.first.status != "SAT":
+            return set(), False
+        if not self.outputs:
+            return {frozenset()}, False
+        projection = "".join(f"#project {n}/{a}.\n" for n, a in map(asp.signature, self.outputs))
+        result = self.solve(projection, cap, ("--project",))
+        found = {frozenset(asp.project(m.atoms, self.outputs)) for m in result.optimal}
+        return found, len(found) >= cap
+
+    def models(self, low: int, high: int | None) -> None:
+        found, more = self.outputs_of_all((high if high is not None else low) + 1)
+        n = len(found)
+        if n < low or (high is not None and n > high):
+            wanted = f"{low}" if low == high else f"between {low} and {high}" if high is not None else f"at least {low}"
+            self.fail(f"expected {wanted} answer sets, found {n}{' or more' if more else ''}")
+
+    def all_are(self, expected: list[list[str]]) -> None:
+        found, more = self.outputs_of_all(len(expected) + 1)
+        wanted = {frozenset(e) for e in expected}
+        lacking = [sorted(e) for e in wanted - found]
+        extra = [sorted(e) for e in found - wanted]
+        for e in lacking:
+            self.fail(f"not an answer set: {_facts_text(e)}")
+        for e in extra:
+            self.fail(f"an answer set not expected: {_facts_text(e)}")
+        if more and not extra:
+            self.fail("more answer sets than expected")
+
+    def consequences(self, mode: str, atoms: list[str]) -> None:
+        if self.first.status != "SAT":
+            self.fail(f"{mode}: there is no answer set")
+            return
+        result = self.solve("", 0, (f"--enum-mode={'cautious' if mode == 'cautious' else 'brave'}",))
+        final = set(result.optimal[-1].atoms) if result.optimal else set()
+        if mode == "brave":
+            wrong = [a for a in atoms if a not in final]
+            text = "false in every answer set"
+        elif mode == "cautious":
+            wrong = [a for a in atoms if a not in final]
+            text = "false in some answer set"
+        else:
+            wrong = [a for a in atoms if a in final]
+            text = "true in some answer set"
+        if wrong:
+            self.fail(f"{mode}: {text}: {_facts_text(wrong)}")
+
+
+def check(node: Node, example: Example, program: str | None = None, timeout: float | None = None) -> Outcome:
+    """Check one example, on the expanded solution of node (or on program, already expanded)."""
+    try:
+        spec = spec_of(example)
+        facts = example.input.read_text()
+        asp.parse_atoms(facts)
+    except ValueError as e:
+        return Outcome(example.name, ERROR, f"bad example: {e}")
+    if spec.empty:
+        return Outcome(example.name, SKIP, "no expectations")
+    if program is None:
+        if node.solution is None:
+            return Outcome(example.name, SKIP, "no solution.lp")
+        try:
+            program = expand(node)
+        except Exception as e:
+            return Outcome(example.name, ERROR, f"template expansion: {e}")
+    try:
+        run = _Run(node, program, facts, timeout or spec.timeout)
+        if spec.sat is not None:
+            run.sat(spec.sat)
+        if spec.optimum is not None:
+            run.optimum_is(spec.optimum)
+        for output in spec.contains:
+            run.contains(output)
+        for output in spec.rejects:
+            run.rejects(output)
+        if spec.models is not None:
+            run.models(*spec.models)
+        if spec.all is not None:
+            run.all_are(spec.all)
+        for mode in ("brave", "cautious", "never"):
+            if getattr(spec, mode):
+                run.consequences(mode, getattr(spec, mode))
+    except _Failed as e:
+        return Outcome(example.name, e.status, str(e).splitlines()[0] if str(e) else e.status, str(e).splitlines()[1:])
+    if run.problems:
+        return Outcome(example.name, FAIL, run.problems[0], run.problems[1:])
+    return Outcome(example.name, PASS)
+
+
+def check_all(node: Node, timeout: float | None = None, code: str | None = None, holdout: bool = False) -> list[Outcome]:
+    """Every example (with holdout: every holdout instance), on node's solution (or on code, as if it were it)."""
+    examples = node.holdout if holdout else node.examples
+    code = node.solution if code is None else code
+    if code is None:
+        return [Outcome(e.name, SKIP, "no solution.lp") for e in examples]
+    try:
+        program = expand(node, code)
+    except Exception as e:
+        return [Outcome(e_.name, ERROR, f"template expansion: {e}") for e_ in examples]
+    return [check(node, e, program, timeout) for e in examples]
+
+
+def status(node: Node, outcomes: list[Outcome] | None = None) -> str:
+    """open (no solution), decomposed (subproblems, no solution yet), solved, failing, untested (no examples)."""
+    if node.solution is None:
+        return "decomposed" if node.children else "open"
+    outcomes = check_all(node) if outcomes is None else outcomes
+    if not [o for o in outcomes if o.status != SKIP]:
+        return "untested"
+    return "solved" if all(o.ok or o.status == SKIP for o in outcomes) else "failing"

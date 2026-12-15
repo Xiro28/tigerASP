@@ -1,0 +1,378 @@
+"""The agent: one action on one node per call, chosen by the LLM (step) or by the user (encode, refine, compose,
+decompose, examples). Everything it knows comes from the folder; everything it does goes back into it:
+
+    encode, refine, compose   write a solution: recorded as an attempt (tiger/attempts.py); a program that does not
+                              run (syntax, safety, templates) is given back to fix, up to `fixes` times, each fix an
+                              attempt of its own
+    decompose                 write subproblems, sub/<name>/ with problem.md and examples; the plan goes in attempts.md
+    examples                  write new examples
+    step                      the LLM chooses one of these (or a subproblem to work on) and it is done
+
+Every LLM exchange is saved in conversations/NNN-<action>.json of the node (not in git).
+"""
+
+import json
+import re
+from dataclasses import dataclass, field
+
+import yaml
+
+from tiger import asp, attempts, checks, context, lint, mutants
+from tiger.llm import Conversation, Ollama, Progress
+from tiger.node import EXAMPLES, Node, init
+
+NAME = re.compile(r"^[a-z][a-z0-9_]*$")
+CODE_ACTIONS = ("encode", "refine", "compose")
+FENCE = re.compile(r"^```[a-z]*\n(.*?)\n```$", re.S)
+
+EXPECT = {"type": "object", "properties": {
+    "sat": {"type": "boolean"},
+    "models": {"type": "integer"},
+    "contains": {"type": "array", "items": {"type": "string"}},
+    "rejects": {"type": "array", "items": {"type": "string"}},
+    "all": {"type": "array", "items": {"type": "string"}},
+    "optimum": {"type": "array", "items": {"type": "integer"}},
+    "brave": {"type": "string"}, "cautious": {"type": "string"}, "never": {"type": "string"},
+}}
+EXAMPLE = {"type": "object", "required": ["name", "input", "expect"], "properties": {
+    "name": {"type": "string"}, "input": {"type": "string"}, "expect": EXPECT}}
+CODE = {"type": "object", "required": ["reason", "code"],
+        "properties": {"reason": {"type": "string"}, "code": {"type": "string"}}}
+SUBPROBLEM = {"type": "object", "required": ["name", "title", "description", "input", "output", "examples"], "properties": {
+    "name": {"type": "string"}, "title": {"type": "string"}, "description": {"type": "string"},
+    "input": {"type": "array", "items": {"type": "string"}}, "output": {"type": "array", "items": {"type": "string"}},
+    "examples": {"type": "array", "items": EXAMPLE}}}
+DECOMPOSITION = {"type": "object", "required": ["reason", "plan", "subproblems"], "properties": {
+    "reason": {"type": "string"}, "plan": {"type": "string"}, "subproblems": {"type": "array", "items": SUBPROBLEM}}}
+EXAMPLES_SCHEMA = {"type": "object", "required": ["reason", "examples"], "properties": {
+    "reason": {"type": "string"}, "examples": {"type": "array", "items": EXAMPLE}}}
+
+
+@dataclass
+class Report:
+    """What an action did, for the user."""
+    node: Node
+    action: str
+    reason: str = ""
+    lines: list[str] = field(default_factory=list)
+    tried: list[attempts.Attempt] = field(default_factory=list)  # the attempts it recorded
+    created: list[Node] = field(default_factory=list)
+    then: "Report | None" = None  # step: the action it chose
+
+
+@dataclass
+class Decision:
+    action: str
+    reason: str = ""
+    hint: str = ""
+    child: str = ""
+
+
+def clean_code(text: str) -> str:
+    text = text.strip()
+    match = FENCE.match(text)
+    return (match.group(1) if match else text).strip() + "\n"
+
+
+def expectations(expect: dict) -> dict:
+    """The expectations of an example as the model gives them, as they go in NAME.expect.yaml (no empty ones)."""
+    found = {}
+    for key in ("sat", "models", "optimum", "contains", "rejects", "all", "brave", "cautious", "never"):
+        value = expect.get(key)
+        if value is None or value == [] or (key in ("brave", "cautious", "never") and not str(value).strip()):
+            continue
+        found[key] = value
+    return found
+
+
+class Agent:
+    def __init__(self, llm: Ollama, progress: Progress | None = None, fixes: int = 2):
+        self.llm = llm
+        self.progress = progress
+        self.fixes = fixes
+
+    # ---------------------------------------------------------------- the LLM
+    def ask(self, conversation: Conversation, text: str, schema: dict, action: str | None = None) -> dict:
+        return self.llm.ask(conversation, text, schema, self.progress, system=context.prompt("system"), action=action)
+
+    def note(self, text: str) -> None:
+        if self.progress:
+            self.progress(text)
+
+    @staticmethod
+    def conversation_file(node: Node, action: str) -> str:
+        folder = node.path / "conversations"
+        folder.mkdir(exist_ok=True)
+        if not (folder / ".gitignore").exists():
+            (folder / ".gitignore").write_text("*\n")  # out of git, also outside this repository
+        number = 1 + max((int(f.name.split("-")[0]) for f in folder.glob("*.json") if f.name[:3].isdigit()), default=0)
+        return f"conversations/{number:03d}-{action}.json"
+
+    @staticmethod
+    def save(node: Node, name: str, conversation: Conversation) -> None:
+        (node.path / name).write_text(json.dumps(conversation.dump(), indent=1, ensure_ascii=False))
+
+    # ---------------------------------------------------------------- code
+    def encode(self, node: Node, hint: str = "") -> Report:
+        return self._code(node, "encode", hint)
+
+    def refine(self, node: Node, hint: str = "") -> Report:
+        if node.solution is None:
+            raise ValueError(f"{node.template_name} has no solution to refine: encode it first")
+        return self._code(node, "refine", hint)
+
+    def compose(self, node: Node, hint: str = "") -> Report:
+        if not node.children:
+            raise ValueError(f"{node.template_name} has no subproblems to compose")
+        return self._code(node, "compose", hint)
+
+    def _code(self, node: Node, action: str, hint: str) -> Report:
+        attempts.sync(node)
+        report = Report(node, action)
+        name = self.conversation_file(node, action)
+        conversation = Conversation()
+        self.note(f"{action} {node.template_name}")
+        text = context.prompt(action, context=context.describe(node), templates=context.catalogue(node),
+                              hint=context.hint_text(hint))
+        try:
+            answer = self.ask(conversation, text, CODE, action)
+            parent = attempts.current(node)
+            parent_number = parent.number if parent and action == "refine" else None
+            for fix in range(self.fixes + 1):
+                code = clean_code(str(answer.get("code", "")))
+                reason = str(answer.get("reason", "")).strip()
+                self.note(f"testing the {'fix' if fix else action} of {node.template_name}")
+                outcomes = checks.check_all(node, code=code)
+                attempt = attempts.record(node, code, action if fix == 0 else "fix", outcomes, reason=reason,
+                                          hint=hint if fix == 0 else "", parent=parent_number,
+                                          model=self.llm.settings.model, conversation=name)
+                report.tried.append(attempt)
+                report.reason = report.reason or reason
+                errors = self.errors(node, code, outcomes)
+                if not errors or fix == self.fixes:
+                    break
+                report.lines.append(f"attempt {attempt.number} does not run; asking for a fix")
+                parent_number = attempt.number
+                answer = self.ask(conversation, context.prompt("fix", errors="\n".join(f"- {e}" for e in errors)), CODE,
+                                  action)
+        finally:
+            self.save(node, name, conversation)
+        return report
+
+    @staticmethod
+    def errors(node: Node, code: str, outcomes: list[checks.Outcome]) -> list[str]:
+        """What keeps code from running: clingo's errors (once each), template errors, lint errors of a solution."""
+        found = []
+        for o in outcomes:
+            if o.status == checks.ERROR:
+                text = "\n".join([o.reason, *o.details])
+                if text not in found:
+                    found.append(text)
+        found += [i.text for i in lint.solution_errors(node, code)]
+        return found
+
+    # ---------------------------------------------------------------- subproblems and examples
+    def decompose(self, node: Node, hint: str = "") -> Report:
+        report = Report(node, "decompose")
+        name = self.conversation_file(node, "decompose")
+        conversation = Conversation()
+        self.note(f"decompose {node.template_name}")
+        text = context.prompt("decompose", context=context.describe(node), templates=context.catalogue(node),
+                              hint=context.hint_text(hint))
+        try:
+            answer = self.ask(conversation, text, DECOMPOSITION, "decompose")
+            for retry in range(self.fixes + 1):
+                problems = self.decomposition_problems(node, answer)
+                if not problems or retry == self.fixes:
+                    break
+                report.lines.append(f"the decomposition has {len(problems)} problems; asking again")
+                answer = self.ask(conversation, "That decomposition cannot be written as it is:\n" +
+                                  "\n".join(f"- {p}" for p in problems) + "\nAnswer again, all of it, fixed.",
+                                  DECOMPOSITION, "decompose")
+            problems = self.decomposition_problems(node, answer)
+            report.reason = str(answer.get("reason", "")).strip()
+            existing = {c.path.name for c in node.children}
+            for sub in answer.get("subproblems", []):
+                sub_problems = [p for p in problems if p.startswith(f"{sub.get('name')}:")]
+                if sub.get("name") in existing:
+                    report.lines.append(f"{sub['name']}: exists already, kept as it is")
+                    continue
+                if sub_problems:
+                    report.lines += [f"not written: {p}" for p in sub_problems]
+                    continue
+                child = init(node.path / "sub" / sub["name"], sub["title"].strip() or sub["name"],
+                             sub["input"], sub["output"], sub["description"])
+                written = self.write_examples(child, sub["examples"])
+                report.created.append(child)
+                report.lines.append(f"{child.template_name}: {written} examples")
+            if report.created:
+                node.log(f"## Decomposition into {', '.join(c.path.name for c in report.created)}\n"
+                         f"{report.reason}\n\nPlan: {str(answer.get('plan', '')).strip()}")
+        finally:
+            self.save(node, name, conversation)
+        return report
+
+    @staticmethod
+    def decomposition_problems(node: Node, answer: dict) -> list[str]:
+        problems = []
+        names = set()
+        for sub in answer.get("subproblems", []):
+            n = str(sub.get("name", ""))
+            if not NAME.match(n):
+                problems.append(f"{n or '(no name)'}: the name must be lowercase letters, digits and _")
+            if n in names:
+                problems.append(f"{n}: two subproblems with this name")
+            names.add(n)
+            for key in ("input", "output"):
+                for s in sub.get(key, []):
+                    try:
+                        asp.signature(s)
+                    except ValueError as e:
+                        problems.append(f"{n}: {key}: {e}")
+            problems += [f"{n}: {p}" for p in Agent.example_problems(sub.get("examples", []))]
+        if not answer.get("subproblems"):
+            problems.append("no subproblems")
+        return problems
+
+    @staticmethod
+    def example_problems(examples: list[dict]) -> list[str]:
+        problems = []
+        for e in examples:
+            name = str(e.get("name", ""))
+            if not NAME.match(name):
+                problems.append(f"example {name or '(no name)'}: the name must be lowercase letters, digits and _")
+            try:
+                asp.parse_atoms(str(e.get("input", "")))
+                for key in ("contains", "rejects", "all"):
+                    for output in e.get("expect", {}).get(key) or []:
+                        asp.parse_atoms(output)
+                for key in ("brave", "cautious", "never"):
+                    asp.parse_atoms(str(e.get("expect", {}).get(key) or ""))
+            except ValueError as error:
+                problems.append(f"example {name}: {error}")
+            expect = expectations(e.get("expect", {}))
+            if not expect:
+                problems.append(f"example {name}: no expectations")
+                continue
+            try:
+                spec = checks.spec_of_data(expect)
+            except ValueError as error:
+                problems.append(f"example {name}: {error}")
+                continue
+            problems += [f"example {name}: expectations that contradict each other: {c}" for c in checks.contradictions(spec)]
+        return problems
+
+    @staticmethod
+    def broken_examples(node: Node) -> set[str]:
+        """The examples of node with errors (lint): the only ones an action may write again."""
+        return {i.where.split("/", 1)[1].split(".")[0].split(" ")[0] for i in lint.lint(node)
+                if i.level == lint.ERROR and i.where.startswith(f"{EXAMPLES}/")}
+
+    @staticmethod
+    def write_examples(node: Node, examples: list[dict]) -> int:
+        """Writes the examples that are well formed and whose name is new, or names an example with errors (it is
+        replaced); returns how many."""
+        folder = node.path / EXAMPLES
+        folder.mkdir(exist_ok=True)
+        broken = Agent.broken_examples(node)
+        written = 0
+        for e in examples:
+            name = str(e.get("name", ""))
+            if Agent.example_problems([e]) or ((folder / f"{name}.in.lp").exists() and name not in broken):
+                continue
+            (folder / f"{name}.in.lp").write_text(str(e["input"]).strip() + "\n")
+            (folder / f"{name}.expect.yaml").write_text(yaml.safe_dump(expectations(e["expect"]), sort_keys=False))
+            written += 1
+        return written
+
+    def examples(self, node: Node, hint: str = "") -> Report:
+        report = Report(node, "examples")
+        name = self.conversation_file(node, "examples")
+        conversation = Conversation()
+        self.note(f"examples for {node.template_name}")
+        try:
+            answer = self.ask(conversation, context.prompt("examples", context=context.describe(node),
+                                                           hint=context.hint_text(hint)), EXAMPLES_SCHEMA, "examples")
+            report.reason = str(answer.get("reason", "")).strip()
+            given = answer.get("examples", [])
+            report.lines += Agent.example_problems(given)
+            written = self.write_examples(node, given)
+            report.lines.append(f"{written} new examples of {len(given)}")
+            if written:
+                node.log(f"## New examples ({written})\n{report.reason}")
+        finally:
+            self.save(node, name, conversation)
+        return report
+
+    # ---------------------------------------------------------------- the choice
+    REVIEWED = "## Reviewed attempt {}"  # in attempts.md: its untested constraints were looked at
+
+    @staticmethod
+    def to_review(node: Node) -> list[str]:
+        """The constraints no example tests, of a solved node whose current attempt was not reviewed yet."""
+        now = attempts.sync(node)  # a hand-written solution becomes an attempt first
+        if now is None or Agent.REVIEWED.format(now.number) in node.attempts:
+            return []
+        return mutants.untested_cached(node)
+
+    @staticmethod
+    def solved(node: Node) -> bool:
+        return checks.status(node) == "solved" and not [i for i in lint.lint(node) if i.level == lint.ERROR]
+
+    @staticmethod
+    def choices(node: Node) -> list[str]:
+        """The actions that make sense now; "child:<name>" works on a subproblem that is not solved, or whose
+        untested constraints were not reviewed."""
+        if Agent.solved(node):
+            return ["done", "examples"] if Agent.to_review(node) else ["done"]
+        found = []
+        pending = [c for c in node.children if not Agent.solved(c) or Agent.to_review(c)]
+        if node.children:
+            found += [f"child:{c.path.name}" for c in pending] or ["compose"]
+            if node.solution is not None:
+                found.append("refine")
+        else:
+            found.append("encode" if node.solution is None else "refine")
+            if node.solution is not None:
+                found.append("encode")
+        found += ["decompose", "examples"]
+        return found
+
+    def decide(self, node: Node, hint: str = "") -> Decision:
+        choices = self.choices(node)
+        if choices == ["done"]:
+            return Decision("done", "it passes all its examples")
+        name = self.conversation_file(node, "decide")
+        conversation = Conversation()
+        schema = {"type": "object", "required": ["reason", "action", "hint"], "properties": {
+            "reason": {"type": "string"}, "action": {"type": "string", "enum": choices}, "hint": {"type": "string"}}}
+        self.note(f"deciding the next step on {node.template_name}")
+        try:
+            answer = self.ask(conversation, context.prompt("decide", context=context.describe(node),
+                                                           choices="\n".join(f"- {c}" for c in choices),
+                                                           hint=context.hint_text(hint)), schema, "decide")
+        finally:
+            self.save(node, name, conversation)
+        action = answer.get("action") if answer.get("action") in choices else choices[0]
+        child = ""
+        if action.startswith("child:"):
+            action, child = "child", action.split(":", 1)[1]
+        return Decision(action, str(answer.get("reason", "")).strip(), str(answer.get("hint", "")).strip(), child)
+
+    def step(self, node: Node, hint: str = "") -> Report:
+        """One step: decide, then do it (on a subproblem, for "child": a step there)."""
+        review = self.to_review(node) if self.solved(node) else []
+        decision = self.decide(node, hint)
+        report = Report(node, "step", decision.reason, [f"chose {decision.action}" +
+                                                         (f" {decision.child}" if decision.child else "")])
+        if review:  # looked at once per attempt, whatever was chosen
+            now = attempts.current(node)
+            node.log(f"{self.REVIEWED.format(now.number)}: {decision.action}\n{decision.reason}\n\nUntested:\n"
+                     + "\n".join(f"- `{c}`" for c in review))
+        if decision.action == "done":
+            return report
+        if decision.action == "child":  # the user's hint was for this node: the subproblem gets the model's
+            report.then = self.step(Node(node.path / "sub" / decision.child), decision.hint)
+        else:
+            report.then = getattr(self, decision.action)(node, "\n".join(h for h in (hint, decision.hint) if h))
+        return report

@@ -1,0 +1,220 @@
+"""The expectations of an example (tiger/checks.py), each one passing and failing."""
+
+import pytest
+import yaml
+
+from tiger import checks, templates
+from tiger.node import Node, init
+
+CHOICE = "{ a(1..3) }.\n"  # 8 answer sets on a/1
+OPTIMIZE = "{ a(1..3) }.\n:- not a(1), not a(2).\n:~ a(X). [X@1,X]\n"  # optimum 1: {a(1)}
+
+
+def node(tmp_path, solution: str, outputs=("a/1",), inputs=("p/1",)) -> Node:
+    n = init(tmp_path / "n", "N", list(inputs), list(outputs))
+    n.write_solution(solution)
+    return n
+
+
+def example(n: Node, name: str = "e", facts: str = "p(1).", **expect):
+    folder = n.path / "examples"
+    (folder / f"{name}.in.lp").write_text(facts + "\n")
+    if expect:
+        (folder / f"{name}.expect.yaml").write_text(yaml.safe_dump(expect))
+    return next(e for e in n.examples if e.name == name)
+
+
+def outcome(n: Node, name: str = "e") -> checks.Outcome:
+    return checks.check(n, next(e for e in n.examples if e.name == name))
+
+
+def test_sat_and_unsat(tmp_path):
+    n = node(tmp_path, CHOICE + ":- p(2).\n")
+    example(n, "yes", "p(1).", sat=True)
+    example(n, "no", "p(2).", sat=False)
+    example(n, "wrong", "p(2).", sat=True)
+    assert outcome(n, "yes").ok and outcome(n, "no").ok
+    assert outcome(n, "wrong").reason == "expected an answer set, found none"
+    example(n, "wrong2", "p(1).", sat=False)
+    assert outcome(n, "wrong2").reason.startswith("expected no answer set; an answer set has:")
+
+
+def test_number_of_models_on_the_output(tmp_path):
+    n = node(tmp_path, CHOICE + "{ aux }.\n")  # 16 answer sets, 8 distinct outputs
+    example(n, "eight", models=8)
+    example(n, "range", models={"min": 2, "max": 8})
+    example(n, "at_least", models={"min": 3})
+    example(n, "too_few", models=3)
+    example(n, "too_many", models={"max": 20, "min": 9})
+    assert outcome(n, "eight").ok and outcome(n, "range").ok and outcome(n, "at_least").ok
+    assert outcome(n, "too_few").reason == "expected 3 answer sets, found 4 or more"
+    assert outcome(n, "too_many").reason == "expected between 9 and 20 answer sets, found 8"
+
+
+def test_models_without_output_predicates(tmp_path):
+    n = node(tmp_path, ":- p(2).\n{ aux(1..3) }.\n", outputs=())
+    example(n, "accepted", "p(1).", models=1)
+    example(n, "refused", "p(2).", models=0)
+    assert outcome(n, "accepted").ok and outcome(n, "refused").ok
+
+
+def test_contains_and_rejects(tmp_path):
+    n = node(tmp_path, CHOICE + ":- a(3).\n")
+    example(n, "one", contains=["a(1). a(2)."], rejects=["a(3)."])
+    example(n, "some", contains=["a(1).", "", "a(2)."], rejects=["a(1). a(3).", "a(2). a(3)."])
+    example(n, "bad_contains", contains=["a(3)."])
+    example(n, "bad_rejects", rejects=["a(1)."])
+    assert outcome(n, "one").ok and outcome(n, "some").ok
+    o = outcome(n, "bad_contains")
+    assert o.status == checks.FAIL and o.reason.startswith("not an answer set: a(3).")
+    assert outcome(n, "bad_rejects").reason == "an answer set, expected to be rejected: a(1)."
+
+
+def test_all_answer_sets(tmp_path):
+    n = node(tmp_path, "{ a(1..2) }.\n:- not a(1), not a(2).\n")
+    example(n, "exact", all=["a(1).", "a(2).", "a(1). a(2)."])
+    example(n, "lacking", all=["a(1).", "a(2)."])
+    example(n, "extra", all=["a(1).", "a(2).", "a(1). a(2).", ""])
+    assert outcome(n, "exact").ok
+    assert outcome(n, "lacking").reason == "an answer set not expected: a(1). a(2)."
+    assert outcome(n, "extra").reason == "not an answer set: (empty)"
+
+
+def test_optimization(tmp_path):
+    n = node(tmp_path, OPTIMIZE)
+    example(n, "optimum", optimum=1, contains=["a(1)."], rejects=["a(2)."])  # a(2) is an answer set, not an optimal one
+    example(n, "levels", optimum=[1])
+    example(n, "only_optimal", models=1, all=["a(1)."], cautious="a(1).", never="a(2). a(3).")
+    example(n, "wrong_optimum", optimum=2)
+    example(n, "not_optimal", contains=["a(2)."])
+    assert outcome(n, "optimum").ok and outcome(n, "levels").ok and outcome(n, "only_optimal").ok
+    assert outcome(n, "wrong_optimum").reason == "expected optimum [2], found [1]"
+    assert outcome(n, "not_optimal").reason == "an answer set, but not optimal (cost [2], optimum [1]): a(2)."
+
+
+def test_optimum_without_optimization(tmp_path):
+    n = node(tmp_path, CHOICE)
+    example(n, optimum=0)
+    assert outcome(n).reason == "expected optimum [0], but the solution does not optimize"
+
+
+def test_brave_cautious_never(tmp_path):
+    n = node(tmp_path, "a(1).\n{ a(2) }.\n")
+    example(n, "ok", brave="a(1). a(2).", cautious="a(1).", never="a(3).")
+    example(n, "not_cautious", cautious="a(2).")
+    example(n, "not_brave", brave="a(3).")
+    example(n, "not_never", never="a(2).")
+    assert outcome(n, "ok").ok
+    assert outcome(n, "not_cautious").reason == "cautious: false in some answer set: a(2)."
+    assert outcome(n, "not_brave").reason == "brave: false in every answer set: a(3)."
+    assert outcome(n, "not_never").reason == "never: true in some answer set: a(2)."
+
+
+def test_every_problem_is_reported(tmp_path):
+    n = node(tmp_path, CHOICE)
+    example(n, sat=False, models=2)
+    o = outcome(n)
+    assert o.status == checks.FAIL and len(o.details) == 1 and "answer sets" in o.details[0]
+
+
+@pytest.mark.parametrize("files, error", [
+    ({"expect": {"sometimes": True}}, "unknown expectations ['sometimes']"),
+    ({"expect": {"models": -1}}, "models must be"),
+    ({"expect": {"contains": ["a(X)."]}}, "not a set of facts"),
+    ({"expect": {"rejects": "{ a(1) }."}}, "not a set of facts"),
+    ({"expect": {"sat": "yes"}}, "sat must be true or false"),
+    ({"expect": {"optimum": "low"}}, "optimum must be"),
+])
+def test_bad_examples_are_errors(tmp_path, files, error):
+    n = node(tmp_path, CHOICE)
+    example(n, **files.get("expect", {}))
+    o = outcome(n)
+    assert o.status == checks.ERROR and error in o.reason
+
+
+def test_skips(tmp_path):
+    n = node(tmp_path, CHOICE)
+    example(n)
+    assert outcome(n).status == checks.SKIP
+    assert checks.status(n) == "untested"
+
+
+def test_errors_and_timeouts(tmp_path):
+    n = node(tmp_path, "a(X) :- p(X)\n")
+    example(n, sat=True)
+    o = outcome(n)
+    assert o.status == checks.ERROR and "syntax error" in o.reason
+    n.write_solution("a(X) :- X = 1..100000000.\n")
+    example(n, sat=True, timeout=0.5)
+    assert outcome(n).status == checks.TIMEOUT
+
+
+def test_costs_of_two_templates_add_up(tmp_path):
+    root = init(tmp_path / "r", "R", ["p/1"], ["a/1"])
+    for name in ("x", "y"):  # both penalize the tuple (1)
+        sub = init(root.path / "sub" / name, name, ["a/1"], [])
+        sub.write_solution(":~ a(X). [1@1,X]\n")
+    root.write_solution('a(1).\n__apply_template__("tiger/x").\n__apply_template__("tiger/y").\n')
+    example(root, optimum=2)
+    assert outcome(root).ok, outcome(root).text()
+
+
+def test_helpers_are_renamed_by_arity(tmp_path):
+    root = init(tmp_path / "r", "R", [], [])
+    sub = init(root.path / "sub" / "s", "S", ["p/1"], ["q/1"])
+    sub.write_solution("p(X,X) :- p(X).\nq(X) :- p(X,_).\n")  # p/2 is a helper, p/1 the input
+    text = templates.template_of(sub)
+    assert "__p(X,X) :- p(X)." in text and "q(X) :- __p(X,_)." in text
+
+
+def test_errors_name_the_subproblem(tmp_path):
+    root = init(tmp_path / "r", "R", [], ["a/1"])
+    init(root.path / "sub" / "broken", "B", [], ["a/1"]).write_solution("a(1) :-\n")
+    root.write_solution('__apply_template__("tiger/broken").\n')
+    example(root, sat=True)
+    o = outcome(root)
+    assert o.status == checks.ERROR and "tiger/broken" in o.reason
+    root.write_solution('__apply_template__("tiger/missing").\n')  # the broken one is not applied: not looked at
+    o = outcome(root)
+    assert o.status == checks.ERROR and "expanding the templates of tiger" in o.reason
+    init(root.path / "sub" / "todo", "T", [], ["a/1"])
+    root.write_solution('__apply_template__("tiger/todo").\n')
+    assert "tiger/todo is applied, but it has no solution.lp yet" in outcome(root).reason
+
+
+def test_costs_of_each_application_add_up(tmp_path):
+    root = init(tmp_path / "r", "R", ["p/1"], ["a/1"])
+    init(root.path / "sub" / "x", "x", ["a/1"], []).write_solution(":~ a(X). [1@1,X]\n")
+    pair = init(root.path / "sub" / "pair", "pair", ["a/1"], [])  # applies x twice
+    pair.write_solution('__apply_template__("tiger/x").\n__apply_template__("tiger/x").\n')
+    root.write_solution('a(1).\n:~ a(X). [1@1,X]\n'  # its own, same tuple: once more
+                        '__apply_template__("tiger/x").\n__apply_template__("tiger/pair").\n')
+    example(root, optimum=4)
+    assert outcome(root).ok, outcome(root).text()
+
+
+@pytest.mark.parametrize("expect, contradiction", [
+    ({"sat": False, "contains": ["a(1)."]}, "sat: false"),
+    ({"all": ["a(1).", "a(2)."], "models": 3}, "all lists 2 answer sets, but models says 3"),
+    ({"all": ["a(1)."], "contains": ["a(2)."]}, "contains a(2)., which is not in all"),
+    ({"all": ["a(1)."], "never": "a(1)."}, "never a(1)"),
+    ({"contains": ["a(1).", "a(2)."], "cautious": "a(1)."}, "cautious a(1)"),
+    ({"contains": ["a(1)."], "rejects": ["a(1)."]}, "contains and rejects the same output"),
+])
+def test_contradictions(expect, contradiction):
+    found = checks.contradictions(checks.spec_of_data(expect))
+    assert len(found) == 1 and contradiction in found[0]
+
+
+def test_no_contradictions():
+    expect = {"all": ["a(1). b.", "a(2). b."], "models": 2, "contains": ["a(1). b."], "rejects": [""],
+              "cautious": "b.", "never": "a(3).", "brave": "a(2)."}
+    assert checks.contradictions(checks.spec_of_data(expect)) == []
+
+
+def test_pools_are_renamed_in_templates(tmp_path):
+    root = init(tmp_path / "r", "R", [], [])
+    sub = init(root.path / "sub" / "s", "S", ["p/1"], ["q/2"])
+    sub.write_solution("dir(u;d).\nq(X,D) :- p(X), dir(D).\n")
+    text = templates.template_of(sub)
+    assert "__dir(u;d)." in text or "__dir((u;d))." in text, text

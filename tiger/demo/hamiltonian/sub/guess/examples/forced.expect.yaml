@@ -1,0 +1,8 @@
+# node 2 can only go to 3, so 3 cannot be entered from 1: one answer set
+contains:
+  - "cycle(1,2). cycle(2,3). cycle(3,1)."
+rejects:
+  - "cycle(1,2). cycle(1,3). cycle(2,3). cycle(3,1)."
+models: 1
+cautious: "cycle(1,2). cycle(3,1)."
+never: "cycle(1,3)."

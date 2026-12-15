@@ -3,7 +3,12 @@ name = "tigerasp"
 version = "4.0.0"
 description = "An LLM agent that writes ASP encodings for clingo from the text of a combinatorial problem."
 authors = ["grillo"]
-package-mode = false  # plain scripts (chat.py, run.py, bench.py, debugger.py), not an installed package
+# chat.py, run.py, bench.py, debugger.py stay plain scripts; only tiger/ (the proposal, v5) is installed as a package,
+# for its command: poetry install, then tiger --help (typer and rich, which it uses, come with dumbo-asp)
+packages = [{ include = "tiger" }]
+
+[tool.poetry.scripts]
+tiger = "tiger.cli:app"
 
 [tool.poetry.dependencies]
 python = "^3.12"
@@ -23,3 +28,7 @@ sympy = "^1.14"
 [tool.poetry.group.dev.dependencies]
 pytest = "^9.0"
 pyflakes = "^4.0"
+
+[build-system]
+requires = ["poetry-core>=2.0"]
+build-backend = "poetry.core.masonry.api"

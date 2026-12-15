@@ -3,3 +3,5 @@ results/
 __pycache__/
 .pytest_cache/
 cache/
+# tiger: the LLM exchanges of a node (heavy); everything else of a problem folder goes in git
+**/conversations/

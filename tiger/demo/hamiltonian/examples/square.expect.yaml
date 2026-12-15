@@ -1,0 +1,7 @@
+# the cycle in both directions, and nothing else (two separate loops are rejected)
+models: 2
+all:
+  - "cycle(1,2). cycle(2,3). cycle(3,4). cycle(4,1)."
+  - "cycle(1,4). cycle(4,3). cycle(3,2). cycle(2,1)."
+rejects:
+  - "cycle(1,2). cycle(2,1). cycle(3,4). cycle(4,3)."

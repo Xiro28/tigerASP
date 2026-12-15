@@ -1,0 +1,180 @@
+"""A node: the folder of a problem or of a subproblem. Every node has the same layout:
+
+    problem.md          the text of the problem; front matter with its interface:
+                            ---
+                            input: [node/1, edge/2]
+                            output: [cycle/2]
+                            ---
+    examples/NAME.in.lp         input facts
+    examples/NAME.expect.yaml   what the solution must do on them (tiger/checks.py): sat, models, contains,
+                                rejects, all, optimum, brave, cautious, never, timeout
+    holdout/                the same, never shown to the agent: checked by `tiger check` and `tiger test`, to see
+                            whether a solution generalizes beyond the examples it was written for
+    solution.lp         the current candidate encoding (optional); it may apply the templates of its subproblems,
+                        __apply_template__("tiger/<name>", ...), the ones of dumbo-asp ("@dumbo/...") and of the library
+    attempts/NNN/       every code tried, with its results (tiger/attempts.py); solution.lp is the best one
+    attempts.md         the log: one entry per attempt, decomposition, new examples (written by tiger)
+    conversations/      the LLM exchanges of the agent (not in git)
+    sub/<name>/         a subproblem, with the same layout (its own sub/ for its subproblems)
+
+The root of a tree is the node that is not inside the sub/ folder of another node. A node's template is named after
+the names of the subproblems from the root: tiger/<name>/<name>.
+"""
+
+from dataclasses import dataclass
+from functools import cached_property
+from pathlib import Path
+
+import yaml
+
+PROBLEM = "problem.md"
+SOLUTION = "solution.lp"
+ATTEMPTS = "attempts.md"
+EXAMPLES = "examples"
+HOLDOUT = "holdout"
+SUB = "sub"  # subproblems: sub/<name>/, each one a node
+LIBRARY = "library"  # at the root: promoted templates, one per file
+
+
+@dataclass(frozen=True)
+class Example:
+    name: str
+    input: Path  # NAME.in.lp
+    expect: Path | None  # NAME.expect.yaml
+
+
+class Node:
+    def __init__(self, path: Path | str):
+        self.path = Path(path).resolve()
+        if not (self.path / PROBLEM).exists():
+            raise FileNotFoundError(f"{self.path} has no {PROBLEM}")
+
+    def __repr__(self) -> str:
+        return f"Node({self.path})"
+
+    def __eq__(self, other) -> bool:
+        return isinstance(other, Node) and other.path == self.path
+
+    def __hash__(self) -> int:
+        return hash(self.path)
+
+    # ---------------------------------------------------------------- problem.md
+    @cached_property
+    def _front(self) -> tuple[dict, str]:
+        text = (self.path / PROBLEM).read_text()
+        if text.startswith("---"):
+            _, front, body = text.split("---", 2)
+            return yaml.safe_load(front) or {}, body.lstrip()
+        return {}, text
+
+    @property
+    def meta(self) -> dict:
+        return self._front[0]
+
+    @property
+    def description(self) -> str:
+        return self._front[1]
+
+    @property
+    def title(self) -> str:
+        for line in self.description.splitlines():
+            if line.startswith("#"):
+                return line.lstrip("#").strip()
+        return self.path.name
+
+    @property
+    def inputs(self) -> list[str]:
+        return list(self.meta.get("input") or [])
+
+    @property
+    def outputs(self) -> list[str]:
+        return list(self.meta.get("output") or [])
+
+    # ---------------------------------------------------------------- files
+    @property
+    def solution(self) -> str | None:
+        file = self.path / SOLUTION
+        return file.read_text() if file.exists() else None
+
+    def write_solution(self, code: str) -> None:
+        (self.path / SOLUTION).write_text(code if code.endswith("\n") else code + "\n")
+
+    @property
+    def attempts(self) -> str:
+        file = self.path / ATTEMPTS
+        return file.read_text() if file.exists() else ""
+
+    def log(self, text: str) -> None:
+        with (self.path / ATTEMPTS).open("a") as f:
+            f.write(text.rstrip() + "\n\n")
+
+    @property
+    def examples(self) -> list[Example]:
+        return self._examples_in(EXAMPLES)
+
+    @property
+    def holdout(self) -> list[Example]:
+        return self._examples_in(HOLDOUT)
+
+    def _examples_in(self, name: str) -> list[Example]:
+        folder = self.path / name
+        found = []
+        for file in sorted(folder.glob("*.in.lp")):
+            name = file.name.removesuffix(".in.lp")
+            expect = folder / f"{name}.expect.yaml"
+            found.append(Example(name, file, expect if expect.exists() else None))
+        return found
+
+    # ---------------------------------------------------------------- the tree
+    @property
+    def parent(self) -> "Node | None":
+        """The node whose sub/ folder holds this one."""
+        if self.path.parent.name != SUB:
+            return None
+        up = self.path.parent.parent
+        return Node(up) if (up / PROBLEM).exists() else None
+
+    @property
+    def root(self) -> "Node":
+        node = self
+        while (up := node.parent) is not None:
+            node = up
+        return node
+
+    @property
+    def children(self) -> list["Node"]:
+        folder = self.path / SUB
+        if not folder.is_dir():
+            return []
+        return [Node(d) for d in sorted(folder.iterdir()) if d.is_dir() and (d / PROBLEM).exists()]
+
+    def descendants(self) -> list["Node"]:
+        """Every node below this one, deepest first (the order their templates must be defined in)."""
+        found = []
+        for child in self.children:
+            found += child.descendants() + [child]
+        return found
+
+    @property
+    def template_name(self) -> str:
+        """tiger/<name>/<name>/...: the names of the subproblems from the root (sub/ left out); the root is tiger."""
+        names = []
+        node = self
+        while (up := node.parent) is not None:
+            names.append(node.path.name)
+            node = up
+        return "/".join(["tiger", *reversed(names)])
+
+    @property
+    def library(self) -> Path:
+        return self.root.path / LIBRARY
+
+
+def init(path: Path, title: str, inputs: list[str], outputs: list[str], text: str = "") -> Node:
+    """A new node with a problem.md skeleton and an empty examples folder."""
+    path.mkdir(parents=True, exist_ok=True)
+    (path / EXAMPLES).mkdir(exist_ok=True)
+    front = yaml.safe_dump({"input": inputs, "output": outputs}, default_flow_style=None, sort_keys=False)
+    body = text or "Describe the problem here: what is given (input facts) and what must be computed (output atoms)."
+    (path / PROBLEM).write_text(f"---\n{front}---\n# {title}\n\n{body.strip()}\n")
+    return Node(path)
