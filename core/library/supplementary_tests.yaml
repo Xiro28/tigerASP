@@ -1,0 +1,365 @@
+# Tests of the supplementary templates (core/library/supplementary.yaml), written for tigerASP (2026-12-13): facts on the
+# template's own predicates, and ALL the answer sets it must have on them, shown on its outputs ([] none, [""] one
+# without output atoms; optimal ones when it optimizes), worked out by hand from the description of the template.
+
+- template: assign exactly one value
+  case: "two elements, two values: every combination"
+  facts: element(a). element(b). value(1). value(2).
+  answers: ["assign(a,1) assign(b,1)", "assign(a,1) assign(b,2)", "assign(a,2) assign(b,1)", "assign(a,2) assign(b,2)"]
+
+- template: assign distinct values
+  case: "two elements, three values: the injective assignments"
+  facts: element(a). element(b). value(1). value(2). value(3).
+  answers: ["assign(a,1) assign(b,2)", "assign(a,1) assign(b,3)", "assign(a,2) assign(b,1)", "assign(a,2) assign(b,3)",
+            "assign(a,3) assign(b,1)", "assign(a,3) assign(b,2)"]
+
+- template: assign distinct values
+  case: "more elements than values: none"
+  facts: element(a). element(b). value(1).
+  answers: []
+
+- template: bijection
+  case: "two elements, two positions"
+  facts: element(a). element(b). position(1). position(2).
+  answers: ["assign(a,1) assign(b,2)", "assign(a,2) assign(b,1)"]
+
+- template: bijection
+  case: "not as many positions as elements: none"
+  facts: element(a). element(b). position(1). position(2). position(3).
+  answers: []
+
+- template: subset with bounded size
+  case: "exactly one of three"
+  facts: element(a). element(b). element(c). min_size(1). max_size(1).
+  answers: ["chosen(a)", "chosen(b)", "chosen(c)"]
+
+- template: subset with bounded size
+  case: "no bounds: every subset, the empty one too"
+  facts: element(a). element(b).
+  answers: ["", "chosen(a)", "chosen(b)", "chosen(a) chosen(b)"]
+
+- template: order respecting precedences
+  case: "a before b among three"
+  facts: element(a). element(b). element(c). before(a,b).
+  answers: ["position(a,1) position(b,2) position(c,3)", "position(a,1) position(c,2) position(b,3)",
+            "position(c,1) position(a,2) position(b,3)"]
+
+- template: order respecting precedences
+  case: "a cycle of precedences: none"
+  facts: element(a). element(b). before(a,b). before(b,a).
+  answers: []
+
+- template: graph colouring
+  case: "two linked nodes, two colours"
+  facts: node(1). node(2). link(1,2). colour(r). colour(g).
+  answers: ["coloured(1,r) coloured(2,g)", "coloured(1,g) coloured(2,r)"]
+
+- template: graph colouring
+  case: "a triangle with two colours: none"
+  facts: node(1). node(2). node(3). link(1,2). link(2,3). link(1,3). colour(r). colour(g).
+  answers: []
+
+- template: hamiltonian cycle
+  case: "a complete directed triangle: its two cycles"
+  facts: node(1). node(2). node(3). link(1,2). link(2,1). link(2,3). link(3,2). link(1,3). link(3,1).
+  answers: ["cycle(1,2) cycle(2,3) cycle(3,1)", "cycle(1,3) cycle(3,2) cycle(2,1)"]
+
+- template: hamiltonian cycle
+  case: "two separate pairs: no single cycle"
+  facts: node(1). node(2). node(3). node(4). link(1,2). link(2,1). link(3,4). link(4,3).
+  answers: []
+
+- template: hamiltonian path
+  case: "a chain and a shortcut: only the chain visits all"
+  facts: node(1). node(2). node(3). link(1,2). link(2,3). link(1,3).
+  answers: ["first(1) path(1,2) path(2,3)"]
+
+- template: hamiltonian path
+  case: "one node: the path is the node alone"
+  facts: node(1).
+  answers: ["first(1)"]
+
+- template: independent set
+  case: "a path of three nodes"
+  facts: node(1). node(2). node(3). link(1,2). link(2,3).
+  answers: ["", "independent(1)", "independent(2)", "independent(3)", "independent(1) independent(3)"]
+
+- template: vertex cover
+  case: "one link"
+  facts: node(1). node(2). link(1,2).
+  answers: ["cover(1)", "cover(2)", "cover(1) cover(2)"]
+
+- template: clique
+  case: "a path of three nodes, links in one direction"
+  facts: node(1). node(2). node(3). link(1,2). link(2,3).
+  answers: ["", "clique(1)", "clique(2)", "clique(3)", "clique(1) clique(2)", "clique(2) clique(3)"]
+
+- template: matching
+  case: "a path of three nodes: the two links share node 2"
+  facts: node(1). node(2). node(3). link(1,2). link(2,3).
+  answers: ["", "matched(1,2)", "matched(2,3)"]
+
+- template: distances from the start
+  case: "a chain and a shortcut; a node not reached"
+  facts: node(1). node(2). node(3). node(4). link(1,2). link(2,3). link(1,3). start(1).
+  answers: ["distance(1,0) distance(2,1) distance(3,1)"]
+
+- template: grid adjacency (4 neighbours)
+  case: "a 1x3 row"
+  facts: grid(1,1). grid(1,2). grid(1,3).
+  answers: ["adjacent((1,1),(1,2)) adjacent((1,2),(1,1)) adjacent((1,2),(1,3)) adjacent((1,3),(1,2))"]
+
+- template: grid adjacency (8 neighbours)
+  case: "a 2x2 grid: every two cells are neighbours"
+  facts: grid(1,1). grid(1,2). grid(2,1). grid(2,2).
+  answers: ["adjacent((1,1),(1,2)) adjacent((1,1),(2,1)) adjacent((1,1),(2,2)) adjacent((1,2),(1,1)) adjacent((1,2),(2,1))
+             adjacent((1,2),(2,2)) adjacent((2,1),(1,1)) adjacent((2,1),(1,2)) adjacent((2,1),(2,2)) adjacent((2,2),(1,1))
+             adjacent((2,2),(1,2)) adjacent((2,2),(2,1))"]
+
+- template: one action per step
+  case: "two actions, two steps"
+  facts: action(a). action(b). horizon(2).
+  answers: ["step(1) step(2) occurs(a,1) occurs(a,2)", "step(1) step(2) occurs(a,1) occurs(b,2)",
+            "step(1) step(2) occurs(b,1) occurs(a,2)", "step(1) step(2) occurs(b,1) occurs(b,2)"]
+
+- template: STRIPS state transition
+  case: "one action moves p to q, and the goal q holds at the horizon"
+  facts: horizon(1). init(p). occurs(a,1). pre(a,p). add(a,q). del(a,p). goal(q).
+  answers: ["holds(p,0) holds(q,1)"]
+
+- template: STRIPS state transition
+  case: "inertia: an action that touches nothing else keeps r"
+  facts: horizon(2). init(r). occurs(b,1). occurs(b,2). add(b,s).
+  answers: ["holds(r,0) holds(r,1) holds(s,1) holds(r,2) holds(s,2)"]
+
+- template: STRIPS state transition
+  case: "a precondition that does not hold: none"
+  facts: horizon(1). occurs(a,1). pre(a,p). add(a,q).
+  answers: []
+
+- template: knapsack
+  case: "capacity 5: a and b give the most value"
+  facts: weight(a,2). weight(b,3). weight(c,4). value(a,3). value(b,4). value(c,5). capacity(5).
+  answers: ["chosen(a) chosen(b)"]
+
+- template: bin packing
+  case: "a fits with neither b nor c"
+  facts: size(a,3). size(b,2). size(c,2). bin(1). bin(2). capacity(4).
+  answers: ["in_bin(a,1) in_bin(b,2) in_bin(c,2)", "in_bin(a,2) in_bin(b,1) in_bin(c,1)"]
+
+- template: minimum set cover
+  case: "two sets are needed, in three ways"
+  facts: element(1). element(2). element(3). member(s1,1). member(s1,2). member(s2,2). member(s2,3). member(s3,3). member(s4,1).
+  answers: ["selected(s1) selected(s2)", "selected(s1) selected(s3)", "selected(s2) selected(s4)"]
+
+- template: no overlap on one resource
+  case: "two tasks of one time unit in a horizon of 2"
+  facts: duration(a,1). duration(b,1). horizon(2).
+  answers: ["starts_at(a,0) starts_at(b,1)", "starts_at(a,1) starts_at(b,0)"]
+
+# ---------------------------------------------------------------- the modules (2026-12-14)
+
+- template: at most one element per value
+  case: "two elements on one value: none"
+  facts: value(1). value(2). assign(a,1). assign(b,1).
+  answers: []
+
+- template: at most one element per value
+  case: "different values, one left unused"
+  facts: value(1). value(2). value(3). assign(a,1). assign(b,2).
+  answers: [""]
+
+- template: exactly one element per value
+  case: "a value left unused: none"
+  facts: value(1). value(2). assign(a,1).
+  answers: []
+
+- template: exactly one element per value
+  case: "every value used once"
+  facts: value(1). value(2). assign(a,2). assign(b,1).
+  answers: [""]
+
+- template: choose a subset
+  case: "two elements: every subset"
+  facts: element(a). element(b).
+  answers: ["", "chosen(a)", "chosen(b)", "chosen(a) chosen(b)"]
+
+- template: count bounds
+  case: "two chosen, at most one: none"
+  facts: chosen(a). chosen(b). max_size(1).
+  answers: []
+
+- template: count bounds
+  case: "two chosen, between one and two"
+  facts: chosen(a). chosen(b). min_size(1). max_size(2).
+  answers: [""]
+
+- template: positions for the elements
+  case: "three elements"
+  facts: element(a). element(b). element(c).
+  answers: ["slot(1) slot(2) slot(3)"]
+
+- template: precedences respected
+  case: "b before a, but a comes first: none"
+  facts: before(b,a). position(a,1). position(b,2).
+  answers: []
+
+- template: precedences respected
+  case: "a before b, and a comes first"
+  facts: before(a,b). position(a,1). position(b,2).
+  answers: [""]
+
+- template: one successor and one predecessor
+  case: "a triangle with links both ways: its two cycles"
+  facts: node(1). node(2). node(3). link(1,2). link(2,1). link(2,3). link(3,2). link(1,3). link(3,1).
+  answers: ["next(1,2) next(2,3) next(3,1)", "next(1,3) next(3,2) next(2,1)"]
+
+- template: one successor and one predecessor
+  case: "two pairs: one cycle each, the links to a node outside the nodes ignored"
+  facts: node(1). node(2). node(3). node(4). link(1,2). link(2,1). link(3,4). link(4,3). link(1,5). link(5,1).
+  answers: ["next(1,2) next(2,1) next(3,4) next(4,3)"]
+
+- template: at most one successor and one predecessor
+  case: "a chain of three: the parts that do not branch"
+  facts: node(1). node(2). node(3). link(1,2). link(2,3).
+  answers: ["", "next(1,2)", "next(2,3)", "next(1,2) next(2,3)"]
+
+- template: at most one successor and one predecessor
+  case: "two links out of 1: never both"
+  facts: node(1). node(2). node(3). link(1,2). link(1,3).
+  answers: ["", "next(1,2)", "next(1,3)"]
+
+- template: single first node
+  case: "a chain: its first node"
+  facts: node(1). node(2). node(3). next(1,2). next(2,3).
+  answers: ["first(1)"]
+
+- template: single first node
+  case: "two separate chains: two first nodes, none"
+  facts: node(1). node(2). node(3). node(4). next(1,2). next(3,4).
+  answers: []
+
+- template: reachability
+  case: "a chain from 1, and a node not reached"
+  facts: start(1). link(1,2). link(2,3). link(4,1).
+  answers: ["reach(1) reach(2) reach(3)"]
+
+- template: every node reached
+  case: "a node not reached: none"
+  facts: node(1). node(2). reach(1).
+  answers: []
+
+- template: every node reached
+  case: "every node reached"
+  facts: node(1). node(2). reach(1). reach(2).
+  answers: [""]
+
+- template: time steps
+  case: "a horizon of 2"
+  facts: horizon(2).
+  answers: ["time(0) time(1) time(2) step(1) step(2)"]
+
+- template: initial state
+  case: "two initial fluents"
+  facts: init(p). init(q).
+  answers: ["holds(p,0) holds(q,0)"]
+
+- template: action effects
+  case: "an action that adds q and deletes p at step 1"
+  facts: occurs(a,1). add(a,q). del(a,p).
+  answers: ["holds(q,1) deleted(p,1)"]
+
+- template: inertia
+  case: "p holds at 0 and is deleted at 2"
+  facts: holds(p,0). time(0). time(1). time(2). time(3). deleted(p,2).
+  answers: ["holds(p,0) holds(p,1)"]
+
+- template: preconditions
+  case: "a precondition that does not hold: none"
+  facts: occurs(a,1). pre(a,p).
+  answers: []
+
+- template: preconditions
+  case: "the precondition holds the time before"
+  facts: occurs(a,1). pre(a,p). holds(p,0).
+  answers: [""]
+
+- template: goal at the horizon
+  case: "the goal holds before the horizon only: none"
+  facts: goal(q). horizon(2). holds(q,1).
+  answers: []
+
+- template: goal at the horizon
+  case: "the goal holds at the horizon"
+  facts: goal(q). horizon(2). holds(q,2).
+  answers: [""]
+
+- template: goal reached at some time
+  case: "every goal fluent holds first at time 2"
+  facts: time(0). time(1). time(2). time(3). goal(p). goal(q). holds(p,1). holds(p,2). holds(q,2). holds(p,3). holds(q,3).
+  answers: ["goal_time(2)"]
+
+- template: goal reached at some time
+  case: "the goal never holds: none"
+  facts: time(0). time(1). goal(q). holds(p,1).
+  answers: []
+
+- template: STRIPS reaching the goal at some time
+  case: "the goal q holds from step 1 on, the horizon is 2"
+  facts: horizon(2). init(p). occurs(a,1). occurs(b,2). pre(a,p). add(a,q). del(a,p). add(b,r). goal(q).
+  answers: ["holds(p,0) holds(q,1) holds(q,2) holds(r,2) goal_time(1)"]
+
+- template: sum within capacity
+  case: "chosen weights 2 + 3 over a capacity of 4: none"
+  facts: chosen(a). chosen(b). weight(a,2). weight(b,3). capacity(4).
+  answers: []
+
+- template: sum within capacity
+  case: "chosen weights 2 + 3 within a capacity of 5"
+  facts: chosen(a). chosen(b). weight(a,2). weight(b,3). capacity(5).
+  answers: [""]
+
+- template: maximize the value
+  case: "the chosen items are given: their one answer set"
+  facts: chosen(a). value(a,3). value(b,4).
+  answers: [""]
+
+- template: capacity per bin
+  case: "sizes 3 + 2 in a bin of capacity 4: none"
+  facts: bin(1). capacity(4). size(a,3). size(b,2). in_bin(a,1). in_bin(b,1).
+  answers: []
+
+- template: capacity per bin
+  case: "one item per bin"
+  facts: bin(1). bin(2). capacity(4). size(a,3). size(b,2). in_bin(a,1). in_bin(b,2).
+  answers: [""]
+
+- template: cover every element
+  case: "the selected sets cover every element"
+  facts: element(1). element(2). member(s1,1). member(s2,2). selected(s1). selected(s2).
+  answers: ["covered(1) covered(2)"]
+
+- template: cover every element
+  case: "an element no selected set has: none"
+  facts: element(1). element(2). member(s1,1). member(s2,2). selected(s1).
+  answers: []
+
+- template: as few as possible
+  case: "the selected items are given: their one answer set"
+  facts: selected(a). selected(b).
+  answers: [""]
+
+- template: start times within the horizon
+  case: "a task of 2 time units in a horizon of 3"
+  facts: duration(a,2). horizon(3).
+  answers: ["starts_at(a,0)", "starts_at(a,1)"]
+
+- template: no two tasks overlap
+  case: "two tasks of 2 starting at 0 and 1: none"
+  facts: duration(a,2). duration(b,2). starts_at(a,0). starts_at(b,1).
+  answers: []
+
+- template: no two tasks overlap
+  case: "one after the other"
+  facts: duration(a,2). duration(b,2). starts_at(a,0). starts_at(b,2).
+  answers: [""]

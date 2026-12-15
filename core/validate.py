@@ -201,7 +201,7 @@ def expected_atoms(test: dict) -> list[str]:
 
 def template_pairs(code: str, name: str) -> dict[str, str]:
     """The renaming (template predicate -> name) of the __apply_template__ calls of a template in some code."""
-    calls = re.findall(rf'__apply_template__\(\s*"(?:@dumbo/)?{re.escape(name)}"(.*?)\)\s*\.', code, re.S)
+    calls = re.findall(rf'__apply_template__\(\s*"(?:@dumbo/|@lib/)?{re.escape(name)}"(.*?)\)\s*\.', code, re.S)
     return dict(pair for call in calls for pair in PAIR.findall(call))
 
 

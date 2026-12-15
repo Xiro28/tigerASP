@@ -25,12 +25,19 @@ _lock = threading.Lock()
 def catalogue(templates: list) -> str:
     """The templates as the decomposer sees them: name, description, and the predicates read and defined in the form
     of the template's code (assign((Row,Col),Value): 2 arguments, the first a pair)."""
-    return "\n".join(f'- "{t.name}": {t.description} Reads {written(t, t.inputs)}; defines {written(t, t.outputs)}.' for t in templates)
+    return "\n".join(f'- "{getattr(t, "call", t.name)}": {t.description} Reads {written(t, t.inputs)}; defines {written(t, t.outputs)}.'
+                     + made_of(t) for t in templates)
+
+
+def made_of(template) -> str:
+    """What a composite template applies: its modules, each a template that can be applied alone ("" for a module)."""
+    parts = getattr(template, "parts", [])
+    return f' Made of: {", ".join(parts)} (each can be applied alone).' if parts else ""
 
 
 def written(template, signatures: list[str]) -> str:
-    """Predicates as the template's code writes them."""
-    found = forms(template.code)
+    """Predicates as the template's code writes them (a composite's: its rules expanded)."""
+    found = forms(getattr(template, "rules", template.code))
     return ", ".join(found.get(s, s) for s in signatures) or "nothing"
 
 

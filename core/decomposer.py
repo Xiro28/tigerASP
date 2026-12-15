@@ -181,7 +181,7 @@ def templates_of(obj: dict) -> list[str]:
     """The template names of a subtask's json: "templates" (a list, or one name), or "template" (one name)."""
     given = obj.get("templates") or obj.get("template") or []
     given = given if isinstance(given, list) else [given]
-    return list(dict.fromkeys(str(t).strip().removeprefix("@dumbo/") for t in given if str(t).strip()))
+    return list(dict.fromkeys(str(t).strip().removeprefix("@dumbo/").removeprefix("@lib/") for t in given if str(t).strip()))
 
 
 def text_of(value) -> str:

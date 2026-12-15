@@ -72,7 +72,7 @@ def tagged(code: str, tag: str) -> str:
 
 
 def applied_templates(code: str) -> list[str]:
-    """The names of the templates an encoding applies, in order (tiger/S1, @dumbo/...)."""
+    """The names of the templates an encoding applies, in order (tiger/S1, @dumbo/..., @lib/...)."""
     return list(dict.fromkeys(CALL.findall(code)))
 
 
@@ -124,11 +124,23 @@ def unended_calls(code: str) -> str:
 
 def expanded_call(call: str, templates: dict[str, str]) -> tuple[str, str]:
     """One __apply_template__ call expanded by dumbo-asp, and why it cannot be ("" when it can)."""
+    from core.library import supplementary_definitions, supplementary_template  # here: core.library imports this file
     name = CALL.match(call).group(1)
-    if not name.startswith("@dumbo/") and name not in templates:
+    if name.startswith("@lib/"):
+        if (defined := supplementary_template(name)) is None:
+            return "", f"there is no template {name} in the library (search_templates shows them)"
+    elif not name.startswith("@dumbo/") and name not in templates:
         return "", f"there is no template {name} (the templates of the folder: {', '.join(templates) or 'none'})"
+    else:
+        defined = templates.get(name, "")
+        # a template of the folder may apply supplementary ones: dumbo-asp knows only its own, so they are defined first
+        nested = dict.fromkeys(re.findall(r'__apply_template__\(\s*"(@lib/[^"]+)"', defined))
+        missing = [n for n in nested if supplementary_template(n) is None]
+        if missing:
+            return "", f"{name} applies {', '.join(missing)}, which the library does not have (search_templates shows them)"
+        defined = (supplementary_definitions(list(nested)) or "") + defined
     try:
-        rules = DumboTemplate.expand_program(SymbolicProgram.parse(templates.get(name, "") + call), register_templates=False)
+        rules = DumboTemplate.expand_program(SymbolicProgram.parse(defined + call), register_templates=False)
     except Exception as e:  # noqa: BLE001 - what dumbo-asp says is an error of the encoding
         said = str(e).splitlines()[0][:300] if str(e) else type(e).__name__
         if "no nesting" in said:
@@ -167,5 +179,5 @@ def located(error: str, code: str, templates: dict[str, str]) -> tuple[str, list
 
 
 def origin_of(call: str) -> str:
-    """The origin of the rules of a call: S1 for tiger/S1, the library template's name for @dumbo/<name>."""
-    return CALL.match(call).group(1).removeprefix("tiger/").removeprefix("@dumbo/")
+    """The origin of the rules of a call: S1 for tiger/S1, the library template's name for @dumbo/<name> and @lib/<name>."""
+    return CALL.match(call).group(1).removeprefix("tiger/").removeprefix("@dumbo/").removeprefix("@lib/")

@@ -227,7 +227,7 @@ Why: in the run of 2026-12-06 with reasoning on every turn, most steps of ball_s
 | `echo` | a path, the whole text | written, or the reason it is refused |
 | `time` | an encoding file, an instance | `SAT: grounding 0.005 s, solving 0.002 s, 700 ground rules` |
 | `clingo` | code or a file, an optional instance | status, seconds, ground rules, clingo's messages, up to 3 answer sets (the optimal ones when the code optimizes) |
-| `search_templates` | keywords | the 8 library templates closest by embedding, prefixed `@dumbo/`, and how to adapt their arguments |
+| `search_templates` | keywords | the 8 library templates closest by embedding, named as they are applied (`@dumbo/...` or `@lib/...`), and how to adapt their arguments |
 | `think` | a question | the conclusions of a call with reasoning on the conversation so far |
 
 **Whole files.** `cat` gives a file whole, up to 20,000 characters (about 6,000 tokens). Only a large instance is longer: the largest of the benchmarks has 196,530 characters, the median 354. `cat` then gives its first lines, cut at a line, and says how long the file is:
@@ -306,7 +306,8 @@ The templates of the library, tested: a piece of the problem that one of them im
 again; your own rules connect it to the input and the output, and add what no template does.
 - "@dumbo/reflexive closure": Compute the reflexive closure (in `closure/2`) of the relation encoded by predicates
   `element/1` and `relation/2`. Reads element(X), relation(X,Y); defines closure(X,X).
-... (every template of the library: 30, about 1,800 tokens)
+... (every template of the library: 30 of dumbo-asp and 47 supplementary, about 5,100 tokens;
+   a composite one ends with "Made of: @lib/..., @lib/... (each can be applied alone).")
 
 A template whose predicates have other arguments than yours (...) still applies: rename its predicates to predicates
 of your own and write rules around the application that convert, ...
@@ -591,6 +592,21 @@ On robeep (v3n, qwen3.8:27b, 2026-12-10) the decomposer gave the template of one
 before any template is written: the decomposer has to give the step its own argument.
 
 **A wiring still broken is not fixed.** The subtasks named by the issues left after the retries are left out of the wiring at the head of the final encoding. The task of the final encoding lists them with their template, the renaming and adapters the decomposer meant, and the issues, and the model applies them itself. On hashi (v3o, 2026-12-10, with one retry) the adapters `between_h(R,C1,C2) :- island(R,C,_), C<C2, C1<C.` kept their unsafe variables, and every final encoding had them at its head. In version 1 (v52) robeep was 10/10 with the wiring written by the decomposer.
+
+**The library.** It holds dumbo-asp's 30 templates (`core/library/templates.yaml`, applied as `"@dumbo/<name>"`, with dumbo-asp's own tests) and, since 2026-12-13, 21 supplementary templates (`core/library/supplementary.yaml`, applied as `"@lib/<name>"`): common modelling patterns of ASP, each written in the generate-define-test style of its source and naming it (the Potassco guide, *Answer Set Solving in Practice*, Lifschitz's *Answer Set Programming*, the primer of Eiter, Ianni and Krennwallner, Gebser and Schaub in AI Magazine). They are assignments (exactly one value, distinct values, a bijection, a subset with bounded size, an order respecting precedences), graph patterns (colouring, Hamiltonian cycle and path, independent set, vertex cover, clique, matching, distances from a start), grid adjacency (4 and 8 neighbours), actions and change (one action per step, a STRIPS state transition with inertia and a goal at the horizon) and resources (knapsack, bin packing, minimum set cover, no overlap on one resource). Each has tests written by hand from its description (`core/library/supplementary_tests.yaml`: facts and all the answer sets, the optimal ones when it optimizes), which a subtask applying it alone runs like dumbo-asp's. A supplementary template is defined in the program that applies it (`__template__("@lib/<name>") ... __end__.` before the call), as the templates of the subtasks are. `LIBRARY_SUPPLEMENTARY=off` leaves them out (dumbo-asp's only), for the comparisons. Why: dumbo-asp's library covers closures, paths, sets and a few puzzles, but none of the generate-and-test patterns that most encodings start from; the supplementary ones come from textbooks and guides, not from the benchmark problems, so that the library stays general (a template used by one benchmark problem only would be suspect).
+
+**Modules and composites** (2026-12-14). The supplementary library is made of modules, each doing one thing: one choice, one derived predicate, one condition or one optimization. There are 35 of them, among them `one successor and one predecessor`, `at most one successor and one predecessor`, `single first node`, `reachability`, `every node reached`, `time steps`, `initial state`, `action effects`, `inertia`, `preconditions`, `goal at the horizon`, `goal reached at some time`, `sum within capacity`, `maximize the value` and `no two tasks overlap`. The 12 patterns made of several pieces are composites: their code applies their modules, with the predicates that pass between them local (`__`). These are assign distinct values, bijection, subset with bounded size, order respecting precedences, Hamiltonian cycle and path, STRIPS state transition, knapsack, bin packing, minimum set cover, no overlap on one resource, and the new STRIPS reaching the goal at some time. For example:
+
+```
+- name: hamiltonian path
+  code: |
+    __apply_template__("@lib/at most one successor and one predecessor", (node, node), (link, link), (next, path)).
+    __apply_template__("@lib/single first node", (node, node), (next, path), (first, first)).
+    __apply_template__("@lib/reachability", (start, first), (link, path), (reach, __reach)).
+    __apply_template__("@lib/every node reached", (node, node), (reach, __reach)).
+```
+
+A composite is defined after its modules in the program that applies it, each once, so dumbo-asp expands it in one pass. Its predicates and its tests are those of its rules expanded. The search and the plan still find it by its name, and its line in the catalogue lists its modules. A problem that needs the pattern but not one of its conditions applies the modules it needs. A path that need not visit every node is the first two modules on the nodes it chooses, without `every node reached`. Every module has its own tests, and the 21 earlier patterns keep theirs, which now run on the composites (71 cases in all). Why: in v4l and v4m (2026-12-13/14) the model found the right template and did not apply it, because one condition of it did not fit: the path of crazy_frog need not visit every node, and a goal can be reached before the horizon. A template made of one block is taken or dropped whole.
 
 The decomposer can name library templates that fit a subtask, from its searches. The checker reviews the decomposition in up to `DECOMPOSER_REVIEWS` (3) rounds:
 
@@ -899,6 +915,7 @@ Why: the run v3l (qwen3.8:27b, 2026-12-09) was stopped for its cost (ball_sort 2
 | `DECOMPOSE_FROM` | 4 | difficulty (1-5) of the direct plan from which it decomposes at once; 6: never |
 | `CLINGO_RULES` | on | a clingo error comes with the rules of the clingo reminder it breaks (patterns, then the embedder); `off`: the reminder of the system prompt only |
 | `CLINGO_RULES_CLOSE` | 0.65 | the least cosine of a rule the embedder gives to an error no pattern matches |
+| `LIBRARY_SUPPLEMENTARY` | on | the supplementary templates (`@lib/`) in the library; `off`: dumbo-asp's only |
 | `MAX_TOKENS` | 8192 | tokens of one LLM answer, reasoning included (0: no limit) |
 | `RESULT_CHARS` / `CAT_CHARS` | 6000 / 20000 | a tool result is cut at this length / `cat` gives a file whole up to this |
 | `TOOL_GROUND` / `TOOL_SOLVE` | 30 / 30 | seconds of grounding / of solving of the tool `clingo` |

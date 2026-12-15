@@ -1,0 +1,406 @@
+# Supplementary templates: common modelling patterns of ASP, written for tigerASP (2026-12-13) from textbooks and guides,
+# applied as "@lib/<name>". Each names its source: where the pattern is a standard example or idiom.
+#   [Potassco]  M. Gebser, R. Kaminski, B. Kaufmann, M. Lindauer, M. Ostrowski, J. Romero, T. Schaub, S. Thiele,
+#               Potassco User Guide (2019), https://potassco.org/guide/
+#   [ASiP]      M. Gebser, R. Kaminski, B. Kaufmann, T. Schaub, Answer Set Solving in Practice, Morgan & Claypool (2012)
+#   [Lifschitz] V. Lifschitz, Answer Set Programming, Springer (2019)
+#   [Primer]    T. Eiter, G. Ianni, T. Krennwallner, Answer Set Programming: A Primer, Reasoning Web (2009)
+#   [AIMag]     M. Gebser, T. Schaub, Modeling and Language Extensions, AI Magazine 37(3) (2016)
+# The code follows the generate-define-test methodology of these sources; local predicates start with __ (renamed at
+# every application). Tests: core/library/supplementary_tests.yaml.
+#
+# Modular (2026-12-14): a template does one thing (a module: one choice, one derived predicate, one condition, one
+# optimization); a composite pattern (hamiltonian path, STRIPS, knapsack, ...) is a template whose code applies its
+# modules, its inner predicates local (__). So a problem that needs a pattern but one of its conditions applies the
+# modules it needs, and the composite still comes up by its name.
+
+# ---------------------------------------------------------------- generate: assignments and subsets
+
+- name: assign exactly one value
+  source: "[Potassco] choice rules with cardinality bounds (the generate part of graph colouring); [ASiP] generate-and-test"
+  description: Guess, for every element (`element/1`), exactly one value (`value/1`); the assignment is `assign/2`
+    (element, value). Two elements may get the same value.
+  code: |
+    1 = { assign(E,V): value(V) } :- element(E).
+
+- name: at most one element per value
+  source: "[Lifschitz] injective functions with choice rules and constraints; [Potassco] #count aggregates"
+  description: A condition on an assignment `assign/2` (element, value) and the values (`value/1`) - no value is given
+    to two elements or more.
+  code: |
+    :- value(V); 2 <= #count { E: assign(E,V) }.
+
+- name: exactly one element per value
+  source: "[Lifschitz] permutations as one-to-one correspondences; [Potassco] #count aggregates"
+  description: A condition on an assignment `assign/2` (element, value) and the values (`value/1`) - every value is given
+    to exactly one element.
+  code: |
+    :- value(V); #count { E: assign(E,V) } != 1.
+
+- name: assign distinct values
+  source: "[Lifschitz] injective functions with choice rules and constraints; [Primer] guess and check"
+  description: Guess, for every element (`element/1`), exactly one value (`value/1`), no two elements with the same value
+    (an injective assignment); the assignment is `assign/2` (element, value).
+  code: |
+    __apply_template__("@lib/assign exactly one value", (element, element), (value, value), (assign, assign)).
+    __apply_template__("@lib/at most one element per value", (value, value), (assign, assign)).
+
+- name: bijection
+  source: "[Lifschitz] permutations as one-to-one correspondences; [ASiP] Hamiltonian cycle (each node one successor and one predecessor)"
+  description: Guess a one-to-one correspondence between the elements (`element/1`) and the positions (`position/1`), as
+    `assign/2` (element, position); unsatisfiable when they are not as many.
+  code: |
+    __apply_template__("@lib/assign exactly one value", (element, element), (value, position), (assign, assign)).
+    __apply_template__("@lib/exactly one element per value", (value, position), (assign, assign)).
+
+- name: choose a subset
+  source: "[Potassco] choice rules; [ASiP] generate-and-test"
+  description: Guess any subset (`chosen/1`) of the elements (`element/1`), the empty one too.
+  code: |
+    { chosen(E): element(E) }.
+
+- name: count bounds
+  source: "[Potassco] cardinality constraints and #count aggregates"
+  description: A condition on a set (`chosen/1`) - it has at least `min_size/1` and at most `max_size/1` members (each
+    bound only when given).
+  code: |
+    :- min_size(M); #count { E: chosen(E) } < M.
+    :- max_size(M); #count { E: chosen(E) } > M.
+
+- name: subset with bounded size
+  source: "[Potassco] cardinality constraints and #count aggregates"
+  description: Guess a subset (`chosen/1`) of the elements (`element/1`) with at least `min_size/1` and at most
+    `max_size/1` elements (each bound only when given).
+  code: |
+    __apply_template__("@lib/choose a subset", (element, element), (chosen, chosen)).
+    __apply_template__("@lib/count bounds", (chosen, chosen), (min_size, min_size), (max_size, max_size)).
+
+- name: positions for the elements
+  source: "[Lifschitz] ordering and sequencing; [Potassco] #count aggregates"
+  description: Compute the positions 1..N for the N elements (`element/1`), as `slot/1`.
+  code: |
+    slot(1..N) :- N = #count { E: element(E) }.
+
+- name: precedences respected
+  source: "[Lifschitz] ordering and sequencing with constraints"
+  description: A condition on the positions of elements (`position/2`, element, position) - X comes before Y for every
+    precedence `before/2` (X, Y).
+  code: |
+    :- before(X,Y); position(X,PX); position(Y,PY); PX >= PY.
+
+- name: order respecting precedences
+  source: "[Lifschitz] ordering and sequencing with constraints; [Potassco] bijections with cardinality bounds"
+  description: Guess a total order of the elements (`element/1`) as positions 1..N (`position/2`, element, position)
+    such that X comes before Y for every precedence `before/2` (X, Y); unsatisfiable when the precedences form a cycle.
+  code: |
+    __apply_template__("@lib/positions for the elements", (element, element), (slot, __slot)).
+    __apply_template__("@lib/assign exactly one value", (element, element), (value, __slot), (assign, position)).
+    __apply_template__("@lib/exactly one element per value", (value, __slot), (assign, position)).
+    __apply_template__("@lib/precedences respected", (before, before), (position, position)).
+
+# ---------------------------------------------------------------- graphs
+
+- name: graph colouring
+  source: "[Potassco] graph colouring, the guide's introductory example; [Primer] 3-colourability"
+  description: Guess a colour (`colour/1`) for every node (`node/1`), as `coloured/2` (node, colour), such that the two
+    ends of every link (`link/2`) have different colours.
+  code: |
+    1 = { coloured(N,C): colour(C) } :- node(N).
+    :- link(X,Y); coloured(X,C); coloured(Y,C).
+
+- name: one successor and one predecessor
+  source: "[ASiP] Hamiltonian cycle (each node one successor and one predecessor); [Potassco] choice rules with cardinality bounds"
+  description: Guess, along the links (`link/2`) between the nodes (`node/1`), exactly one next node of every node and
+    exactly one previous node of every node, as `next/2` (from, to) - the nodes split into cycles that cover them all.
+    The nodes may be a part of the graph you choose.
+  code: |
+    1 = { next(X,Y): link(X,Y), node(Y) } :- node(X).
+    1 = { next(X,Y): link(X,Y), node(X) } :- node(Y).
+
+- name: at most one successor and one predecessor
+  source: "[Primer] Hamiltonian path; [Potassco] #count aggregates"
+  description: Guess links (`next/2`, from, to) among the links (`link/2`) between the nodes (`node/1`), at most one
+    leaving and at most one entering each node - paths and cycles that do not branch. The nodes may be a part of the
+    graph you choose.
+  code: |
+    { next(X,Y): link(X,Y), node(X), node(Y), X != Y }.
+    :- node(X); #count { Y: next(X,Y) } > 1.
+    :- node(Y); #count { X: next(X,Y) } > 1.
+
+- name: single first node
+  source: "[Primer] Hamiltonian path; [Lifschitz] default negation"
+  description: Compute the first node (`first/1`) of chosen links (`next/2`, from, to) among the nodes (`node/1`) - the
+    node no chosen link enters; there must be exactly one.
+  code: |
+    __entered(Y) :- next(_,Y).
+    first(X) :- node(X); not __entered(X).
+    :- #count { X: first(X) } != 1.
+
+- name: reachability
+  source: "[Potassco] recursive rules (transitive closure); [ASiP] reachability"
+  description: Compute the nodes reached (`reach/1`) from the start nodes (`start/1`) along the links (`link/2`, from,
+    to), the start nodes included.
+  code: |
+    reach(X) :- start(X).
+    reach(Y) :- reach(X); link(X,Y).
+
+- name: every node reached
+  source: "[ASiP] Hamiltonian cycle (every node reached); [Primer] guess and check"
+  description: A condition - every node (`node/1`) is reached (`reach/1`).
+  code: |
+    :- node(X); not reach(X).
+
+- name: hamiltonian cycle
+  source: "[Potassco] Hamiltonian cycle and traveling salesperson; [ASiP] Hamiltonian cycle; [AIMag] traveling salesperson"
+  description: Guess a directed cycle that visits every node (`node/1`) exactly once along the links (`link/2`), as its
+    links `cycle/2` (from, to).
+  code: |
+    __apply_template__("@lib/one successor and one predecessor", (node, node), (link, link), (next, cycle)).
+    __start(X) :- X = #min { Y: node(Y) }.
+    __apply_template__("@lib/reachability", (start, __start), (link, cycle), (reach, __reach)).
+    __apply_template__("@lib/every node reached", (node, node), (reach, __reach)).
+
+- name: hamiltonian path
+  source: "[Primer] Hamiltonian path; [Lifschitz] Hamiltonian cycles and paths"
+  description: Guess a directed path that visits every node (`node/1`) exactly once along the links (`link/2`), as its
+    links `path/2` (from, to) and its first node `first/1`.
+  code: |
+    __apply_template__("@lib/at most one successor and one predecessor", (node, node), (link, link), (next, path)).
+    __apply_template__("@lib/single first node", (node, node), (next, path), (first, first)).
+    __apply_template__("@lib/reachability", (start, first), (link, path), (reach, __reach)).
+    __apply_template__("@lib/every node reached", (node, node), (reach, __reach)).
+
+- name: independent set
+  source: "[Lifschitz] independent sets; [Primer] guess and check on graphs"
+  description: Guess a set of nodes (`independent/1`, among `node/1`) no two of which are joined by a link (`link/2`).
+  code: |
+    { independent(N): node(N) }.
+    :- link(X,Y); independent(X); independent(Y).
+
+- name: vertex cover
+  source: "[Lifschitz] vertex covers; [Primer] guess and check on graphs"
+  description: Guess a set of nodes (`cover/1`, among `node/1`) that contains at least one end of every link (`link/2`).
+  code: |
+    { cover(N): node(N) }.
+    :- link(X,Y); not cover(X); not cover(Y).
+
+- name: clique
+  source: "[Lifschitz] cliques; [Potassco] generate-and-test"
+  description: Guess a set of nodes (`clique/1`, among `node/1`) every two of which are joined by a link (`link/2`, in
+    either direction).
+  code: |
+    { clique(N): node(N) }.
+    :- clique(X); clique(Y); X < Y; not link(X,Y); not link(Y,X).
+
+- name: matching
+  source: "[Lifschitz] matchings; [Potassco] #count aggregates"
+  description: Guess a set of links (`matched/2`, among `link/2`) no two of which share a node.
+  code: |
+    { matched(X,Y): link(X,Y), X != Y }.
+    :- node(N); #count { Y,out: matched(N,Y); Y,in: matched(Y,N) } > 1.
+
+- name: distances from the start
+  source: "[Potassco] recursive rules and #min aggregates; [ASiP] reachability"
+  description: Compute the number of links (`link/2`) on a shortest path from the start node(s) (`start/1`) to every
+    node (`node/1`) reached, as `distance/2` (node, distance); nodes not reached have none.
+  code: |
+    __bound(N) :- N = #count { X: node(X) }.
+    __dist(X,0) :- start(X).
+    __dist(Y,D+1) :- __dist(X,D); link(X,Y); __bound(B); D < B.
+    distance(X,D) :- __dist(X,_); D = #min { E: __dist(X,E) }.
+
+# ---------------------------------------------------------------- grids
+
+- name: grid adjacency (4 neighbours)
+  source: "[Potassco] grid puzzles; [Lifschitz] cells of a grid and their neighbours"
+  description: Compute the orthogonally adjacent cells (up, down, left, right) of a grid (`grid/2`, row and column), as
+    `adjacent/2` between cells written as pairs (adjacent((R,C),(R2,C2))).
+  code: |
+    __delta(-1,0). __delta(1,0). __delta(0,-1). __delta(0,1).
+    adjacent((R,C),(R2,C2)) :- grid(R,C); __delta(DR,DC); R2 = R+DR; C2 = C+DC; grid(R2,C2).
+
+- name: grid adjacency (8 neighbours)
+  source: "[Potassco] grid puzzles; [Lifschitz] cells of a grid and their neighbours"
+  description: Compute the adjacent cells of a grid (`grid/2`, row and column), diagonals included, as `adjacent/2`
+    between cells written as pairs (adjacent((R,C),(R2,C2))).
+  code: |
+    __delta(DR,DC) :- DR = -1..1; DC = -1..1; (DR,DC) != (0,0).
+    adjacent((R,C),(R2,C2)) :- grid(R,C); __delta(DR,DC); R2 = R+DR; C2 = C+DC; grid(R2,C2).
+
+# ---------------------------------------------------------------- actions and change
+
+- name: time steps
+  source: "[Lifschitz] planning with a horizon; [Potassco] Towers of Hanoi"
+  description: Compute the times 0..H (`time/1`) and the steps 1..H (`step/1`) of a horizon (`horizon/1`, H).
+  code: |
+    time(0..H) :- horizon(H).
+    step(1..H) :- horizon(H).
+
+- name: one action per step
+  source: "[Lifschitz] planning: actions at each time step; [Potassco] Towers of Hanoi and planning with a horizon"
+  description: Compute the steps 1..H of a horizon (`horizon/1`, H) as `step/1`, and guess exactly one action
+    (`action/1`) at each step, as `occurs/2` (action, step).
+  code: |
+    step(1..H) :- horizon(H).
+    1 = { occurs(A,T): action(A) } :- step(T).
+
+- name: initial state
+  source: "[Lifschitz] the initial situation of an action description"
+  description: Compute the fluents that hold at time 0 (`holds/2`, fluent, 0) from the initial fluents (`init/1`).
+  code: |
+    holds(F,0) :- init(F).
+
+- name: action effects
+  source: "[Lifschitz] STRIPS-like action descriptions; [Potassco] planning encodings"
+  description: Compute the effects of the actions that occur (`occurs/2`, action, step) - the fluents they add hold at
+    that step (`holds/2`, fluent, step; from `add/2`, action, fluent), and the fluents they delete are `deleted/2`
+    (fluent, step; from `del/2`, action, fluent).
+  code: |
+    holds(F,T) :- occurs(A,T); add(A,F).
+    deleted(F,T) :- occurs(A,T); del(A,F).
+
+- name: inertia
+  source: "[Lifschitz] the commonsense law of inertia"
+  description: Compute that a fluent that holds (`holds/2`, fluent, time) keeps holding at the next time (`time/1`)
+    unless it is deleted then (`deleted/2`, fluent, time).
+  code: |
+    holds(F,T) :- holds(F,T-1); time(T); T > 0; not deleted(F,T).
+
+- name: preconditions
+  source: "[Lifschitz] STRIPS-like action descriptions (executability)"
+  description: A condition - an action that occurs at step T (`occurs/2`, action, step) needs each of its preconditions
+    (`pre/2`, action, fluent) to hold at T-1 (`holds/2`, fluent, time).
+  code: |
+    :- occurs(A,T); pre(A,F); not holds(F,T-1).
+
+- name: goal at the horizon
+  source: "[Lifschitz] planning: the goal at the last time; [Potassco] planning encodings"
+  description: A condition - every goal fluent (`goal/1`) holds (`holds/2`, fluent, time) at the horizon (`horizon/1`, H).
+  code: |
+    :- goal(F); horizon(H); not holds(F,H).
+
+- name: goal reached at some time
+  source: "[Lifschitz] planning with a bound on the length of the plan; [Potassco] #count aggregates"
+  description: Compute the earliest time (`goal_time/1`) at which every goal fluent (`goal/1`) holds (`holds/2`, fluent,
+    time), among the times (`time/1`); there must be one. To minimize the length of a plan, minimize goal_time.
+  code: |
+    __at(T) :- time(T); holds(F,T): goal(F).
+    goal_time(T) :- __at(T); #count { S: __at(S), S < T } = 0.
+    :- #count { T: goal_time(T) } = 0.
+
+- name: STRIPS state transition
+  source: "[Lifschitz] the commonsense law of inertia and STRIPS-like action descriptions; [Potassco] planning encodings"
+  description: Compute the fluents that hold at each time 0..H (`holds/2`, fluent, time) from the initial fluents
+    (`init/1`) and the actions that occur (`occurs/2`, action, step 1..H), with STRIPS effects (`add/2` and `del/2`,
+    action, fluent) and inertia; an action needs its preconditions (`pre/2`, action, fluent) at the time before it, and
+    the goal fluents (`goal/1`) must hold at the horizon (`horizon/1`, H). An add wins over a del of the same action.
+  code: |
+    __apply_template__("@lib/time steps", (horizon, horizon), (time, __time), (step, __step)).
+    __apply_template__("@lib/initial state", (init, init), (holds, holds)).
+    __apply_template__("@lib/action effects", (occurs, occurs), (add, add), (del, del), (holds, holds), (deleted, __deleted)).
+    __apply_template__("@lib/inertia", (holds, holds), (deleted, __deleted), (time, __time)).
+    __apply_template__("@lib/preconditions", (occurs, occurs), (pre, pre), (holds, holds)).
+    __apply_template__("@lib/goal at the horizon", (goal, goal), (horizon, horizon), (holds, holds)).
+
+- name: STRIPS reaching the goal at some time
+  source: "[Lifschitz] the commonsense law of inertia and planning with a bound on the length of the plan; [Potassco] planning encodings"
+  description: Compute the fluents that hold at each time 0..H (`holds/2`, fluent, time) as STRIPS state transition does
+    (`init/1`, `occurs/2`, `add/2`, `del/2`, `pre/2`, `horizon/1`), and the earliest time (`goal_time/1`) at which every
+    goal fluent (`goal/1`) holds - the horizon is only a bound; minimize goal_time for the shortest plan.
+  code: |
+    __apply_template__("@lib/time steps", (horizon, horizon), (time, __time), (step, __step)).
+    __apply_template__("@lib/initial state", (init, init), (holds, holds)).
+    __apply_template__("@lib/action effects", (occurs, occurs), (add, add), (del, del), (holds, holds), (deleted, __deleted)).
+    __apply_template__("@lib/inertia", (holds, holds), (deleted, __deleted), (time, __time)).
+    __apply_template__("@lib/preconditions", (occurs, occurs), (pre, pre), (holds, holds)).
+    __apply_template__("@lib/goal reached at some time", (goal, goal), (holds, holds), (time, __time), (goal_time, goal_time)).
+
+# ---------------------------------------------------------------- resources and optimization
+
+- name: sum within capacity
+  source: "[Potassco] #sum aggregates in constraints"
+  description: A condition - the weights (`weight/2`, item, weight) of the chosen items (`chosen/1`) sum to at most the
+    capacity (`capacity/1`).
+  code: |
+    :- capacity(C); #sum { W,I: chosen(I), weight(I,W) } > C.
+
+- name: maximize the value
+  source: "[Potassco] #maximize statements"
+  description: Prefer the answer sets where the values (`value/2`, item, value) of the chosen items (`chosen/1`) have the
+    largest sum.
+  code: |
+    #maximize { V,I: chosen(I), value(I,V) }.
+
+- name: knapsack
+  source: "[Potassco] #sum aggregates and #maximize statements"
+  description: Guess a set of items (`chosen/1`, the items of `weight/2`) whose weights (`weight/2`, item, weight) sum
+    to at most the capacity (`capacity/1`), with the largest sum of values (`value/2`, item, value).
+  code: |
+    __item(I) :- weight(I,_).
+    __apply_template__("@lib/choose a subset", (element, __item), (chosen, chosen)).
+    __apply_template__("@lib/sum within capacity", (chosen, chosen), (weight, weight), (capacity, capacity)).
+    __apply_template__("@lib/maximize the value", (chosen, chosen), (value, value)).
+
+- name: capacity per bin
+  source: "[Potassco] #sum aggregates in constraints; [ASiP] generate-and-test with aggregates"
+  description: A condition - in every bin (`bin/1`) the sizes (`size/2`, item, size) of the items put in it (`in_bin/2`,
+    item, bin) sum to at most the capacity (`capacity/1`).
+  code: |
+    :- bin(B); capacity(C); #sum { S,I: in_bin(I,B), size(I,S) } > C.
+
+- name: bin packing
+  source: "[Potassco] #sum aggregates in constraints; [ASiP] generate-and-test with aggregates"
+  description: Guess a bin (`bin/1`) for every item of `size/2` (item, size), as `in_bin/2` (item, bin), such that the
+    sizes in each bin sum to at most the capacity (`capacity/1`).
+  code: |
+    __item(I) :- size(I,_).
+    __apply_template__("@lib/assign exactly one value", (element, __item), (value, bin), (assign, in_bin)).
+    __apply_template__("@lib/capacity per bin", (in_bin, in_bin), (size, size), (bin, bin), (capacity, capacity)).
+
+- name: cover every element
+  source: "[Lifschitz] set cover; [Primer] guess and check"
+  description: Compute the elements covered (`covered/1`) by the selected sets (`selected/1`, with their members
+    `member/2`, set, element), and require every element (`element/1`) to be covered.
+  code: |
+    covered(E) :- selected(S); member(S,E).
+    :- element(E); not covered(E).
+
+- name: as few as possible
+  source: "[Potassco] #minimize statements"
+  description: Prefer the answer sets with the fewest selected items (`selected/1`).
+  code: |
+    #minimize { 1,S: selected(S) }.
+
+- name: minimum set cover
+  source: "[Lifschitz] set cover; [Potassco] #minimize statements"
+  description: Guess sets (`selected/1`, among the sets of `member/2`, set, element) that together contain every element
+    (`element/1`), as few as possible.
+  code: |
+    __set(S) :- member(S,_).
+    __apply_template__("@lib/choose a subset", (element, __set), (chosen, selected)).
+    __apply_template__("@lib/cover every element", (selected, selected), (member, member), (element, element), (covered, __covered)).
+    __apply_template__("@lib/as few as possible", (selected, selected)).
+
+- name: start times within the horizon
+  source: "[Potassco] scheduling with integer variables over time"
+  description: Guess a start time (`starts_at/2`, task, time 0..H) for every task of `duration/2` (task, duration), such
+    that every task ends by the horizon (`horizon/1`, H).
+  code: |
+    __slot(0..H) :- horizon(H).
+    1 = { starts_at(T,S): __slot(S) } :- duration(T,_).
+    :- starts_at(T,S); duration(T,D); horizon(H); S + D > H.
+
+- name: no two tasks overlap
+  source: "[Potassco] scheduling with integer variables over time; [AIMag] modeling with aggregates"
+  description: A condition - no two tasks overlap in time, given their start times (`starts_at/2`, task, time) and
+    durations (`duration/2`, task, duration).
+  code: |
+    :- starts_at(T1,S1); starts_at(T2,S2); T1 < T2; duration(T1,D1); duration(T2,D2); S1 < S2 + D2; S2 < S1 + D1.
+
+- name: no overlap on one resource
+  source: "[Potassco] scheduling with integer variables over time; [AIMag] modeling with aggregates"
+  description: Guess a start time (`starts_at/2`, task, time 0..H) for every task of `duration/2` (task, duration), such
+    that every task ends by the horizon (`horizon/1`, H) and no two tasks overlap in time.
+  code: |
+    __apply_template__("@lib/start times within the horizon", (duration, duration), (horizon, horizon), (starts_at, starts_at)).
+    __apply_template__("@lib/no two tasks overlap", (starts_at, starts_at), (duration, duration)).
