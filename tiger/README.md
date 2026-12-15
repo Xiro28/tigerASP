@@ -195,7 +195,7 @@ tiger check PATH [-r]      # lint, then the examples, in a table
 tiger lint PATH [-r]       # interface, examples, solution, subproblems
 tiger test PATH            # the same checks under pytest (also: pytest -p tiger.pytest_plugin PATH)
 tiger templates PATH [--search TEXT]
-tiger template PATH        # the template this node gives its parent
+tiger template PATH [--alone] # its template, after those it applies (--alone: its own only)
 tiger expand PATH [--show] [-o FILE]   # the transpiled program: plain ASP, templates expanded (also: transpile)
 tiger promote PATH NAME    # node's template -> library/NAME.lp, applied as lib/NAME
 tiger attempts PATH        # the attempts: action, passed, which one is the solution
