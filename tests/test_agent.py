@@ -935,3 +935,11 @@ def test_the_plan_sees_every_template_of_the_library(folder):
     assert all(f'- "@dumbo/{t.name}":' in asked for t in agent.library)
     assert "applied, not written" in asked and "rename its predicates" in asked
     assert "@dumbo/" not in agent.decide("direct", "ANALYZE")  # ANALYZE searches, if it wants
+def test_a_clingo_error_comes_with_the_rules_of_clingo_it_breaks(folder, monkeypatch):
+    agent = Agent(folder, FakeLLM())
+    n = folder.add_encoding("reach(X) :- start(X).\nNs(N) :- N = #count{ X : reach(X) }.", {"phase": "direct"})
+    folder.save_run(n, {"encoding": n, "status": "error", "error": "line 2: error: syntax error, unexpected (", "instances": {}})
+    text = agent.subject("direct", "FIX")
+    assert "The rules of clingo it breaks" in text and "- Names: " in text and "never Ns(N)" in text
+    monkeypatch.setattr(loop, "CLINGO_RULES", False)
+    assert "The rules of clingo it breaks" not in agent.subject("direct", "FIX")

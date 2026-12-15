@@ -31,7 +31,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from functools import partial
 
-from core import decomposition
+from core import clingo_rules, decomposition
 from core.fsm import FSM, State
 from support import progress, runner
 from core.asp import run_limited, shorten, strip_think
@@ -54,6 +54,7 @@ TOOL_SOLVE = int(env("TOOL_SOLVE", "30"))  # seconds of solving of a run of the 
 MAX_CHARS = int(env("MAX_CHARS", "2048"))  # characters of a text field of a message
 PLANS = int(env("PLANS", "3"))  # plans from one analysis; a vote chooses the best
 DECOMPOSE_FROM = int(env("DECOMPOSE_FROM", "4"))  # difficulty (1-5) of the direct plan from which it decomposes at once (6: never)
+CLINGO_RULES = env("CLINGO_RULES", "on") != "off"  # FIX gets, next to the error, the rules of clingo.md it breaks ("off": the whole reminder in the system prompt only)
 MODELS, ATOMS = 3, 80  # answer sets shown by the tool clingo, atoms shown of each
 LIBRARY = ROOT / "core" / "library" / "templates.yaml"
 WORK = ("ANALYZE", "PLAN", "WRITE", "FIX", "DEBUG", "GROUND")  # the steps a tool call can move to
@@ -283,6 +284,17 @@ class Agent:
     def search(self) -> Search:
         return Search(self.library, self.llm)
 
+    @cached_property
+    def reminder(self) -> clingo_rules.Reminder:
+        return clingo_rules.Reminder(self.llm)
+
+    def broken_rules(self, error: str, code: str) -> str:
+        """The rules of clingo.md a clingo error breaks, found in the lines it names ("" when none or CLINGO_RULES off)."""
+        names = self.reminder.broken(error, error_lines(error, code)) if CLINGO_RULES else []
+        if names:
+            self.folder.event("step", f"the rules of clingo the error breaks, given with it: {', '.join(names)}")
+        return clingo_rules.text(names)
+
     # ------------------------------------------------------------ the commands (run.py)
 
     def solve(self) -> int | None:
@@ -479,7 +491,9 @@ class Agent:
             k = run["encoding"]
             code = self.folder.encoding(k)
             earlier = self.same_error(where, run)
+            rules = self.broken_rules(run["error"], code)
             return prompt("agent", "error", path=f"encodings/encoding_{k}.lp", clingo_error=run["error"],
+                          broken=bool(rules), broken_rules=rules,
                           from_template=bool(run.get("templates")), names=", ".join(run.get("templates", [])),
                           repeated=bool(earlier), count=str(len(earlier)),
                           earlier=", ".join(f"encodings/encoding_{e}.lp" for e in earlier[-3:]),

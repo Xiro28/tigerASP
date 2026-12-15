@@ -34,14 +34,38 @@ def written(template, signatures: list[str]) -> str:
     return ", ".join(found.get(s, s) for s in signatures) or "nothing"
 
 
-class Search:
+class Embedder:
+    """The embedder (EMBED_MODEL on EMBED_URL, by default the LLM's server): texts to normalized vectors. instruction:
+    what qwen3-embedding puts before a query."""
+    instruction = INSTRUCTION
+
+    def __init__(self, llm: LLM):
+        self.url = env("EMBED_URL", llm.base_url).rstrip("/").removesuffix("/v1")  # the Ollama server of the embedder (default: the LLM's)
+        self.headers = llm._headers() if self.url == llm.base_url.rstrip("/").removesuffix("/v1") else {}
+        self.model = env("EMBED_MODEL", EMBED_MODEL)  # the embedder
+
+    def embed(self, texts: list[str]) -> np.ndarray:
+        """The embeddings of the texts, normalized (their dot product is the cosine)."""
+        response = httpx.post(f"{self.url}/api/embed", json={"model": self.model, "input": texts, "options": {"num_ctx": EMBED_CTX}},
+                              headers=self.headers, timeout=120)
+        response.raise_for_status()
+        found = np.array(response.json()["embeddings"], dtype=float)
+        return found / np.linalg.norm(found, axis=1, keepdims=True)
+
+    def prefixed(self, text: str, task: str) -> str:
+        """What the model wants before the text: nomic-embed-text the task (search_query: / search_document:),
+        qwen3-embedding the instruction before a query."""
+        if self.model.startswith("nomic"):
+            return f"{task}: {text}"
+        return self.instruction + text if self.model.startswith("qwen3-embedding") and task == "search_query" else text
+
+
+class Search(Embedder):
     """search(keywords): the templates closest to the keywords, as catalogue text."""
 
     def __init__(self, templates: list, llm: LLM):
+        super().__init__(llm)
         self.templates = templates
-        self.url = env("EMBED_URL", llm.base_url).rstrip("/").removesuffix("/v1")  # the Ollama server of the embedder (default: the LLM's)
-        self.headers = llm._headers() if self.url == llm.base_url.rstrip("/").removesuffix("/v1") else {}
-        self.model = env("EMBED_MODEL", EMBED_MODEL)  # the embedder of the template search
 
     def __call__(self, keywords: str) -> str:
         if not keywords.strip():
@@ -57,18 +81,3 @@ class Search:
             if key not in _vectors:
                 _vectors[key] = self.embed([self.prefixed(catalogue([t]), "search_document") for t in self.templates])
             return _vectors[key]
-
-    def embed(self, texts: list[str]) -> np.ndarray:
-        """The embeddings of the texts, normalized (their dot product is the cosine)."""
-        response = httpx.post(f"{self.url}/api/embed", json={"model": self.model, "input": texts, "options": {"num_ctx": EMBED_CTX}},
-                              headers=self.headers, timeout=120)
-        response.raise_for_status()
-        found = np.array(response.json()["embeddings"], dtype=float)
-        return found / np.linalg.norm(found, axis=1, keepdims=True)
-
-    def prefixed(self, text: str, task: str) -> str:
-        """What the model wants before the text: nomic-embed-text the task (search_query: / search_document:),
-        qwen3-embedding the instruction before a query."""
-        if self.model.startswith("nomic"):
-            return f"{task}: {text}"
-        return INSTRUCTION + text if self.model.startswith("qwen3-embedding") and task == "search_query" else text

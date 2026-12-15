@@ -139,7 +139,9 @@ def implement(agent, subtask: Subtask, llm, blamed: dict | None = None, procedur
         last = subtask.applied
         if found:  # it does not run or breaks its interface: FIX, not an attempt; no code: WRITE again
             errors += 1
-            problems = "It cannot be used:\n" + "\n".join(f"- {e}" for e in found)
+            rules = agent.broken_rules("\n".join(found), subtask.applied) if found != [a.NO_CODE] else ""
+            problems = "It cannot be used:\n" + "\n".join(f"- {e}" for e in found) + \
+                       ("\n" + prompt("agent", "broken", broken_rules=rules) if rules else "")
             reading = None if found == [a.NO_CODE] else subtask_error_procedures(found)
             if errors > a.ERROR_FIXES:
                 agent.folder.add_failure(f"{strategy} -> it cannot be used: {found[0][:300]}", "subtask", None, subtask.id)

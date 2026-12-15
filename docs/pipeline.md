@@ -507,6 +507,20 @@ check it with the clingo tool before you answer.
 
 Why: on 2026-12-09 (v3k, centered_door) qwen3.8:27b wrote 18 final encodings in 11 minutes, 10 of them with the same unsafe rule `node(X) :- entrance_chips(Ne), X < Ne.`; each fix, and each final encoding written again, started as if the error were new. An answer without code (an empty `code`, or JSON that cannot be read) counts as an error ("your answer has no code"), but it is not fixed like one: the step is asked its own task again, with another seed (§3, "A seed for each conversation"), since the same seed can give the same empty answer. The fix prompt only says that the encoding has no code, so the task was lost: on sudoku (gpt-oss:120b, 2026-12-06) the final step from the templates answered empty twice, and the fix rewrote from scratch the direct encoding that had already failed.
 
+**The rules it breaks.** Since 2026-12-15 a clingo error also brings, right under it, the rules of the clingo reminder it breaks. The reminder is a list of named rules (`- Names: ...`, `- Bodies: ...`, `- Safety: ...`, 17 in all, the grounding ones included), and the same text is still whole in the system prompt. The rules are found in the lines the error names: patterns of the usual mistakes give them first (a name with an uppercase letter before `(`, `=<`, `//`, `min(`, a group of literals in parentheses, an aggregate inside arithmetic or as the head of a rule, `unsafe` in the error, prose in the code); when no pattern matches, the embedder of the template search gives the closest rules, at most 2, with a cosine of at least `CLINGO_RULES_CLOSE` (0.65). Errors that are not clingo's (no code, the wiring, dumbo-asp) get none. The fix of a subtask that cannot be used gets them the same way. A real one, from g1D on centered_door:
+
+```
+Your encoding encodings/encoding_13.lp does not run:
+line 13: error: syntax error, unexpected (
+The rules of clingo it breaks (from the clingo reminder in the system prompt):
+- Names: a predicate or a constant starts with a lowercase letter; a variable starts with an uppercase letter and
+  never takes arguments:
+    ns(N) :- N = #count{ V : node(V) }.     (never Ns(N): clingo reads Ns as a variable)
+    dp(L,C) :- len(L), carry(C).            (never dp(l,c): l and c are constants, not variables)
+```
+
+Why: in grid g1, 99 of the 205 encodings written by 2026-12-15 02:00 did not run. 57 of the errors were forms from other languages (`S =< T`, `(a ; b)` and `not (A, B)` in a body, `H = S*S//2`, `min(I1,I2)`, `S = 1 + #sum{...}`), several of them already forbidden by the reminder 50 lines above; g1D on centered_door wrote `Ns(N) :- N = #count{ I : x_node(I) }.` in 13 encodings in a row, and each fix saw only "unexpected (". The reminder did not say that a predicate starts with a lowercase letter, nor that an aggregate is never part of an arithmetic expression or a head; these rules were added. Measured offline on the errors of the v4 runs (2026-12-11 to 12-15): of 462 clingo errors, 459 get their rules from the patterns, 1 from the embedder and 2 none; on the 95 of g1 all get them from the patterns. Patterns first: on 25 errors with a pattern, the embedder's first rule was the pattern's in 15 only, with cosines between 0.6 and 0.79 and close to each other. `CLINGO_RULES=off` leaves only the reminder of the system prompt.
+
 **Wrong results.** A wrong result is an attempt. The code records it as a failure:
 
 ```
@@ -883,6 +897,8 @@ Why: the run v3l (qwen3.8:27b, 2026-12-09) was stopped for its cost (ball_sort 2
 | `MAX_CHARS` | 2048 | the most characters of a text field of a message (`maxLength` in the schema) |
 | `PLANS` | 3 | plans written from one analysis, each with its seed; a vote chooses the best |
 | `DECOMPOSE_FROM` | 4 | difficulty (1-5) of the direct plan from which it decomposes at once; 6: never |
+| `CLINGO_RULES` | on | a clingo error comes with the rules of the clingo reminder it breaks (patterns, then the embedder); `off`: the reminder of the system prompt only |
+| `CLINGO_RULES_CLOSE` | 0.65 | the least cosine of a rule the embedder gives to an error no pattern matches |
 | `MAX_TOKENS` | 8192 | tokens of one LLM answer, reasoning included (0: no limit) |
 | `RESULT_CHARS` / `CAT_CHARS` | 6000 / 20000 | a tool result is cut at this length / `cat` gives a file whole up to this |
 | `TOOL_GROUND` / `TOOL_SOLVE` | 30 / 30 | seconds of grounding / of solving of the tool `clingo` |
