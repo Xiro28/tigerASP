@@ -37,8 +37,7 @@ written first unless a vote on the difficulty of the plan (`{"difficulty": 1..5}
 earlier ones), so every fix is sampled anew. Then the history is reset to the task and the
 plan, which stays until the code is written; never back to ANALYZE (the schema of each turn has only the steps that
 can follow; DEBUG and GROUND only after a failed attempt).
-Every text field of a message is at most `MAX_CHARS` (2048) characters, a `maxLength` of the schema, and every LLM
-call at most `MAX_TOKENS` (8192) tokens, reasoning included (a cut `think` returns the end of its reasoning). The failures stay in the task until the new plan. The
+The text fields of a message have no length bound; every LLM call is at most `MAX_TOKENS` (8192) tokens, reasoning included (a cut `think` returns the end of its reasoning). The failures stay in the task until the new plan. The
 decomposer starts from the direct plan and its failures; then the decomposition is the plan of the final encoding.
 A subtask never defines what it reads (a state: `state/3` in, `next/3` out). A test the agent says is wrong
 (`wrong_test`) is checked again by the template test generator.
@@ -156,7 +155,7 @@ python debugger.py            # http://0.0.0.0:8502, token WEB_TOKEN
 | what | variables |
 |---|---|
 | LLM | `PROVIDER`, `MODEL_NAME`, `PROVIDER_BASE_URL` (not set: the local Ollama, when it answers), `PROVIDER_API_KEY`, `TEMPERATURE` (0.6), `TOP_P` (0.95), `TOP_K` (20), `SEED`, `THINK` (the agent reasons only with its `think` tool), `VOTE_THINK` (low: the votes reason briefly; false: not at all), `NUM_CTX` (32768), `LLM_TIMEOUT`, `MAX_TOKENS` (tokens of an answer, reasoning included, 8192; 0: no limit) |
-| agent | `TOOL_CALLS` (tool turns per step, 12), `MAX_CHARS` (characters of a text field of a message, 2048), `PLANS` (plans from one analysis, 3), `DIRECT_ATTEMPTS` (direct attempts before decomposing, 3), `DECOMPOSE_FROM` (difficulty of the plan that decomposes at once, 4; 6: never), `CLINGO_RULES` (on: a clingo error comes with the rules of the clingo reminder it breaks; off: the reminder of the system prompt only), `CLINGO_RULES_CLOSE` (the least cosine of a rule given by the embedder, 0.65), `MAX_ATTEMPTS` (attempts of a subtask and of the final encoding, 5), `DECOMPOSER_REVIEWS` (checker rounds, 3), `DECOMPOSER_RETRIES` (3) |
+| agent | `TOOL_CALLS` (tool turns per step, 12), `PLANS` (plans from one analysis, 3), `DIRECT_ATTEMPTS` (direct attempts before decomposing, 3), `DECOMPOSE_FROM` (difficulty of the plan that decomposes at once, 4; 6: never), `CLINGO_RULES` (on: a clingo error comes with the rules of the clingo reminder it breaks; off: the reminder of the system prompt only), `CLINGO_RULES_CLOSE` (the least cosine of a rule given by the embedder, 0.65), `MAX_ATTEMPTS` (attempts of a subtask and of the final encoding, 5), `DECOMPOSER_REVIEWS` (checker rounds, 3), `DECOMPOSER_RETRIES` (3) |
 | cache | `LLM_CACHE` (default `off`: no cache; an SQLite file, e.g. `cache/llm.sqlite`, turns it on) |
 | template search | `EMBED_MODEL` (default `qwen3-embedding:8b`), `EMBED_URL` (default: the LLM's server) |
 | more | `ERROR_FIXES`, `TOOL_GROUND`, `TOOL_SOLVE`, `RESULT_CHARS`, `CAT_CHARS`, `CONVERSATION`, `LLM_STREAM`: the console's `help` lists them all, with default and meaning |

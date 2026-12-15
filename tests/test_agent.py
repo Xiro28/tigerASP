@@ -6,7 +6,7 @@ import json
 import pytest
 
 import agent as loop
-from agent import Agent, Code, MAX_CHARS, TOOLS, schema_of
+from agent import Agent, Code, TOOLS, schema_of
 from core import decomposition as decomposing
 from core.decomposer import Subtask
 from core.folder import Folder
@@ -211,11 +211,11 @@ def test_after_the_plan_there_is_no_way_back_to_analyze(folder):
     assert all("ANALYZE" not in e and "PLAN" not in e for e in steps[2:]) and "DONE" in steps[-1]
 
 
-def test_every_text_field_has_a_max_length():
+def test_the_schema_bounds_the_steps_and_no_text_field():
     schema = schema_of([Code, *TOOLS], ("WRITE", "DONE"))
     code, cat = schema["anyOf"][0]["properties"], schema["anyOf"][2]["properties"]
-    assert code["code"]["maxLength"] == MAX_CHARS and cat["path"]["maxLength"] == MAX_CHARS
-    assert "maxLength" not in code["tool"] and code["next_step"]["enum"] == ["WRITE", "DONE"]
+    assert "maxLength" not in code["code"] and "maxLength" not in cat["path"]
+    assert code["next_step"]["enum"] == ["WRITE", "DONE"]
 
 
 def test_the_failures_stay_until_the_new_plan(folder):

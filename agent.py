@@ -51,7 +51,6 @@ RESULT_CHARS = int(env("RESULT_CHARS", "6000"))  # a tool result longer than thi
 CAT_CHARS = int(env("CAT_CHARS", "20000"))  # cat gives a file whole up to this
 TOOL_GROUND = int(env("TOOL_GROUND", "30"))  # seconds of grounding of a run of the tools
 TOOL_SOLVE = int(env("TOOL_SOLVE", "30"))  # seconds of solving of a run of the tools
-MAX_CHARS = int(env("MAX_CHARS", "2048"))  # characters of a text field of a message
 PLANS = int(env("PLANS", "3"))  # plans from one analysis; a vote chooses the best
 DECOMPOSE_FROM = int(env("DECOMPOSE_FROM", "4"))  # difficulty (1-5) of the direct plan from which it decomposes at once (6: never)
 CLINGO_RULES = env("CLINGO_RULES", "on") != "off"  # FIX gets, next to the error, the rules of clingo.md it breaks ("off": the whole reminder in the system prompt only)
@@ -193,16 +192,9 @@ def name_of(call: type[Call]) -> str:
 
 def schema_of(classes: list[type[Call]], steps: tuple[str, ...] | None = None) -> dict:
     """The JSON schema of a message: one of the classes (anyOf), each an object with its "tool" constant; its
-    "next_step" one of the steps (all when None); every text field at most MAX_CHARS characters (a grammar cuts a
-    message that would run on, and closes it)."""
-    def limited(node):
-        if isinstance(node, dict):
-            node = {k: limited(v) for k, v in node.items()}
-            if node.get("type") == "string" and "const" not in node and "enum" not in node:
-                node["maxLength"] = MAX_CHARS
-            return node
-        return [limited(v) for v in node] if isinstance(node, list) else node
-    schemas = [limited(inlined(c.model_json_schema())) for c in classes]
+    "next_step" one of the steps (all when None). Its text fields have no length bound: a message is bounded by
+    MAX_TOKENS (Ollama 0.40.11 ignores a maxLength above 2000, and cuts a string at a smaller one leaving garbage)."""
+    schemas = [inlined(c.model_json_schema()) for c in classes]
     if steps:
         for schema in schemas:
             schema["properties"]["next_step"]["enum"] = list(steps)
@@ -566,7 +558,7 @@ class Agent:
 
     def system(self) -> str:
         """The system prompt, with the tools."""
-        return prompt("agent", tools=listed(TOOLS), max_chars=MAX_CHARS)
+        return prompt("agent", tools=listed(TOOLS))
 
     @staticmethod
     def voter() -> str:

@@ -358,7 +358,7 @@ Each transition is an event `{"kind": "state", "text": "S1: PLAN (the model move
 ```
 {"anyOf": [
   {"type": "object", "properties": {"tool": {"const": "cat"}, "next_step": {"enum": ["WRITE", "FIX", "DEBUG", "GROUND",
-   "DONE"]}, "path": {"type": "string", "maxLength": 2048, ...}}, "required": ["tool", "next_step", "path"]},
+   "DONE"]}, "path": {"type": "string", ...}}, "required": ["tool", "next_step", "path"]},
   {"type": "object", "properties": {"tool": {"const": "clingo"}, "next_step": {...}, "code": {...}, "path": {...},
    "instance": {...}}, "required": ["tool", "next_step"]},
   ...
@@ -391,9 +391,9 @@ turn 3: answered (think)  3,335 tokens   2.0 s
 {"tool": "think", "question": "How to solve the Ball Sort problem? Should I write the encoding directly or decompose it into subtasks?"}
 ```
 
-Every text field of the schema has `"maxLength": 2048` (`MAX_CHARS`, characters taken as a bound on tokens), and the system prompt says so: "Every text field of a message holds at most 2048 characters (a longer one is cut): keep code, notes and arguments compact." The grammar closes a string at the limit, so a message always ends as one JSON object. On laia-3 a test with `maxLength` 200 gave a closed object of 265 characters in 5 s. For scale, of the encodings written before, the median is 603 characters and the 90th percentile 2,886; the plans are 1,685 characters at the median and 2,771 at most. A cut code fails to run and goes to `FIX`.
+The text fields of the schema have no length bound. Until 2026-12-15 the schema set `"maxLength": 2048` on every text field and the system prompt said "Every text field of a message holds at most 2048 characters (a longer one is cut)"; it was never applied. Ollama 0.40.11 applies `maxLength` only up to 2000 and silently ignores a larger value: on qwen3.8:27b, asked for a long story, a bound of 2000 gave 2000 characters, 2001 and 2048 gave 6,411. Where it does apply, the string is cut mid-word and ends in garbage (`connoeur.而` with a bound of 50). In v4c, 20 of 138 codes were longer than 2048 characters (at most 3,972) and none was cut; plans reached 9,612 characters and `think` questions 27,595. What bounds a message is `MAX_TOKENS` (8192 tokens, reasoning included).
 
-Why: without a bound the grammar let a string run on. In the run of 2026-12-09 before version 3, qwen3.8:27b wrote one message of 59,564 tokens in 23 minutes on ball_sort, code inside a string that kept going, and gemma4:31b reasoned 38,944 tokens in one `think` (25 minutes); in 28 minutes neither wrote an encoding. In version 3 before the bound, about 5 of 8 hours of qwen3.8:27b went into messages cut by the 1800 s timeout.
+The runaway messages that the bound was meant to stop: In the run of 2026-12-09 before version 3, qwen3.8:27b wrote one message of 59,564 tokens in 23 minutes on ball_sort, code inside a string that kept going, and gemma4:31b reasoned 38,944 tokens in one `think` (25 minutes); in 28 minutes neither wrote an encoding. In version 3 before the bound, about 5 of 8 hours of qwen3.8:27b went into messages cut by the 1800 s timeout.
 
 A message that is not one JSON object (cut by the 1800 s timeout) runs nothing. The next message says: "Your message could not be read as one JSON object (it was cut): nothing ran. Write it again, shorter." The turn counts among the `TOOL_CALLS`.
 
@@ -910,7 +910,6 @@ Why: the run v3l (qwen3.8:27b, 2026-12-09) was stopped for its cost (ball_sort 2
 | `ERROR_FIXES` | 3 | clingo-error fixes in a row |
 | `DECOMPOSER_REVIEWS` | 3 | checker rounds (0: no checker) |
 | `TOOL_CALLS` | 12 | tool calls in one step (only a new plan starts the count again) before only the answer can be written |
-| `MAX_CHARS` | 2048 | the most characters of a text field of a message (`maxLength` in the schema) |
 | `PLANS` | 3 | plans written from one analysis, each with its seed; a vote chooses the best |
 | `DECOMPOSE_FROM` | 4 | difficulty (1-5) of the direct plan from which it decomposes at once; 6: never |
 | `CLINGO_RULES` | on | a clingo error comes with the rules of the clingo reminder it breaks (patterns, then the embedder); `off`: the reminder of the system prompt only |
