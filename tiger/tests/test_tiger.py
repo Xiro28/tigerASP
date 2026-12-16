@@ -341,3 +341,9 @@ def test_a_sum_of_the_weight_alone_is_a_warning():
     from tiger import lint
     code = "d(I,D) :- n(I), D = #sum { N : e(I,_,N) ; N,J : e(J,I,N) }.\n% #sum { X : y }\n"
     assert lint.sums_of_one_term(code) == ["N : e(I,_,N)"]
+
+
+def test_a_wrong_number_of_arguments_is_said_so():
+    from tiger.lint import _other_arity
+    assert "edge/4 is the one that exists" in _other_arity(("edge", 5), {("edge", 4), ("node", 1)})
+    assert _other_arity(("edge", 5), {("node", 1)}) == ""

@@ -175,7 +175,8 @@ def _solution(node: Node, code: str | None, inputs: set, outputs: set, issues: l
         issues.append(Issue(ERROR, "solution.lp", f"defines {_sig(p)}, an input: the examples give it"))
     for p in sorted(used - heads - inputs):
         if not p[0].startswith("__"):
-            issues.append(Issue(WARNING, "solution.lp", f"{_sig(p)} is used but never defined (nor an input)"))
+            issues.append(Issue(WARNING, "solution.lp", f"{_sig(p)} is used but never defined (nor an input)"
+                                                        + _other_arity(p, inputs | heads)))
     for p in sorted(outputs - heads):
         issues.append(Issue(WARNING, "solution.lp", f"the output {_sig(p)} is never defined"))
     if node.parent is not None:
@@ -200,6 +201,13 @@ def sums_of_one_term(code: str) -> list[str]:
     return found
 
 
+def _other_arity(p: tuple[str, int], known: set) -> str:
+    """When p has the name of a known predicate with another arity: a wrong number of arguments, said so."""
+    others = sorted(_sig(q) for q in known if q[0] == p[0] and q[1] != p[1])
+    return (f": it has {p[1]} arguments, but {' and '.join(others)} is the one that exists (a wrong number of "
+            f"arguments)") if others else ""
+
+
 def _as_template(node: Node, code: str, inputs: set, issues: list[Issue]) -> None:
     """The solution as its parent gets it: its helpers made local. A predicate that only a template it applies defines,
     and that the call does not map, keeps its name there while the solution reads it as local: never defined."""
@@ -214,7 +222,9 @@ def _as_template(node: Node, code: str, inputs: set, issues: list[Issue]) -> Non
                                                       f"defined by an applied template under its own name: map it in "
                                                       f"the call, e.g. ({p[0][2:]}, {p[0][2:]}_)"))
         elif p[0].startswith("__"):
-            issues.append(Issue(ERROR, "solution.lp", f"as a template, {_sig((p[0][2:], p[1]))} is never defined"))
+            q = (p[0][2:], p[1])
+            issues.append(Issue(ERROR, "solution.lp", f"as a template, {_sig(q)} is never defined"
+                                                      + _other_arity(q, inputs | {(h[0].lstrip("_"), h[1]) for h in heads})))
 
 
 def _hidden(root: Node, issues: list[Issue]) -> None:
