@@ -368,20 +368,32 @@ class Agent:
 
     @staticmethod
     def write_examples(node: Node, examples: list[dict]) -> int:
-        """Writes the examples that are well formed and whose name is new, or names an example with errors (it is
-        replaced); returns how many."""
+        """Writes the examples that are well formed and whose name is new, or names an example that may be written
+        again: one with errors, one kept against the solution, or one the model wrote that the solution fails (it
+        may be the wrong one). The human's examples are never replaced. Returns how many; the names are logged."""
         folder = node.path / EXAMPLES
         folder.mkdir(exist_ok=True)
-        broken = Agent.broken_examples(node) | Agent.disputed_names(node)  # these may be written again
-        written = 0
+        again = Agent.broken_examples(node) | Agent.disputed_names(node)
+        failing = None  # computed only if needed: it runs the examples
+        by_model = context.model_written(node)
+        names = []
         for e in examples:
             name = str(e.get("name", ""))
-            if Agent.example_problems([e]) or ((folder / f"{name}.in.lp").exists() and name not in broken):
+            if Agent.example_problems([e]):
                 continue
+            if (folder / f"{name}.in.lp").exists() and name not in again:
+                if name not in by_model:
+                    continue
+                if failing is None:
+                    failing = {o.example for o in checks.check_all(node) if not o.ok} if node.solution else set()
+                if name not in failing:
+                    continue
             (folder / f"{name}.in.lp").write_text(str(e["input"]).strip() + "\n")
             (folder / f"{name}.expect.yaml").write_text(yaml.safe_dump(expectations(e["expect"]), sort_keys=False))
-            written += 1
-        return written
+            names.append(name)
+        if names and node.parent is None:
+            node.log(context.MODEL_WRITTEN + ", ".join(names))
+        return len(names)
 
     DISPUTED = "## Example {} kept against the solution"  # in attempts.md
     STILL_UNTESTED = "## Constraints still tested by no example"  # in attempts.md, after one more try

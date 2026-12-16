@@ -129,7 +129,19 @@ def status_line(node: Node) -> str:
     return text + f"; {examples} examples; {tried} attempts so far"
 
 
-def _meaning(expect: str) -> str:
+MODEL_WRITTEN = "## Examples written by the model: "  # an entry of attempts.md, with the names of the examples it wrote
+
+
+def model_written(node: Node) -> set[str]:
+    """The examples the model wrote: all of a subproblem's (its decomposition wrote them), and those it added (logged
+    in attempts.md). They may be wrong; the others are the human's."""
+    if node.parent is not None:
+        return {e.name for e in node.examples}
+    return {n.strip() for line in node.attempts.splitlines() if line.startswith(MODEL_WRITTEN)
+            for n in line[len(MODEL_WRITTEN):].split(",") if n.strip()}
+
+
+def _meaning(expect: str, by_model: bool = False) -> str:
     """The count an expectation fixes, said in words: the model then has no reason to work it out by hand."""
     try:
         data = yaml.safe_load(expect) or {}
@@ -146,14 +158,17 @@ def _meaning(expect: str) -> str:
     elif isinstance(data.get("models"), int):
         n = data["models"]
         said.append(f"exactly {n} answer set{'s' if n != 1 else ''}")
+    if by_model:  # the model wrote it: it may be wrong, and it may be corrected
+        return f" ({'; '.join(said) + ': ' if said else ''}written by the model, may be wrong: if it contradicts the " \
+               f"text, correct it with an examples step, same name)"
     return f" ({'; '.join(said)}: a fact, checked by tiger)" if said else ""
 
 
 def _examples(node: Node) -> str:
-    found = []
+    found, by_model = [], model_written(node)
     for e in node.examples:
         expect = e.expect.read_text() if e.expect else "(no expectations)"
-        meaning = _meaning(expect) if e.expect else ""
+        meaning = _meaning(expect, e.name in by_model) if e.expect else ""
         found.append(f"### {e.name}\n\nInput:\n{fenced(cut(e.input.read_text()), 'asp')}\n\n"
                      f"Expected{meaning}:\n{fenced(cut(expect), 'yaml')}")
     return "\n\n".join(found)

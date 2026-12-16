@@ -1,10 +1,11 @@
 Write new examples for this node: small inputs with what the solution must do on them. An example with errors
-(see the issues), or one kept against the solution, can be written again: give it with the same name, fixed.
-Other existing examples are never replaced. Work out each expectation in "thought", briefly.
+(see the issues), one kept against the solution, or one written by the model that the solution fails, can be
+written again: give it with the same name, fixed (if it contradicts the text). The human's examples are never
+replaced. Work out each expectation in "thought", briefly.
 
 $context
 $hint
-Each example: "name" (lowercase: a new name, or the name of an example with errors), "input" (its input facts) and "expect":
+Each example: "name" (lowercase: a new name, or the name of one that can be written again), "input" (its input facts) and "expect":
 - "sat": false when there must be no answer set, true when there must be one;
 - "contains": outputs that must be answer sets; "rejects": outputs that must not be;
 - "models": how many answer sets (distinct on the output predicates); "all": the outputs of all the answer sets;

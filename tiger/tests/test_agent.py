@@ -415,3 +415,28 @@ def test_a_stuck_node_may_ask_a_human_and_then_waits(guess, monkeypatch):
     os.utime(example, (later, later))  # a human changed an example: that answers it
     assert not Agent.waiting(guess) and not (guess.path / "question.md").exists()
     assert "## Question answered: the text or the examples were changed" in guess.attempts
+
+
+def test_the_model_may_correct_its_own_examples_that_the_solution_fails(tmp_path):
+    from tiger import context
+    shutil.copytree(DEMO, tmp_path / "demo", ignore=shutil.ignore_patterns("attempts*", "conversations"))
+    root = Node(tmp_path / "demo")
+    sub = Node(root.path / "sub" / "guess")
+    sub.write_solution(GOOD)
+    names = {e.name for e in sub.examples}
+    assert context.model_written(sub) == names  # a subproblem's examples are the model's (its decomposition)
+    passing = next(iter(names))
+    other = {"name": passing, "input": "node(1). edge(1,1).", "expect": {"sat": False}}
+    assert Agent.write_examples(sub, [other]) == 0  # one the solution passes stays
+    wrong = {"name": "wrong", "input": "node(1). edge(1,1).", "expect": {"sat": False}}
+    assert Agent.write_examples(sub, [wrong]) == 1
+    sub.write_solution("{ cycle(X,Y) : edge(X,Y) }.\n")  # now it fails "wrong": the model may correct it
+    fixed = dict(wrong, expect={"sat": True})
+    assert Agent.write_examples(sub, [fixed]) == 1 and "sat: true" in (sub.path / "examples/wrong.expect.yaml").read_text()
+    assert "may be wrong" in context.describe(sub)
+
+    human = next(e.name for e in root.examples)
+    root.write_solution("#show cycle/2.\n")  # fails the human's examples: they are never replaced
+    assert Agent.write_examples(root, [dict(wrong, name=human)]) == 0
+    assert Agent.write_examples(root, [wrong]) == 1 and context.model_written(root) == {"wrong"}
+    assert "a fact, checked by tiger" in context.describe(root)

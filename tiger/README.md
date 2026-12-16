@@ -246,6 +246,9 @@ tiger ping                                  # the server answers and has the mod
   - a solved node with untested constraints offers `done` or `examples` once per attempt ("Reviewed attempt N");
     otherwise it is done (no LLM call). New examples meant for a constraint no example tested are run again
     without it: if they give the same results, they do not test it, and the model is asked once more, saying so;
+  - examples the model wrote (all those of a subproblem, and those it added, logged in `attempts.md`) are shown to
+    it as possibly wrong, and one the solution fails can be corrected (same name). The human's examples are shown
+    as facts and never replaced;
   - **`ask`**: when the node is stuck, or an example was kept against the solution and still fails, the model may
     stop and ask a human. It writes `question.md` in the node: what blocks it (an example, the text, the
     interface, a part), a precise question, the evidence. `tiger step` stops there and prints it; `tiger status`
