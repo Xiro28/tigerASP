@@ -4,4 +4,5 @@ its input and output predicates to the predicates of this node, and add only the
 $context
 $templates
 $hint
-Answer with "reason" (how the parts fit together) and "code" (the whole program).
+Answer with "thought" (briefly: which subproblem does each requirement of the text, and the rules that say the
+others), "reason" (how the parts fit together) and "code" (the whole program).

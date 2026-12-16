@@ -63,7 +63,8 @@ Include inputs that a plausible wrong solution gets wrong: one that checks a wea
 than the text says, or that accepts too much (an input it must reject, an output it must not give).
 Check each expectation by hand: a wrong example is worse than none.
 
-Answer with "thought" (a short plan: the parts and how they connect), "reason" (why this split, or why none:
+Answer with "thought" (a short plan: the parts, how they connect, and where each requirement of the text goes:
+every one must be in a subproblem or in this node's code), "reason" (why this split, or why none:
 what is reused or general), "subproblems" (none to decline),
 and "code": the whole program of this node, applying the templates of the subproblems and adding the rules that
 connect them. When declining, "code" may be the direct program of this node (it is recorded as an attempt), or "".
