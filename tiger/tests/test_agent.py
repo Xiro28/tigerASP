@@ -212,15 +212,25 @@ def test_malformed_decompositions_are_reported():
     assert Agent.decomposition_problems(None, {"subproblems": []}) == []  # a decision not to decompose
 
 
-def test_a_decomposition_still_wrong_is_written_without_the_wrong_parts(tmp_path):
+def test_a_decomposition_with_a_wrong_subproblem_is_not_written(tmp_path):
     root = init(tmp_path / "r", "R", ["node/1", "edge/2"], ["cycle/2"])
     seen = []
     code = APPLY_DEG + '__apply_template__("tiger/Bad").\n'
     report = Agent(Scripted({"reason": "r", "subproblems": [SUB, dict(SUB, name="Bad")], "code": code}),
                    progress=seen.append, fixes=0).decompose(root)
-    assert [c.path.name for c in report.created] == ["deg"]
-    assert report.lines[-1] == "not written: Bad: the name must be lowercase letters, digits and _"
+    assert report.created == [] and not root.children  # its code would apply a template that does not exist
+    assert "not written: Bad: the name must be lowercase letters, digits and _" in report.lines
     assert seen  # the agent says what it is doing
+
+
+def test_a_wrong_example_of_a_subproblem_is_left_out(tmp_path):
+    root = init(tmp_path / "r", "R", ["node/1", "edge/2"], ["cycle/2"])
+    bad = {"name": "empty", "input": "node(1).", "expect": {}}
+    sub = dict(SUB, examples=SUB["examples"] + [bad])
+    report = Agent(Scripted({"reason": "r", "subproblems": [sub], "code": APPLY_DEG}), fixes=0).decompose(root)
+    assert [c.path.name for c in report.created] == ["deg"]
+    assert "left out: deg: example empty: no expectations" in report.lines
+    assert not (root.path / "sub" / "deg" / "examples" / "empty.in.lp").exists()
 
 
 def test_refine_and_compose_need_something_to_start_from(tmp_path, guess):

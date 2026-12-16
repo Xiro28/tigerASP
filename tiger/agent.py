@@ -228,17 +228,25 @@ class Agent:
                 if code.strip() and APPLY not in code:  # it wrote the direct program anyway: an encode attempt
                     self._record(node, conversation, name, answer, "encode", hint, None, report)
                 return report
-            if [p for p in problems if p.startswith("code:")]:
-                report.lines += [f"not written: {p}" for p in problems]
-                return report
             existing = {c.path.name for c in node.children}
+            # a wrong example is left out (the others are written); a subproblem with other problems, or with no
+            # good example, is not written: then neither is the decomposition, whose code applies it
+            blocking = [p for p in problems if p.startswith("code:")]
             for sub in answer.get("subproblems", []):
-                sub_problems = [p for p in problems if p.startswith(f"{sub.get('name')}:")]
+                name = str(sub.get("name", ""))
+                if name in existing:
+                    continue
+                if (wrong := [p for p in problems if p.startswith(f"{name}:") and not p.startswith(f"{name}: example ")]):
+                    blocking += wrong
+                elif not [e for e in sub.get("examples", []) if not self.example_problems([e])]:
+                    blocking.append(f"{name}: no example without errors")
+            if blocking:
+                report.lines += [f"not written: {p}" for p in blocking]
+                return report
+            report.lines += [f"left out: {p}" for p in problems if ": example " in p]
+            for sub in answer.get("subproblems", []):
                 if sub.get("name") in existing:
                     report.lines.append(f"{sub['name']}: exists already, kept as it is")
-                    continue
-                if sub_problems:
-                    report.lines += [f"not written: {p}" for p in sub_problems]
                     continue
                 child = init(node.path / "sub" / sub["name"], sub["title"].strip() or sub["name"],
                              sub["input"], sub["output"], sub["description"])
