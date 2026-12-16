@@ -440,3 +440,9 @@ def test_the_model_may_correct_its_own_examples_that_the_solution_fails(tmp_path
     assert Agent.write_examples(root, [dict(wrong, name=human)]) == 0
     assert Agent.write_examples(root, [wrong]) == 1 and context.model_written(root) == {"wrong"}
     assert "a fact, checked by tiger" in context.describe(root)
+
+
+
+def test_a_subproblem_comes_with_a_few_examples_by_schema():
+    from tiger.agent import SUBPROBLEM
+    assert SUBPROBLEM["properties"]["examples"]["minItems"] == 3

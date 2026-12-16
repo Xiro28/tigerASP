@@ -49,7 +49,8 @@ CODE = {"type": "object", "required": ["thought", "reason", "code"],
 SUBPROBLEM = {"type": "object", "required": ["name", "title", "description", "input", "output", "examples"], "properties": {
     "name": {"type": "string"}, "title": {"type": "string"}, "description": {"type": "string"},
     "input": {"type": "array", "items": {"type": "string"}}, "output": {"type": "array", "items": {"type": "string"}},
-    "examples": {"type": "array", "items": EXAMPLE}}}
+    # a few small examples, by schema: with one, a subproblem has too little to be checked against (it happened)
+    "examples": {"type": "array", "items": EXAMPLE, "minItems": 3, "maxItems": 6}}}
 DECOMPOSITION = {"type": "object", "required": ["thought", "reason", "subproblems", "code"], "properties": {
     "thought": THOUGHT, "reason": REASON, "subproblems": {"type": "array", "items": SUBPROBLEM}, "code": {"type": "string"}}}
 APPLY = "__apply_template__"

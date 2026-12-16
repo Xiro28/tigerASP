@@ -15,7 +15,7 @@ stated, encoded and tested alone, with a clear interface:
 - The same logic for different predicates (rows and columns, through a transposition): one subproblem, applied
   twice.
 - When the node is stuck (see "Stuck"), the parts of the current program (what may be chosen, each check, each
-  derived structure), each with a few small examples you can check at a glance: the part that fails its own
+  derived structure), each with 3 to 6 small examples (one with no answer set, one with several, at least) you can check at a glance: the part that fails its own
   examples is the wrong one.
 If a template in the list above already does a part, apply it in this node's code instead of making a subproblem. A
 part that the parent or another subproblem already does (see the context) is not split off again. Split the node
