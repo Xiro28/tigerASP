@@ -498,7 +498,8 @@ HINTS = [
      "write one rule per case"),
 ]
 UNSAFE_HINT = ("safety: every variable of the rule (in its head, in a negated literal, in a comparison or in "
-               "arithmetic) must occur in a positive body literal of the same rule, outside aggregates")
+               "arithmetic) must occur in a positive body literal of the same rule, outside aggregates; a variable that only ranges between "
+               "two values is bound by an interval: `X = A..B` (not by `A <= X, X <= B` alone)")
 
 
 def hints(messages: str, lines: list[str]) -> list[str]:
