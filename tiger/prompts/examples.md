@@ -1,6 +1,6 @@
 Write new examples for this node: small inputs with what the solution must do on them. An example with errors
-(see the issues) can be written again: give it with the same name, fixed. Other existing examples are never
-replaced.
+(see the issues), or one kept against the solution, can be written again: give it with the same name, fixed.
+Other existing examples are never replaced. Work out each expectation in "thought", briefly.
 
 $context
 $hint
@@ -20,4 +20,5 @@ reason too (it cannot satisfy some other rule), it tests nothing. Keep it small 
 valid input.
 Check each expectation by hand against the text of the problem: a wrong example is worse than none.
 
-Answer with "reason" (what the new examples cover) and "examples" (2 to 4).
+Answer with "thought" (each expectation worked out, briefly), "reason" (what the new examples cover) and
+"examples" (2 to 4).

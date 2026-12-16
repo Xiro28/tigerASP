@@ -364,3 +364,19 @@ def test_no_recheck_when_the_solution_was_not_solved(guess):
 def test_the_thought_is_short_by_schema():
     from tiger.agent import CODE, THOUGHT_CHARS
     assert CODE["required"][0] == "thought" and CODE["properties"]["thought"]["maxLength"] == THOUGHT_CHARS
+
+
+def test_an_example_kept_against_the_solution_can_be_corrected_later(guess):
+    wrong = {"name": "forced", "input": "node(1..3). edge(1,2). edge(2,3). edge(3,1).", "expect": {"sat": False}}
+    assert Agent.write_examples(guess, [wrong]) == 0  # a correct example is never replaced...
+    guess.log(f"{Agent.DISPUTED.format('forced')}\nthe example is right\n")
+    assert Agent.disputed_names(guess) == {"forced"}
+    assert Agent.write_examples(guess, [wrong]) == 1  # ...but one kept against the solution may be corrected
+    assert (guess.path / "examples" / "forced.expect.yaml").read_text() == "sat: false\n"
+
+
+def test_every_answer_has_short_free_text():
+    from tiger.agent import CODE, DECOMPOSITION, EXAMPLES_SCHEMA, REASON_CHARS, THOUGHT_CHARS
+    for schema in (CODE, DECOMPOSITION, EXAMPLES_SCHEMA):
+        assert schema["required"][0] == "thought" and schema["properties"]["thought"]["maxLength"] == THOUGHT_CHARS
+        assert schema["properties"]["reason"]["maxLength"] == REASON_CHARS

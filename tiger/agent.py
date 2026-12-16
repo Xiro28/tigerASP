@@ -41,19 +41,21 @@ EXAMPLE = {"type": "object", "required": ["name", "input", "expect"], "propertie
 # Its length is enforced by the schema (Ollama turns it into a grammar): unbounded, the model drafted the program
 # over and over in it, up to the token cap.
 THOUGHT_CHARS = 1200
+REASON_CHARS = 800  # "reason" says what was done: capped too, or the model reasons there instead
+THOUGHT = {"type": "string", "maxLength": THOUGHT_CHARS}
+REASON = {"type": "string", "maxLength": REASON_CHARS}
 CODE = {"type": "object", "required": ["thought", "reason", "code"],
-        "properties": {"thought": {"type": "string", "maxLength": THOUGHT_CHARS}, "reason": {"type": "string"},
-                       "code": {"type": "string"}}}
+        "properties": {"thought": THOUGHT, "reason": REASON, "code": {"type": "string"}}}
 SUBPROBLEM = {"type": "object", "required": ["name", "title", "description", "input", "output", "examples"], "properties": {
     "name": {"type": "string"}, "title": {"type": "string"}, "description": {"type": "string"},
     "input": {"type": "array", "items": {"type": "string"}}, "output": {"type": "array", "items": {"type": "string"}},
     "examples": {"type": "array", "items": EXAMPLE}}}
-DECOMPOSITION = {"type": "object", "required": ["reason", "subproblems", "code"], "properties": {
-    "reason": {"type": "string"}, "subproblems": {"type": "array", "items": SUBPROBLEM}, "code": {"type": "string"}}}
+DECOMPOSITION = {"type": "object", "required": ["thought", "reason", "subproblems", "code"], "properties": {
+    "thought": THOUGHT, "reason": REASON, "subproblems": {"type": "array", "items": SUBPROBLEM}, "code": {"type": "string"}}}
 APPLY = "__apply_template__"
 DECLINED = "## Decomposition declined"  # in attempts.md: the decomposer found no split worth making
-EXAMPLES_SCHEMA = {"type": "object", "required": ["reason", "examples"], "properties": {
-    "reason": {"type": "string"}, "examples": {"type": "array", "items": EXAMPLE}}}
+EXAMPLES_SCHEMA = {"type": "object", "required": ["thought", "reason", "examples"], "properties": {
+    "thought": THOUGHT, "reason": REASON, "examples": {"type": "array", "items": EXAMPLE}}}
 
 
 @dataclass
@@ -364,7 +366,7 @@ class Agent:
         replaced); returns how many."""
         folder = node.path / EXAMPLES
         folder.mkdir(exist_ok=True)
-        broken = Agent.broken_examples(node)
+        broken = Agent.broken_examples(node) | Agent.disputed_names(node)  # these may be written again
         written = 0
         for e in examples:
             name = str(e.get("name", ""))
@@ -376,6 +378,11 @@ class Agent:
         return written
 
     DISPUTED = "## Example {} kept against the solution"  # in attempts.md
+
+    @staticmethod
+    def disputed_names(node: Node) -> set[str]:
+        """The examples kept against a solution: a later examples step may still correct them."""
+        return set(re.findall(r"^## Example (\S+) kept against the solution", node.attempts or "", re.M))
 
     @staticmethod
     def disputed(node: Node, names: list[str]) -> list[tuple[checks.Outcome, list[str]]]:
@@ -506,7 +513,7 @@ class Agent:
         name = self.conversation_file(node, "decide")
         conversation = Conversation()
         schema = {"type": "object", "required": ["reason", "action", "hint"], "properties": {
-            "reason": {"type": "string"}, "action": {"type": "string", "enum": choices}, "hint": {"type": "string"}}}
+            "reason": REASON, "action": {"type": "string", "enum": choices}, "hint": REASON}}
         self.note(f"deciding the next step on {node.template_name}")
         try:
             answer = self.ask(conversation, context.prompt("decide", context=context.describe(node),
