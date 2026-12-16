@@ -76,9 +76,15 @@ def test_all_answer_sets(tmp_path):
     example(n, "lacking", all=["a(1).", "a(2)."])
     example(n, "extra", all=["a(1).", "a(2).", "a(1). a(2).", ""])
     assert outcome(n, "exact").ok
-    assert outcome(n, "lacking").reason == "an answer set not expected: a(1). a(2)."
+    assert outcome(n, "lacking").reason == ("too many answer sets: 3+, where 2 expected (a constraint is missing or "
+                                            "too weak); one not expected: a(1). a(2).")
     assert outcome(n, "extra").reason == ("missing: an expected answer set the program does not have (it has 3): "
                                           "(empty)")
+    many = node(tmp_path / "many", "{ a(1..3) }.\n")  # 8 answer sets: the expected one may not be among the 2 found
+    example(many, "one", all=["a(1). a(2). a(3)."])
+    found = outcome(many, "one")
+    assert found.reason.startswith("too many answer sets: 2+, where 1 expected")
+    assert not any(d.startswith("missing:") for d in [found.reason, *found.details])
     none = node(tmp_path / "none", "a. :- a.\n")
     example(none, "one", all=["a."])
     assert outcome(none, "one").reason == "the program has no answer set: 1 expected"
@@ -260,7 +266,8 @@ def test_expectations_on_an_instance_with_no_answer_set(tmp_path):
 def test_all_reports_the_unexpected_ones(tmp_path):
     n = node(tmp_path, "{ a(1..2) } = 1.\n")
     example(n, all=["a(1)."])
-    assert outcome(n).reason == "an answer set not expected: a(2)."
+    assert outcome(n).reason == ("too many answer sets: 2+, where 1 expected (a constraint is missing or too weak); "
+                                 "one not expected: a(2).")
 
 
 def test_no_solution_is_a_skip(tmp_path):
@@ -286,7 +293,8 @@ def test_a_missing_answer_set_says_why(tmp_path):
     assert outcome(forcing_more, "one").details[-1] == "  with all of its atoms, the rules also derive: a(2)."
     never = node(tmp_path / "n", "a(X) :- p(X), X > 5.\n:- a(9).\n")
     example(never, "one", contains=["a(1)."])
-    assert outcome(never, "one").details[-1] == "  never derived by any rule: a(1)."
+    assert outcome(never, "one").details[-2] == "  never derived by any rule: a(1)."
+    assert "the constraints are not the cause" in outcome(never, "one").details[-1]
     none = node(tmp_path / "s", "{ a(X) : p(X) } = 1.\n:- a(X), p(X).\n:- a(1), a(2).\n")
     example(none, "one", sat=True)
     assert outcome(none, "one").details == ["why: an answer set is rejected only by this constraint (without it, "
@@ -294,3 +302,13 @@ def test_a_missing_answer_set_says_why(tmp_path):
     contradictory = node(tmp_path / "c", "a(1) :- not a(1).\n:- a(2).\n")
     example(contradictory, "one", sat=True)
     assert "the other rules (choices, definitions) are contradictory" in outcome(contradictory, "one").details[0]
+
+
+
+def test_an_error_quotes_its_line(tmp_path):
+    code = CHOICE + "a(X) :- p(X), (X < 2 ; X > 3).\n"
+    n = node(tmp_path, code)
+    example(n, "one", sat=True)
+    [outcome] = checks.check_all(n)
+    assert outcome.status == checks.ERROR
+    assert outcome.details == [f"line {len(code.splitlines())}: a(X) :- p(X), (X < 2 ; X > 3)."]

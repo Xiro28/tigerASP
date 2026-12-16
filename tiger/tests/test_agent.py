@@ -122,23 +122,26 @@ def test_examples_are_added_never_replaced(guess):
 
 
 def test_step_chooses_and_acts(guess):
-    llm = Scripted({"action": "encode", "reason": "small", "hint": "use a choice rule"},
+    llm = Scripted({"action": "solve", "reason": "small", "hint": "use a choice rule"},
                    {"reason": "", "code": GOOD})
     report = Agent(llm).step(guess)
-    assert report.lines == ["chose encode"] and report.then.action == "encode"
+    assert report.lines == ["chose solve"] and report.then.action == "encode"  # no solution yet: from scratch
     assert "use a choice rule" in llm.questions[1]
-    assert Agent(Scripted()).step(guess).lines == ["chose done"]  # solved: no LLM call
+    llm = Scripted({"reason": "every requirement is tested", "examples": []})  # solved: the text is looked at once
+    assert Agent(llm).step(guess).lines == ["chose examples"] and "requirement by requirement" in llm.questions[0]
+    assert Agent.TEXT_REVIEWED in guess.attempts
+    assert Agent(Scripted()).step(guess).lines == ["chose done"]  # then done: no LLM call
 
 
 def test_step_on_a_subproblem(tmp_path):
     shutil.copytree(DEMO, tmp_path / "h", ignore=shutil.ignore_patterns("attempts*"))
     root = Node(tmp_path / "h")
     (root.path / "sub" / "guess" / "solution.lp").unlink()
-    assert Agent.choices(root) == ["child:guess", "refine", "decompose", "examples"]
-    llm = Scripted({"action": "child:guess", "reason": "", "hint": ""},
-                   {"action": "encode", "reason": "", "hint": ""},
+    assert [c.path.name for c in Agent.pending(root)] == ["guess"]
+    llm = Scripted({"action": "solve", "reason": "", "hint": ""},  # the subproblem comes first: no question on root
                    {"reason": "", "code": GOOD})
     report = Agent(llm).step(root)
+    assert report.lines == ["chose child guess"] and "the subproblem guess comes first" in report.reason
     assert report.then.node.template_name == "tiger/guess" and report.then.then.action == "encode"
     assert checks.status(root) == "solved" and attempts.current(Node(root.path / "sub" / "guess")).number == 1
 
@@ -155,6 +158,7 @@ def test_examples_with_errors_can_be_rewritten(guess):
 def test_untested_constraints_are_reviewed_once(guess):
     weak = GOOD + ":- cycle(X,X).\n"  # no example has a self loop: no example tests it
     guess.write_solution(weak)
+    guess.log(f"{Agent.TEXT_REVIEWED}: 0 new\n")
     assert mutants.untested(guess) == ["#false :- cycle(X,X)."]
     assert Agent.choices(guess) == ["done", "examples"]
     llm = Scripted({"reason": "test the self loop", "action": "examples", "hint": "a node with only a self loop"},
@@ -169,6 +173,7 @@ def test_untested_constraints_are_reviewed_once(guess):
 
 def test_review_happens_once_per_attempt(guess):
     guess.write_solution(GOOD + ":- cycle(X,X).\n")
+    guess.log(f"{Agent.TEXT_REVIEWED}: 0 new\n")
     Agent(Scripted({"reason": "redundant but harmless", "action": "done", "hint": ""})).step(guess)
     assert "## Reviewed attempt 1: done" in guess.attempts
     assert Agent.choices(guess) == ["done"] and Agent(Scripted()).step(guess).lines == ["chose done"]
@@ -182,7 +187,7 @@ def test_a_solved_node_is_done_whatever_its_subproblems(tmp_path):
     guess.write_solution(GOOD + ":- cycle(X,X).\n")
     assert checks.status(root) == "solved" and Agent.choices(root) == ["done"]  # the root itself is fine
     (root.path / "solution.lp").unlink()  # not solved: its subproblems are looked at, guess has to be reviewed
-    assert "child:guess" in Agent.choices(root)
+    assert [c.path.name for c in Agent.pending(root)] == ["guess"]
 
 
 def test_malformed_examples_are_reported():
@@ -232,7 +237,22 @@ def test_refine_and_compose_need_something_to_start_from(tmp_path, guess):
 
 def test_choices_of_a_leaf_with_a_solution(guess):
     guess.write_solution("#show cycle/2.\n")
-    assert Agent.choices(guess) == ["refine", "encode", "decompose", "examples"]
+    assert Agent.choices(guess) == ["solve", "decompose", "examples"]
+
+
+def test_solve_fixes_a_solution_composes_subproblems_or_encodes(tmp_path, guess):
+    calls = []
+    agent = Agent(Scripted())
+    agent.refine, agent.compose, agent.encode = (lambda n, h="": calls.append("refine"),
+                                                 lambda n, h="": calls.append("compose"),
+                                                 lambda n, h="": calls.append("encode"))
+    agent.solve(guess)
+    guess.write_solution("#show cycle/2.\n")
+    agent.solve(guess)
+    shutil.copytree(DEMO, tmp_path / "h", ignore=shutil.ignore_patterns("attempts*"))
+    (tmp_path / "h" / "solution.lp").unlink()
+    agent.solve(Node(tmp_path / "h"))
+    assert calls == ["encode", "refine", "compose"]
 
 
 def test_the_decomposer_may_decline(tmp_path):
@@ -265,7 +285,7 @@ def test_the_code_of_a_decomposition_is_checked(tmp_path):
         'code: the subproblem latin is never applied (__apply_template__("tiger/latin", ...))']
     assert problems('__apply_template__("tiger/latin", (value, f(1))).') == [
         'code: in "tiger/latin", a mapping is a pair of predicate names: (predicate of the subproblem, predicate here)']
-    assert problems('__apply_template__("@dumbo/exact copy (arity 1)", (input, a), (output, b)).\n'
+    assert problems('__apply_template__("@dumbo/symmetric closure", (relation, a), (closure, b)).\n'
                     '__apply_template__("tiger/latin").') == []
 
 
@@ -275,7 +295,7 @@ def test_the_status_line_says_what_a_decomposition_waits_for(tmp_path):
     Agent(Scripted({"reason": "r", "subproblems": [SUB], "code": APPLY_DEG})).decompose(root)
     assert context.status_line(root).startswith(
         "the solution (attempt 1) applies subproblems not solved yet (tiger/deg): it cannot run until they are")
-    assert Agent.choices(root)[0] == "child:deg"
+    assert [c.path.name for c in Agent.pending(root)] == ["deg"]
 
 
 def test_a_decomposition_may_not_apply_a_hidden_template(tmp_path):

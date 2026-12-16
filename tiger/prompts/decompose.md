@@ -4,29 +4,24 @@ its own (a subfolder), solved and tested alone, and becomes a template that this
 $context
 $templates
 $hint
-When a split pays off. A subproblem costs an interface, its own examples and a separate solution: it is worth it
-only when it makes the whole easier to get right. In ASP that is mostly one of these:
-- A general problem appears inside this one, possibly more than once. Make it a subproblem in its own terms (its
-  own predicate names, as general as it naturally is, not tied to this node's), solve it once, and apply its
-  template as many times as needed, each time mapping its predicates to this node's. For example, two
-  colourings of the same graph that differ on every node are one colouring (one subproblem, applied twice) plus
-  a constraint between them; connectivity is reachability (often already a template: see the list above).
-- A part that is hard on its own, with a clear interface, and easy to test alone: computing a derived structure
-  from the input, for example.
-- The same logic would be written twice for different predicates (once for the rows, once for the columns of a
-  grid, through a transposition): one subproblem, applied twice, says it once and is read once. Readability
-  counts, not only correctness: a reader should take in each node's program at once (a short program with one
-  concern).
-- The node is stuck (see "Stuck"): attempts keep failing and nobody knows which part is wrong. Split the current
-  program into its parts (what may be chosen, and each check or derived structure), starting from its rules, each
-  part a subproblem with a few small examples you can check at a glance; this node's program applies them. The
-  part that fails its own examples is the wrong one, and it is fixed alone.
-Unless the node is stuck, do not split one structure into its guess and its checks (choose edges, then check that
-they form a cycle; choose a value per cell, then check the rows): that only adds interfaces to something one
-program says directly. If no
-subproblem would be applied more than once, is a general problem, or is hard alone, and the node is not stuck, do
-not split: answer with no
-subproblems and say why in "reason".
+Good subproblems. Each one is a task of its own, solved before this node, so each should be a part that can be
+stated, encoded and tested alone, with a clear interface:
+- A structure computed from the input (the pairs of items that may go together, what each element reaches), or a
+  check on a guess (every capacity is respected, no two choices conflict).
+- A general problem inside this one: state it in its own terms (its own predicate names, as general as it
+  naturally is, not tied to this node's), so that its template can be applied more than once, each time mapping
+  its predicates to this node's. Two colourings of the same graph that differ on every node are one colouring
+  (one subproblem, applied twice) plus a constraint between them.
+- The same logic for different predicates (rows and columns, through a transposition): one subproblem, applied
+  twice.
+- When the node is stuck (see "Stuck"), the parts of the current program (what may be chosen, each check, each
+  derived structure), each with a few small examples you can check at a glance: the part that fails its own
+  examples is the wrong one.
+If a template in the list above already does a part, apply it in this node's code instead of making a
+subproblem. A part that the parent or another subproblem already does (see the context) is not split off
+again. Split the node evenly: no subproblem may be the node itself under another name, or almost all of it (a
+part that keeps the guess and most of the checks is not a split). If the node is one part, decline (below). A subproblem may itself be split when its turn comes: keep each one to a single concern. If the
+node really is one concern that a short program states, answer with no subproblems and say why in "reason".
 
 How a subproblem is applied. The code of this node applies the template of subproblem NAME with
 `__apply_template__("$prefix/NAME", (P, Q), ...)`: each pair (P, Q) says that the predicate P of the subproblem is
@@ -44,7 +39,10 @@ given as pair(N,C1,C2) that must differ on every node:
     :- pair(N,C,C).
 
 The subproblems:
-- Usually 1 to 3. Input predicates of a subproblem are given to it as facts; its outputs are what it computes. A
+- "name": lowercase letters, digits and _ (`candidates`, `capacity_check`), without any prefix: the template is
+  then "$prefix/NAME". "input" and "output": predicate signatures name/arity (`task/3`), never atoms with
+  variables (`task(T,D,W)`).
+- Usually 2 or 3. Input predicates of a subproblem are given to it as facts; its outputs are what it computes. A
   subproblem may only accept or reject its input (no output predicates): a check.
 - If a template in the list above already does a part, apply it in the code instead of making a subproblem.
 - Existing subproblems are kept: do not repeat them; add only what is missing (the code may apply them).

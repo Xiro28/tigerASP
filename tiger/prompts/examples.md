@@ -15,6 +15,9 @@ An output is written as facts: "a(1). b(2,3)." ("" for an empty output). Cover w
 edge cases, and the constraints no example tests, if any (an input or output that a solution without that
 constraint would get wrong). Include inputs that a plausible wrong solution gets wrong: one that checks a weaker or a stronger condition
 than the text says, or that accepts too much (an input it must reject, an output it must not give).
+An example meant to test one constraint must break that constraint only: if the input is rejected for another
+reason too (it cannot satisfy some other rule), it tests nothing. Keep it small and change one thing from a
+valid input.
 Check each expectation by hand against the text of the problem: a wrong example is worse than none.
 
 Answer with "reason" (what the new examples cover) and "examples" (2 to 4).

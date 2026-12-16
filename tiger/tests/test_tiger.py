@@ -267,9 +267,15 @@ def test_hidden_templates_cannot_be_applied(tree, monkeypatch):
 
 def test_hidden_templates_from_the_environment(tree, monkeypatch):
     monkeypatch.setenv("TIGER_HIDE_TEMPLATES", "lib/*, @dumbo/reachable nodes")
-    assert templates.hidden_patterns(tree) == ["lib/*", "@dumbo/reachable nodes"]
+    assert templates.hidden_patterns(tree)[-2:] == ["lib/*", "@dumbo/reachable nodes"]
     assert templates.is_hidden(Node(tree.path / "sub" / "guess"), "@dumbo/reachable nodes")
-    assert not templates.is_hidden(tree, "@dumbo/exact copy (arity 1)")
+    assert not templates.is_hidden(tree, "@dumbo/symmetric closure")
+
+
+def test_dumbo_utilities_are_hidden_by_default(tree):
+    assert templates.is_hidden(tree, "@dumbo/exact copy (arity 1)")
+    assert templates.is_hidden(tree, "@dumbo/collect argument 2 of 3")
+    assert not templates.is_hidden(tree, "@dumbo/transitive closure")
 
 
 def test_hidden_templates_are_linted(tree):
@@ -318,3 +324,13 @@ def test_the_catalogue_shows_the_best_matches_and_the_tree():
     assert "@dumbo/runs in line" in text and "@dumbo/transpose grid" in text  # the problem's words: line, row, column
     assert '"tiger/line"' in text and '"tiger/line/runs"' in text  # the subproblems of the tree
     assert "@dumbo/collect arguments" not in text and len(text) < context.CATALOGUE_CHARS + 1500
+
+
+def test_a_subproblem_sees_its_siblings(tmp_path):
+    from tiger import context
+    root = init(tmp_path / "r", "R", ["node/1"], ["a/1"])
+    for name in ("first", "second"):
+        init(root.path / "sub" / name, name.title(), ["node/1"], ["a/1"])
+    text = context.describe(Node(root.path / "sub" / "first"))
+    assert "## The other subproblems of the parent" in text and "- tiger/second: Second" in text
+    assert "tiger/first:" not in text

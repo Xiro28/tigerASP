@@ -304,9 +304,11 @@ def list_templates(path: PathArg = Path("."),
         if search.lower() in (name + doc).lower():
             table.add_row(name, doc)
     console.print(table)
-    hidden = [n for n in templates.all_names(node) if templates.is_hidden(node, n)]
+    default = set(templates.hidden_by_default())
+    hidden = [n for n in templates.all_names(node) if templates.is_hidden(node, n) and n not in default]
     if hidden:
         console.print(f"[dim]{len(hidden)} hidden: {', '.join(hidden)}[/dim]", soft_wrap=True)
+    console.print(f"[dim]hidden in every tree: dumbo-asp's {', '.join(templates.HIDDEN_TOPICS)} (one rule each)[/dim]")
 
 
 @app.command()

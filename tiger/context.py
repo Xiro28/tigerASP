@@ -43,6 +43,10 @@ def describe(node: Node, *, results: bool = True) -> str:
         parent = node.parent
         parts.append(f"## It is a subproblem of {parent.template_name}\n\nInterface of the parent: {interface(parent)}\n\n"
                      f"{cut(parent.description, 2500)}")
+        siblings = [c for c in parent.children if c.path != node.path]
+        if siblings:  # their parts are done there: not again here
+            parts.append("## The other subproblems of the parent (their parts are not this node's)\n\n"
+                         + "\n".join(f"- {c.template_name}: {c.title}" for c in siblings))
     parts.append("## Examples\n\n" + (_examples(node) or "(none yet)"))
     if node.children:
         parts.append("## Subproblems\n\n" + _children(node))

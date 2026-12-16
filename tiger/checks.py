@@ -20,6 +20,7 @@ constraints, #minimize), "answer set" means optimal answer set everywhere: an ex
 rejected one may be an answer set that is not optimal, models/all/brave/cautious/never count optimal ones only.
 """
 
+import re
 from dataclasses import dataclass, field
 
 import yaml
@@ -306,7 +307,9 @@ class _Run:
         derivable = set(brave.optimal[-1].atoms)
         never = [a for a in output if a not in derivable]
         if never:
-            return [f"  never derived by any rule: {_facts_text(never)}"]
+            return [f"  never derived by any rule: {_facts_text(never)}",
+                    "  so the constraints are not the cause: the rules that derive or choose these atoms (and the "
+                    "helper predicates in their bodies) never produce them on this input"]
         pinned = asp.solve(base + "".join(f":- not {a}.\n" for a in output), 1, timeout, OPTN)
         if pinned.status == "SAT":
             extra = sorted(set(asp.project(pinned.optimal[0].atoms, self.outputs)) - set(output))
@@ -384,11 +387,17 @@ class _Run:
             self.fail(f"the program has no answer set: {len(expected)} expected",
                       self.why_not(sorted(expected[0])) if expected else [])
             return
-        has = f"{len(found)}{'+' if len(found) > len(expected) else ''}"
+        more = len(found) > len(expected)
+        has = f"{len(found)}{'+' if more else ''}"
+        if more:  # the first problem: too many; an expected one may be among those not enumerated
+            self.fail(f"too many answer sets: {has}, where {len(expected)} expected (a constraint is missing or too "
+                      f"weak); one not expected: {_facts_text(sorted(next(iter(found - wanted))))}")
         for e in [sorted(e) for e in wanted - found]:
+            if more and self.solve(forcing(e, self.outputs)).status == "SAT":
+                continue  # an answer set too, not among those enumerated
             self.fail(f"missing: an expected answer set the program does not have (it has {has}): {_facts_text(e)}",
                       self.why_not(e))
-        for e in [sorted(e) for e in found - wanted]:
+        for e in [sorted(e) for e in found - wanted][1 if more else 0:]:
             self.fail(f"an answer set not expected: {_facts_text(e)}")
 
     def consequences(self, mode: str, atoms: list[str]) -> None:
@@ -460,8 +469,22 @@ def check_all(node: Node, timeout: float | None = None, code: str | None = None,
     try:
         program = expand(node, code)
     except Exception as e:
-        return [Outcome(e_.name, ERROR, f"template expansion: {e}") for e_ in examples]
-    return [check(node, e, program, timeout) for e in examples]
+        return [Outcome(e_.name, ERROR, f"template expansion: {e}", quoted(str(e), code)) for e_ in examples]
+    outcomes = [check(node, e, program, timeout) for e in examples]
+    for o in outcomes:
+        if o.status == ERROR and not o.details:
+            o.details = quoted(o.reason, program)
+    return outcomes
+
+
+ERROR_LINE = re.compile(r"<(?:block|string)>:(\d+):")  # where clingo, or dumbo-asp's parser, locates an error
+
+
+def quoted(messages: str, program: str) -> list[str]:
+    """The lines of program that clingo's messages point at: the model sees the line, not only its number."""
+    lines = program.splitlines()
+    at = sorted({int(n) for n in ERROR_LINE.findall(messages) if 0 < int(n) <= len(lines)})
+    return [f"line {n}: {lines[n - 1].strip()}" for n in at[:10]]
 
 
 def status(node: Node, outcomes: list[Outcome] | None = None) -> str:

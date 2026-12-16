@@ -127,7 +127,9 @@ def scripted(monkeypatch):
 
 
 def test_agent_commands(demo, scripted):
+    from tiger.agent import Agent
     guess = demo / "sub" / "guess"
+    Node(guess).log(f"{Agent.TEXT_REVIEWED}: 0 new\n")
     scripted.answers = [{"reason": "it is done", "action": "done", "hint": ""}]
     assert "done" in run("decide", guess)
     code = (guess / "solution.lp").read_text()
@@ -200,12 +202,12 @@ def test_agent_actions_and_their_reports(demo, tmp_path, scripted):
     assert "3/3 passed" in run("compose", demo)
 
     (guess / "solution.lp").unlink()
-    scripted.answers = [{"reason": "a leaf", "action": "encode", "hint": "keep it short"},
+    scripted.answers = [{"reason": "a leaf", "action": "solve", "hint": "keep it short"},
                         {"reason": "nothing yet", "code": "#show cycle/2."}]
     out = run("step", guess)
-    assert "chose encode" in out and "0/3 passed" in out and "two_loops: fail (not an answer set" in out
+    assert "chose solve" in out and "0/3 passed" in out and "two_loops: fail (not an answer set" in out
 
-    scripted.answers = [{"reason": "try", "action": "encode", "hint": "use a choice"}]
+    scripted.answers = [{"reason": "try", "action": "solve", "hint": "use a choice"}]
     assert "hint: use a choice" in run("decide", guess)
     scripted.answers = []
     assert "decide: no answer" in run("decide", guess, code=1)
@@ -213,10 +215,10 @@ def test_agent_actions_and_their_reports(demo, tmp_path, scripted):
     # one failed call ends its step only; two in a row stop
     out = run("step", guess, "--steps", "3", code=1)
     assert out.count("step: no answer") == 2
-    scripted.answers = [None, {"reason": "again", "action": "encode", "hint": ""},
+    scripted.answers = [None, {"reason": "again", "action": "solve", "hint": ""},
                         {"reason": "nothing yet", "code": "#show cycle/2."}]
     out = run("step", guess, "--steps", "2")
-    assert "step: no answer" in out and "chose encode" in out
+    assert "step: no answer" in out and "chose solve" in out
 
 
 def test_the_plugin_reports_other_errors_as_pytest_does(demo, monkeypatch, capsys):

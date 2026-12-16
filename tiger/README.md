@@ -1,8 +1,8 @@
 # tiger (proposal)
 
-A tool you call many times on a problem folder. Each call does one thing: decompose, encode, refine, compose, or
-just test. A problem is split into subproblems (in `sub/<name>`, with the same layout) until each one is easy to
-encode in ASP. A solved subproblem becomes a dumbo-asp template that its parent applies. If it is useful elsewhere, it can be
+A tool you call many times on a problem folder. Each step does one of two things on a node: solve it (an ASP
+program, which may apply templates) or decompose it into subproblems (in `sub/<name>`, with the same layout),
+which are addressed first, as separate tasks. A solved subproblem becomes a dumbo-asp template that its parent applies. If it is useful elsewhere, it can be
 promoted to the library of the tree.
 
 The package is self-contained, next to the rest of the repository: it imports nothing from `core/`, `support/` or
@@ -87,7 +87,8 @@ hide_templates: ["@dumbo/reachable*", "lib/*"]
 ---
 ```
 
-`TIGER_HIDE_TEMPLATES` adds patterns for one run (comma-separated). A hidden template is left out of the prompts
+dumbo-asp's utilities (exact copy, collect arguments: one rule each, clearer written out) are hidden in every
+tree. `TIGER_HIDE_TEMPLATES` adds patterns for one run (comma-separated). A hidden template is left out of the prompts
 and of `tiger templates` (which lists the hidden ones apart), and it cannot be applied: the model may know
 dumbo-asp's templates by heart, so applying one anyway, directly or through a subproblem or a library template, is
 an error, which the fix loop and the decomposition's check give back to the model. `tiger lint` warns about a
@@ -215,7 +216,7 @@ Each command does one action on one node and leaves everything in the folder. Th
 there, whoever wrote it.
 
 ```bash
-tiger step PATH [--steps N] [--hint TEXT]   # the agent chooses the action (or a subproblem to work on) and does it
+tiger step PATH [--steps N] [--hint TEXT]   # a subproblem first; else the agent chooses: solve or decompose
 tiger decide PATH [--hint TEXT]             # what step would choose, and why, without doing it
 tiger encode PATH [--hint TEXT]             # a solution from scratch
 tiger refine PATH [--hint TEXT]             # change the solution to pass the failing examples
@@ -235,25 +236,30 @@ tiger ping                                  # the server answers and has the mod
   predicates), `tiger lint` warns about a solution of more than 30 rules, and the decomposition prompts count
   logic written twice (rows and columns) and long programs mixing concerns as reasons to split.
 - **The prompts** are Markdown files in `tiger/prompts/`, one per action plus `system.md`.
-- **Code actions** (`encode`, `refine`, `compose`) record each program as an attempt. A program that does not run
-  (clingo error, template error, lint error of the solution) is given back to the model to fix, up to `--fixes`
-  times (default 2). Each fix is an attempt of its own.
-- **`decompose`** first decides whether a split pays off: a general problem inside this one (above all one
-  applied more than once, with different mappings), or a part hard alone and easy to test alone; not one structure
-  split into its guess and its checks. When none pays off, it declines, and `decompose` is not offered again
-  until another attempt is made; a decline may come with the direct program, recorded as an `encode` attempt. A split comes with the node's program, which applies the subproblems' templates
-  and adds the rules that connect them: it is recorded as the node's solution at once (the node is `decomposed`
-  until the subproblems it applies are solved), so no `compose` is needed when they are. Before writing anything
-  it checks the subproblems (names, predicates, examples that parse and do not contradict themselves) and the code
-  (it parses, applies only subproblems and each new one, and maps only their input and output predicates); when
-  something is wrong, it asks again. Existing subproblems are kept.
-- **`examples`** never replaces a correct example, only one with errors.
-- **`step`** first lists the actions that make sense, then asks the model to pick one:
-  - a solved node has nothing to do (no LLM call);
-  - a solved node with untested constraints offers `done` or `examples` once per attempt; the choice is logged as
-    "Reviewed attempt N" in `attempts.md`;
-  - a node whose subproblems are not all solved (or not reviewed) offers `child:<name>` for each of them;
-  - a node whose subproblems are all solved offers `compose`.
+- **`step`** on a node:
+  - a subproblem that is not solved (or not reviewed) comes first: the step goes into it, with no LLM call;
+  - otherwise the model chooses **solve** or **decompose** (or `examples`, to add or fix examples). Solve writes
+    the program from scratch (`encode`), applying the subproblems' templates when there are some (`compose`), or
+    fixes the current one, or writes it again when its approach is wrong (`refine`);
+  - a node that passes all its examples for the first time gets one `examples` step against its text (no choice):
+    an example for each requirement no example tests. It is logged as "Examples checked against the text";
+  - a solved node with untested constraints offers `done` or `examples` once per attempt ("Reviewed attempt N");
+    otherwise it is done (no LLM call).
+- **Code answers** have a short `thought` (the plan of the program) before the code: the reasoning is in the
+  answer, kept in the conversation. Each program is recorded as an attempt. A program that does not run (clingo
+  error, template error, lint error of the solution) is given back to the model to fix, up to `--fixes` times
+  (default 2), with the line each error points at. Each fix is an attempt of its own.
+- **`decompose`** splits the node into parts that can each be stated and tested alone (a structure computed from
+  the input, a check, a general problem applied more than once), evenly, without repeating what the parent or a
+  sibling does; a node that is one concern is declined, and `decompose` is not offered again until another
+  attempt is made; a decline may come with the direct program, recorded as an `encode` attempt. A split comes with
+  the node's program, which applies the subproblems' templates and adds the rules that connect them: it is
+  recorded as the node's solution at once (the node is `decomposed` until the subproblems it applies are solved).
+  Before writing anything it checks the subproblems (names, predicates, examples that parse and do not contradict
+  themselves) and the code (it parses, applies only subproblems and each new one, and maps only their input and
+  output predicates); when something is wrong, it asks again. Existing subproblems are kept.
+- **`examples`** never replaces a correct example, only one with errors. When new examples contradict a solution
+  that passed, the model is asked which is right.
 - **A cut answer stops the action.** An answer that reaches the token cap or the context window is reported as an
   error and never asked again. Raise `TIGER_MAX_TOKENS` or `TIGER_NUM_CTX`, or lower the reasoning.
 - **Conversations** are saved in `conversations/NNN-<action>.json` of the node, out of git (`conversations/.gitignore`

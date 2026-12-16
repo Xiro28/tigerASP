@@ -15,6 +15,7 @@ and those of its descendants. Only the ones applied are defined, each after the 
 """
 
 import fnmatch
+import functools
 import os
 import re
 from pathlib import Path
@@ -179,10 +180,21 @@ HIDE = "hide_templates"  # in the front matter of the root's problem.md: templat
 HIDE_ENV = "TIGER_HIDE_TEMPLATES"  # more of them, for one run: comma-separated
 
 
+HIDDEN_TOPICS = ("utilities",)  # dumbo-asp's topics hidden in every tree: one rule each (a copy, a projection),
+# clearer written out than applied through a mapping
+
+
+@functools.cache
+def hidden_by_default() -> tuple[str, ...]:
+    return tuple(sorted({n for e in Template.catalogue_entries() if e.topic in HIDDEN_TOPICS for n in (e.name, *e.templates)}))
+
+
 def hidden_patterns(node: Node) -> list[str]:
-    """The names (or glob patterns: @dumbo/reachable*, lib/*) of the templates hidden in node's tree."""
+    """The names (or glob patterns: @dumbo/reachable*, lib/*) of the templates hidden in node's tree: dumbo-asp's
+    utilities, and those the root's problem.md or the environment names."""
     value = node.root.meta.get(HIDE) or []
-    found = [value] if isinstance(value, str) else [str(v) for v in value] if isinstance(value, list) else []
+    found = list(hidden_by_default())
+    found += [value] if isinstance(value, str) else [str(v) for v in value] if isinstance(value, list) else []
     found += [p.strip() for p in os.environ.get(HIDE_ENV, "").split(",") if p.strip()]
     return found
 

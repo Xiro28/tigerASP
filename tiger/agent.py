@@ -37,8 +37,9 @@ EXPECT = {"type": "object", "properties": {
 }}
 EXAMPLE = {"type": "object", "required": ["name", "input", "expect"], "properties": {
     "name": {"type": "string"}, "input": {"type": "string"}, "expect": EXPECT}}
-CODE = {"type": "object", "required": ["reason", "code"],
-        "properties": {"reason": {"type": "string"}, "code": {"type": "string"}}}
+# "thought" first: a short plan of the program, written before it (reasoning in the open, kept in the conversation)
+CODE = {"type": "object", "required": ["thought", "reason", "code"],
+        "properties": {"thought": {"type": "string"}, "reason": {"type": "string"}, "code": {"type": "string"}}}
 SUBPROBLEM = {"type": "object", "required": ["name", "title", "description", "input", "output", "examples"], "properties": {
     "name": {"type": "string"}, "title": {"type": "string"}, "description": {"type": "string"},
     "input": {"type": "array", "items": {"type": "string"}}, "output": {"type": "array", "items": {"type": "string"}},
@@ -418,7 +419,9 @@ class Agent:
             solved = checks.status(node) == "solved"  # before the new ones: the solution passes all the others
             written = self.write_examples(node, given)
             report.lines.append(f"{written} new examples of {len(given)}")
-            if written:
+            if hint == self.TEXT_HINT or self.TEXT_HINT in hint:
+                node.log(f"{self.TEXT_REVIEWED}: {written} new\n{report.reason}")
+            elif written:
                 node.log(f"## New examples ({written})\n{report.reason}")
             disputed = self.disputed(node, [str(e.get("name", "")) for e in given]) if solved and written else []
             if disputed:
@@ -429,6 +432,16 @@ class Agent:
 
     # ---------------------------------------------------------------- the choice
     REVIEWED = "## Reviewed attempt {}"  # in attempts.md: its untested constraints were looked at
+    TEXT_REVIEWED = "## Examples checked against the text"  # in attempts.md: once a node first passes all its examples
+    TEXT_HINT = ("The solution passes all the examples, which may not test every requirement of the text. Go through "
+                 "the text requirement by requirement (each condition on the output, each thing forbidden or required). "
+                 "For each one no example tests (a solution that ignores it would still pass every example), write an "
+                 "example whose input makes that requirement matter: one that breaks it only, or whose single answer "
+                 "depends on it. If every requirement is tested already, answer with no examples.")
+
+    @staticmethod
+    def text_reviewed(node: Node) -> bool:
+        return Agent.TEXT_REVIEWED in (node.attempts or "")
 
     @staticmethod
     def to_review(node: Node) -> list[str]:
@@ -443,25 +456,24 @@ class Agent:
         return checks.status(node) == "solved" and not [i for i in lint.lint(node) if i.level == lint.ERROR]
 
     @staticmethod
+    def pending(node: Node) -> list[Node]:
+        """The subproblems to address before the node itself: not solved, or with untested constraints not reviewed."""
+        return [c for c in node.children if not Agent.solved(c) or Agent.to_review(c)]
+
+    @staticmethod
     def choices(node: Node) -> list[str]:
-        """The actions that make sense now; "child:<name>" works on a subproblem that is not solved, or whose
-        untested constraints were not reviewed."""
+        """What the model may choose on a node whose subproblems are all solved: solve it (an encoding, applying
+        templates) or decompose it; examples to fix or add them; done once it passes."""
         if Agent.solved(node):
             return ["done", "examples"] if Agent.to_review(node) else ["done"]
-        found = []
-        pending = [c for c in node.children if not Agent.solved(c) or Agent.to_review(c)]
-        if node.children:
-            found += [f"child:{c.path.name}" for c in pending] or ["compose"]
-            if node.solution is not None:
-                found.append("refine")
-        else:
-            found.append("encode" if node.solution is None else "refine")
-            if node.solution is not None:
-                found.append("encode")
-        if not Agent.declined(node):
-            found.append("decompose")
-        found.append("examples")
-        return found
+        return ["solve"] + ([] if Agent.declined(node) else ["decompose"]) + ["examples"]
+
+    def solve(self, node: Node, hint: str = "") -> Report:
+        """An encoding of the node: from scratch (applying its subproblems' templates, if any), or a fix of the
+        current one."""
+        if node.solution is not None:
+            return self.refine(node, hint)
+        return self.compose(node, hint) if node.children else self.encode(node, hint)
 
     @staticmethod
     def declined(node: Node) -> bool:
@@ -471,6 +483,11 @@ class Agent:
         return at >= 0 and log.find("## Attempt", at) < 0
 
     def decide(self, node: Node, hint: str = "") -> Decision:
+        if pending := self.pending(node):  # subproblems are separate tasks, addressed first
+            return Decision("child", f"the subproblem {pending[0].path.name} comes first", "", pending[0].path.name)
+        if self.solved(node) and not self.text_reviewed(node):  # once: examples for what the text requires
+            return Decision("examples", "it passes all its examples: are all the requirements of the text tested?",
+                            self.TEXT_HINT)
         choices = self.choices(node)
         if choices == ["done"]:
             return Decision("done", "it passes all its examples")
@@ -486,10 +503,7 @@ class Agent:
         finally:
             self.save(node, name, conversation)
         action = answer.get("action") if answer.get("action") in choices else choices[0]
-        child = ""
-        if action.startswith("child:"):
-            action, child = "child", action.split(":", 1)[1]
-        return Decision(action, str(answer.get("reason", "")).strip(), str(answer.get("hint", "")).strip(), child)
+        return Decision(action, str(answer.get("reason", "")).strip(), str(answer.get("hint", "")).strip())
 
     def step(self, node: Node, hint: str = "") -> Report:
         """One step: decide, then do it (on a subproblem, for "child": a step there)."""
@@ -503,8 +517,8 @@ class Agent:
                      + "\n".join(f"- `{c}`" for c in review))
         if decision.action == "done":
             return report
-        if decision.action == "child":  # the user's hint was for this node: the subproblem gets the model's
-            report.then = self.step(Node(node.path / "sub" / decision.child), decision.hint)
+        if decision.action == "child":  # the user's hint was for this node, not for the subproblem
+            report.then = self.step(Node(node.path / "sub" / decision.child))
         else:
             report.then = getattr(self, decision.action)(node, "\n".join(h for h in (hint, decision.hint) if h))
         return report
