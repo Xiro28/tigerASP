@@ -341,6 +341,8 @@ def test_a_sum_of_the_weight_alone_is_a_warning():
     from tiger import lint
     code = "d(I,D) :- n(I), D = #sum { N : e(I,_,N) ; N,J : e(J,I,N) }.\n% #sum { X : y }\n"
     assert lint.sums_of_one_term(code) == ["N : e(I,_,N)"]
+    assert lint.distinct("N : bridge(R,C,R2,C2,N)") == "N,R,C,R2,C2 : bridge(R,C,R2,C2,N)"
+    assert lint.distinct("N : bridge(R,C,_,_,N)") == "N,V1,V2 : bridge(R,C,V1,V2,N)"
 
 
 def test_a_wrong_number_of_arguments_is_said_so():

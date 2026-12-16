@@ -173,8 +173,10 @@ def _solution(node: Node, code: str | None, inputs: set, outputs: set, issues: l
         return
     for element in sums_of_one_term(code):
         issues.append(Issue(WARNING, "solution.lp", f"`#sum {{ {element} }}` adds each distinct value once: two elements "
-                                                    f"with the same weight count once. Put terms that tell them apart "
-                                                    f"after the weight (`#sum {{ W,X,Y : ... }}`)"))
+                                                    f"with the same weight count once. Write `#sum {{ "
+                                                    f"{distinct(element)} }}`: after the weight, the variables of the "
+                                                    f"condition that tell the elements apart (never a variable that "
+                                                    f"is not in the condition: it would be unsafe)"))
     for p in sorted(heads & inputs):
         issues.append(Issue(ERROR, "solution.lp", f"defines {_sig(p)}, an input: the examples give it"))
     for p in sorted(used - heads - inputs):
@@ -192,6 +194,21 @@ def _solution(node: Node, code: str | None, inputs: set, outputs: set, issues: l
 
 
 SUM = re.compile(r"#sum\+?\s*\{([^{}]*)\}")
+
+
+def distinct(element: str) -> str:
+    """The element with the variables of its condition after the weight, anonymous ones named: `N : e(X,_,N)`
+    becomes `N,X,V1 : e(X,V1,N)`."""
+    weight, condition = (s.strip() for s in element.split(":", 1))
+    fresh = iter(f"V{i}" for i in range(1, 100))  # an anonymous variable may be what tells two elements apart
+    named = re.sub(r"(?<![\w'])_(?![\w'])", lambda m: next(fresh), condition)
+    if named != condition:  # the anonymous ones, named: the others are usually bound outside (global)
+        return f"{','.join([weight, *re.findall(r'(?<![\w])V[0-9]+', named)])} : {named}"
+    names = []
+    for v in re.findall(r"(?<![\w'])([A-Z][A-Za-z0-9_']*)", condition):
+        if v != weight and v not in names:
+            names.append(v)
+    return f"{','.join([weight, *names])} : {condition}"
 
 
 def sums_of_one_term(code: str) -> list[str]:
