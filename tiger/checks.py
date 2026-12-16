@@ -469,22 +469,44 @@ def check_all(node: Node, timeout: float | None = None, code: str | None = None,
     try:
         program = expand(node, code)
     except Exception as e:
-        return [Outcome(e_.name, ERROR, f"template expansion: {e}", quoted(str(e), code)) for e_ in examples]
-    outcomes = [check(node, e, program, timeout) for e in examples]
-    for o in outcomes:
-        if o.status == ERROR and not o.details:
-            o.details = quoted(o.reason, program)
-    return outcomes
+        return [Outcome(e_.name, ERROR, f"template expansion: {e}") for e_ in examples]
+    return [check(node, e, program, timeout) for e in examples]
 
 
-ERROR_LINE = re.compile(r"<(?:block|string)>:(\d+):")  # where clingo, or dumbo-asp's parser, locates an error
+ERROR_LINE = re.compile(r"<(block|string)>:(\d+):")  # where clingo, or dumbo-asp's parser, locates an error
 
 
-def quoted(messages: str, program: str) -> list[str]:
-    """The lines of program that clingo's messages point at: the model sees the line, not only its number."""
-    lines = program.splitlines()
-    at = sorted({int(n) for n in ERROR_LINE.findall(messages) if 0 < int(n) <= len(lines)})
-    return [f"line {n}: {lines[n - 1].strip()}" for n in at[:10]]
+def quoted(messages: str, program: str, expanded: str | None = None) -> list[str]:
+    """The lines that clingo's messages point at: the model sees the line, not only its number. <string> counts
+    the lines of program (the solution as written); <block>, those of expanded (the program clingo ran), if given."""
+    found = []
+    for where, n in ERROR_LINE.findall(messages):
+        lines = (expanded if where == "block" and expanded is not None else program).splitlines()
+        if 0 < int(n) <= len(lines) and (line := f"line {n}: {lines[int(n) - 1].strip()}") not in found:
+            found.append(line)
+    return found[:10]
+
+
+# Advice for the mistakes the model makes most, given with the error when the line shows one (the system prompt
+# says it too, but a rule read once in a long prompt is easily missed)
+HINTS = [
+    (re.compile(r"\bnot\s*\("), "`not` applies to one atom, never to a parenthesized conjunction: to say that no "
+     "case holds, write `#count { X : conditions } = 0` in the body; a negated comparison is the opposite comparison"),
+    (re.compile(r"}\s*[-+*]\s*#|}\s*[-+*]\s*\w|\w\s*[-+*]\s*#(sum|count)"), "aggregates are not terms: never add or "
+     "subtract them; write one aggregate with both element lists, separated by `;`"),
+    (re.compile(r"\([^()]*[<>=][^()]*;[^()]*\)"), "a rule body is a conjunction: `(A ; B)` is not a disjunction there; "
+     "write one rule per case"),
+]
+UNSAFE_HINT = ("safety: every variable of the rule (in its head, in a negated literal, in a comparison or in "
+               "arithmetic) must occur in a positive body literal of the same rule, outside aggregates")
+
+
+def hints(messages: str, lines: list[str]) -> list[str]:
+    """The advice that applies to these errors and the lines they point at."""
+    found = [text for pattern, text in HINTS if any(pattern.search(line) for line in lines)]
+    if "unsafe variables" in messages:
+        found.append(UNSAFE_HINT)
+    return [f"hint: {h}" for h in found]
 
 
 def status(node: Node, outcomes: list[Outcome] | None = None) -> str:

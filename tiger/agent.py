@@ -37,9 +37,13 @@ EXPECT = {"type": "object", "properties": {
 }}
 EXAMPLE = {"type": "object", "required": ["name", "input", "expect"], "properties": {
     "name": {"type": "string"}, "input": {"type": "string"}, "expect": EXPECT}}
-# "thought" first: a short plan of the program, written before it (reasoning in the open, kept in the conversation)
+# "thought" first: a short plan of the program, written before it (reasoning in the open, kept in the conversation).
+# Its length is enforced by the schema (Ollama turns it into a grammar): unbounded, the model drafted the program
+# over and over in it, up to the token cap.
+THOUGHT_CHARS = 1200
 CODE = {"type": "object", "required": ["thought", "reason", "code"],
-        "properties": {"thought": {"type": "string"}, "reason": {"type": "string"}, "code": {"type": "string"}}}
+        "properties": {"thought": {"type": "string", "maxLength": THOUGHT_CHARS}, "reason": {"type": "string"},
+                       "code": {"type": "string"}}}
 SUBPROBLEM = {"type": "object", "required": ["name", "title", "description", "input", "output", "examples"], "properties": {
     "name": {"type": "string"}, "title": {"type": "string"}, "description": {"type": "string"},
     "input": {"type": "array", "items": {"type": "string"}}, "output": {"type": "array", "items": {"type": "string"}},
@@ -179,6 +183,14 @@ class Agent:
                 if text not in found:
                     found.append(text)
         found += [i.text for i in lint.solution_errors(node, code)]
+        if found:  # the lines the errors point at, and advice for a known mistake
+            messages = "\n".join(found)
+            try:
+                expanded = templates.expand(node, code)
+            except Exception:
+                expanded = None
+            lines = checks.quoted(messages, code, expanded)
+            found += lines + checks.hints(messages, lines)
         return found
 
     # ---------------------------------------------------------------- subproblems and examples

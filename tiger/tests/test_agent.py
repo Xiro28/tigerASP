@@ -359,3 +359,8 @@ def test_no_recheck_when_the_solution_was_not_solved(guess):
     llm = Scripted({"reason": "", "examples": [wrong]})
     Agent(llm).examples(guess)
     assert len(llm.questions) == 1
+
+
+def test_the_thought_is_short_by_schema():
+    from tiger.agent import CODE, THOUGHT_CHARS
+    assert CODE["required"][0] == "thought" and CODE["properties"]["thought"]["maxLength"] == THOUGHT_CHARS

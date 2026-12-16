@@ -305,10 +305,22 @@ def test_a_missing_answer_set_says_why(tmp_path):
 
 
 
-def test_an_error_quotes_its_line(tmp_path):
-    code = CHOICE + "a(X) :- p(X), (X < 2 ; X > 3).\n"
+
+def test_the_fix_prompt_quotes_the_line_and_gives_a_hint(tmp_path):
+    from tiger.agent import Agent
+    code = CHOICE + "a(X) :- p(X), not (p(Y), Y > X).\n"
     n = node(tmp_path, code)
     example(n, "one", sat=True)
-    [outcome] = checks.check_all(n)
-    assert outcome.status == checks.ERROR
-    assert outcome.details == [f"line {len(code.splitlines())}: a(X) :- p(X), (X < 2 ; X > 3)."]
+    found = Agent.errors(n, code, checks.check_all(n))
+    assert f"line {len(code.splitlines())}: a(X) :- p(X), not (p(Y), Y > X)." in found
+    assert any(f.startswith("hint: `not` applies to one atom") for f in found)
+
+
+def test_hints_for_the_usual_mistakes():
+    def advice(*lines, messages=""):
+        return [h.removeprefix("hint: ").split(" ")[0] for h in checks.hints(messages, list(lines))]
+    assert advice("line 3: q(X) :- p(X), not (r(X), s(X)).") == ["`not`"]
+    assert advice("line 3: t(S) :- S = #sum { 1,X : p(X) } + #sum { 1,X : q(X) }.") == ["aggregates"]
+    assert advice("line 3: q(X,Y) :- p(X), p(Y), (X < Y ; X > Y).") == ["a"]
+    assert advice("line 3: q(X) :- p(X).") == []
+    assert advice(messages="error: unsafe variables in:") == ["safety:"]

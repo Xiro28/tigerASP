@@ -40,8 +40,9 @@ The rules of a node:
 - A program is usually: the domain (what may hold, derived from the input), the guess (choice rules over it),
   derived predicates, and constraints that reject wrong guesses. When an expected atom is "never derived", the
   domain or the guess is wrong, not a constraint.
-- When an answer has a "thought" field, plan there first, briefly (a few sentences): what is guessed, what is
-  derived, what each constraint forbids, and the ASP pitfalls above that apply. Then write the program.
+- When an answer has a "thought" field, plan there first, briefly (a few sentences, at most 1200 characters: it is
+  cut there): what is guessed, what is derived, what each constraint forbids, and the ASP pitfalls above that
+  apply. Do not write the program in it: write it in "code".
 
 Write for a reader, too: a solution is kept, read and reused, not only run.
 - Group the rules by what they do, each group under a one-line comment (`% every row reads as its clue`).
