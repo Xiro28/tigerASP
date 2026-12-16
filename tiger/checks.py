@@ -496,6 +496,10 @@ HINTS = [
      "subtract them; write one aggregate with both element lists, separated by `;`"),
     (re.compile(r"\([^()]*[<>=][^()]*;[^()]*\)"), "a rule body is a conjunction: `(A ; B)` is not a disjunction there; "
      "write one rule per case"),
+    (re.compile(r"=<|=>"), "clingo writes `<=` and `>=`: `=<` and `=>` are syntax errors"),
+    (re.compile(r"^line \d+: (?!.*:-)[A-Z]\w*\s*=\s*#(count|sum|min|max)\b"), "`N = #count { ... }.` defines nothing: "
+     "with no head it is a constraint, with N unsafe. Give the value a predicate, "
+     "`total(N) :- N = #count { X : item(X) }.`, and use `total(N)` where it is needed"),
 ]
 UNSAFE_HINT = ("safety: every variable of the rule (in its head, in a negated literal, in a comparison or in "
                "arithmetic) must occur in a positive body literal of the same rule, outside aggregates; a variable that only ranges between "

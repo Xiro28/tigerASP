@@ -48,8 +48,12 @@ The subproblems:
   subproblem may only accept or reject its input (no output predicates): a check.
 - If a template in the list above already does a part, apply it in the code instead of making a subproblem.
 - Existing subproblems are kept: do not repeat them; add only what is missing (the code may apply them).
+- "description": the subproblem's text. A condition taken from this node's text is quoted, word for word, not
+  retold ("every guest who had a seat keeps one" is not "the seated guests stay the same"). A predicate
+  that comes from this node keeps this node's format (a count stays a count, not one fact per item): tiger adds
+  this node's lines on it to the subproblem's text, and the subproblem's examples give it in that format.
 
-Examples of each subproblem (2 to 4, small, in the subproblem's own predicates): "input" is its input facts,
+Examples of each subproblem (3 to 6, small, in the subproblem's own predicates): "input" is its input facts,
 "expect" what its answer sets must be:
 - "sat": false when there must be no answer set (the input violates the check), true when there must be one;
 - "contains": outputs that must be answer sets; "rejects": outputs that must not be;

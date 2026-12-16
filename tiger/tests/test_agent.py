@@ -456,3 +456,33 @@ def test_the_model_may_correct_its_own_examples_that_the_solution_fails(tmp_path
 def test_a_subproblem_comes_with_a_few_examples_by_schema():
     from tiger.agent import SUBPROBLEM
     assert SUBPROBLEM["properties"]["examples"]["minItems"] == 3
+
+
+def test_a_subproblem_reads_the_parents_predicates_in_the_parents_format(tmp_path):
+    root = init(tmp_path / "r", "R", ["size/1", "edge/2"], ["far/1"],
+                "- `size(N)`: the nodes are `1..N`.\n- `edge(A,B)`: an edge.\n")
+    for name, facts in (("a", "size(3). edge(1,2). edge(2,3)."), ("b", "size(3). edge(1,2). edge(1,3).")):
+        (root.path / "examples" / f"{name}.in.lp").write_text(facts + "\n")
+        (root.path / "examples" / f"{name}.expect.yaml").write_text("all: ['far(3).']\n")
+    sub = {"name": "ecc", "title": "Eccentricity", "description": "The farthest node.", "input": ["size/1", "edge/2"],
+           "output": ["far/1"], "examples": [
+               {"name": "list", "input": "size(1). size(2). edge(1,2).", "expect": {"all": ["far(2)."]}},
+               {"name": "count", "input": "size(3). edge(1,2). edge(2,3).", "expect": {"all": ["far(3)."]}}]}
+    code = '__apply_template__("tiger/ecc").\n'
+    llm = Scripted({"reason": "r", "subproblems": [sub], "code": code})
+    report = Agent(llm, fixes=0).decompose(root)
+    assert any("left out: ecc: example list: it has 2 facts of size" in line for line in report.lines), report.lines
+    [child] = report.created
+    assert [e.name for e in child.examples] == ["count"]
+    assert "- `size(N)`: the nodes are `1..N`." in child.description and "- `edge(A,B)`: an edge." in child.description
+    # the conversation is saved where it belongs, not under the name of a subproblem
+    assert not (root.path / "ecc").exists() and list((root.path / "conversations").glob("*-decompose.json"))
+
+
+def test_a_renamed_predicate_is_said_so_in_the_subproblems_text(tmp_path):
+    root = init(tmp_path / "r", "R", ["link/2"], ["far/1"], "- `link(A,B)`: a link.\n")
+    sub = {"name": "ecc", "title": "E", "description": "Farthest.", "input": ["edge/2"], "output": ["far/1"],
+           "examples": [{"name": "one", "input": "edge(1,2).", "expect": {"all": ["far(2)."]}}]}
+    code = '__apply_template__("tiger/ecc", (edge, link)).\n'
+    [child] = Agent(Scripted({"reason": "r", "subproblems": [sub], "code": code}), fixes=0).decompose(root).created
+    assert "- `link(A,B)`: a link. (here `edge`, the parent's `link`)" in child.description

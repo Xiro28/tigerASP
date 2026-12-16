@@ -331,3 +331,10 @@ def test_a_template_call_without_its_period_is_pointed_at():
             'p :- q.\n')
     assert checks.unended_calls(code) == [2]
     assert any("ends with a period" in h and "line 2" in h for h in checks.hints("", [], code))
+
+
+def test_hints_for_a_reversed_comparison_and_an_aggregate_with_no_head():
+    assert any("`<=`" in h for h in checks.hints("syntax error", ["line 3: :- d(X,D), D =< 4."]))
+    unsafe = checks.hints("unsafe variables", ["line 6: N = #count { X : item(X) }."])
+    assert any("defines nothing" in h for h in unsafe)
+    assert not any("defines nothing" in h for h in checks.hints("", ["line 2: n(N) :- N = #count { X : item(X) }."]))

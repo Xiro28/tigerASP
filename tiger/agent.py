@@ -233,24 +233,28 @@ class Agent:
             # good example, is not written: then neither is the decomposition, whose code applies it
             blocking = [p for p in problems if p.startswith("code:")]
             for sub in answer.get("subproblems", []):
-                name = str(sub.get("name", ""))
-                if name in existing:
+                sub_name = str(sub.get("name", ""))  # not name: that is the conversation's file
+                if sub_name in existing:
                     continue
-                if (wrong := [p for p in problems if p.startswith(f"{name}:") and not p.startswith(f"{name}: example ")]):
+                if (wrong := [p for p in problems if p.startswith(f"{sub_name}:")
+                              and not p.startswith(f"{sub_name}: example ")]):
                     blocking += wrong
-                elif not [e for e in sub.get("examples", []) if not self.example_problems([e])]:
-                    blocking.append(f"{name}: no example without errors")
+                elif not [e for e in sub.get("examples", []) if not self.bad_example(sub_name, e, problems)]:
+                    blocking.append(f"{sub_name}: no example without errors")
             if blocking:
                 report.lines += [f"not written: {p}" for p in blocking]
                 return report
             report.lines += [f"left out: {p}" for p in problems if ": example " in p]
+            given = self.from_parent(node, answer)
             for sub in answer.get("subproblems", []):
                 if sub.get("name") in existing:
                     report.lines.append(f"{sub['name']}: exists already, kept as it is")
                     continue
+                text = sub["description"].strip() + self.parent_format(node, given.get(sub["name"], {}))
                 child = init(node.path / "sub" / sub["name"], sub["title"].strip() or sub["name"],
-                             sub["input"], sub["output"], sub["description"])
-                written = self.write_examples(child, sub["examples"])
+                             sub["input"], sub["output"], text)
+                written = self.write_examples(child, [e for e in sub["examples"]
+                                                      if not self.bad_example(sub["name"], e, problems)])
                 report.created.append(child)
                 report.lines.append(f"{child.template_name}: {written} examples")
             if report.created:
@@ -285,7 +289,97 @@ class Agent:
             problems += [f"{n}: {p}" for p in Agent.example_problems(sub.get("examples", []))]
         if answer.get("subproblems"):
             problems += Agent.code_problems(node, answer)
+            problems += Agent.shape_problems(node, answer)
         return problems
+
+    @staticmethod
+    def bad_example(sub: str, example: dict, problems: list[str]) -> bool:
+        """Whether the example of subproblem sub has a problem in the list (it is then left out)."""
+        return any(p.startswith(f"{sub}: example {example.get('name', '')}:") for p in problems) \
+            or bool(Agent.example_problems([example]))
+
+    @staticmethod
+    def from_parent(node: Node | None, answer: dict) -> dict[str, dict[str, str]]:
+        """For each subproblem of the answer, its predicates that are inputs or outputs of node itself, by the code's
+        mappings (or by keeping the name): {subproblem: {its predicate: node's predicate}}."""
+        if node is None:
+            return {}
+        try:
+            found = templates.calls(clean_code(str(answer.get("code", ""))))
+        except ValueError:
+            return {}
+        own = set()
+        for s in node.inputs + node.outputs:
+            try:
+                own.add(asp.signature(s)[0])
+            except ValueError:
+                pass
+        prefix = f"{node.template_name}/"
+        given: dict[str, dict[str, str]] = {}
+        for sub in answer.get("subproblems", []):
+            n = str(sub.get("name", ""))
+            names = set()
+            for s in sub.get("input", []) + sub.get("output", []):
+                try:
+                    names.add(asp.signature(s)[0])
+                except ValueError:
+                    pass
+            for called, pairs in found:
+                if called != prefix + n:
+                    continue
+                mapping = {there: here for there, here in pairs if there and here}
+                for p in sorted(names):
+                    if mapping.get(p, p) in own:
+                        given.setdefault(n, {}).setdefault(p, mapping.get(p, p))
+        return given
+
+    @staticmethod
+    def format_lines(node: Node, predicate: str) -> list[str]:
+        """The lines of node's text that describe predicate: its bullets, else any line naming it."""
+        lines = [line.strip() for line in node.description.splitlines() if re.search(rf"\b{predicate}\(", line)]
+        bullets = [line for line in lines if line[:1] in "-*"]
+        return bullets or lines[:2]
+
+    @staticmethod
+    def parent_format(node: Node, given: dict[str, str]) -> str:
+        """The section that a subproblem's text gets: how the parent's text describes the predicates it shares with
+        the parent, so that the subproblem reads them as the parent gives them (a count is not a list)."""
+        found = []
+        for there, here in given.items():
+            renamed = "" if there == here else f" (here `{there}`, the parent's `{here}`)"
+            found += [f"{line}{renamed}" for line in Agent.format_lines(node, here)]
+        if not found:
+            return ""
+        return "\n\n## Predicates shared with the parent (its text)\n\n" + "\n".join(dict.fromkeys(found))
+
+    @staticmethod
+    def shape_problems(node: Node | None, answer: dict) -> list[str]:
+        """An example of a subproblem that gives one of the parent's inputs in another shape: in every example of
+        the parent the predicate has exactly one fact (a count, a size), in the subproblem's example several."""
+        if node is None or len(node.examples) < 2:  # one example with one fact may be a coincidence
+            return []
+        inputs = {asp.signature(s)[0] for s in node.inputs if "/" in s}
+        problems = []
+        for sub, given in Agent.from_parent(node, answer).items():
+            for there, here in given.items():
+                if here not in inputs:
+                    continue
+                if any(Agent.count_facts(e.input.read_text(), here) != 1 for e in node.examples):
+                    continue
+                example = next(iter(Agent.format_lines(node, here)), "")
+                for e in next(s for s in answer["subproblems"] if s.get("name") == sub).get("examples", []):
+                    k = Agent.count_facts(str(e.get("input", "")), there)
+                    if k > 1:
+                        problems.append(f"{sub}: example {e.get('name', '')}: it has {k} facts of {there}, but the "
+                                        f"parent gives exactly one {here} fact in each example: {example}")
+        return problems
+
+    @staticmethod
+    def count_facts(text: str, predicate: str) -> int:
+        try:
+            return sum(1 for a in asp.parse_atoms(text) if a == predicate or a.startswith(predicate + "("))
+        except ValueError:
+            return 0
 
     @staticmethod
     def code_problems(node: Node, answer: dict) -> list[str]:
