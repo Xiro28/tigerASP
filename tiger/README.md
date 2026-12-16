@@ -25,7 +25,10 @@ solution.lp             current candidate; may apply templates:
                             __apply_template__("lib/<name>", ...)       the library of the tree (library/<name>.lp)
 attempts/NNN/           every code tried: solution.lp, result.json (each example), info.md (action, from, hint,
                         model, conversation, time, passed/total; the reason)
-attempts.md             the log: one entry per attempt, decomposition, new examples
+attempts.md             the log, for a human: one entry per attempt, decomposition, new examples
+state.json              what tiger decides from (tiger/state.py): reviews done, a declined split, the examples the
+                        model wrote or that were kept against a solution, counterexamples, sharing; written only
+                        by tiger (a tree of an older tiger is read once from the headings of attempts.md)
 conversations/          the LLM exchanges (not in git)
 sub/<name>/             a subproblem, same layout (its own sub/ for its subproblems)
 ```
@@ -110,6 +113,9 @@ optimum: 7                      # the optimal cost; [7, 2] with priority levels,
 brave: "cycle(1,2)."            # each atom is true in some answer set
 cautious: "cycle(1,2)."         # ... in every answer set
 never: "cycle(1,1)."            # ... in no answer set
+judge: "judge.py c1"            # an external checker accepts every answer set (up to 2): a Python script (path
+                                #   from the root of the tree) with its arguments, the output atoms on stdin, one
+                                #   per line; exit code 0 accepts (tiger bench writes one for the contests' checkers)
 timeout: 60                     # seconds per clingo call for this example (default 20)
 ```
 
@@ -150,6 +156,21 @@ is not needed, or the examples are too weak to catch a solution without it. Only
 removed, not the rules of the templates it applies. The result is kept in `attempts/NNN/mutants.json`, and computed
 again only when the solution, the examples or the applied templates change.
 
+## Where the failure is (blame)
+
+A node that applies solved subproblems and still misses an expected answer set is wrong in its own rules or in a
+subproblem whose examples (written by the model) missed a mistake. `tiger/blame.py` tells which, with clingo: one
+application at a time is replaced by a free choice of the subproblem's outputs (over the constants of the example
+and the numbers up to the largest one). If the rest of the program can then give the expected answer set, and the
+subproblem cannot give any output that works on the input the node gives it, the subproblem is to blame, and that
+input with what the node needs is a **counterexample** in the subproblem's own predicates. If even with every
+application free there is no answer set, the node's own rules are to blame. Only failures that miss an answer set
+are looked at (a stub accepts more, so it cannot explain a program that accepts too much).
+
+The agent sees it in "Where the failure is"; `step` offers `counterexample`, which writes it into the subproblem as
+an example (`from_parent_<example>`, the model's, so it may be disputed there): the subproblem then fails and is
+fixed first, alone. The result is kept in `attempts/NNN/blame.json`. `tiger blame PATH` prints it.
+
 ## The transpiled program
 
 `tiger expand PATH` (or `tiger transpile PATH`) gives the solution with every template expanded: plain ASP that
@@ -186,7 +207,9 @@ random ids, and the expansions of different nodes have different local names.
 
 Every action that writes code records an attempt. So does a `solution.lp` edited by hand: the next command that
 looks at the node records it as `manual`. `solution.lp` is the best attempt. A new attempt replaces it only if
-it passes at least as many examples as every earlier one, but a hand-written solution stays even when it is worse.
+it is at least as good as every earlier one: the examples of the human passed first, then all the examples passed
+(an example the model wrote may be wrong, so it never outweighs one of the human's). A hand-written solution stays
+even when it is worse.
 `restore` puts any attempt back. Everything in `attempts/` goes in git.
 
 ## Commands
@@ -208,9 +231,51 @@ tiger promote PATH NAME    # node's template -> library/NAME.lp, applied as lib/
 tiger attempts PATH        # the attempts: action, passed, which one is the solution
 tiger diff PATH A [B]      # attempt A against attempt B (default: solution.lp)
 tiger restore PATH N       # attempt N becomes solution.lp again
+tiger blame PATH           # where the failures of a node that applies subproblems are (no LLM)
+tiger library list|add|check   # the shared library (TIGER_LIBRARY)
+tiger bench [-p sudoku,hashi] [-n 3] [--label L]   # on benchmarks/problems (below)
 ```
 
-## The agent (LLM on Ollama)
+## The shared library
+
+`TIGER_LIBRARY` names a folder of templates shared by every tree: each one is `<name>/template.lp` (applied as
+`lib/<name>`) with the `problem.md` and the examples of the node it was solved in, and `origin.yaml`. `tiger step`
+adds every subproblem that is solved and reviewed (once per attempt; a newer attempt of the same node replaces it),
+unless it applies a template of its own tree. The prompts show the shared templates whose text best matches the
+node's (word overlap), besides the tree's own. `tiger library check` runs every template on its examples;
+`hide_templates: ["lib/*"]` hides them in a tree, as it hides the tree's library. Without `TIGER_LIBRARY`, none.
+
+## Benchmark
+
+`tiger bench` makes a tree from each problem of `benchmarks/problems` (the same problems as `bench.py`, not its code)
+and runs `tiger step` on it, up to `--steps` and `--minutes`; then it scores the holdout. The tree's examples are
+the problem's example and its smallest and largest instance (as bench.py chooses its seen ones), its holdout the
+other instances; an instance nothing scores is left out. Each expectation is the problem's criterion: the official
+solution (`all` with it, or `sat: false`), the reference encoding's answer sets, or the contest's checker (`judge`).
+A problem scored on its derby is left out.
+
+```bash
+tiger bench --list
+tiger bench -p sudoku,hashi -n 3 --label smoke --samples 3
+tiger bench --prompts my-prompts/ --label no-pitfalls    # an ablation: these prompt files replace tiger's
+tiger bench --library results/shared --label reuse       # the runs share a library: later problems reuse
+tiger bench -p hashi --prepare trees/                    # only the trees
+```
+
+Results in `results/tiger-bench/<time>-<label>/`: `summary.md` (per run: holdout, examples, status, why it stopped,
+steps, nodes, depth, attempts by action, LLM calls and tokens, minutes), `runs.jsonl`, and the tree of every run.
+
+**Claude Code as a baseline** (`--agent claude-code`, or `--agent tiger,claude-code` for both on every problem): the
+same tree, the same model on the same server, through its Anthropic-compatible API (Ollama 0.14 or later; the
+server's key goes as `ANTHROPIC_AUTH_TOKEN`). Claude Code runs headless (`claude -p`) with a short prompt (the task,
+the meaning of the expectations, `tiger check .` and `clingo`), on a copy of the tree in a temporary folder outside
+the repository, without the holdout, with a configuration of its own (`CLAUDE_CONFIG_DIR`: no user settings,
+memory, CLAUDE.md, plugins or MCP servers), in `dontAsk` mode: it may read and write in its folder and run `clingo`
+and `tiger check`, nothing else. Its budget is `--minutes` (this Claude Code has no limit on turns). Its
+`solution.lp` is scored like tiger's, on the original examples (a change it made to them is reported, not counted);
+its stream is kept in `claude-code.jsonl`, with its turns, tokens and tool calls. `TIGER_CLAUDE` names the command.
+
+## The agent (LLM on Ollama, or an OpenAI-compatible endpoint)
 
 Each command does one action on one node and leaves everything in the folder. The next call starts from what is
 there, whoever wrote it.
@@ -222,6 +287,8 @@ tiger encode PATH [--hint TEXT]             # a solution from scratch
 tiger refine PATH [--hint TEXT]             # change the solution to pass the failing examples
 tiger compose PATH [--hint TEXT]            # a solution that applies the templates of the subproblems
 tiger decompose PATH [--hint TEXT]          # subproblems in sub/<name>, each with problem.md and examples
+tiger extract PATH [--hint TEXT]            # the current program split into its parts, each starting with its rules
+tiger counterexample PATH                   # what the node needs, written into the blamed subproblem (no LLM)
 tiger examples PATH [--hint TEXT]           # new examples, or the examples with errors written again
 tiger ping                                  # the server answers and has the model
 ```
@@ -241,6 +308,16 @@ tiger ping                                  # the server answers and has the mod
   - otherwise the model chooses **solve** or **decompose** (or `examples`, to add or fix examples). Solve writes
     the program from scratch (`encode`), applying the subproblems' templates when there are some (`compose`), or
     fixes the current one, or writes it again when its approach is wrong (`refine`);
+  - a node whose solution passes every example of the human and fails only examples the model wrote and kept
+    against it is not stuck: the model chooses `done` (the solution is **accepted**, the examples stay disputed;
+    `state.json` has `accepted`), `examples` (correct them) or `ask`;
+  - when the node is stuck, **extract** is offered too: the current program is split into its parts, each a
+    subproblem whose first attempt is its rules (taken from the program, not fixed) and with small examples of what
+    it must do by the text. Before anything is written, the split is made in a copy of the tree and must behave as
+    the program on the node's examples (the same pass and fail, the same answer sets): it is a refactoring, so the
+    part that fails its own examples is where the program is wrong;
+  - when a subproblem is blamed (see "Where the failure is (blame)"), **counterexample** is offered;
+  - solved and reviewed subproblems go into the shared library, when there is one;
   - a node that passes all its examples for the first time gets one `examples` step against its text (no choice):
     an example for each requirement no example tests. It is logged as "Examples checked against the text";
   - a solved node with untested constraints offers `done` or `examples` once per attempt ("Reviewed attempt N");
@@ -255,6 +332,12 @@ tiger ping                                  # the server answers and has the mod
     shows the node as waiting. Changing the text or the examples answers it, or `tiger step --hint "..."` (the
     hint goes to the node that asked), or deleting the file. A large node is better decomposed before asking: a
     question on a small subproblem is quick to answer.
+- **Samples**: `--samples K` (or `TIGER_SAMPLES`) asks K programs at once for each code action, each with its own
+  seed; each is checked and recorded as an attempt, the best becomes the solution, and once one passes every
+  example the rest are not recorded. Checking is cheap and exact, so K samples are worth more than K turns.
+- **Probes**: `--probes N` (or `TIGER_PROBES`, default 0) lets the model run up to N programs of its choice (a part,
+  on an example or on facts) before it answers a code action, and see their first answer sets. For a model that
+  can use it; a small one may wander.
 - **Code answers** have a short `thought` (the plan of the program) before the code: the reasoning is in the
   answer, kept in the conversation. Each program is recorded as an attempt. A program that does not run (clingo
   error, template error, lint error of the solution) is given back to the model to fix, up to `--fixes` times
@@ -264,7 +347,9 @@ tiger ping                                  # the server answers and has the mod
   sibling does; a node that is one concern is declined, and `decompose` is not offered again until another
   attempt is made; a decline may come with the direct program, recorded as an `encode` attempt. A split comes with
   the node's program, which applies the subproblems' templates and adds the rules that connect them: it is
-  recorded as the node's solution at once (the node is `decomposed` until the subproblems it applies are solved).
+  recorded as the node's solution at once (the node is `decomposed` until the subproblems it applies are solved),
+  unless the solution passes every example of the human: then it stays, and the split becomes the solution only
+  when, its subproblems solved, it does as well (compared once per state of the subproblems).
   Before writing anything it checks the subproblems (names, predicates, examples that parse and do not contradict
   themselves) and the code (it parses, applies only subproblems and each new one, and maps only their input and
   output predicates); when something is wrong, it asks again. Existing subproblems are kept.
@@ -279,10 +364,10 @@ Settings (environment or `.env`; `TIGER_*` first, then the names the rest of the
 
 | variable | default |
 |---|---|
-| `TIGER_PROVIDER` / `PROVIDER` | `ollama`, the only one: tiger uses Ollama's native API (another is refused, saying so) |
+| `TIGER_PROVIDER` / `PROVIDER` | `ollama` (its native API, where the context size can be set), or `openai`: any OpenAI-compatible endpoint (vLLM, llama.cpp, OpenRouter, ...) with `json_schema` output |
 | `TIGER_MODEL` / `MODEL_NAME` | `gpt-oss:20b` |
-| `TIGER_OLLAMA_URL` / `PROVIDER_BASE_URL` | `http://localhost:11434` |
-| `TIGER_OLLAMA_KEY` / `PROVIDER_API_KEY` | none |
+| `TIGER_OLLAMA_URL` / `TIGER_BASE_URL` / `PROVIDER_BASE_URL` | `http://localhost:11434` (Ollama: without `/v1`; openai: with it) |
+| `TIGER_OLLAMA_KEY` / `TIGER_API_KEY` / `PROVIDER_API_KEY` | none |
 | `TIGER_THINK` / `THINK` | the model's (`true`, `false`, `low`, `medium`, `high`) |
 | `TIGER_THINK_<ACTION>` | `TIGER_THINK`, for one action: `DECIDE`, `ENCODE`, `REFINE`, `COMPOSE`, `DECOMPOSE`, `EXAMPLES`; `DECIDE` is `false` unless set |
 | `TIGER_PRESENCE_PENALTY` / `PRESENCE_PENALTY` | the model's; an answer caught repeating itself is asked again once with 1.5 |
@@ -291,7 +376,11 @@ Settings (environment or `.env`; `TIGER_*` first, then the names the rest of the
 | `TIGER_NUM_CTX` / `NUM_CTX` | 65536 |
 | `TIGER_MAX_TOKENS` / `MAX_TOKENS` | 32768 (reasoning included; 0: no cap) |
 | `TIGER_LLM_TIMEOUT` / `LLM_TIMEOUT` | 900 seconds |
-| `TIGER_SEED` / `SEED` | none |
+| `TIGER_SEED` / `SEED` | none (samples add 1000 × their number) |
+| `TIGER_SAMPLES` | 1: programs asked at once per code action |
+| `TIGER_PROBES` | 0: programs the model may run before it answers a code action |
+| `TIGER_LIBRARY` | none: the folder of the shared library |
+| `TIGER_PROMPTS` | none: a folder of prompts that replace tiger's, file by file (`fix.md`, `system.md`, ...) |
 
 ## Tests of tiger itself
 

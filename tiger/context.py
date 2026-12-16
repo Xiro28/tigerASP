@@ -1,12 +1,13 @@
 """What the agent sees of a node: the text of the prompts, from the folder as it is now."""
 
+import os
 from string import Template as Text
 from pathlib import Path
 
 import yaml
 from dumbo_asp.primitives.templates import Template
 
-from tiger import attempts, checks, lint, mutants, templates
+from tiger import attempts, blame, checks, library, lint, mutants, state, templates
 from tiger.node import Node
 
 PROMPTS = Path(__file__).parent / "prompts"
@@ -14,8 +15,18 @@ EXAMPLE_CHARS = 1500  # an input or an expectation longer than this is cut
 HISTORY = 6  # entries of attempts.md shown
 
 
+PROMPTS_ENV = "TIGER_PROMPTS"  # a folder of prompts that replace tiger's, file by file (an ablation, a variant)
+
+
+def prompt_file(name: str) -> Path:
+    """The file of a prompt: in TIGER_PROMPTS when it has one, else tiger's own."""
+    if (folder := os.environ.get(PROMPTS_ENV, "").strip()) and (Path(folder) / f"{name}.md").exists():
+        return Path(folder) / f"{name}.md"
+    return PROMPTS / f"{name}.md"
+
+
 def prompt(name: str, **fill: str) -> str:
-    return Text((PROMPTS / f"{name}.md").read_text()).safe_substitute(**fill).strip() + "\n"
+    return Text(prompt_file(name).read_text()).safe_substitute(**fill).strip() + "\n"
 
 
 def cut(text: str, limit: int = EXAMPLE_CHARS) -> str:
@@ -53,6 +64,9 @@ def describe(node: Node, *, results: bool = True) -> str:
     current = checks.check_all(node) if node.solution is not None and results else None  # run once, used twice
     if node.solution is not None:
         parts.append(_solution(node, current))
+    where = blame_text(node, current)
+    if where:
+        parts.append(where)
     stuck = stuck_text(node)
     if stuck:
         parts.append(stuck)
@@ -79,6 +93,40 @@ def describe(node: Node, *, results: bool = True) -> str:
     return "\n\n".join(parts) + "\n"
 
 
+def findings(node: Node, current: list | None = None) -> list[blame.Finding]:
+    """Where the failures of a node that applies solved subproblems are (tiger/blame.py); [] otherwise."""
+    if not node.children or node.solution is None:
+        return []
+    outcomes = checks.check_all(node) if current is None else current
+    if not any(o.status == checks.FAIL for o in outcomes):
+        return []
+    return blame.blame_cached(node)
+
+
+def blame_text(node: Node, current: list | None = None) -> str:
+    found = findings(node, current)
+    if not found:
+        return ""
+    text = ("## Where the failure is (found by tiger)\n\nEach application of a subproblem was replaced in turn by a "
+            "free choice of its outputs, to see which part cannot give the expected answer set. A subproblem is "
+            "tested only on its own examples, which the model wrote: it may be wrong.\n\n"
+            + "\n".join(f"- {f.line()}" for f in found))
+    if any(f.counterexample for f in found):
+        text += ("\n\nThe step `counterexample` writes what the node needs into the blamed subproblem, as an example "
+                 "in its own predicates: the subproblem is then fixed first, tested alone.")
+    return text
+
+
+def only_disputed_fail(node: Node, outcomes: list | None = None) -> bool:
+    """The solution fails only examples the model wrote and kept against it, and passes every example of the human
+    (there is at least one): the solution is not what is in doubt, the examples are."""
+    if node.solution is None or not state.human(node):
+        return False
+    outcomes = checks.check_all(node) if outcomes is None else outcomes
+    failing = {o.example for o in outcomes if not o.ok and o.status != checks.SKIP}
+    return bool(failing) and failing <= set(state.load(node).disputed) & state.model_written(node)
+
+
 STUCK = 2  # attempts in a row with no more examples passed than the best before them
 
 
@@ -86,7 +134,7 @@ def stuck(node: Node) -> tuple[int, list[str]]:
     """How many attempts in a row passed no more examples than the best before them (0 when the last one improved,
     or the node is solved), and the examples that failed in every one of them since that best."""
     tried = [a for a in attempts.all_of(node) if a.total]
-    if not tried or checks.status(node) in ("solved", "decomposed"):
+    if not tried or checks.status(node) in ("solved", "decomposed") or only_disputed_fail(node):
         return 0, []
     best, at = -1, 0
     for i, a in enumerate(tried):
@@ -140,12 +188,8 @@ MODEL_WRITTEN = "## Examples written by the model: "  # an entry of attempts.md,
 
 
 def model_written(node: Node) -> set[str]:
-    """The examples the model wrote: all of a subproblem's (its decomposition wrote them), and those it added (logged
-    in attempts.md). They may be wrong; the others are the human's."""
-    if node.parent is not None:
-        return {e.name for e in node.examples}
-    return {n.strip() for line in node.attempts.splitlines() if line.startswith(MODEL_WRITTEN)
-            for n in line[len(MODEL_WRITTEN):].split(",") if n.strip()}
+    """The examples the model wrote (state.model_written)."""
+    return state.model_written(node)
 
 
 def _meaning(expect: str, by_model: bool = False) -> str:
@@ -165,6 +209,8 @@ def _meaning(expect: str, by_model: bool = False) -> str:
     elif isinstance(data.get("models"), int):
         n = data["models"]
         said.append(f"exactly {n} answer set{'s' if n != 1 else ''}")
+    if data.get("judge"):
+        said.append("every answer set (up to 2) must be accepted by the problem's own checker, which tiger runs")
     if by_model:  # the model wrote it: it may be wrong, and it may be corrected
         return f" ({'; '.join(said) + ': ' if said else ''}written by the model, may be wrong: if it contradicts the " \
                f"text, correct it with an examples step, same name)"
@@ -223,13 +269,19 @@ def catalogue(node: Node) -> str:
             break
         shown.append(text)
         length += len(text)
-    own = [f"- \"{name}\": {' '.join(doc.split())}" for name, doc in templates.available(node)
+    own = [f"- \"{name}\": {' '.join(doc.split())}" for name, doc in templates.available(node, shared=False)
            if not name.startswith("@dumbo/")]
+    tree = {name for name, _ in templates.available(node, shared=False)}
+    shared = [f"- \"{e.template_name}\": {e.summary()}" for e in library.search(f"{node.title} {node.description}")
+              if e.template_name not in tree and not templates.is_hidden(node, e.template_name)]
     text = ("## Templates you can apply\n\nA template is tested: applying one is safer than writing its logic "
             "again. Map its predicates to yours; tuples make cells and pairs one term (`node((R,C))`).\n\n"
             "From dumbo-asp, the best matches for this problem (more exist):\n\n" + "\n".join(shown))
     if own:
         text += "\n\nOf this tree:\n" + "\n".join(own)
+    if shared:
+        text += ("\n\nFrom the shared library (solved and tested in other problems; the best matches):\n"
+                 + "\n".join(shared))
     return text
 
 

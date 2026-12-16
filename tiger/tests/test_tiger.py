@@ -364,3 +364,11 @@ def test_the_history_is_past_and_ends_with_the_results_now(tree):
     text = context.describe(tree)
     assert "Each entry as it was then" in text and "run now: these are the current ones" in text
     assert text.rstrip().endswith("(the subproblems it applies may have been solved since the last entry).")
+
+
+def test_prompts_may_be_replaced_file_by_file(tmp_path, monkeypatch):
+    from tiger import context
+    (tmp_path / "fix.md").write_text("Fix these: $errors")
+    monkeypatch.setenv("TIGER_PROMPTS", str(tmp_path))
+    assert context.prompt("fix", errors="e") == "Fix these: e\n"
+    assert context.prompt_file("system") == context.PROMPTS / "system.md"  # the others are tiger's

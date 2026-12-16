@@ -167,10 +167,13 @@ def template_body(node: Node, code: str) -> str:
     return "\n".join(str(s) for s in body)
 
 
-def library_templates(node: Node) -> dict[str, str]:
-    """name -> definition, the templates in the library of node's tree (library/<name>.lp)."""
+def library_templates(node: Node, shared: bool = True) -> dict[str, str]:
+    """name -> definition, the templates in the library of node's tree (library/<name>.lp), and with shared those of
+    the shared library (tiger/library.py; a name in both is the tree's)."""
+    from tiger import library
     folder = node.library
-    return {f"lib/{f.stem}": f.read_text() for f in sorted(folder.glob("*.lp"))} if folder.exists() else {}
+    own = {f"lib/{f.stem}": f.read_text() for f in sorted(folder.glob("*.lp"))} if folder.exists() else {}
+    return (library.definitions() | own) if shared else own
 
 
 CALLED = re.compile(r'__apply_template__\(\s*"([^"]+)"')  # the name of an applied template
@@ -271,11 +274,12 @@ def _short(error: Exception) -> str:
     return text if len(text) < 300 else text[:300] + "..."
 
 
-def available(node: Node) -> list[tuple[str, str]]:
-    """(name, documentation) of every template node's solution may apply: the hidden ones left out."""
+def available(node: Node, shared: bool = True) -> list[tuple[str, str]]:
+    """(name, documentation) of every template node's solution may apply (with shared, those of the shared library
+    too): the hidden ones left out."""
     found = [(str(name), Template.core_template(name).documentation or "")
              for name in Template.core_template_names()]
-    for name, text in library_templates(node).items():
+    for name, text in library_templates(node, shared).items():
         found.append((name, _doc(text)))
     for d in node.descendants():
         if d.solution is not None:

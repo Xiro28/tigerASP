@@ -20,7 +20,7 @@ from pathlib import Path
 
 import yaml
 
-from tiger import checks
+from tiger import checks, state
 from tiger.node import Node
 
 FOLDER = "attempts"
@@ -86,10 +86,26 @@ def get(node: Node, number: int) -> Attempt:
     raise KeyError(f"{node.template_name} has no attempt {number}")
 
 
+def score_of(node: Node, outcomes: list[checks.Outcome]) -> tuple[int, int]:
+    """How good outcomes are: the human's examples passed first, then all the examples passed. An example the model
+    wrote may be wrong, so it never outweighs one of the human's."""
+    human = state.human(node)
+    return sum(o.ok for o in outcomes if o.example in human), sum(o.ok for o in outcomes)
+
+
+def score(node: Node, attempt: "Attempt") -> tuple[int, int]:
+    return score_of(node, attempt.outcomes)
+
+
 def best(node: Node) -> Attempt | None:
-    """The attempt with the most examples passed; the latest among equals."""
+    """The attempt with the best score (score_of: the human's examples first); the latest among equals."""
     found = all_of(node)
-    return max(reversed(found), key=lambda a: a.passed) if found else None
+    if not found:
+        return None
+    human = state.human(node)
+    def key(a: Attempt) -> tuple[int, int]:
+        return sum(o.ok for o in a.outcomes if o.example in human), a.passed
+    return max(reversed(found), key=key)
 
 
 def current(node: Node) -> Attempt | None:
@@ -104,8 +120,8 @@ def record(node: Node, code: str, action: str, outcomes: list[checks.Outcome] | 
            hint: str = "", parent: int | None = None, model: str = "", conversation: str = "",
            replace: bool = False) -> Attempt:
     """A new attempt with code: checked (unless outcomes are given), saved, logged in attempts.md; it becomes the
-    solution when no earlier attempt passes more examples, or always with replace (a decomposition: a new way to
-    solve the node, which passes nothing until its subproblems are solved)."""
+    solution when no earlier attempt has a better score (the human's examples first, score_of), or always with
+    replace (a decomposition: a new way to solve the node, which passes nothing until its subproblems are solved)."""
     if outcomes is None:
         outcomes = checks.check_all(node, code=code)
     earlier = best(node)
@@ -129,7 +145,7 @@ def record(node: Node, code: str, action: str, outcomes: list[checks.Outcome] | 
     (path / "info.md").write_text(f"---\n{yaml.safe_dump(info, sort_keys=False)}---\n{reason.strip()}\n")
     attempt = Attempt(path)
     already = node.solution is not None and same(node.solution, code)  # a hand-written one: kept as it is
-    replaces = replace or already or earlier is None or passed >= earlier.passed
+    replaces = replace or already or earlier is None or score_of(node, outcomes) >= score(node, earlier)
     if replaces:
         node.write_solution(code)
     node.log(_summary(attempt, outcomes, replaces))

@@ -122,14 +122,14 @@ class Answering(Scripted):
 def scripted(monkeypatch):
     """The agent commands use this LLM, given its answers."""
     llm = Answering()
-    monkeypatch.setattr(cli, "agent_for", lambda model, fixes, status: Agent(llm, fixes=fixes))
+    monkeypatch.setattr(cli, "agent_for", lambda model, fixes, status, **kw: Agent(llm, fixes=fixes))
     return llm
 
 
 def test_agent_commands(demo, scripted):
-    from tiger.agent import Agent
     guess = demo / "sub" / "guess"
-    Node(guess).log(f"{Agent.TEXT_REVIEWED}: 0 new\n")
+    from tiger import state
+    state.update(Node(guess), lambda s: setattr(s, "text_reviewed", True))
     scripted.answers = [{"reason": "it is done", "action": "done", "hint": ""}]
     assert "done" in run("decide", guess)
     code = (guess / "solution.lp").read_text()
@@ -265,3 +265,28 @@ def test_step_stops_at_a_question_and_a_hint_answers_it(demo, scripted):
     out = run("step", demo, "--hint", "every edge is given", "--steps", "1")
     assert "answered the question of tiger/guess with the hint" in out and not (guess / "question.md").exists()
     assert "## Question answered: hint: every edge is given" in (guess / "attempts.md").read_text()
+
+
+def test_blame_and_counterexample_commands(demo):
+    from tiger.tests.test_blame import SHORT_SIGHTED
+    assert "nothing to blame" in run("blame", demo)
+    (demo / "sub" / "connected" / "solution.lp").write_text(SHORT_SIGHTED)
+    out = run("blame", demo)
+    assert "child" in out and "counterexample for sub/connected" in out
+    assert "from_parent_square" in run("counterexample", demo)
+    assert (demo / "sub" / "connected" / "examples" / "from_parent_square.in.lp").exists()
+
+
+def test_library_commands(demo, tmp_path, monkeypatch):
+    monkeypatch.delenv("TIGER_LIBRARY", raising=False)
+    run("library", "list", code=2)
+    monkeypatch.setenv("TIGER_LIBRARY", str(tmp_path / "shared"))
+    assert "lib/guess" in run("library", "add", demo / "sub" / "guess")
+    run("library", "add", demo, code=1)  # it applies its own subproblems
+    assert "lib/guess" in run("library", "list") and "lib/guess" in run("library", "list", "--search", "edge in out")
+    assert "2/2" in run("library", "check")
+
+
+def test_extract_needs_a_solution(tmp_path, scripted):
+    run("init", tmp_path / "p", "--input", "a/1", "--output", "b/1")
+    assert "no solution to split" in run("extract", tmp_path / "p", code=1)

@@ -12,6 +12,10 @@ An example is examples/NAME.in.lp (input facts) with its expectations in example
         brave: facts                         each atom is true in some answer set
         cautious: facts                      each atom is true in every answer set
         never: facts                         each atom is false in every answer set
+        judge: "SCRIPT ARG ..."              an external checker accepts each answer set (up to 2): the Python
+                                             script (a path from the root of the tree) gets the args, and the atoms
+                                             of the output on stdin, one per line; exit code 0 accepts, else what it
+                                             prints says why (tiger bench writes one for the contests' checkers)
         timeout: 60                          seconds for each clingo call of this example (default 20)
     where facts is a text of facts, "cycle(1,2). cycle(2,3)." ("" is the empty output).
 
@@ -21,6 +25,9 @@ rejected one may be an answer set that is not optimal, models/all/brave/cautious
 """
 
 import re
+import shlex
+import subprocess
+import sys
 from dataclasses import dataclass, field
 
 import yaml
@@ -31,7 +38,9 @@ from tiger.node import Example, Node
 from tiger.templates import CALLED, expand
 
 PASS, FAIL, ERROR, TIMEOUT, SKIP = "pass", "fail", "error", "timeout", "skip"
-KEYS = {"sat", "models", "contains", "rejects", "all", "optimum", "brave", "cautious", "never", "timeout"}
+KEYS = {"sat", "models", "contains", "rejects", "all", "optimum", "brave", "cautious", "never", "judge", "timeout"}
+JUDGED = 2  # answer sets a judge looks at
+JUDGE_TIMEOUT = 120
 OPTN = ("--opt-mode=optN",)
 
 
@@ -47,6 +56,7 @@ class Spec:
     brave: list[str] = field(default_factory=list)
     cautious: list[str] = field(default_factory=list)
     never: list[str] = field(default_factory=list)
+    judge: list[str] | None = None  # the script and its arguments
     timeout: float = asp.TIMEOUT
 
     @property
@@ -57,7 +67,8 @@ class Spec:
     def rejecting(self) -> bool:
         """Some expectation fails a solution that accepts too much."""
         return (self.sat is False or bool(self.rejects) or self.all is not None or self.optimum is not None
-                or bool(self.cautious) or bool(self.never) or (self.models is not None and self.models[1] is not None))
+                or bool(self.cautious) or bool(self.never) or (self.models is not None and self.models[1] is not None)
+                or self.judge is not None)
 
 
 @dataclass
@@ -131,6 +142,10 @@ def spec_of_data(data, where: str = "expect") -> Spec:
     for key in ("brave", "cautious", "never"):
         if key in data:
             setattr(spec, key, _facts(data[key], f"{where}: {key}"))
+    if "judge" in data:
+        if not isinstance(data["judge"], str) or not data["judge"].strip():
+            raise ValueError(f"{where}: judge must be a command: a script and its arguments")
+        spec.judge = shlex.split(data["judge"])
     if "timeout" in data:
         spec.timeout = float(data["timeout"])
     return spec
@@ -142,7 +157,7 @@ def contradictions(spec: Spec) -> list[str]:
     shown = lambda output: _facts_text(sorted(output))  # noqa: E731
     outputs = [set(o) for o in spec.contains] + [set(o) for o in spec.all or []]
     some = spec.contains or spec.all or spec.brave or spec.cautious or (spec.models and spec.models[0] > 0)
-    if spec.sat is False and some:
+    if spec.sat is False and (some or spec.judge):
         found.append("sat: false, but other expectations need an answer set")
     if spec.sat is True and spec.models == (0, 0):
         found.append("sat: true, but models: 0")
@@ -400,6 +415,28 @@ class _Run:
         for e in [sorted(e) for e in found - wanted][1 if more else 0:]:
             self.fail(f"an answer set not expected: {_facts_text(e)}")
 
+    def judged(self, command: list[str], root) -> None:
+        """Every (optimal) answer set, up to JUDGED, accepted by the judge: a script under root, with the atoms of the
+        output on stdin, one per line."""
+        found, _ = self.outputs_of_all(JUDGED)
+        if not found:
+            self.fail("the judge needs an answer set: there is none", self.why_not(None))
+            return
+        script = (root / command[0]).resolve()
+        for output in sorted(sorted(o) for o in found):
+            try:
+                done = subprocess.run([sys.executable, "-W", "ignore", str(script), *command[1:]], cwd=root,
+                                      input="".join(f"{a}\n" for a in output), capture_output=True, text=True,
+                                      timeout=JUDGE_TIMEOUT)
+            except subprocess.TimeoutExpired:
+                self.fail(f"the judge did not finish in {JUDGE_TIMEOUT}s")
+                return
+            if done.returncode != 0:
+                said = " ".join((done.stdout + done.stderr).split())
+                self.fail(f"the judge rejects an answer set: {said[-400:] or f'exit code {done.returncode}'}",
+                          [f"the answer set: {_facts_text(output)[:1500]}"])
+                return
+
     def consequences(self, mode: str, atoms: list[str]) -> None:
         if self.first.status != "SAT":
             self.fail(f"{mode}: there is no answer set")
@@ -453,6 +490,8 @@ def check(node: Node, example: Example, program: str | None = None, timeout: flo
         for mode in ("brave", "cautious", "never"):
             if getattr(spec, mode):
                 run.consequences(mode, getattr(spec, mode))
+        if spec.judge is not None:
+            run.judged(spec.judge, node.root.path)
     except _Failed as e:
         return Outcome(example.name, e.status, str(e).splitlines()[0] if str(e) else e.status, str(e).splitlines()[1:])
     if run.problems:

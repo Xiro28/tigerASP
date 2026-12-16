@@ -18,7 +18,7 @@ from rich.syntax import Syntax
 from rich.table import Table
 from rich.tree import Tree
 
-from tiger import attempts, checks, lint as linting, mutants, templates
+from tiger import attempts, checks, lint as linting, mutants, state as node_state, templates
 from tiger.node import SUB, Node, init as init_node
 
 app = typer.Typer(no_args_is_help=True, add_completion=False, help=__doc__.split("\n\n")[0])
@@ -101,6 +101,12 @@ def status(path: PathArg = Path("."),
             colour = "green" if all(o.ok for o in held) else "red"
             tried += f" [{colour}]holdout {summary(held)}[/]"
         asks = " [yellow]waits for a human (question.md)[/yellow]" if (n.path / "question.md").exists() else ""
+        if run and n.solution is not None and state == "failing":
+            from tiger.agent import Agent
+            if Agent.accepted(n):
+                asks += " [cyan]accepted: fails only examples the model kept against it[/cyan]"
+        if shared := node_state.load(n).shared.get("name"):
+            asks += f" [dim]shared as {shared}[/dim]"
         return f"[bold]{n.path.name}[/bold] [{STYLE.get(state, 'white')}]{state}[/]{passed}{tried}{asks}  {io}"
 
     def grow(tree: Tree, n: Node) -> None:
@@ -157,6 +163,11 @@ def check(path: PathArg = Path("."),
         if n.holdout:
             held = checks.check_all(n, timeout, holdout=True)
             failed |= print_outcomes(held, f"{n.template_name}: holdout {summary(held)} (never shown to the agent)")
+        if n.children and any(o.status == checks.FAIL for o in outcomes):
+            from tiger import context
+            for f in context.findings(n, outcomes):
+                colour = {"child": "yellow", "parent": "red"}.get(f.verdict, "dim")
+                console.print(f"[{colour}]blame ({f.verdict})[/] {n.template_name}: {f.line()}", soft_wrap=True)
         if mutations and outcomes and all(o.ok or o.status == "skip" for o in outcomes):
             for c in mutants.untested_cached(n):
                 console.print(f"[yellow]warning[/] {n.template_name}: no example tests the constraint `{c}` "
@@ -335,21 +346,86 @@ def promote(path: PathArg, name: Annotated[str, typer.Argument(help="its name in
 
 
 
-# ---------------------------------------------------------------- the agent (LLM on Ollama: tiger/llm.py)
+# ---------------------------------------------------------------- the shared library (TIGER_LIBRARY: tiger/library.py)
+library_app = typer.Typer(no_args_is_help=True, help="The shared library: templates solved in one tree, applied in any "
+                                                     "other as lib/NAME (folder: TIGER_LIBRARY).")
+app.add_typer(library_app, name="library")
+
+
+def shared_folder():
+    from tiger import library
+    if library.folder() is None:
+        console.print(f"[red]no shared library: set {library.ENV} to its folder[/red]")
+        raise typer.Exit(2)
+    return library
+
+
+@library_app.command("list")
+def library_list(search: Annotated[str, typer.Option(help="the best matches for this text")] = ""):
+    """The templates of the shared library (with --search, the best matches for a text)."""
+    library = shared_folder()
+    table = Table("template", "problem", "from")
+    for e in (library.search(search, limit=20) if search else library.entries()):
+        origin = (e.path / "origin.yaml").read_text().split("node: ", 1)[-1].split("\n")[0] \
+            if (e.path / "origin.yaml").exists() else ""
+        table.add_row(e.template_name, e.summary(), origin)
+    console.print(table)
+
+
+@library_app.command("add")
+def library_add(path: PathArg, name: Annotated[Optional[str], typer.Argument(help="default: the node's folder name")] = None):
+    """Put a solved node's template in the shared library, with its text and examples."""
+    library = shared_folder()
+    node = node_at(path)
+    if checks.status(node) != "solved":
+        console.print("[red]the node does not pass all its examples[/red]")
+        raise typer.Exit(1)
+    try:
+        entry = library.add(node, name)
+    except ValueError as e:
+        console.print(f"[red]{e}[/red]")
+        raise typer.Exit(1)
+    console.print(f"[green]shared[/green] as {entry.template_name}: {entry.path}")
+
+
+@library_app.command("check")
+def library_check():
+    """Every template of the shared library on its own examples."""
+    library = shared_folder()
+    failing = 0
+    for e in library.entries():
+        outcomes = library.check(e)
+        ok = all(o.ok or o.status == checks.SKIP for o in outcomes)
+        failing += not ok
+        console.print(f"[{'green' if ok else 'red'}]{summary(outcomes)}[/] {e.template_name}")
+        for o in outcomes:
+            if not o.ok:
+                console.print(f"    {o.text().splitlines()[0]}", soft_wrap=True)
+    if failing:
+        raise typer.Exit(1)
+
+
+# ---------------------------------------------------------------- the agent (LLM: tiger/llm.py)
 HintOpt = Annotated[str, typer.Option(help="advice for the model: what to do or to avoid")]
 ModelOpt = Annotated[Optional[str], typer.Option(help="the model (default TIGER_MODEL, else MODEL_NAME)")]
 FixesOpt = Annotated[int, typer.Option(help="fixes asked for a program that does not run (syntax, safety, templates)")]
+SamplesOpt = Annotated[Optional[int], typer.Option(help="programs asked at once for a code action, each checked: the "
+                                                        "best is kept (default TIGER_SAMPLES, else 1)")]
+ProbesOpt = Annotated[Optional[int], typer.Option(help="programs the model may run before it answers a code action "
+                                                       "(default TIGER_PROBES, else 0)")]
 
 
-def agent_for(model: str | None, fixes: int, status):
-    from tiger.agent import Agent
-    from tiger.llm import Ollama, Settings
-    llm = Ollama(Settings.from_env(model))
+def agent_for(model: str | None, fixes: int, status, samples: int | None = None, probes: int | None = None):
+    from tiger.agent import Agent, probes_from_env, samples_from_env
+    from tiger.llm import Settings, client
+    llm = client(Settings.from_env(model))
     problem = llm.check()
     if problem:
         console.print(f"[red]{problem}[/red] (settings: tiger/llm.py)")
         raise typer.Exit(2)
-    return Agent(llm, progress=lambda text: status.update(f"[cyan]{text}[/cyan]"), fixes=fixes)
+    return Agent(llm, progress=lambda text: status.update(f"[cyan]{text}[/cyan]"), fixes=fixes,
+                 samples=samples_from_env() if samples is None else samples,
+                 probes=probes_from_env() if probes is None else probes)
 
 
 def print_report(report, indent: str = "") -> None:
@@ -372,11 +448,12 @@ def print_report(report, indent: str = "") -> None:
         print_report(report.then, indent + "  ")
 
 
-def run_action(path: Path, action: str, hint: str, model: str | None, fixes: int) -> None:
+def run_action(path: Path, action: str, hint: str, model: str | None, fixes: int, samples: int | None = None,
+               probes: int | None = None) -> None:
     from tiger.llm import LLMError
     node = node_at(path)
     with console.status("starting") as status:
-        agent = agent_for(model, fixes, status)
+        agent = agent_for(model, fixes, status, samples=samples, probes=probes)
         try:
             report = getattr(agent, action)(node, hint)
         except (LLMError, ValueError) as e:
@@ -388,7 +465,8 @@ def run_action(path: Path, action: str, hint: str, model: str | None, fixes: int
 @app.command()
 def step(path: PathArg = Path("."), hint: HintOpt = "", model: ModelOpt = None, fixes: FixesOpt = 2,
          steps: Annotated[int, typer.Option(help="how many steps, at most: it stops when the tree is solved, or a "
-                                                 "node waits for a human")] = 30):
+                                                 "node waits for a human")] = 30,
+         samples: SamplesOpt = None, probes: ProbesOpt = None):
     """Steps until the tree is solved or a node asks a human: a subproblem not solved comes first; otherwise the
     agent chooses: solve, decompose, examples, or ask. A hint answers the question a node waits on."""
     from tiger.agent import Agent
@@ -400,7 +478,7 @@ def step(path: PathArg = Path("."), hint: HintOpt = "", model: ModelOpt = None, 
     failed = 0  # model calls failed in a row: one ends its step, the next steps go on; two in a row stop
     for i in range(steps):
         with console.status("starting") as spinner:
-            agent = agent_for(model, fixes, spinner)
+            agent = agent_for(model, fixes, spinner, samples=samples, probes=probes)
             try:
                 report = agent.step(node, hint if i == 0 else "")
             except LLMError as e:
@@ -443,27 +521,66 @@ def decide(path: PathArg = Path("."), hint: HintOpt = "", model: ModelOpt = None
 
 
 @app.command()
-def encode(path: PathArg = Path("."), hint: HintOpt = "", model: ModelOpt = None, fixes: FixesOpt = 2):
+def encode(path: PathArg = Path("."), hint: HintOpt = "", model: ModelOpt = None, fixes: FixesOpt = 2,
+           samples: SamplesOpt = None, probes: ProbesOpt = None):
     """The agent writes a solution from scratch (recorded as an attempt)."""
-    run_action(path, "encode", hint, model, fixes)
+    run_action(path, "encode", hint, model, fixes, samples, probes)
 
 
 @app.command()
-def refine(path: PathArg = Path("."), hint: HintOpt = "", model: ModelOpt = None, fixes: FixesOpt = 2):
+def refine(path: PathArg = Path("."), hint: HintOpt = "", model: ModelOpt = None, fixes: FixesOpt = 2,
+           samples: SamplesOpt = None, probes: ProbesOpt = None):
     """The agent changes the solution to pass the failing examples (recorded as an attempt)."""
-    run_action(path, "refine", hint, model, fixes)
+    run_action(path, "refine", hint, model, fixes, samples, probes)
 
 
 @app.command()
-def compose(path: PathArg = Path("."), hint: HintOpt = "", model: ModelOpt = None, fixes: FixesOpt = 2):
+def compose(path: PathArg = Path("."), hint: HintOpt = "", model: ModelOpt = None, fixes: FixesOpt = 2,
+           samples: SamplesOpt = None, probes: ProbesOpt = None):
     """The agent writes the solution by applying the templates of the subproblems (recorded as an attempt)."""
-    run_action(path, "compose", hint, model, fixes)
+    run_action(path, "compose", hint, model, fixes, samples, probes)
 
 
 @app.command()
 def decompose(path: PathArg = Path("."), hint: HintOpt = "", model: ModelOpt = None, fixes: FixesOpt = 2):
     """The agent splits the problem into subproblems, sub/NAME, each with its examples."""
     run_action(path, "decompose", hint, model, fixes)
+
+
+@app.command()
+def extract(path: PathArg = Path("."), hint: HintOpt = "", model: ModelOpt = None, fixes: FixesOpt = 2):
+    """The agent splits the current program into its parts, sub/NAME, each starting with its rules: the part that
+    fails its own examples is the wrong one. The split must behave as the program."""
+    run_action(path, "extract", hint, model, fixes)
+
+
+@app.command()
+def blame(path: PathArg = Path(".")):
+    """Where the failures of a node that applies subproblems are: a subproblem, or the node's own rules (no LLM)."""
+    from tiger import blame as blaming
+    node = node_at(path)
+    found = blaming.blame(node)
+    if not found:
+        console.print("nothing to blame: the node passes, or applies no solved subproblem, or no failure misses an "
+                      "answer set")
+        return
+    for f in found:
+        colour = {"child": "yellow", "parent": "red"}.get(f.verdict, "dim")
+        console.print(f"[{colour}]{f.verdict}[/{colour}] {f.line()}", soft_wrap=True)
+        if f.counterexample:
+            import yaml
+            ce = f.counterexample
+            console.print(f"  counterexample for sub/{f.child} (`tiger counterexample` writes it):\n"
+                          f"    examples/{ce['name']}.in.lp: {ce['input']}\n"
+                          f"    examples/{ce['name']}.expect.yaml: "
+                          f"{yaml.safe_dump(ce['expect'], default_flow_style=True).strip()}", soft_wrap=True)
+
+
+@app.command()
+def counterexample(path: PathArg = Path(".")):
+    """Write into each blamed subproblem the example the node needs from it (no LLM)."""
+    from tiger.agent import Agent
+    print_report(Agent(None).counterexample(node_at(path)))
 
 
 @app.command("examples")
@@ -475,14 +592,119 @@ def write_examples(path: PathArg = Path("."), hint: HintOpt = "", model: ModelOp
 @app.command()
 def ping(model: ModelOpt = None):
     """Check the LLM settings: the server answers and has the model."""
-    from tiger.llm import Ollama, Settings
+    from tiger.llm import Settings, client
     settings = Settings.from_env(model)
-    problem = Ollama(settings).check()
+    problem = client(settings).check()
     if problem:
         console.print(f"[red]{problem}[/red]")
         raise typer.Exit(2)
-    console.print(f"[green]ok[/green] {settings.model} on {settings.url} (think: {settings.think}, "
+    console.print(f"[green]ok[/green] {settings.model} on {settings.url}, {settings.provider} (think: {settings.think}, "
                   f"temperature {settings.temperature}, context {settings.num_ctx})")
+
+
+@app.command("bench")
+def bench_command(
+        problems: Annotated[str, typer.Option("-p", "--problems", help="comma-separated (default: all)")] = "",
+        runs: Annotated[int, typer.Option("-n", "--runs", help="runs of each problem")] = 1,
+        label: Annotated[str, typer.Option(help="a name for the results folder")] = "",
+        steps: Annotated[int, typer.Option(help="steps of a run, at most")] = 40,
+        minutes: Annotated[float, typer.Option(help="minutes of a run, at most (checked between steps)")] = 60,
+        model: ModelOpt = None, fixes: FixesOpt = 2, samples: SamplesOpt = None, probes: ProbesOpt = None,
+        prompts: Annotated[Optional[Path], typer.Option(help="a folder of prompts replacing tiger's, file by file "
+                                                             "(TIGER_PROMPTS): an ablation")] = None,
+        shared: Annotated[Optional[Path], typer.Option("--library", help="the shared library (TIGER_LIBRARY), shared "
+                                                                       "by the runs; default: none")] = None,
+        prepare: Annotated[Optional[Path], typer.Option(help="only make the trees, in this folder")] = None,
+        listing: Annotated[bool, typer.Option("--list", help="list the problems and exit")] = False,
+        agents: Annotated[str, typer.Option("--agent", help="comma-separated: tiger, claude-code (Claude Code on the "
+                                                            "same LLM server, the same tree, as a baseline)")] = "tiger"):
+    """tiger on the benchmark problems: a tree per problem (examples: the example and two instances; holdout: the
+    others), tiger step on it, the holdout scored. Results in results/tiger-bench/<time>-<label>/."""
+    import json
+    from dataclasses import asdict
+    from datetime import datetime
+    from tiger import bench
+    from tiger.agent import probes_from_env, samples_from_env
+    from tiger.llm import Settings
+    folders = bench.problems()
+    if listing:
+        for f in folders:
+            meta = (f / "meta.yaml").read_text().split("\n")
+            left = next((why for key, why in bench.LEFT_OUT.items() if f"score: {key}" in " ".join(meta)), "")
+            console.print(f"{f.name}" + (f"  [dim](left out: {left})[/dim]" if left else ""))
+        return
+    wanted = [p.strip() for p in problems.split(",") if p.strip()]
+    unknown = set(wanted) - {f.name for f in folders}
+    if unknown:
+        console.print(f"[red]unknown problems: {', '.join(sorted(unknown))}[/red]")
+        raise typer.Exit(2)
+    folders = [f for f in folders if not wanted or f.name in wanted]
+    chosen = [a.strip() for a in agents.split(",") if a.strip()]
+    if not chosen or set(chosen) - {"tiger", "claude-code"}:
+        console.print(f"[red]--agent: tiger, claude-code (got {agents})[/red]")
+        raise typer.Exit(2)
+    if prepare is not None:
+        for f in folders:
+            try:
+                bench.make_tree(f, prepare / f.name)
+                console.print(f"made {prepare / f.name}")
+            except bench.LeftOut as e:
+                console.print(f"[yellow]left out: {e}[/yellow]")
+        return
+    out = bench.RESULTS / (datetime.now().strftime("%Y%m%d-%H%M%S") + (f"-{label}" if label else ""))
+    out.mkdir(parents=True)
+    env = {"TIGER_PROMPTS": str(prompts.resolve()) if prompts else "",
+           "TIGER_LIBRARY": str(shared.resolve()) if shared else ""}
+    with bench.environment(env):
+        settings = Settings.from_env(model)
+        info = {"model": settings.model, "provider": settings.provider, "think": settings.think,
+                "samples": samples if samples is not None else samples_from_env(),
+                "probes": probes if probes is not None else probes_from_env(), "steps": steps, "minutes": minutes,
+                "prompts": env["TIGER_PROMPTS"], "library": env["TIGER_LIBRARY"], "agents": ", ".join(chosen)}
+        done = []
+        console.print(f"[bold]tiger bench[/bold] → {out}")
+        console.print("  " + ", ".join(f"{k} {v}" for k, v in info.items() if v not in (None, "")), soft_wrap=True)
+        console.print(f"  LLM server: {settings.url}; problems: {', '.join(f.name for f in folders)}; "
+                      f"{runs} run(s) each", soft_wrap=True)
+        clock = {"start": 0.0}
+        import time as timing
+
+        def say(text: str) -> None:
+            elapsed = timing.monotonic() - clock["start"]
+            console.print(f"  [dim]{int(elapsed // 60)}:{int(elapsed % 60):02d}[/dim] {text}", soft_wrap=True)
+        for f, i, who in [(f, i, who) for f in folders for i in range(1, runs + 1) for who in chosen]:
+            try:
+                root = bench.make_tree(f, out / f"{f.name}-{who}-{i}")
+            except bench.LeftOut as e:
+                console.print(f"[yellow]left out: {e}[/yellow]")
+                continue
+            console.print(f"[bold]{f.name}[/bold] {who} run {i}: {root.path} ({len(root.examples)} examples, "
+                          f"{len(root.holdout)} in the holdout)")
+            clock["start"] = timing.monotonic()
+            if who == "claude-code":
+                try:
+                    with console.status(f"Claude Code on {f.name} (up to {minutes:g} minutes)"):
+                        run = bench.claude_code(root, settings, minutes, say=say)
+                except bench.LeftOut as e:
+                    console.print(f"[red]{e}[/red]")
+                    raise typer.Exit(2)
+            else:
+                with console.status("starting") as spinner:
+                    agent = agent_for(model, fixes, spinner, samples=samples, probes=probes)
+                    run = bench.solve(root, agent, steps, minutes, say=say)
+            run.problem, run.run = f.name, i
+            bench.measure(run, root)
+            done.append(run)
+            colour = "green" if run.holdout_correct else "red"
+            console.print(f"  [{colour}]holdout {run.holdout_passed}/{run.holdout_total}[/], examples {run.examples}, "
+                          f"{run.status}, stopped: {run.stopped}, {run.seconds / 60:.1f} min, {run.llm_calls} LLM "
+                          f"calls" + (f" [red]{run.error}[/red]" if run.error else ""), soft_wrap=True)
+            with (out / "runs.jsonl").open("a") as file:
+                file.write(json.dumps(asdict(run) | {"settings": info}) + "\n")
+            (out / "summary.md").write_text(bench.summary(done, info))
+    console.print(f"\n{out / 'summary.md'}")
+    if done:
+        console.print(Markdown(bench.summary(done, info)))
 
 
 if __name__ == "__main__":

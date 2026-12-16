@@ -1,0 +1,138 @@
+"""tiger bench: the trees made from the benchmark problems, a run with a scripted LLM, the judge expectation."""
+
+from pathlib import Path
+
+import pytest
+import yaml
+
+from tiger import bench, checks
+from tiger.agent import Agent
+from tiger.node import Node, init
+from tiger.tests.test_agent import Scripted
+from tiger.tests.test_cli import run
+
+SUDOKU = bench.PROBLEMS / "sudoku"
+
+
+def expect(node: Node, kind: str, name: str) -> dict:
+    return yaml.safe_load((node.path / kind / f"{name}.expect.yaml").read_text())
+
+
+def test_a_tree_from_a_problem_with_a_reference(tmp_path):
+    root = bench.make_tree(SUDOKU, tmp_path / "sudoku")
+    assert root.outputs == ["assign/3"] and "assign/3" not in root.inputs and root.inputs
+    seen = {e.name for e in root.examples}
+    assert "example" in seen and len(seen) == 3 and not seen & {e.name for e in root.holdout}
+    kind = "examples" if "u1_conflict" in seen else "holdout"  # no answer set, by the reference
+    assert expect(root, kind, "u1_conflict")["sat"] is False
+    assert all(expect(root, "holdout", e.name)["timeout"] == bench.HOLDOUT_TIMEOUT for e in root.holdout)
+    reference = (SUDOKU / "reference.lp").read_text()  # the reference passes every example and the holdout
+    assert all(o.ok for o in checks.check_all(root, code=reference))
+    assert all(o.ok for o in checks.check_all(root, code=reference, holdout=True))
+
+
+def test_a_tree_from_official_solutions(tmp_path):
+    root = bench.make_tree(bench.PROBLEMS / "hot_pots", tmp_path / "pots")
+    assert "example" not in {e.name for e in root.examples}  # nothing says what it must give: left out
+    name = root.examples[0].name
+    official = (bench.PROBLEMS / "hot_pots" / "instances" / f"{name}.expected").read_text()
+    assert expect(root, "examples", name) == {"all": [bench.facts_of(official.replace(".", " ").split())]}
+
+
+def test_a_tree_scored_by_the_contests_checker(tmp_path):
+    root = bench.make_tree(bench.PROBLEMS / "hashi", tmp_path / "hashi")
+    assert expect(root, "examples", "example") == {"judge": "judge.py example"}
+    assert (root.path / "judge.py").exists()
+    root.write_solution("bridge(1,1,1,2,1) :- island(1,1,1).\n")  # nonsense: the checker rejects it
+    [outcome] = [o for o in checks.check_all(root) if o.example == "example"]
+    assert outcome.status == "fail" and ("judge" in outcome.reason)
+
+
+def test_derby_is_left_out(tmp_path):
+    with pytest.raises(bench.LeftOut, match="derby"):
+        bench.make_tree(bench.PROBLEMS / "minizinc_derby", tmp_path / "derby")
+
+
+def test_the_judge_expectation(tmp_path):
+    root = init(tmp_path / "r", "R", ["n/1"], ["p/1"])
+    (root.path / "even.py").write_text("import sys\natoms = sys.stdin.read().split()\n"
+                                       "sys.exit(0 if all(int(a[2:-1]) % 2 == 0 for a in atoms) else print('odd') or 1)\n")
+    (root.path / "examples" / "e.in.lp").write_text("n(1..4).\n")
+    (root.path / "examples" / "e.expect.yaml").write_text("judge: even.py\n")
+    root.write_solution("p(X) :- n(X), X \\ 2 = 0.\n")
+    assert checks.status(root) == "solved"
+    root.write_solution("p(X) :- n(X).\n")
+    [o] = checks.check_all(root)
+    assert o.status == "fail" and "the judge rejects an answer set: odd" in o.reason
+    root.write_solution(":- n(1).\n")
+    assert "needs an answer set" in checks.check_all(root)[0].reason
+    assert checks.contradictions(checks.spec_of_data({"sat": False, "judge": "x.py"}))
+
+
+def test_a_run_and_its_summary(tmp_path):
+    root = bench.make_tree(SUDOKU, tmp_path / "sudoku")
+    reference = (SUDOKU / "reference.lp").read_text()
+    llm = Scripted({"action": "solve", "reason": "small", "hint": ""},
+                   {"reason": "the reference", "code": reference},
+                   {"reason": "all tested", "examples": []})
+    result = bench.solve(root, Agent(llm), steps=5, minutes=5)
+    result.problem, result.run = "sudoku", 1
+    bench.measure(result, root)
+    assert result.stopped == "done" and result.status == "solved" and result.holdout_correct
+    assert result.actions == {"encode": 1} and result.steps >= 2
+    text = bench.summary([result], {"model": "scripted"})
+    assert "| sudoku | tiger | 1 |" in text and "✓" in text and "tiger: holdout all correct in 1 of 1 runs" in text
+
+
+def test_bench_command_lists_and_prepares(tmp_path):
+    assert "minizinc_derby" in run("bench", "--list") and "left out" in run("bench", "--list")
+    run("bench", "-p", "sudoku", "--prepare", tmp_path / "trees")
+    assert Node(tmp_path / "trees" / "sudoku").holdout
+    run("bench", "-p", "nonexistent", code=2)
+
+
+FAKE_CLAUDE = '''#!/usr/bin/env python3
+import json, os, shutil, sys
+from pathlib import Path
+here = Path.cwd()
+seen = {"holdout": (here / "holdout").exists(), "config": os.environ["CLAUDE_CONFIG_DIR"],
+        "base": os.environ["ANTHROPIC_BASE_URL"], "model": sys.argv[sys.argv.index("--model") + 1],
+        "dontAsk": "dontAsk" in sys.argv}
+shutil.copy(os.environ["REFERENCE"], here / "solution.lp")
+first = sorted((here / "examples").glob("*.expect.yaml"))[0]
+first.write_text("sat: false\\n")  # an example changed: it must not count
+print(json.dumps({"type": "assistant", "message": {"usage": {"input_tokens": 100, "output_tokens": 7},
+      "content": [{"type": "tool_use", "name": "Bash", "input": {"command": "tiger check ."}}]}}))
+print("[claude-code:unrecognized_model] a notice, not an error")
+print(json.dumps({"type": "result", "subtype": "success", "num_turns": 3, "duration_api_ms": 1500, "is_error": False,
+      "usage": {"input_tokens": 50, "cache_read_input_tokens": 200, "output_tokens": 70}, "result": json.dumps(seen)}))
+Path(os.environ["SEEN"]).write_text(json.dumps(seen))
+'''
+
+
+def test_claude_code_on_a_copy_of_the_tree(tmp_path, monkeypatch):
+    import json
+    from tiger.llm import Settings
+    fake = tmp_path / "claude"
+    fake.write_text(FAKE_CLAUDE)
+    fake.chmod(0o755)
+    monkeypatch.setenv(bench.CLAUDE_ENV, str(fake))
+    monkeypatch.setenv("REFERENCE", str(SUDOKU / "reference.lp"))
+    monkeypatch.setenv("SEEN", str(tmp_path / "seen.json"))
+    root = bench.make_tree(SUDOKU, tmp_path / "sudoku")
+    said = []
+    result = bench.claude_code(root, Settings(model="m", url="http://server"), 1, say=said.append)
+    seen = json.loads((tmp_path / "seen.json").read_text())
+    assert seen == {"holdout": False, "config": seen["config"], "base": "http://server", "model": "m", "dontAsk": True}
+    assert not seen["config"].startswith(str(Path.home()))  # a configuration of its own
+    assert result.stopped == "done" and result.steps == 3 and result.llm_calls == 1 and result.tokens == 70
+    assert result.prompt_tokens == 250 and "notice" not in result.error
+    assert result.tools == {"Bash": 1} and "Bash tiger check ." in said
+    assert said[0].startswith("Claude Code (") and said[-2].startswith("its last message: {")
+    assert said[-1] == "error: it changed the examples example (scored on the original ones)"
+    assert "changed the examples" in result.error
+    bench.measure(result, root)
+    assert result.holdout_correct and result.status == "solved"  # scored on the original examples
+    assert (root.path / "claude-code.jsonl").exists()
+    text = bench.summary([result], {})
+    assert "| claude-code |" in text and "claude-code: holdout all correct in 1 of 1" in text

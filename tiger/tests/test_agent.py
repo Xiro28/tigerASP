@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from tiger import attempts, checks, mutants
+from tiger import attempts, checks, mutants, state
 from tiger.agent import Agent
 from tiger.llm import Settings
 from tiger.node import Node, init
@@ -129,7 +129,7 @@ def test_step_chooses_and_acts(guess):
     assert "use a choice rule" in llm.questions[1]
     llm = Scripted({"reason": "every requirement is tested", "examples": []})  # solved: the text is looked at once
     assert Agent(llm).step(guess).lines == ["chose examples"] and "requirement by requirement" in llm.questions[0]
-    assert Agent.TEXT_REVIEWED in guess.attempts
+    assert Agent.TEXT_REVIEWED in guess.attempts and state.load(guess).text_reviewed
     assert Agent(Scripted()).step(guess).lines == ["chose done"]  # then done: no LLM call
 
 
@@ -158,7 +158,7 @@ def test_examples_with_errors_can_be_rewritten(guess):
 def test_untested_constraints_are_reviewed_once(guess):
     weak = GOOD + ":- cycle(X,X).\n"  # no example has a self loop: no example tests it
     guess.write_solution(weak)
-    guess.log(f"{Agent.TEXT_REVIEWED}: 0 new\n")
+    state.update(guess, lambda s: setattr(s, "text_reviewed", True))
     assert mutants.untested(guess) == ["#false :- cycle(X,X)."]
     assert Agent.choices(guess) == ["done", "examples"]
     llm = Scripted({"reason": "test the self loop", "action": "examples", "hint": "a node with only a self loop"},
@@ -173,7 +173,7 @@ def test_untested_constraints_are_reviewed_once(guess):
 
 def test_review_happens_once_per_attempt(guess):
     guess.write_solution(GOOD + ":- cycle(X,X).\n")
-    guess.log(f"{Agent.TEXT_REVIEWED}: 0 new\n")
+    state.update(guess, lambda s: setattr(s, "text_reviewed", True))
     Agent(Scripted({"reason": "redundant but harmless", "action": "done", "hint": ""})).step(guess)
     assert "## Reviewed attempt 1: done" in guess.attempts
     assert Agent.choices(guess) == ["done"] and Agent(Scripted()).step(guess).lines == ["chose done"]
@@ -379,7 +379,7 @@ def test_the_thought_is_short_by_schema():
 def test_an_example_kept_against_the_solution_can_be_corrected_later(guess):
     wrong = {"name": "forced", "input": "node(1..3). edge(1,2). edge(2,3). edge(3,1).", "expect": {"sat": False}}
     assert Agent.write_examples(guess, [wrong]) == 0  # a correct example is never replaced...
-    guess.log(f"{Agent.DISPUTED.format('forced')}\nthe example is right\n")
+    state.update(guess, lambda s: setattr(s, "disputed", ["forced"]))
     assert Agent.disputed_names(guess) == {"forced"}
     assert Agent.write_examples(guess, [wrong]) == 1  # ...but one kept against the solution may be corrected
     assert (guess.path / "examples" / "forced.expect.yaml").read_text() == "sat: false\n"
@@ -394,7 +394,7 @@ def test_every_answer_has_short_free_text():
 
 def test_new_examples_that_do_not_test_their_constraint_are_asked_again(guess):
     guess.write_solution(GOOD + ":- cycle(X,X).\n")
-    guess.log(f"{Agent.TEXT_REVIEWED}: 0 new\n")
+    state.update(guess, lambda s: setattr(s, "text_reviewed", True))
     useless = {"name": "useless", "input": "node(1..2). edge(1,1).", "expect": {"sat": False}}  # no answer set anyway
     useful = {"name": "self", "input": "node(1). edge(1,1).", "expect": {"sat": False}}  # only the constraint rejects it
     llm = Scripted({"thought": "", "reason": "a self loop", "examples": [useless]},
@@ -499,3 +499,164 @@ def test_a_subproblem_may_take_another_shape_through_a_derived_predicate_and_a_r
     assert Agent.decomposition_problems(root, answer) == []
     [child] = Agent(Scripted(answer), fixes=0).decompose(root).created
     assert [e.name for e in child.examples] == ["two"] and "size(N)" not in child.description
+
+
+class BySample(Scripted):
+    """An LLM whose answer depends on the sample the conversation is (asked at once, in threads)."""
+
+    def __init__(self, by_sample: dict[int, dict]):
+        super().__init__()
+        self.by_sample = by_sample
+
+    def ask(self, conversation, text, schema, progress=None, system=None, action=None):
+        conversation.messages.append({"role": "user", "content": text})
+        answer = self.by_sample[conversation.sample]
+        conversation.messages.append({"role": "assistant", "content": json.dumps(answer)})
+        return answer
+
+
+def test_samples_are_asked_at_once_and_the_best_is_the_solution(guess):
+    worse = "{ cycle(X,Y) : edge(X,Y) }.\n"
+    llm = BySample({0: {"reason": "too loose", "code": worse}, 1: {"reason": "right", "code": GOOD},
+                    2: {"reason": "right too", "code": GOOD + "% again\n"}})
+    report = Agent(llm, samples=3).encode(guess)
+    assert [a.passed for a in report.tried] == [1, 2]  # the third is not recorded: the second passes all
+    assert guess.solution == GOOD and "an earlier sample passes every example" in report.lines[0]
+    names = sorted(f.name for f in (guess.path / "conversations").glob("*.json"))
+    assert names == ["001-encode.json", "002-encode.json", "003-encode.json"]
+    assert report.tried[1].info["conversation"] == "conversations/002-encode.json"
+
+
+def test_seeds_differ_between_samples():
+    from tiger.llm import Conversation
+    assert Conversation(sample=2).sample == 2 and Conversation().sample == 0
+
+
+# extract: the Hamiltonian cycle written directly, with a connectivity check that looks only two steps ahead
+DEGREE = GOOD
+REACH = ("first(X) :- X = #min { Y : node(Y) }.\nreached(X) :- first(X).\nreached(Y) :- first(X), cycle(X,Y).\n"
+         "reached(Z) :- first(X), cycle(X,Y), cycle(Y,Z).\n:- node(X), not reached(X).\n")
+SPLIT_CODE = '__apply_template__("tiger/degree").\n__apply_template__("tiger/reach").\n'
+
+
+def part(name, inputs, outputs, code, examples):
+    return {"name": name, "title": name, "description": name, "input": inputs, "output": outputs, "code": code,
+            "examples": examples}
+
+
+DEGREE_PART = part("degree", ["node/1", "edge/2"], ["cycle/2"], DEGREE, [
+    {"name": "tri", "input": "node(1..3). edge(1,2). edge(2,3). edge(3,1).",
+     "expect": {"contains": ["cycle(1,2). cycle(2,3). cycle(3,1)."], "models": 1}},
+    {"name": "stuck", "input": "node(1..2). edge(1,2).", "expect": {"sat": False}}])
+REACH_PART = part("reach", ["node/1", "cycle/2"], [], REACH, [
+    {"name": "square", "input": "node(1..4). cycle(1,2). cycle(2,3). cycle(3,4). cycle(4,1).", "expect": {"sat": True}},
+    {"name": "two", "input": "node(1..4). cycle(1,2). cycle(2,1). cycle(3,4). cycle(4,3).", "expect": {"sat": False}}])
+
+
+@pytest.fixture
+def stuck_root(tmp_path) -> Node:
+    shutil.copytree(DEMO, tmp_path / "h", ignore=shutil.ignore_patterns("attempts*", "sub", "solution.lp"))
+    root = Node(tmp_path / "h")
+    for i in range(3):
+        attempts.record(root, DEGREE + REACH + f"% try {i}\n", "refine")
+    return root
+
+
+def test_a_stuck_program_is_split_into_its_parts_with_their_rules(stuck_root):
+    assert "extract" in Agent.choices(stuck_root)
+    llm = Scripted({"reason": "guess and check", "subproblems": [DEGREE_PART, REACH_PART], "code": SPLIT_CODE})
+    report = Agent(llm).extract(stuck_root)
+    assert [c.path.name for c in report.created] == ["degree", "reach"]
+    degree, reach = report.created
+    assert degree.solution == DEGREE and attempts.current(degree).info["action"] == "extract"
+    assert checks.status(degree) == "solved" and checks.status(reach) == "failing"  # the wrong part shows
+    assert any("tiger/reach: its rules pass 1 of 2" in line and "wrong" in line for line in report.lines)
+    assert stuck_root.solution == SPLIT_CODE and report.tried[0].info["action"] == "extract"
+    assert "reach" in [c.path.name for c in Agent.pending(stuck_root)]  # degree too, for its review
+
+
+def test_a_split_that_changes_the_program_is_asked_again(stuck_root):
+    loose = dict(REACH_PART, code=REACH.replace(":- node(X), not reached(X).\n", ""))  # the check is lost
+    llm = Scripted({"reason": "", "subproblems": [DEGREE_PART, loose], "code": SPLIT_CODE},
+                   {"reason": "", "subproblems": [DEGREE_PART, REACH_PART], "code": SPLIT_CODE})
+    report = Agent(llm).extract(stuck_root)
+    assert "does not behave as the current program" in llm.questions[1]
+    assert [c.path.name for c in report.created] == ["degree", "reach"]
+
+
+def test_a_declined_split_is_not_offered_again_until_another_attempt(stuck_root):
+    Agent(Scripted({"reason": "one concern", "subproblems": [], "code": ""})).extract(stuck_root)
+    assert "extract" not in Agent.choices(stuck_root) and "## Extraction declined" in stuck_root.attempts
+
+
+def test_a_probe_is_run_and_answered_before_the_code(guess):
+    llm = Scripted({"reason": "", "code": "", "probe": {"program": "{ cycle(X,Y) : edge(X,Y) } = 1 :- node(X).",
+                                                         "input": "forced"}},
+                   {"reason": "", "code": "", "probe": {"program": "p(X) :- q(X).", "input": "q(1)."}},
+                   {"reason": "now the code", "code": GOOD, "probe": {"program": "", "input": ""}})
+    report = Agent(llm, probes=2).encode(guess)
+    assert "Before you answer, you may run a program" in llm.questions[0]
+    assert "answer set 1:" in llm.questions[1] and "cycle(" in llm.questions[1] and "Probes left: 1" in llm.questions[1]
+    assert "p(1). q(1)." in llm.questions[2] and "No probes left" in llm.questions[2]
+    assert report.tried[0].passed == 2
+
+
+def test_probe_results():
+    assert "no answer set" in Agent.run_probe(Node(DEMO / "sub" / "guess"), ":- node(1).", "forced")
+    assert "error" in Agent.run_probe(Node(DEMO / "sub" / "guess"), "p(X).", "")
+
+
+# the human's examples count first: a wrong example of the model does not override a right solution
+WRONG_BY_MODEL = {"name": "unique", "input": "node(1..2). edge(1,2). edge(2,1). edge(1,1). edge(2,2).",
+                  "expect": {"models": 1}}  # wrong: the two loops and the two self loops are both answers
+
+
+@pytest.fixture
+def disputed_root(tmp_path) -> Node:
+    """The guess node as a root (its examples are the human's), solved, with a wrong example of the model kept
+    against the solution."""
+    shutil.copytree(DEMO / "sub" / "guess", tmp_path / "g", ignore=shutil.ignore_patterns("attempts*"))
+    root = Node(tmp_path / "g")
+    attempts.sync(root)
+    assert Agent.write_examples(root, [WRONG_BY_MODEL]) == 1
+    state.update(root, lambda s: setattr(s, "disputed", ["unique"]))
+    return root
+
+
+def test_the_humans_examples_count_first_for_the_best_attempt(disputed_root):
+    right = disputed_root.solution
+    fits_the_model = "cycle(X,Y) :- edge(X,Y), X != Y.\n"  # passes the wrong example and one of the human's
+    a = attempts.record(disputed_root, fits_the_model, "refine")
+    assert attempts.score(disputed_root, a) == (1, 2)
+    assert attempts.score_of(disputed_root, checks.check_all(disputed_root, code=right)) == (2, 2)  # as many...
+    assert disputed_root.solution == right  # ...but the human's come first
+    assert attempts.best(disputed_root).code == right
+
+
+def test_failing_only_disputed_examples_is_not_stuck_and_may_be_accepted(disputed_root):
+    from tiger import context
+    for i in range(3):  # attempts that do not improve
+        attempts.record(disputed_root, disputed_root.solution + f"% {i}\n", "refine")
+    assert context.only_disputed_fail(disputed_root) and context.stuck(disputed_root) == (0, [])
+    assert Agent.choices(disputed_root) == ["done", "examples", "ask"]
+    llm = Scripted({"reason": "the example is wrong: two answers exist", "action": "done", "hint": ""})
+    report = Agent(llm).step(disputed_root)
+    assert report.lines[-1] == "chose done" and Agent.accepted(disputed_root)
+    assert "## Accepted attempt" in disputed_root.attempts
+    assert Agent.decide(Agent(Scripted()), disputed_root).action == "done"  # no LLM call any more
+
+
+def test_a_split_does_not_replace_a_solution_right_on_the_humans_examples(disputed_root):
+    right = disputed_root.solution
+    sub = dict(SUB, examples=SUB["examples"])
+    llm = Scripted({"reason": "degrees", "subproblems": [sub], "code": APPLY_DEG})
+    report = Agent(llm).decompose(disputed_root)
+    assert disputed_root.solution == right and "it stays until the split" in report.lines[-1]
+    assert report.tried[0].info["action"] == "decompose"
+    deg = Node(disputed_root.path / "sub" / "deg")
+    deg.write_solution(GOOD)  # the subproblem is solved: the split is compared again, once
+    state.update(deg, lambda s: s.reviewed.extend(range(1, 5)))
+    lines = Agent.reconsider(disputed_root)
+    assert lines == [f"the split (attempt {report.tried[0].number}) does as well as the solution now: it is the "
+                     f"solution"]
+    assert disputed_root.solution == APPLY_DEG and Agent.reconsider(disputed_root) == []

@@ -202,10 +202,40 @@ def test_progress(monkeypatch):
     assert seen[0].startswith("m: thinking, 1 of 50 tokens") and seen[1].startswith("m: writing, 2 of 50 tokens")
 
 
-def test_only_ollama_is_spoken(monkeypatch):
-    monkeypatch.setattr(llm.httpx, "get", lambda *a, **k: pytest.fail("no call to a server tiger cannot speak to"))
-    assert "tiger speaks only to an Ollama server" in Ollama(Settings(model="m", url="u", provider="openai")).check()
+def test_each_provider_has_its_client(monkeypatch):
+    monkeypatch.setattr(llm.httpx, "get", lambda *a, **k: pytest.fail("no call to a server of another provider"))
+    assert "this client speaks to an Ollama server" in Ollama(Settings(model="m", url="u", provider="openai")).check()
     assert "without /v1" in Ollama(Settings(model="m", url="https://api.example.org/v1")).check()
+    assert isinstance(llm.client(Settings(model="m", url="u", provider="openai")), llm.OpenAI)
+    assert isinstance(llm.client(Settings(model="m", url="u")), Ollama)
+    assert "with its /v1" in llm.OpenAI(Settings(model="m", url="https://h", provider="openai")).check()
+
+
+def sse(*chunks: dict) -> list[str]:
+    return [f"data: {json.dumps(c)}" for c in chunks] + ["data: [DONE]"]
+
+
+def test_an_openai_compatible_answer(monkeypatch):
+    sent = []
+    monkeypatch.setattr(llm.httpx, "stream", streams(sse(
+        {"choices": [{"delta": {"reasoning_content": "hm"}}]},
+        {"choices": [{"delta": {"content": '{"a":'}}]},
+        {"choices": [{"delta": {"content": ' 1}'}, "finish_reason": "stop"}]},
+        {"choices": [], "usage": {"prompt_tokens": 10, "completion_tokens": 3}}), sent=sent))
+    settings = Settings(model="m", url="https://h/v1", provider="openai", think="low", seed=5)
+    conversation = Conversation(sample=1)
+    assert llm.OpenAI(settings).ask(conversation, "q", {"type": "object"}, system="s") == {"a": 1}
+    body = sent[0]
+    assert body["response_format"]["json_schema"]["schema"] == {"type": "object"}
+    assert body["reasoning_effort"] == "low" and body["seed"] == 1005 and body["messages"][0]["role"] == "system"
+    assert conversation.calls[0]["tokens"] == 3 and conversation.messages[-1]["thinking"] == "hm"
+
+
+def test_a_cut_openai_answer_is_an_error(monkeypatch):
+    monkeypatch.setattr(llm.httpx, "stream", streams(sse(
+        {"choices": [{"delta": {"content": '{"a":'}, "finish_reason": "length"}]})))
+    with pytest.raises(LLMError, match="cut"):
+        llm.OpenAI(Settings(model="m", url="https://h/v1", provider="openai")).ask(Conversation(), "q", {})
 
 
 def test_top_p_and_top_k(monkeypatch):

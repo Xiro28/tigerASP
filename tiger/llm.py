@@ -1,14 +1,19 @@
-"""The LLM: an Ollama server, asked for one JSON object under a schema (Ollama's structured outputs).
+"""The LLM: an Ollama server (its native API), or an OpenAI-compatible endpoint (vLLM, llama.cpp, OpenRouter, ...),
+asked for one JSON object under a schema (structured outputs).
 
 Settings, from the environment or a .env file (the one in the current folder or above it, as for the rest of the
 repository; TIGER_* first, then the names the rest of the repository uses):
 
-    TIGER_PROVIDER / PROVIDER                     ollama, the only one tiger speaks (its native API, where the context
-                                                  size can be set); another one is refused with a clear message
+    TIGER_PROVIDER / PROVIDER                     ollama (its native API, where the context size can be set), or
+                                                  openai (any OpenAI-compatible endpoint, with json_schema output)
     TIGER_MODEL / MODEL_NAME                      the model (default gpt-oss:20b)
-    TIGER_OLLAMA_URL / PROVIDER_BASE_URL          the server, without /v1 (default http://localhost:11434)
-    TIGER_OLLAMA_KEY / PROVIDER_API_KEY           sent as a Bearer key, when the server wants one
-    TIGER_THINK / THINK                           reasoning: true, false, low, medium, high (default: the model's)
+    TIGER_OLLAMA_URL / TIGER_BASE_URL / PROVIDER_BASE_URL
+                                                  the server: Ollama's without /v1 (default http://localhost:11434),
+                                                  an OpenAI-compatible one with it (https://host/v1)
+    TIGER_OLLAMA_KEY / TIGER_API_KEY / PROVIDER_API_KEY
+                                                  sent as a Bearer key, when the server wants one
+    TIGER_THINK / THINK                           reasoning: true, false, low, medium, high (default: the model's);
+                                                  on openai, low/medium/high is sent as reasoning_effort
     TIGER_THINK_<ACTION>                          the same, for one action only: DECIDE, ENCODE, REFINE, COMPOSE,
                                                   DECOMPOSE, EXAMPLES (default: TIGER_THINK; DECIDE: false, as a
                                                   choice among a few steps does not need reasoning, and with it a
@@ -111,8 +116,9 @@ class Settings:
         penalty = _env("TIGER_PRESENCE_PENALTY", "PRESENCE_PENALTY")
         top_p, top_k = _env("TIGER_TOP_P", "TOP_P"), _env("TIGER_TOP_K", "TOP_K")
         return cls(model=model or _env("TIGER_MODEL", "MODEL_NAME", default="gpt-oss:20b"),
-                   url=_env("TIGER_OLLAMA_URL", "PROVIDER_BASE_URL", default="http://localhost:11434").rstrip("/"),
-                   key=_env("TIGER_OLLAMA_KEY", "PROVIDER_API_KEY"),
+                   url=_env("TIGER_OLLAMA_URL", "TIGER_BASE_URL", "PROVIDER_BASE_URL",
+                            default="http://localhost:11434").rstrip("/"),
+                   key=_env("TIGER_OLLAMA_KEY", "TIGER_API_KEY", "PROVIDER_API_KEY"),
                    provider=_env("TIGER_PROVIDER", "PROVIDER", default="ollama").strip().lower(),
                    think=_think(_env("TIGER_THINK", "THINK")),
                    temperature=float(_env("TIGER_TEMPERATURE", "TEMPERATURE", default="0.6")),
@@ -132,6 +138,7 @@ class Conversation:
     """The messages of one task, kept to be saved (conversations/ of the node) and continued (a fix)."""
     messages: list[dict] = field(default_factory=list)
     calls: list[dict] = field(default_factory=list)  # per call: tokens, seconds
+    sample: int = 0  # the sample this conversation is, of those asked at once: its seeds differ from the others'
 
     def dump(self) -> dict:
         return {"messages": self.messages, "calls": self.calls}
@@ -140,7 +147,9 @@ class Conversation:
 Progress = Callable[[str], None]  # receives a short status line while the answer comes
 
 
-class Ollama:
+class Client:
+    """What every server does: a JSON answer under a schema, asked again once when it is not one."""
+
     def __init__(self, settings: Settings):
         self.settings = settings
 
@@ -149,26 +158,23 @@ class Ollama:
         return {"Authorization": f"Bearer {self.settings.key}"} if self.settings.key else {}
 
     def check(self) -> str:
-        """'' when the server answers and has the model; else what is wrong."""
-        if self.settings.provider != "ollama":
-            return (f"PROVIDER={self.settings.provider}: tiger speaks only to an Ollama server (its native API, "
-                    "where the context size can be set); set PROVIDER=ollama, or TIGER_PROVIDER=ollama to leave "
-                    "PROVIDER to the rest of the repository, with TIGER_OLLAMA_URL the server's URL without /v1")
-        if self.settings.url.endswith("/v1"):
-            return (f"{self.settings.url} is an OpenAI-compatible endpoint: tiger needs the Ollama server's URL, "
-                    "without /v1 (TIGER_OLLAMA_URL or PROVIDER_BASE_URL)")
-        try:
-            response = httpx.get(f"{self.settings.url}/api/tags", headers=self.headers, timeout=10)
-            response.raise_for_status()
-        except httpx.HTTPError as e:
-            return f"the Ollama server at {self.settings.url} does not answer: {e}"
-        names = {m["name"] for m in response.json().get("models", [])}
-        model = self.settings.model
-        if model not in names and f"{model}:latest" not in names:
-            return f"the server at {self.settings.url} has no model {model}"
-        return ""
+        raise NotImplementedError
 
-    def ask(self, conversation: Conversation, text: str, schema: dict, progress: Progress | None = None,
+    def _chat(self, conversation: "Conversation", schema: dict, progress: "Progress | None",
+              penalty: float | None = None, action: str | None = None) -> dict:
+        raise NotImplementedError
+
+    def _stopped(self, conversation: "Conversation", start: float, tokens: int, content: list[str],
+                 thinking: list[str], penalty) -> None:
+        """Every LOOP_CHECK tokens: a loop it would not leave is stopped (Repeating)."""
+        if tokens % LOOP_CHECK == 0 and (line := repeating("".join(thinking) + "".join(content))):
+            conversation.calls.append({"model": self.settings.model, "seconds": round(time.monotonic() - start, 1),
+                                       "tokens": tokens, "done_reason": "repeating", "presence_penalty": penalty})
+            conversation.messages.append({"role": "assistant", "content": "".join(content),
+                                          "thinking": "".join(thinking), "stopped": "repeating"})
+            raise Repeating(f"the model repeats itself after {tokens} tokens: {line[:120]}")
+
+    def ask(self, conversation: "Conversation", text: str, schema: dict, progress: "Progress | None" = None,
             system: str | None = None, action: str | None = None) -> dict:
         """Adds text as a user message, asks, and returns the answer as JSON under schema. A conversation starts with
         the system prompt. An answer that is not valid JSON is asked again once."""
@@ -193,6 +199,27 @@ class Ollama:
                                                                           "Answer again, only the JSON object."})
         raise LLMError("the model did not answer with a JSON object")
 
+
+class Ollama(Client):
+    def check(self) -> str:
+        """'' when the server answers and has the model; else what is wrong."""
+        if self.settings.provider != "ollama":
+            return (f"PROVIDER={self.settings.provider}: this client speaks to an Ollama server; tiger speaks to "
+                    "TIGER_PROVIDER=ollama or TIGER_PROVIDER=openai (an OpenAI-compatible endpoint)")
+        if self.settings.url.endswith("/v1"):
+            return (f"{self.settings.url} is an OpenAI-compatible endpoint: tiger needs the Ollama server's URL, "
+                    "without /v1 (TIGER_OLLAMA_URL or PROVIDER_BASE_URL)")
+        try:
+            response = httpx.get(f"{self.settings.url}/api/tags", headers=self.headers, timeout=10)
+            response.raise_for_status()
+        except httpx.HTTPError as e:
+            return f"the Ollama server at {self.settings.url} does not answer: {e}"
+        names = {m["name"] for m in response.json().get("models", [])}
+        model = self.settings.model
+        if model not in names and f"{model}:latest" not in names:
+            return f"the server at {self.settings.url} has no model {model}"
+        return ""
+
     def _chat(self, conversation: Conversation, schema: dict, progress: Progress | None,
               penalty: float | None = None, action: str | None = None) -> dict:
         s = self.settings
@@ -206,7 +233,7 @@ class Ollama:
         if s.max_tokens > 0:
             options["num_predict"] = s.max_tokens
         if s.seed is not None:
-            options["seed"] = s.seed + len(conversation.calls)
+            options["seed"] = s.seed + 1000 * conversation.sample + len(conversation.calls)
         body = {"model": s.model, "messages": [_sent(m) for m in conversation.messages if "stopped" not in m], "format": schema,
                 "stream": True, "options": options}
         think = s.think_for(action)
@@ -236,13 +263,7 @@ class Ollama:
                         progress(f"{s.model}: {what}, {tokens}{cap} tokens, {time.monotonic() - start:.0f}s")
                     if time.monotonic() - start > s.timeout:
                         raise LLMError(f"no answer within {s.timeout:g}s")
-                    if tokens % LOOP_CHECK == 0 and (line := repeating("".join(thinking) + "".join(content))):
-                        conversation.calls.append({"model": s.model, "seconds": round(time.monotonic() - start, 1),
-                                                   "tokens": tokens, "done_reason": "repeating",
-                                                   "presence_penalty": options.get("presence_penalty")})
-                        conversation.messages.append({"role": "assistant", "content": "".join(content),
-                                                      "thinking": "".join(thinking), "stopped": "repeating"})
-                        raise Repeating(f"the model repeats itself after {tokens} tokens: {line[:120]}")
+                    self._stopped(conversation, start, tokens, content, thinking, options.get("presence_penalty"))
                     last = part
         except httpx.HTTPError as e:
             raise LLMError(f"the Ollama server at {s.url}: {e}") from None
@@ -260,6 +281,95 @@ class Ollama:
             raise LLMError(f"the answer was cut after {last.get('eval_count')} tokens"
                            f"{' of reasoning' if not ''.join(content) else ''}: it reached {limit}")
         return message
+
+
+class OpenAI(Client):
+    """An OpenAI-compatible endpoint (/v1/chat/completions, streamed), with response_format json_schema."""
+
+    def check(self) -> str:
+        if not self.settings.url.rstrip("/").endswith("/v1"):
+            return (f"{self.settings.url}: an OpenAI-compatible endpoint is given with its /v1 "
+                    "(TIGER_BASE_URL or PROVIDER_BASE_URL)")
+        try:
+            response = httpx.get(f"{self.settings.url}/models", headers=self.headers, timeout=10)
+            response.raise_for_status()
+        except httpx.HTTPError as e:
+            return f"the server at {self.settings.url} does not answer: {e}"
+        names = {m.get("id") for m in response.json().get("data", [])}
+        if names and self.settings.model not in names:
+            return f"the server at {self.settings.url} has no model {self.settings.model}"
+        return ""
+
+    def body(self, conversation: "Conversation", schema: dict, penalty: float | None, action: str | None) -> dict:
+        s = self.settings
+        body = {"model": s.model, "messages": [_sent(m) for m in conversation.messages if "stopped" not in m],
+                "stream": True, "stream_options": {"include_usage": True}, "temperature": s.temperature,
+                "response_format": {"type": "json_schema", "json_schema": {"name": "answer", "schema": schema}}}
+        if s.top_p is not None:
+            body["top_p"] = s.top_p
+        if s.max_tokens > 0:
+            body["max_tokens"] = s.max_tokens
+        if s.seed is not None:
+            body["seed"] = s.seed + 1000 * conversation.sample + len(conversation.calls)
+        if penalty is not None or s.presence_penalty is not None:
+            body["presence_penalty"] = penalty if penalty is not None else s.presence_penalty
+        think = s.think_for(action)
+        if isinstance(think, str):
+            body["reasoning_effort"] = think
+        return body
+
+    def _chat(self, conversation: "Conversation", schema: dict, progress: "Progress | None",
+              penalty: float | None = None, action: str | None = None) -> dict:
+        s = self.settings
+        body = self.body(conversation, schema, penalty, action)
+        start = time.monotonic()
+        content, thinking, tokens, finish, usage = [], [], 0, None, {}
+        try:
+            with httpx.stream("POST", f"{s.url}/chat/completions", json=body, headers=self.headers,
+                              timeout=httpx.Timeout(s.timeout, connect=10)) as response:
+                if response.status_code != 200:
+                    response.read()
+                    raise LLMError(f"the server answered {response.status_code}: {response.text[:300]}")
+                for line in response.iter_lines():
+                    if not line.startswith("data:"):
+                        continue
+                    data = line[5:].strip()
+                    if data == "[DONE]":
+                        break
+                    part = json.loads(data)
+                    if "error" in part:
+                        raise LLMError(f"the server: {part['error']}")
+                    usage = part.get("usage") or usage
+                    for choice in part.get("choices", []):
+                        delta = choice.get("delta", {})
+                        content.append(delta.get("content") or "")
+                        thinking.append(delta.get("reasoning_content") or delta.get("reasoning") or "")
+                        finish = choice.get("finish_reason") or finish
+                        tokens += 1
+                    if progress:
+                        what = "writing" if content and content[-1] else "thinking"
+                        progress(f"{s.model}: {what}, {tokens} tokens, {time.monotonic() - start:.0f}s")
+                    if time.monotonic() - start > s.timeout:
+                        raise LLMError(f"no answer within {s.timeout:g}s")
+                    self._stopped(conversation, start, tokens, content, thinking, body.get("presence_penalty"))
+        except httpx.HTTPError as e:
+            raise LLMError(f"the server at {s.url}: {e}") from None
+        conversation.calls.append({"model": s.model, "seconds": round(time.monotonic() - start, 1),
+                                   "prompt_tokens": usage.get("prompt_tokens"), "tokens": usage.get("completion_tokens"),
+                                   "done_reason": finish, "think": s.think_for(action)})
+        message = {"role": "assistant", "content": "".join(content)}
+        if any(thinking):
+            message["thinking"] = "".join(thinking)
+        if finish == "length":
+            conversation.messages.append(message)
+            raise LLMError(f"the answer was cut after {usage.get('completion_tokens', tokens)} tokens: it reached the "
+                           f"cap on an answer ({s.max_tokens} tokens, TIGER_MAX_TOKENS) or the context window")
+        return message
+
+
+def client(settings: Settings) -> Client:
+    """The client of the provider of settings (TIGER_PROVIDER): Ollama's native API, or OpenAI-compatible."""
+    return OpenAI(settings) if settings.provider == "openai" else Ollama(settings)
 
 
 def answer_of(message: dict) -> dict | None:

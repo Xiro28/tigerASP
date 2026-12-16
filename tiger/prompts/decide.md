@@ -17,7 +17,15 @@ There are two ways to address a node:
   stated and tested alone (a structure to compute from the input, a check, a part that appears more than once),
   or when attempts keep failing (see "Stuck") and the parts should be tested one by one.
 
+- extract: offered when the node is stuck. Split the current program into its parts, each a subproblem that starts
+  with its rules (taken from the program, not fixed) and gets its own small examples; the split must behave as the
+  program. The part that fails its own examples is the wrong one, and is fixed alone. Prefer it to decompose when
+  the program is long and has failed several times: it keeps the work done.
+
 The other steps:
+- counterexample: offered when tiger found a subproblem that cannot give what this node needs on one of its
+  examples (see "Where the failure is"). It writes that need into the subproblem as an example, so the subproblem
+  is fixed first, alone. Choose it unless this node's own mapping is clearly what is wrong.
 - examples: write more examples, or fix the examples with errors. Good when there are none, when an example has
   errors (see the issues), or when none of them can reject a wrong solution (one that accepts too much would pass).
   A wrong example misleads every later step: fix it first.
@@ -26,7 +34,9 @@ The other steps:
   an example or leaves out something needed, or a part that keeps failing although the text and the examples
   look right. A large node that keeps failing is better decomposed first: the part that fails becomes a small
   subproblem, and a question on it (a few lines, a few small examples) is precise and quick to answer.
-- done: the node passes all its examples. Offered with "examples" when some constraints are tested by no example
+- done: the node passes all its examples. Offered too when the only examples it fails are examples you wrote and
+  kept against the solution, while it passes every example of the human: choose done when the solution is right
+  and those examples are wrong (they stay marked as disputed), examples to correct them, ask when you cannot tell. Offered with "examples" when some constraints are tested by no example
   (see "Constraints no example tests"): choose done when such a constraint is not needed or is clearly right,
   examples when a wrong solution without it would go unnoticed.
 $hint

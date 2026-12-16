@@ -8,6 +8,8 @@ cache/
 **/conversations/
 # tiger: the cache of the constraints no example tests (recomputed when missing)
 **/attempts/*/mutants.json
+# tiger: the cache of where a node's failures are (tiger/blame.py; recomputed when missing)
+**/attempts/*/blame.json
 # coverage data (poetry run pytest tiger/tests --cov)
 .coverage
 .coverage.*
