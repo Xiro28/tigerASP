@@ -197,7 +197,7 @@ class Agent:
             except Exception:
                 expanded = None
             lines = checks.quoted(messages, code, expanded)
-            found += lines + checks.hints(messages, lines)
+            found += lines + checks.hints(messages, lines, code)
         return found
 
     # ---------------------------------------------------------------- subproblems and examples
@@ -287,8 +287,9 @@ class Agent:
             return ["code: missing: the program of this node, applying the templates of the subproblems"]
         try:
             found = templates.calls(code)
-        except ValueError as e:
-            return [f"code: {e}"]
+        except ValueError as e:  # with the lines it points at, and advice for a known mistake
+            lines = checks.quoted(str(e), code)
+            return [f"code: {e}"] + [f"code: {x}" for x in lines + checks.hints(str(e), lines, code)]
         children = node.children if node is not None else []
         interfaces = {c.path.name: {asp.signature(s)[0] for s in c.inputs + c.outputs} for c in children}
         for sub in answer.get("subproblems", []):

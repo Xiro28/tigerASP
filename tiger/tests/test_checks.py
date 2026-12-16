@@ -324,3 +324,10 @@ def test_hints_for_the_usual_mistakes():
     assert advice("line 3: q(X,Y) :- p(X), p(Y), (X < Y ; X > Y).") == ["a"]
     assert advice("line 3: q(X) :- p(X).") == []
     assert advice(messages="error: unsafe variables in:") == ["safety:"]
+
+
+def test_a_template_call_without_its_period_is_pointed_at():
+    code = ('% two calls\n__apply_template__("@dumbo/x", (a, b))\n__apply_template__("@dumbo/y",\n    (c, d)).\n'
+            'p :- q.\n')
+    assert checks.unended_calls(code) == [2]
+    assert any("ends with a period" in h and "line 2" in h for h in checks.hints("", [], code))

@@ -502,12 +502,32 @@ UNSAFE_HINT = ("safety: every variable of the rule (in its head, in a negated li
                "two values is bound by an interval: `X = A..B` (not by `A <= X, X <= B` alone)")
 
 
-def hints(messages: str, lines: list[str]) -> list[str]:
-    """The advice that applies to these errors and the lines they point at."""
+def hints(messages: str, lines: list[str], code: str = "") -> list[str]:
+    """The advice that applies to these errors, the lines they point at, and the code."""
     found = [text for pattern, text in HINTS if any(pattern.search(line) for line in lines)]
     if "unsafe variables" in messages:
         found.append(UNSAFE_HINT)
+    unended = unended_calls(code)
+    if unended:
+        found.append("a template call is a statement and ends with a period: `__apply_template__(...).` (an error "
+                     "is then reported on the next line); without one: " + ", ".join(f"line {n}" for n in unended))
     return [f"hint: {h}" for h in found]
+
+
+def unended_calls(code: str) -> list[int]:
+    """The lines of the template calls that do not end with a period (the call is closed on that line)."""
+    found, depth, start = [], 0, 0
+    for n, line in enumerate(code.splitlines(), 1):
+        text = line.split("%")[0].rstrip()
+        if depth == 0 and text.lstrip().startswith("__apply_template__("):
+            start = n
+        if start:
+            depth += text.count("(") - text.count(")")
+            if depth <= 0:
+                if not text.endswith("."):
+                    found.append(start)
+                start, depth = 0, 0
+    return found
 
 
 def status(node: Node, outcomes: list[Outcome] | None = None) -> str:
