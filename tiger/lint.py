@@ -125,6 +125,10 @@ def _examples(node: Node, inputs: set, outputs: set, issues: list[Issue], kind: 
         _atoms_of(facts, inputs, where + ".in.lp", "an input", issues)
         for output in [*spec.contains, *spec.rejects, *(spec.all or [])]:
             _atoms_of(output, outputs, where, "an output", issues)
+        if spec.all and len(spec.all) > 1 and all(len(o) == 1 for o in spec.all):
+            issues.append(Issue(WARNING, where, f"all: {len(spec.all)} answer sets of one atom each (an item of 'all' "
+                                                f"is one answer set): if they are the atoms of one answer set, write "
+                                                f"them in one item, \"a(1). b(2).\""))
         for key in ("brave", "cautious", "never"):
             _atoms_of(getattr(spec, key), outputs, f"{where} ({key})", "an output", issues, WARNING)
     if not rejecting and kind == EXAMPLES:

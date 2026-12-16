@@ -347,3 +347,10 @@ def test_a_wrong_number_of_arguments_is_said_so():
     from tiger.lint import _other_arity
     assert "edge/4 is the one that exists" in _other_arity(("edge", 5), {("edge", 4), ("node", 1)})
     assert _other_arity(("edge", 5), {("node", 1)}) == ""
+
+
+def test_an_all_of_single_atoms_is_a_warning(tree):
+    from tiger import lint
+    (tree.path / "examples" / "split.in.lp").write_text("node(1..2). edge(1,2). edge(2,1).\n")
+    (tree.path / "examples" / "split.expect.yaml").write_text("all:\n- cycle(1,2).\n- cycle(2,1).\n")
+    assert any("2 answer sets of one atom each" in i.text for i in lint.lint(tree))

@@ -40,6 +40,9 @@ The rules of a node:
 - A program is usually: the domain (what may hold, derived from the input), the guess (choice rules over it),
   derived predicates, and constraints that reject wrong guesses. When an expected atom is "never derived", the
   domain or the guess is wrong, not a constraint.
+- A constraint (`:- ...`) removes the whole answer set, not a tuple: to keep only some tuples, derive the ones to
+  leave out and use `not`. `direct(A,B) :- link(A,B), not via(A,B).` keeps the links that `via` does not cover;
+  `:- link(A,B), via(A,B).` would make every input with such a link have no answer set.
 - When an answer has a "thought" field, plan there first, briefly (a few sentences, at most 1200 characters: it is
   cut there): what is guessed, what is derived, what each constraint forbids, and the ASP pitfalls above that
   apply. Do not write the program in it: write it in "code".
