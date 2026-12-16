@@ -380,3 +380,38 @@ def test_every_answer_has_short_free_text():
     for schema in (CODE, DECOMPOSITION, EXAMPLES_SCHEMA):
         assert schema["required"][0] == "thought" and schema["properties"]["thought"]["maxLength"] == THOUGHT_CHARS
         assert schema["properties"]["reason"]["maxLength"] == REASON_CHARS
+
+
+def test_new_examples_that_do_not_test_their_constraint_are_asked_again(guess):
+    guess.write_solution(GOOD + ":- cycle(X,X).\n")
+    guess.log(f"{Agent.TEXT_REVIEWED}: 0 new\n")
+    useless = {"name": "useless", "input": "node(1..2). edge(1,1).", "expect": {"sat": False}}  # no answer set anyway
+    useful = {"name": "self", "input": "node(1). edge(1,1).", "expect": {"sat": False}}  # only the constraint rejects it
+    llm = Scripted({"thought": "", "reason": "a self loop", "examples": [useless]},
+                   {"thought": "", "reason": "change one thing", "examples": [useful]})
+    report = Agent(llm).examples(guess)
+    assert "still tested by no example" in llm.questions[1] and "#false :- cycle(X,X)." in llm.questions[1]
+    assert report.lines[-1] == "1 more examples; still tested by no example: 0 of 1"
+    assert Agent.STILL_UNTESTED not in guess.attempts
+
+
+def test_a_stuck_node_may_ask_a_human_and_then_waits(guess, monkeypatch):
+    import os
+    import time
+    from tiger import context
+    guess.write_solution("#show cycle/2.\n")
+    monkeypatch.setattr(context, "stuck", lambda n: (3, ["forced"]))
+    assert Agent.choices(guess)[-1] == "ask" and "the last 3 attempts did not improve" in Agent.ask_reasons(guess)[0]
+    llm = Scripted({"reason": "the example looks wrong", "action": "ask", "hint": ""},
+                   {"thought": "", "blocker": "example", "question": "Is forced right?", "evidence": "a triangle"})
+    report = Agent(llm).step(guess)
+    assert report.then.action == "ask" and "the last 3 attempts did not improve" in llm.questions[1]
+    question = (guess.path / "question.md").read_text()
+    assert "What blocks it: example\n\nIs forced right?" in question and "## Evidence\n\na triangle" in question
+    assert Agent.waiting_in(guess).path == guess.path
+    assert Agent(Scripted()).step(guess).lines == ["chose wait"]  # no LLM call while it waits
+    example = next((guess.path / "examples").glob("*.expect.yaml"))
+    later = time.time() + 5
+    os.utime(example, (later, later))  # a human changed an example: that answers it
+    assert not Agent.waiting(guess) and not (guess.path / "question.md").exists()
+    assert "## Question answered: the text or the examples were changed" in guess.attempts

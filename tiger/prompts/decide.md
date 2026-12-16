@@ -21,6 +21,11 @@ The other steps:
 - examples: write more examples, or fix the examples with errors. Good when there are none, when an example has
   errors (see the issues), or when none of them can reject a wrong solution (one that accepts too much would pass).
   A wrong example misleads every later step: fix it first.
+- ask: stop and ask a human (offered when the node is stuck, or an example was kept against the solution). Choose
+  it when the node cannot be completed as it is: an example you still believe is wrong, a text that contradicts
+  an example or leaves out something needed, or a part that keeps failing although the text and the examples
+  look right. A large node that keeps failing is better decomposed first: the part that fails becomes a small
+  subproblem, and a question on it (a few lines, a few small examples) is precise and quick to answer.
 - done: the node passes all its examples. Offered with "examples" when some constraints are tested by no example
   (see "Constraints no example tests"): choose done when such a constraint is not needed or is clearly right,
   examples when a wrong solution without it would go unnoticed.

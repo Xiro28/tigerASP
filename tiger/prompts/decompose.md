@@ -17,11 +17,13 @@ stated, encoded and tested alone, with a clear interface:
 - When the node is stuck (see "Stuck"), the parts of the current program (what may be chosen, each check, each
   derived structure), each with a few small examples you can check at a glance: the part that fails its own
   examples is the wrong one.
-If a template in the list above already does a part, apply it in this node's code instead of making a
-subproblem. A part that the parent or another subproblem already does (see the context) is not split off
-again. Split the node evenly: no subproblem may be the node itself under another name, or almost all of it (a
-part that keeps the guess and most of the checks is not a split). If the node is one part, decline (below). A subproblem may itself be split when its turn comes: keep each one to a single concern. If the
-node really is one concern that a short program states, answer with no subproblems and say why in "reason".
+If a template in the list above already does a part, apply it in this node's code instead of making a subproblem. A
+part that the parent or another subproblem already does (see the context) is not split off again. Split the node
+evenly: no subproblem may be the node itself under another name, or almost all of it (a part that keeps the guess
+and most of the checks is not a split). A subproblem may itself be split when its turn comes: keep each one to a
+single concern. Keep its examples small enough to check at a glance: if a subproblem gets stuck, a human reads
+them. If the node really is one concern that a short program states, answer with no subproblems and say why in
+"reason".
 
 How a subproblem is applied. The code of this node applies the template of subproblem NAME with
 `__apply_template__("$prefix/NAME", (P, Q), ...)`: each pair (P, Q) says that the predicate P of the subproblem is

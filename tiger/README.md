@@ -216,7 +216,7 @@ Each command does one action on one node and leaves everything in the folder. Th
 there, whoever wrote it.
 
 ```bash
-tiger step PATH [--steps N] [--hint TEXT]   # a subproblem first; else the agent chooses: solve or decompose
+tiger step PATH [--steps N] [--hint TEXT]   # until solved, or a node asks a human (30 steps at most)
 tiger decide PATH [--hint TEXT]             # what step would choose, and why, without doing it
 tiger encode PATH [--hint TEXT]             # a solution from scratch
 tiger refine PATH [--hint TEXT]             # change the solution to pass the failing examples
@@ -244,7 +244,14 @@ tiger ping                                  # the server answers and has the mod
   - a node that passes all its examples for the first time gets one `examples` step against its text (no choice):
     an example for each requirement no example tests. It is logged as "Examples checked against the text";
   - a solved node with untested constraints offers `done` or `examples` once per attempt ("Reviewed attempt N");
-    otherwise it is done (no LLM call).
+    otherwise it is done (no LLM call). New examples meant for a constraint no example tested are run again
+    without it: if they give the same results, they do not test it, and the model is asked once more, saying so;
+  - **`ask`**: when the node is stuck, or an example was kept against the solution and still fails, the model may
+    stop and ask a human. It writes `question.md` in the node: what blocks it (an example, the text, the
+    interface, a part), a precise question, the evidence. `tiger step` stops there and prints it; `tiger status`
+    shows the node as waiting. Changing the text or the examples answers it, or `tiger step --hint "..."` (the
+    hint goes to the node that asked), or deleting the file. A large node is better decomposed before asking: a
+    question on a small subproblem is quick to answer.
 - **Code answers** have a short `thought` (the plan of the program) before the code: the reasoning is in the
   answer, kept in the conversation. Each program is recorded as an attempt. A program that does not run (clingo
   error, template error, lint error of the solution) is given back to the model to fix, up to `--fixes` times

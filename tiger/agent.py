@@ -54,6 +54,11 @@ DECOMPOSITION = {"type": "object", "required": ["thought", "reason", "subproblem
     "thought": THOUGHT, "reason": REASON, "subproblems": {"type": "array", "items": SUBPROBLEM}, "code": {"type": "string"}}}
 APPLY = "__apply_template__"
 DECLINED = "## Decomposition declined"  # in attempts.md: the decomposer found no split worth making
+QUESTION = "question.md"  # in a node's folder: what the agent asks a human; the node waits until it is answered
+BLOCKERS = ["example", "text", "interface", "part", "other"]
+ASK_SCHEMA = {"type": "object", "required": ["thought", "blocker", "question", "evidence"], "properties": {
+    "thought": THOUGHT, "blocker": {"type": "string", "enum": BLOCKERS},
+    "question": {"type": "string", "maxLength": REASON_CHARS}, "evidence": {"type": "string", "maxLength": 1500}}}
 EXAMPLES_SCHEMA = {"type": "object", "required": ["thought", "reason", "examples"], "properties": {
     "thought": THOUGHT, "reason": REASON, "examples": {"type": "array", "items": EXAMPLE}}}
 
@@ -378,6 +383,28 @@ class Agent:
         return written
 
     DISPUTED = "## Example {} kept against the solution"  # in attempts.md
+    STILL_UNTESTED = "## Constraints still tested by no example"  # in attempts.md, after one more try
+
+    def retest(self, node: Node, conversation: Conversation, untested: set[str]) -> list[str]:
+        """The new examples were meant for constraints no example tested: if some still are not (an example that
+        gives the same result without the constraint does not test it), ask once more, saying so."""
+        still = [c for c in mutants.untested(node) if c in untested]
+        if not still:
+            return [f"the new examples test all {len(untested)} constraints no example tested"]
+        listed = "\n".join(f"- `{c}`" for c in still)
+        text = (f"These constraints are still tested by no example: the examples give the same results without "
+                f"them.\n{listed}\nAn example that has no answer set anyway (for another reason) does not test a "
+                f"constraint. For each one, start from an input that has an answer set and change one thing, so that "
+                f"only this constraint rejects it (sat: false), or so that the answer depends on it (all, rejects). "
+                f"Answer with new examples (new names).")
+        answer = self.ask(conversation, text, EXAMPLES_SCHEMA, "examples")
+        written = self.write_examples(node, answer.get("examples", []))
+        if written and (disputed := self.disputed(node, [str(e.get("name", "")) for e in answer.get("examples", [])])):
+            return [f"{written} more examples"] + self.recheck(node, conversation, disputed)
+        left = [c for c in mutants.untested(node) if c in untested]
+        if left:
+            node.log(f"{self.STILL_UNTESTED}\n" + "\n".join(f"- `{c}`" for c in left))
+        return [f"{written} more examples; still tested by no example: {len(left)} of {len(untested)}"]
 
     @staticmethod
     def disputed_names(node: Node) -> set[str]:
@@ -436,6 +463,7 @@ class Agent:
             given = answer.get("examples", [])
             report.lines += Agent.example_problems(given)
             solved = checks.status(node) == "solved"  # before the new ones: the solution passes all the others
+            untested = set(mutants.untested_cached(node)) if solved else set()
             written = self.write_examples(node, given)
             report.lines.append(f"{written} new examples of {len(given)}")
             if hint == self.TEXT_HINT or self.TEXT_HINT in hint:
@@ -445,6 +473,8 @@ class Agent:
             disputed = self.disputed(node, [str(e.get("name", "")) for e in given]) if solved and written else []
             if disputed:
                 report.lines += self.recheck(node, conversation, disputed)
+            elif untested and written and checks.status(node) == "solved":
+                report.lines += self.retest(node, conversation, untested)
         finally:
             self.save(node, name, conversation)
         return report
@@ -474,6 +504,74 @@ class Agent:
     def solved(node: Node) -> bool:
         return checks.status(node) == "solved" and not [i for i in lint.lint(node) if i.level == lint.ERROR]
 
+    # ---------------------------------------------------------------- a human
+    @staticmethod
+    def waiting(node: Node) -> bool:
+        """Whether node waits for a human: it has a question, and its text and examples have not changed since (a
+        change answers it)."""
+        q = node.path / QUESTION
+        if not q.exists():
+            return False
+        asked = q.stat().st_mtime
+        files = [node.path / "problem.md", *(node.path / EXAMPLES).glob("*")]
+        if any(f.stat().st_mtime > asked for f in files if f.exists()):
+            Agent.answered(node, "the text or the examples were changed")
+            return False
+        return True
+
+    @staticmethod
+    def answered(node: Node, how: str) -> None:
+        q = node.path / QUESTION
+        node.log(f"## Question answered: {how}\n{q.read_text().strip()}")
+        q.unlink()
+
+    @staticmethod
+    def waiting_in(node: Node) -> Node | None:
+        """The node of the tree that waits for a human, if any (subproblems first)."""
+        for child in node.children:
+            if found := Agent.waiting_in(child):
+                return found
+        return node if Agent.waiting(node) else None
+
+    @staticmethod
+    def ask_reasons(node: Node) -> list[str]:
+        """Why a human may be needed now: the node is stuck, or an example was kept against the solution and it
+        still fails."""
+        found = []
+        count, failing = context.stuck(node)
+        if count >= context.STUCK:
+            found.append(f"the last {count} attempts did not improve" + (f" (failing: {', '.join(failing)})"
+                                                                          if failing else ""))
+        if disputed := Agent.disputed_names(node):
+            failing_now = {o.example for o in checks.check_all(node) if not o.ok}
+            if kept := sorted(disputed & failing_now):
+                found.append(f"examples kept against the solution, which still fails them: {', '.join(kept)}")
+        return found
+
+    def ask_human(self, node: Node, hint: str = "") -> Report:
+        """A report for a human on what blocks the node (question.md): the node waits until it is answered."""
+        report = Report(node, "ask")
+        name = self.conversation_file(node, "ask")
+        conversation = Conversation()
+        self.note(f"a question on {node.template_name}")
+        reasons = "\n".join(f"- {r}" for r in self.ask_reasons(node)) or "- (none found by tiger)"
+        try:
+            answer = self.ask(conversation, context.prompt("ask", context=context.describe(node), reasons=reasons,
+                                                           hint=context.hint_text(hint)), ASK_SCHEMA, "decide")
+        finally:
+            self.save(node, name, conversation)
+        blocker = answer.get("blocker", "other")
+        question = " ".join(str(answer.get("question", "")).split())
+        evidence = str(answer.get("evidence", "")).strip()
+        (node.path / QUESTION).write_text(
+            f"# A question on {node.template_name}\n\nWhat blocks it: {blocker}\n\n{question}\n\n## Evidence\n\n"
+            f"{evidence}\n\n## To answer\n\nChange the text (problem.md) or the examples, or run `tiger step "
+            f"--hint \"...\"` with the answer, or delete this file.\n")
+        node.log(f"## Question for a human ({blocker})\n{question}")
+        report.reason = question
+        report.lines.append(f"waiting for a human: {node.path / QUESTION}")
+        return report
+
     @staticmethod
     def pending(node: Node) -> list[Node]:
         """The subproblems to address before the node itself: not solved, or with untested constraints not reviewed."""
@@ -485,7 +583,8 @@ class Agent:
         templates) or decompose it; examples to fix or add them; done once it passes."""
         if Agent.solved(node):
             return ["done", "examples"] if Agent.to_review(node) else ["done"]
-        return ["solve"] + ([] if Agent.declined(node) else ["decompose"]) + ["examples"]
+        return (["solve"] + ([] if Agent.declined(node) else ["decompose"]) + ["examples"]
+                + (["ask"] if Agent.ask_reasons(node) else []))
 
     def solve(self, node: Node, hint: str = "") -> Report:
         """An encoding of the node: from scratch (applying its subproblems' templates, if any), or a fix of the
@@ -502,6 +601,8 @@ class Agent:
         return at >= 0 and log.find("## Attempt", at) < 0
 
     def decide(self, node: Node, hint: str = "") -> Decision:
+        if self.waiting(node):
+            return Decision("wait", f"it waits for a human: {node.path / QUESTION}")
         if pending := self.pending(node):  # subproblems are separate tasks, addressed first
             return Decision("child", f"the subproblem {pending[0].path.name} comes first", "", pending[0].path.name)
         if self.solved(node) and not self.text_reviewed(node):  # once: examples for what the text requires
@@ -534,10 +635,11 @@ class Agent:
             now = attempts.current(node)
             node.log(f"{self.REVIEWED.format(now.number)}: {decision.action}\n{decision.reason}\n\nUntested:\n"
                      + "\n".join(f"- `{c}`" for c in review))
-        if decision.action == "done":
+        if decision.action in ("done", "wait"):
             return report
         if decision.action == "child":  # the user's hint was for this node, not for the subproblem
             report.then = self.step(Node(node.path / "sub" / decision.child))
         else:
-            report.then = getattr(self, decision.action)(node, "\n".join(h for h in (hint, decision.hint) if h))
+            act = self.ask_human if decision.action == "ask" else getattr(self, decision.action)
+            report.then = act(node, "\n".join(h for h in (hint, decision.hint) if h))
         return report

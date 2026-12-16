@@ -100,7 +100,8 @@ def status(path: PathArg = Path("."),
             held = checks.check_all(n, holdout=True)
             colour = "green" if all(o.ok for o in held) else "red"
             tried += f" [{colour}]holdout {summary(held)}[/]"
-        return f"[bold]{n.path.name}[/bold] [{STYLE.get(state, 'white')}]{state}[/]{passed}{tried}  {io}"
+        asks = " [yellow]waits for a human (question.md)[/yellow]" if (n.path / "question.md").exists() else ""
+        return f"[bold]{n.path.name}[/bold] [{STYLE.get(state, 'white')}]{state}[/]{passed}{tried}{asks}  {io}"
 
     def grow(tree: Tree, n: Node) -> None:
         for child in n.children:
@@ -386,15 +387,20 @@ def run_action(path: Path, action: str, hint: str, model: str | None, fixes: int
 
 @app.command()
 def step(path: PathArg = Path("."), hint: HintOpt = "", model: ModelOpt = None, fixes: FixesOpt = 2,
-         steps: Annotated[int, typer.Option(help="how many steps, at most (it stops when the node is solved)")] = 1):
-    """The agent looks at the node and does the step it thinks best: encode, refine, compose, decompose, examples,
-    or a step on a subproblem."""
+         steps: Annotated[int, typer.Option(help="how many steps, at most: it stops when the tree is solved, or a "
+                                                 "node waits for a human")] = 30):
+    """Steps until the tree is solved or a node asks a human: a subproblem not solved comes first; otherwise the
+    agent chooses: solve, decompose, examples, or ask. A hint answers the question a node waits on."""
+    from tiger.agent import Agent
     from tiger.llm import LLMError
     node = node_at(path)
+    if hint and (waiting := Agent.waiting_in(node)):  # the answer to its question: it goes to that node
+        Agent.answered(waiting, f"hint: {hint}")
+        console.print(f"answered the question of {waiting.template_name} with the hint")
     failed = 0  # model calls failed in a row: one ends its step, the next steps go on; two in a row stop
     for i in range(steps):
-        with console.status("starting") as status:
-            agent = agent_for(model, fixes, status)
+        with console.status("starting") as spinner:
+            agent = agent_for(model, fixes, spinner)
             try:
                 report = agent.step(node, hint if i == 0 else "")
             except LLMError as e:
@@ -408,8 +414,14 @@ def step(path: PathArg = Path("."), hint: HintOpt = "", model: ModelOpt = None, 
                 raise typer.Exit(1)
         failed = 0
         print_report(report)
+        if waiting := Agent.waiting_in(node):
+            console.print(f"\n[yellow]waiting for a human:[/yellow] {waiting.path / 'question.md'}\n")
+            console.print((waiting.path / "question.md").read_text().split("## To answer")[0].strip(), soft_wrap=True)
+            break
         if report.then is None:  # done
             break
+    console.print()
+    status(path, run=True)
 
 
 @app.command()

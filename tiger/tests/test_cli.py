@@ -204,14 +204,14 @@ def test_agent_actions_and_their_reports(demo, tmp_path, scripted):
     (guess / "solution.lp").unlink()
     scripted.answers = [{"reason": "a leaf", "action": "solve", "hint": "keep it short"},
                         {"reason": "nothing yet", "code": "#show cycle/2."}]
-    out = run("step", guess)
+    out = run("step", guess, "--steps", "1")
     assert "chose solve" in out and "0/3 passed" in out and "two_loops: fail (not an answer set" in out
 
     scripted.answers = [{"reason": "try", "action": "solve", "hint": "use a choice"}]
     assert "hint: use a choice" in run("decide", guess)
     scripted.answers = []
     assert "decide: no answer" in run("decide", guess, code=1)
-    assert "step: no answer" in run("step", guess, code=1)
+    assert "step: no answer" in run("step", guess, "--steps", "1", code=1)
     # one failed call ends its step only; two in a row stop
     out = run("step", guess, "--steps", "3", code=1)
     assert out.count("step: no answer") == 2
@@ -252,3 +252,16 @@ def test_template_brings_the_templates_it_applies(tmp_path):
     assert "\n    __doc__(" in done.output and "\n    #false :- clue(" in done.output
     alone = CliRunner().invoke(app, ["template", "--alone", str(tree / "sub" / "line")])
     assert "tiger/line/runs\")." not in alone.output.replace('__apply_template__("tiger/line/runs"', "")
+
+
+def test_step_stops_at_a_question_and_a_hint_answers_it(demo, scripted):
+    guess = demo / "sub" / "guess"
+    (guess / "solution.lp").unlink()
+    (guess / "question.md").write_text("# A question\n\nWhat blocks it: text\n\nWhich edges?\n\n## To answer\n\n...\n")
+    out = run("step", demo)
+    assert "waiting for a human" in out and "Which edges?" in out and "waits for a human (question.md)" in out
+    scripted.answers = [{"reason": "now clear", "action": "solve", "hint": ""},
+                        {"thought": "", "reason": "", "code": "#show cycle/2."}]
+    out = run("step", demo, "--hint", "every edge is given", "--steps", "1")
+    assert "answered the question of tiger/guess with the hint" in out and not (guess / "question.md").exists()
+    assert "## Question answered: hint: every edge is given" in (guess / "attempts.md").read_text()
