@@ -50,8 +50,9 @@ def describe(node: Node, *, results: bool = True) -> str:
     parts.append("## Examples\n\n" + (_examples(node) or "(none yet)"))
     if node.children:
         parts.append("## Subproblems\n\n" + _children(node))
+    current = checks.check_all(node) if node.solution is not None and results else None  # run once, used twice
     if node.solution is not None:
-        parts.append(_solution(node, results))
+        parts.append(_solution(node, current))
     stuck = stuck_text(node)
     if stuck:
         parts.append(stuck)
@@ -68,7 +69,13 @@ def describe(node: Node, *, results: bool = True) -> str:
         entries = ["## " + e if not e.startswith("## ") else e for e in node.attempts.strip().split("\n## ")]
         shown = entries[-HISTORY:]
         more = f" (the last {len(shown)} of {len(entries)})" if len(shown) < len(entries) else ""
-        parts.append(f"## History{more}\n\n" + "\n\n".join(e.replace("## ", "### ", 1) for e in shown))
+        now = ""
+        if current is not None:
+            now = (f"\n\nNow, after all of it: the current solution passes {sum(o.ok for o in current)} of "
+                   f"{len(current)} examples" + (" (the subproblems it applies may have been solved since the "
+                                                   "last entry)" if node.children else "") + ".")
+        parts.append(f"## History{more}\n\nEach entry as it was then: its results may be out of date (see the "
+                     f"current results above).\n\n" + "\n\n".join(e.replace("## ", "### ", 1) for e in shown) + now)
     return "\n\n".join(parts) + "\n"
 
 
@@ -184,7 +191,7 @@ def _children(node: Node) -> str:
     return "\n\n".join(found)
 
 
-def _solution(node: Node, results: bool) -> str:
+def _solution(node: Node, current: list | None) -> str:
     now = attempts.current(node)
     title = "## Current solution" + (f" (attempt {now.number})" if now else "")
     text = f"{title}\n\n{fenced(node.solution, 'asp')}"
@@ -193,8 +200,8 @@ def _solution(node: Node, results: bool) -> str:
         text += f"\n\nSize: {rules} rules, {calls} template calls, {names} predicates."
     except ValueError:
         pass
-    if results:
-        text += "\n\nResults on the examples:\n" + outcome_lines(checks.check_all(node))
+    if current is not None:
+        text += "\n\nResults on the examples (run now: these are the current ones):\n" + outcome_lines(current)
     best = attempts.best(node)
     if now and best and best.number != now.number:
         text += f"\n\nThe best attempt so far is {best.number} ({best.passed}/{best.total}):\n{fenced(best.code, 'asp')}"

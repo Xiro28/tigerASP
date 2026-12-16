@@ -356,3 +356,11 @@ def test_an_all_of_single_atoms_is_a_warning(tree):
     (tree.path / "examples" / "split.in.lp").write_text("node(1..2). edge(1,2). edge(2,1).\n")
     (tree.path / "examples" / "split.expect.yaml").write_text("all:\n- cycle(1,2).\n- cycle(2,1).\n")
     assert any("2 answer sets of one atom each" in i.text for i in lint.lint(tree))
+
+
+def test_the_history_is_past_and_ends_with_the_results_now(tree):
+    from tiger import context
+    tree.log("## Attempt 9: decompose, 0/3 passed\n- two_loops: error (it has no solution.lp yet)\n")
+    text = context.describe(tree)
+    assert "Each entry as it was then" in text and "run now: these are the current ones" in text
+    assert text.rstrip().endswith("(the subproblems it applies may have been solved since the last entry).")
