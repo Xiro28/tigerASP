@@ -371,7 +371,9 @@ class Agent:
                     k = Agent.count_facts(str(e.get("input", "")), there)
                     if k > 1:
                         problems.append(f"{sub}: example {e.get('name', '')}: it has {k} facts of {there}, but the "
-                                        f"parent gives exactly one {here} fact in each example: {example}")
+                                        f"parent gives exactly one {here} fact in each example: {example} (to give the subproblem "
+                                        f"another shape, derive a predicate in that shape in this node's code and "
+                                        f"map {there} to it)")
         return problems
 
     @staticmethod

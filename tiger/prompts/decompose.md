@@ -49,9 +49,12 @@ The subproblems:
 - If a template in the list above already does a part, apply it in the code instead of making a subproblem.
 - Existing subproblems are kept: do not repeat them; add only what is missing (the code may apply them).
 - "description": the subproblem's text. A condition taken from this node's text is quoted, word for word, not
-  retold ("every guest who had a seat keeps one" is not "the seated guests stay the same"). A predicate
-  that comes from this node keeps this node's format (a count stays a count, not one fact per item): tiger adds
-  this node's lines on it to the subproblem's text, and the subproblem's examples give it in that format.
+  retold ("every guest who had a seat keeps one" is not "the seated guests stay the same"). A predicate of
+  the subproblem that is one of this node's (by a pair in the code, or by the same name) gets this node's format:
+  tiger adds this node's lines on it to the subproblem's text, and its examples give it in that format. When the
+  subproblem is better stated on another shape, give it a predicate of its own in that shape, derive it here and
+  share it by a pair: with a count `size(N)` here and a subproblem on `node/1`, this node's code has
+  `item(I) :- size(N), I = 0..N-1.` and `__apply_template__("$prefix/NAME", (node, item))`.
 
 Examples of each subproblem (3 to 6, small, in the subproblem's own predicates): "input" is its input facts,
 "expect" what its answer sets must be:

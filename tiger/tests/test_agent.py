@@ -486,3 +486,16 @@ def test_a_renamed_predicate_is_said_so_in_the_subproblems_text(tmp_path):
     code = '__apply_template__("tiger/ecc", (edge, link)).\n'
     [child] = Agent(Scripted({"reason": "r", "subproblems": [sub], "code": code}), fixes=0).decompose(root).created
     assert "- `link(A,B)`: a link. (here `edge`, the parent's `link`)" in child.description
+
+
+def test_a_subproblem_may_take_another_shape_through_a_derived_predicate_and_a_rename(tmp_path):
+    root = init(tmp_path / "r", "R", ["size/1"], ["far/1"], "- `size(N)`: the nodes are `0..N-1`.\n")
+    for name, facts in (("a", "size(2)."), ("b", "size(3).")):
+        (root.path / "examples" / f"{name}.in.lp").write_text(facts + "\n")
+    sub = {"name": "last", "title": "L", "description": "The largest node.", "input": ["node/1"], "output": ["far/1"],
+           "examples": [{"name": "two", "input": "node(0). node(1).", "expect": {"all": ["far(1)."]}}]}
+    code = 'item(I) :- size(N), I = 0..N-1.\n__apply_template__("tiger/last", (node, item)).\n'
+    answer = {"reason": "r", "subproblems": [sub], "code": code}
+    assert Agent.decomposition_problems(root, answer) == []
+    [child] = Agent(Scripted(answer), fixes=0).decompose(root).created
+    assert [e.name for e in child.examples] == ["two"] and "size(N)" not in child.description
