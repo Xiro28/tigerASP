@@ -334,3 +334,10 @@ def test_a_subproblem_sees_its_siblings(tmp_path):
     text = context.describe(Node(root.path / "sub" / "first"))
     assert "## The other subproblems of the parent" in text and "- tiger/second: Second" in text
     assert "tiger/first:" not in text
+
+
+
+def test_a_sum_of_the_weight_alone_is_a_warning():
+    from tiger import lint
+    code = "d(I,D) :- n(I), D = #sum { N : e(I,_,N) ; N,J : e(J,I,N) }.\n% #sum { X : y }\n"
+    assert lint.sums_of_one_term(code) == ["N : e(I,_,N)"]

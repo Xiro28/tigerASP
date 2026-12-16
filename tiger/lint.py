@@ -5,6 +5,7 @@ not an output, a solution that defines its own input); warnings are likely mista
 defined, a subproblem not applied, examples that cannot reject a solution that accepts too much).
 """
 
+import re
 import fnmatch
 from dataclasses import dataclass
 
@@ -166,6 +167,10 @@ def _solution(node: Node, code: str | None, inputs: set, outputs: set, issues: l
     except ValueError as e:
         issues.append(Issue(ERROR, "solution.lp", str(e)))
         return
+    for element in sums_of_one_term(code):
+        issues.append(Issue(WARNING, "solution.lp", f"`#sum {{ {element} }}` adds each distinct value once: two elements "
+                                                    f"with the same weight count once. Put terms that tell them apart "
+                                                    f"after the weight (`#sum {{ W,X,Y : ... }}`)"))
     for p in sorted(heads & inputs):
         issues.append(Issue(ERROR, "solution.lp", f"defines {_sig(p)}, an input: the examples give it"))
     for p in sorted(used - heads - inputs):
@@ -179,6 +184,20 @@ def _solution(node: Node, code: str | None, inputs: set, outputs: set, issues: l
     for child in node.children:
         if child.template_name not in applied:
             issues.append(Issue(WARNING, "solution.lp", f"the subproblem {child.template_name} is not applied"))
+
+
+SUM = re.compile(r"#sum\+?\s*\{([^{}]*)\}")
+
+
+def sums_of_one_term(code: str) -> list[str]:
+    """The elements of #sum aggregates whose tuple is the weight alone: equal weights would count once."""
+    found = []
+    for body in SUM.findall("\n".join(line.split("%")[0] for line in code.splitlines())):
+        for element in body.split(";"):
+            terms = element.split(":")[0].strip()
+            if terms and "," not in terms and (e := " ".join(element.split())) not in found:
+                found.append(e)
+    return found
 
 
 def _as_template(node: Node, code: str, inputs: set, issues: list[Issue]) -> None:
