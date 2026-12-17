@@ -31,6 +31,9 @@ from pathlib import Path
 import yaml
 
 PROBLEM = "problem.md"
+BRIEF = "brief.md"  # what the parent's session told the session that solves the node (decompose: brief)
+REPORT = "report.md"  # what the node's last session reported back to whoever applies it (done: report)
+ANSWERS = "answers.md"  # the human's answers to the node's questions, read by its later sessions (tree.py)
 SOLUTION = "solution.lp"
 ATTEMPTS = "attempts.md"
 EXAMPLES = "examples"

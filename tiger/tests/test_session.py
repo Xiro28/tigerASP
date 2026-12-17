@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from tiger import attempts, checks, context, examples, splits, state, tree
-from tiger.llm import Conversation, Settings, load_conversation
+from tiger.llm import Conversation, load_conversation
 from tiger.node import Node, init
 from tiger.session import Session
 from tiger.tests.scripted import Tools  # noqa: F401 (the other tests take it from here)
@@ -42,7 +42,7 @@ def test_a_session_writes_edits_and_ends_with_done_its_drafts_recorded_by_tiger(
     assert (guess.path / "conversations" / ".gitignore").read_text() == "*\n"
     assert "Examples" in llm.questions[0] and "@dumbo/" in llm.questions[0]
     assert "## Session (done, 3 turns)" in guess.attempts
-    assert llm.offered[0] == ["write", "edit", "read", "run", "template", "find_templates", "skill", "todo",
+    assert llm.offered[0] == ["write", "edit", "read", "check", "run", "template", "find_templates", "skill", "specify", "todo",
                               "remember", "add_examples", "ask", "done"]  # --decompose never: no plan, no decompose
 
 
@@ -109,6 +109,10 @@ def test_examples_are_added_never_replaced(guess):
     old = {"name": "forced", "input": "node(9).", "expect": {"sat": True}}
     text = Workbench(guess).call("add_examples", {"examples": [new, old], "reason": "a self loop"})
     assert text.startswith("1 of 2 written.")
+    # which one stays, why, and the facts that stay: not the ones given
+    assert "- forced: not written again (it is the human's); it stays: node(1..3)" in text
+    assert 'run input "forced"' in text and "under a new name" in text
+    assert "loop: not written again" not in text
     assert [e.name for e in guess.examples] == ["forced", "loop", "two_loops"]
     assert (guess.path / "examples" / "forced.in.lp").read_text().startswith("node(1..3)")
 
@@ -129,7 +133,8 @@ def test_malformed_examples_are_reported():
         {"name": "malformed", "input": "p(1).", "expect": {"models": "many"}},
     ])
     assert problems[0] == "example Bad: the name must be lowercase letters, digits and _"
-    assert problems[1].startswith("example facts: not a set of facts") and problems[2].startswith("example brave: not a")
+    assert problems[1].startswith("example facts: its expectation contains") and "not a set of facts" in problems[1]
+    assert problems[2].startswith("example brave: its expectation brave is not a")
     assert problems[3:] == ["example empty: no expectations",
                             "example malformed: expect: models must be a number or {min: N, max: M}"]
 
@@ -141,7 +146,7 @@ SUB = {"name": "deg", "title": "Degrees", "description": "One in, one out.", "in
             "expect": {"contains": ["cycle(1,2). cycle(2,3). cycle(3,1)."], "models": 1}},
            {"name": "stuck", "input": "node(1..2). edge(1,2).", "expect": {"sat": False}},
            {"name": "pair", "input": "node(1..2). edge(1,2). edge(2,1).", "expect": {"models": 1}}]}
-APPLY_DEG = '__apply_template__("tiger/deg").\n'
+APPLY_DEG = '__apply_template__("tiger/deg").\n:- cycle(X,X).\n'  # a node's program adds to its parts
 
 
 def root_with_examples(tmp_path) -> Node:
@@ -153,21 +158,21 @@ def root_with_examples(tmp_path) -> Node:
 
 def test_decompose_writes_subproblems_and_solves_each_in_a_session_of_its_own(tmp_path):
     root = root_with_examples(tmp_path)
+    (root.path / "spec.md").write_text("# Specification\n\n## Vocabulary\n")  # specified already: no requirements
     bad = dict(SUB, name="Deg")
     llm = Tools([("decompose", {"subproblems": [bad], "code": APPLY_DEG, "reason": "r"})],
                 [("decompose", {"subproblems": [SUB], "code": APPLY_DEG, "reason": "degrees are general"})],
-                # the session on sub/deg: a fresh node, planned first
-                [("plan", {"parts": [{"name": "deg", "description": "one in, one out"}], "split": False,
-                           "reason": "two counts"}), ("write", {"program": GOOD})],
+                # the session on sub/deg: a subproblem, written as one program (not planned)
+                [("write", {"program": GOOD})],
                 [("done", {"reason": "passes"})],
                 # back on the root, which passes now
                 [("done", {"reason": "it applies deg"})])
     report = Session(llm, turns=5, decompose="auto").run(root)
     assert llm.results[0].startswith("Nothing written") and "lowercase" in llm.results[0]
-    assert llm.results[1].startswith("Planned: one program for this node.")
-    assert "tiger/deg: written, with 3 examples" in llm.results[4]
-    assert "tiger/deg: solved, after 2 turns (done): passes" in llm.results[4]
-    assert "This node's program now passes 1 of 1 examples" in llm.results[4]
+    assert llm.results[1].startswith("The draft has 2 lines.") and "plan" not in llm.offered[2]
+    assert "tiger/deg: written, with 3 examples" in llm.results[3]
+    assert "tiger/deg: solved, after 2 turns (done): passes" in llm.results[3]
+    assert "This node's program now passes 1 of 1 examples" in llm.results[3]
     assert report.ended == "done" and [c.node.template_name for c in report.children] == ["tiger/deg"]
     assert "subproblem" in llm.offered[-1] and "subproblem" not in llm.offered[0]
     deg = Node(root.path / "sub" / "deg")

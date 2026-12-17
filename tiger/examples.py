@@ -12,8 +12,21 @@ MODEL_WRITTEN = "## Examples written by the model: "  # an entry of attempts.md,
 NAME = re.compile(r"^[a-z][a-z0-9_]*$")
 
 
+LISTS = ("contains", "rejects", "all")  # expectations that are lists of outputs (each a set of atoms)
+
+
+def normalized(expect) -> dict:
+    """The expectations as given, with a list expectation given as one string (one output) made a list of it."""
+    expect = dict(expect) if isinstance(expect, dict) else {}
+    for key in LISTS:
+        if isinstance(expect.get(key), str):
+            expect[key] = [expect[key]]
+    return expect
+
+
 def expectations(expect: dict) -> dict:
     """The expectations of an example as the model gives them, as they go in NAME.expect.yaml (no empty ones)."""
+    expect = normalized(expect)
     found = {}
     for key in ("sat", "models", "optimum", "contains", "rejects", "all", "brave", "cautious", "never"):
         value = expect.get(key)
@@ -23,22 +36,59 @@ def expectations(expect: dict) -> dict:
     return found
 
 
-def problems(examples: list[dict]) -> list[str]:
+def _signature(atom: str) -> str:
+    name, _, rest = atom.partition("(")
+    if not rest:
+        return f"{name}/0"
+    depth, count = 0, 1
+    for ch in rest[:-1]:
+        depth += ch in "([{"
+        depth -= ch in ")]}"
+        count += ch == "," and depth == 0
+    return f"{name}/{count}"
+
+
+def problems(examples: list[dict], inputs: list[str] | None = None, outputs: list[str] | None = None) -> list[str]:
+    """What is wrong with each example; with the interface, also facts of predicates that are no input, and
+    expected atoms of predicates that are no output."""
     problems = []
     for e in examples:
         name = str(e.get("name", ""))
         if not NAME.match(name):
             problems.append(f"example {name or '(no name)'}: the name must be lowercase letters, digits and _")
+        e = dict(e, expect=normalized(e.get("expect")))
+        where = "its input"
         try:
             asp.parse_atoms(str(e.get("input", "")))
-            for key in ("contains", "rejects", "all"):
-                for output in e.get("expect", {}).get(key) or []:
-                    asp.parse_atoms(output)
+            for key in LISTS:
+                for output in e["expect"].get(key) or []:
+                    where = f"its expectation {key} ({str(output)[:80]!r})"
+                    asp.parse_atoms(str(output))
             for key in ("brave", "cautious", "never"):
-                asp.parse_atoms(str(e.get("expect", {}).get(key) or ""))
+                where = f"its expectation {key}"
+                asp.parse_atoms(str(e["expect"].get(key) or ""))
         except ValueError as error:
-            problems.append(f"example {name}: {error}")
+            hint = " (does every fact end with a period?)" if "unexpected EOF" in str(error) else ""
+            problems.append(f"example {name}: {where} is not a set of facts: "
+                            f"{str(error).removeprefix('not a set of facts: ')}{hint}")
             continue  # the expectations would report the same error
+        if inputs is not None:
+            wrong = sorted({_signature(a) for a in asp.parse_atoms(str(e.get("input", "")))} - set(inputs))
+            if wrong:
+                problems.append(f"example {name}: its input has facts of {', '.join(wrong)}, which "
+                                f"{'is' if len(wrong) == 1 else 'are'} no input of this node (its inputs: "
+                                f"{', '.join(inputs) or 'none'}): leave them out, or the program cannot read them")
+        if outputs is not None:
+            said = [a for key in LISTS for o in e["expect"].get(key) or []
+                    for a in asp.parse_atoms(o)]
+            said += [a for key in ("brave", "cautious", "never")
+                     for a in asp.parse_atoms(str(e.get("expect", {}).get(key) or ""))]
+            if wrong := sorted({_signature(a) for a in said} - set(outputs)):
+                problems.append(f"example {name}: its expectations have atoms of {', '.join(wrong)}, which "
+                                f"{'is' if len(wrong) == 1 else 'are'} no output of this node (its outputs: "
+                                f"{', '.join(outputs) or 'none'})"
+                                + ("" if outputs else ": it is a check, so an example expects only whether its input "
+                                   "is accepted (sat true) or rejected (sat false)"))
         expect = expectations(e.get("expect", {}))
         if not expect:
             problems.append(f"example {name}: no expectations")
@@ -58,6 +108,28 @@ def broken(node: Node) -> set[str]:
             if i.level == lint.ERROR and i.where.startswith(f"{EXAMPLES}/")}
 
 
+def kept(node: Node, examples: list[dict]) -> list[str]:
+    """Why each example that write does not write (well formed, but its name is taken) stays as it is: one line
+    each, with the facts that stay, so that the model knows the example it runs is not the one it gave."""
+    folder = node.path / EXAMPLES
+    lines = []
+    for e in examples:
+        name = str(e.get("name", ""))
+        file = folder / f"{name}.in.lp"
+        if problems([e], node.inputs, node.outputs) or not file.exists():
+            continue
+        stored = file.read_text().strip()
+        if stored == str(e.get("input", "")).strip() and (folder / f"{name}.expect.yaml").read_text() == \
+                yaml.safe_dump(expectations(e.get("expect")), sort_keys=False):
+            continue
+        why = ("it is the human's" if name not in state.model_written(node) else
+               "the solution passes it, and an example is not changed to fit a draft")
+        shown = stored if len(stored) <= 300 else stored[:300] + " ..."
+        lines.append(f"- {name}: not written again ({why}); it stays: {shown}\n  To test other facts, add them "
+                     f"under a new name; run an example by its name (run input \"{name}\") to run what is stored.")
+    return lines
+
+
 def write(node: Node, examples: list[dict]) -> int:
     """Writes the examples that are well formed and whose name is new, or names an example that may be written
     again: one with errors, one kept against the solution, or one the model wrote that the solution fails (it
@@ -70,7 +142,7 @@ def write(node: Node, examples: list[dict]) -> int:
     names = []
     for e in examples:
         name = str(e.get("name", ""))
-        if problems([e]):
+        if problems([e], node.inputs, node.outputs):
             continue
         if (folder / f"{name}.in.lp").exists() and name not in again:
             if name not in by_model:

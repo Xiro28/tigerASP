@@ -17,6 +17,8 @@ problem.md              text of the problem; front matter with its interface
                             input: [node/1, edge/2]
                             output: [cycle/2]
                             ---
+spec.md                 the problem said again by the agent (specify; problem.md stays the human's): vocabulary,
+                        requirements R1, R2, ... each quoting problem.md, objective, readings chosen
 examples/NAME.in.lp     input facts
 examples/NAME.expect.yaml   what the solution must do on them (below)
 holdout/                the same layout, never shown to the agent (below)
@@ -33,7 +35,8 @@ state.json              what tiger remembers (tiger/state.py): reviews done, the
 conversations/          the LLM exchanges, as YAML: prompts, reasoning, tool calls and results, and how each
                         session ended; draft.lp, the draft (when it is not the solution); todo.yaml, the agent's to-do list (not in git)
 memory.md               at the root: notes for every session of every node of the tree (as Claude Code's CLAUDE.md)
-sub/<name>/             a subproblem, same layout (its own sub/ for its subproblems)
+sub/<name>/             a subproblem, same layout (its own sub/ for its subproblems), with brief.md (what the
+                        parent's session told it) and report.md (what its last session reported back)
 ```
 
 A subproblem's template is named after the subproblem names from the root, without `sub/`: `sub/a/sub/b` is
@@ -379,8 +382,8 @@ model checked its program in its head, sometimes until it looped. The folder sta
 from what the folder says, so a new session (or a human) goes on where the last one stopped.
 
 - **What the session starts from** (`tiger/context.py`, `prompts/session.md`): a status line (no solution yet, or
-  how many examples pass, and how many subproblems are solved); the problem and its interface; the parent's text,
-  for a subproblem; the examples (the model's marked as possibly wrong, the human's as facts); the subproblems with
+  how many examples pass, and how many subproblems are solved); the problem and its interface; for a subproblem, its
+  scope (a part of a problem it is not shown) and its brief; the examples (the model's marked as possibly wrong, the human's as facts); the subproblems with
   their status; the solution and its results; the best attempt when it is not the solution; the lint issues; the
   templates and the skills. Then, as one `<system-reminder>`, what tiger finds now (blame, stuck, untested
   constraints, the skills they call for) and the draft an earlier session left, when it is not the solution.
@@ -414,7 +417,11 @@ from what the folder says, so a new session (or a human) goes on where the last 
     `p(((R,C),V))`, which is `p/1`; a recursive rule whose numbers grow without bound, `L = R+M` with nothing to
     bound `L`: its grounding never ends, so its examples are checked with a 3 s timeout); with no examples yet, that
     nothing tests the draft; `read` gives it with line
-    numbers;
+    numbers; `check` gives the draft's results again, as `tiger check` does (after `add_examples`);
+  - **a node keeps a short program of its own** while it may be split: `write` and `edit` refuse a draft with more
+    than `TIGER_MAX_RULES` rules (default 8; template calls do not count), unless the change makes it no longer, and
+    the refusal asks for `decompose` (each concern a subproblem, solved alone and applied as a template) or a
+    template; at the depth limit, or with `--decompose never`, any length;
   - `run`: the draft on one example (by name) or on facts, with rules added for that run only (or the rules alone):
     the first answer sets, restricted to the predicates in `show` (without it, all but those named `__x`); no answer
     set comes with the question whether the input has one at all, by the text; six runs in a row with no change to
@@ -434,6 +441,16 @@ from what the folder says, so a new session (or a human) goes on where the last 
   - `add_examples`: for a requirement no example tests, or to correct one of the model's (same name); the human's
     are never replaced. A new example that a solved node fails comes back with the solution's answer sets on it, to
     decide by the text. Examples are never forced: a node that passes all its examples is done;
+  - `specify` (**the specification**, at the root, before `plan`): the problem said again, cleaned up, free of
+    ASP, in `spec.md` (`tiger/spec.py`): the vocabulary (each predicate, its role, what an atom means; the node's
+    inputs and outputs must be there), the requirements one plain sentence each, numbered R1, R2, ..., each with
+    the words of `problem.md` it comes from (checked, case and punctuation aside, `...` joining pieces: a quote that
+    is not there is refused), the objective and the readings chosen where the text is ambiguous (for a human to
+    review). Contest texts are often tangled on purpose. A fresh root must be specified before it is planned. The
+    requirements then drive the rest: each part of a `plan` `covers` some (every requirement in some part, no part
+    without one: a domain or a grid is a rule of the part that needs it); a subproblem's `problem.md` lists the
+    requirements it covers, word for word; and `done` is refused while a requirement has no rule tagged with it in a
+    comment (`% R3: ...`), in the node or in a subproblem that covers it;
   - `plan` (**planning**): before the first draft of a node with no program, the model names its concerns (name,
     text, interface) and decides: `split`, and each becomes a subproblem, as `decompose` makes them; or one program,
     and the parts become its to-do list. The prompt asks to split by concern, as a Python program into functions,
@@ -458,10 +475,29 @@ from what the folder says, so a new session (or a human) goes on where the last 
     wrong (all of it is written, or nothing); without it, a part's `code` is its first attempt. Each new subproblem is then **solved in a session of its own** (as Claude Code's Agent tool runs a
     subagent), and its outcome comes back as the tool's result, with the node's results now. A split does not
     replace a solution that passes every example of the human until, its subproblems solved, it does as well;
+  - **Subproblems are subagents**, as Claude Code runs them, **isolated**: each in a session of its own, with its
+    own conversation and context: its text, requirements, interface, examples and `brief.md`, and what its shared
+    predicates hold (from the specification's vocabulary). Never the parent's text, conversation or other parts,
+    and of the tree's memory only the human's notes and those of sessions on it or below it: it solves its task for
+    any input of its interface, without knowing the larger problem. The parent briefs it (`brief` of each subproblem in `decompose`: a reading chosen,
+    a pitfall, the shape the parent will give its input), and it reports back (`report` of `done`: the interface as
+    solved, readings, limits; kept in `report.md`, shown with the subproblem in later sessions of the parent). The
+    parent gets only the outcome: status, turns, the reason, how to apply it (`__apply_template__` with its
+    interface) and the report. Sibling subproblems are solved at once, up to `TIGER_SUBAGENTS` (default 3; 1: one
+    after the other), each with its own display, printed whole when its session ends (`display.Buffered`). A
+    subproblem must read some input (one with none is not written); its predicates are its own, in the shape its
+    concern needs, and the parent remaps them (a Latin square on `latin(R,C,V)`, applied to the projections
+    `first(R,C,A) :- cell(R,C,A,_).` and `second(R,C,B) :- cell(R,C,_,B).`); two sibling checks on the same
+    interface with alike texts are one subproblem, applied twice;
   - `subproblem`: a session on a subproblem again (a blamed one gets its counterexample first);
-  - `ask`: a question for a human (`question.md`: what blocks it, the question, the evidence); the session ends and
-    the node waits. `tiger status` shows it; changing the text or the examples answers it, or `tiger solve --hint
-    "..."` (the hint goes to the node that asked), or deleting the file;
+  - `ask`: a question for a human (`question.md`: what blocks it, the question, the evidence). With `tiger solve`
+    at a terminal, it is put to the human at once (the live display paused; one question at a time, subagents
+    included): the answer is the call's result, the question is logged as answered, and the session goes on; an
+    empty answer leaves it waiting. Otherwise (`tiger bench`, no terminal) the session ends and the node waits:
+    `tiger status` shows it; `tiger solve` at a terminal asks every waiting question first, or changing the text or
+    the examples answers it, or `tiger solve --hint "..."` (the hint goes to the node that asked), or deleting the
+    file. An answered question is removed; a human's answer is kept with its question in the node's `answers.md`,
+    which every later session on the node reads. A node does not ask what a subproblem of it asks already;
   - `done`: ends the session, refused unless the node passes its examples, or fails only examples the model wrote
     and kept against a solution that passes every example of the human (the attempt is then **accepted**); in a
     session of `tiger decompose`, also until it has split the node. That session opens with "Decompose this
@@ -483,6 +519,32 @@ from what the folder says, so a new session (or a human) goes on where the last 
   helpers never clash), what clingo cannot report (what a constraint or an aggregate means) and how templates are
   applied; each tool's description says what it does, then notes on its use; syntax mistakes are said when
   they happen, with the line and the fix (`checks.hints`). The tools' descriptions say when to use each.
+- **Two rules head the system prompt**: run, never simulate (every output comes from clingo, never from atoms
+  worked out in the reasoning; to know what an output should be, what an example expects included, the model
+  writes a **scratch encoding**, the text said as directly as it can, and runs it alone with `run`, `draft:
+  false`), and divide and conquer (at the root, by concern; a subproblem is one short program, split only once a
+  draft of it is refused as too long). They are enforced, not only said:
+  - an answer that **computes ground atoms by hand** is stopped and asked again once, without reasoning, with a
+    reminder to run the draft or a scratch encoding: `TIGER_TRACE_ATOMS` (default 12) of weight before any tool
+    call, each new atom such as `cell(1,2)` counting 1 and each one the conversation showed (a result, an example's
+    facts) a third (quoting is reading; going over an input atom by atom is tracing);
+  - an answer that **talks at length before acting** (`TIGER_TALK`, 1500 characters before its first tool call;
+    reasoning, with thinking on, counts a quarter) is stopped the same way, told to work as at a terminal: a
+    sentence, then the call, and a run decides what a paragraph would argue;
+  - `add_examples` names each example it does not write again (the human's, or one the solution passes), why, and
+    the facts that stay: a model that runs the facts it gave thinks it runs that example;
+  - the cap on a node's own rules; `decompose` offered to a subproblem only after a draft was refused as too long,
+    or five changes did no better; a split refused for a subproblem with the interface of a sibling (one subproblem,
+    applied twice with different mappings) or of a subproblem elsewhere in the tree (apply it); a program that is
+    one call of one of its own subproblems refused (the split added nothing); a subproblem refused when it does
+    not read the data it needs: a requirement it covers bounds a range by a value (N in "1..N") that only an input
+    it does not read gives (`size/1`, by the specification's vocabulary). Its interface is its contract: input,
+    the data it needs; output, what it produces or checks; every other predicate is its own.
+- **ASP for a weak model**: the system prompt has a table from kinds of sentences to rules ("each X gets exactly
+  one Y", "no two X share Y", "if P then Q" as a requirement versus a definition, exists, for all, reachability,
+  sums, minimize, priorities) with the traps, and the mistakes clingo rejects with their fix (`=<`, `<>`, `//`,
+  unsafe variables, `not (...)`, a disjunction in a body, aggregates as terms, ...). `tiger/tests/test_prompts.py`
+  checks every one with clingo: each pattern and fix grounds, each mistake is rejected.
 - **An answer cut at the token cap is asked again once**, without reasoning and with a reminder to call a tool
   (seen on slant: the first turn planned the whole program for 32,768 tokens and never acted); cut again, or cut
   by the context window, the session ends with an error. One caught repeating the same line is asked again once,
@@ -504,6 +566,10 @@ Settings (environment or `.env`; `TIGER_*` first, then the names the rest of the
 | `TIGER_PARALLEL` | examples checked at once (default: 4, or fewer cores): an edit whose examples all time out waits one timeout, not one per example |
 | `TIGER_MAX_TOKENS` / `MAX_TOKENS` | 32768 (reasoning included; 0: no cap) |
 | `TIGER_THINK_TOKENS` / `THINK_TOKENS` | 8000: an answer that reasons this long with no text and no tool call is cut and asked again without reasoning, with a reminder to act (0: no budget). An answer still going when a bench run's time is up is stopped there |
+| `TIGER_TRACE_ATOMS` | 12: the weight of ground atoms (new ones 1, those the conversation showed 1/3) in an answer before its first tool call at which it computes by hand: stopped, asked again once without reasoning, told to run the draft or a scratch encoding (0: off) |
+| `TIGER_TALK` | 1500: the characters an answer writes before its first tool call (its reasoning, with thinking on, counts a quarter): past them it is stopped and asked again once without reasoning, told to work as at a terminal (a sentence, then the call; a run decides, not an argument) (0: off) |
+| `TIGER_SUBAGENTS` | 3: sessions on sibling subproblems at once (1: one after the other); the Ollama server serves them at once with `OLLAMA_NUM_PARALLEL` |
+| `TIGER_MAX_RULES` | 8: the rules of a node's own draft (template calls not counted) while it may be split; a longer one is refused, with a request to decompose (0: no cap) |
 | `TIGER_LLM_TIMEOUT` / `LLM_TIMEOUT` | 900 seconds |
 | `TIGER_SEED` / `SEED` | none |
 | `TIGER_TURNS` | 40: turns of a session |

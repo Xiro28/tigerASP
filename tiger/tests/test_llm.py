@@ -182,7 +182,7 @@ LOOP = [("thinking", "Let me recall the syntax of the aggregates, again.\n")] * 
 
 
 def test_a_loop_is_stopped_and_asked_again_with_a_penalty():
-    client = Streamed(LOOP, [("text", "fine")])
+    client = Streamed(LOOP, [("text", "fine")], talk_chars=0)
     conversation = Conversation()
     assert turn(client, conversation).text_only and conversation.last_text() == "fine"
     assert "presence_penalty" not in client.asked[0] and client.asked[1]["presence_penalty"] == llm.PENALTY
@@ -279,3 +279,65 @@ def test_a_conversation_saved_before_is_read_but_not_resumed(tmp_path):
     assert llm.tool_calls_in(old) == ["write"]  # the bench still counts its calls
     with pytest.raises(LLMError, match="saved by an older tiger"):
         Conversation.load(tmp_path / "old.json")
+
+
+TRACE = [("thinking", f"then cell({i},{j}) holds. ") for i in range(1, 8) for j in range(1, 8)]
+
+
+def test_reasoning_that_traces_the_program_by_hand_is_cut_and_told_to_run_it():
+    client = Streamed(TRACE, TRACE + [("call", "read", {"program": "a."})], trace_atoms=40)
+    conversation = Conversation()
+    assert not turn(client, conversation).text_only
+    assert conversation.stopped[0]["stopped"] == "tracing"
+    assert "working out ground atoms by hand" in client.prompts[1] and "cell(1,1)" in client.prompts[1]
+    assert client.asked[1]["extra_body"] == {"reasoning_effort": "none"}  # asked again: not cut for it again
+
+
+def test_designing_with_variables_is_not_tracing():
+    design = [("thinking", f"idea {i}: cell(R,C) :- row(R), col(C), size(N). ") for i in range(80)]
+    client = Streamed(design + [("call", "read", {"program": "a."})], trace_atoms=40)
+    assert not turn(client).text_only and len(client.asked) == 1
+
+
+def test_traced_finds_distinct_ground_atoms():
+    assert llm.traced("p(1, 2) and p(1,2), q(a), r(X,1), s(f(1))") == ["p(1,2)", "q(a)", "f(1)"]
+
+
+def test_atoms_the_conversation_showed_are_not_computed_by_hand():
+    quoted = [("text", f"the result says cell({i},{j}) ") for i in range(1, 6) for j in range(1, 6)] * 2
+    client = Streamed(quoted + [("call", "read", {"program": "a."})], trace_atoms=12)
+    shown = " ".join(f"cell({i},{j})." for i in range(1, 6) for j in range(1, 6))
+    assert not turn(client, text=f"the facts: {shown}").text_only and len(client.asked) == 1
+
+
+def test_going_over_shown_facts_one_by_one_is_computing_by_hand():
+    shown = " ".join(f"cell({i},{j})." for i in range(1, 7) for j in range(1, 7))  # 36 atoms: weight 12
+    over = [("text", f"so cell({i},{j}) ") for i in range(1, 7) for j in range(1, 7)] * 2  # a check each 50 pieces
+    client = Streamed(over, [("call", "read", {"program": "a."})], trace_atoms=12)
+    conversation = Conversation()
+    turn(client, conversation, text=f"the facts: {shown}")
+    assert conversation.stopped[0]["stopped"] == "tracing"
+
+
+ARGUING = [("text", f"Maybe the count is wrong, or the example is, let me think again about step {i}. ")
+           for i in range(60)]  # ~4500 characters of words, no atoms
+
+
+def test_an_answer_that_talks_at_length_before_acting_is_cut_and_told_to_act():
+    client = Streamed(ARGUING, [("text", "Running it."), ("call", "read", {"program": "a."})], talk_chars=1500)
+    conversation = Conversation()
+    assert not turn(client, conversation).text_only
+    assert conversation.stopped[0]["stopped"] == "talking"
+    assert "without calling a tool" in client.prompts[1] and "Maybe the count is wrong" in client.prompts[1]
+    assert client.asked[1]["extra_body"] == {"reasoning_effort": "none"}
+
+
+def test_a_short_word_then_a_call_is_not_talking_nor_is_reasoning_counted_whole():
+    short = [("text", "The row rule misses the column: I add it.")]
+    client = Streamed(short + [("call", "read", {"program": "a."})], talk_chars=1500)
+    assert not turn(client).text_only and len(client.asked) == 1
+    thinking = [("thinking", f"step {i} of the idea, in words only. ") for i in range(120)]  # ~4000: counts 1000
+    client = Streamed(thinking + [("call", "read", {"program": "a."})], talk_chars=1500)
+    assert not turn(client).text_only and len(client.asked) == 1
+    client = Streamed(ARGUING + [("call", "read", {"program": "a."})], talk_chars=0)  # off
+    assert not turn(client).text_only and len(client.asked) == 1

@@ -7,8 +7,8 @@ from pathlib import Path
 import yaml
 from dumbo_asp.primitives.templates import Template
 
-from tiger import attempts, blame, checks, library, lint, state, templates
-from tiger.node import Node
+from tiger import attempts, blame, checks, library, lint, spec, state, templates
+from tiger.node import ANSWERS, BRIEF, REPORT, Node
 
 PROMPTS = Path(__file__).parent / "prompts"
 EXAMPLE_CHARS = 1500  # an input or an expectation longer than this is cut
@@ -49,14 +49,19 @@ def describe(node: Node) -> str:
     name = node.template_name if node.template_name != "tiger" else f"{node.path.name} (the root of the tree)"
     parts = [f"# Node {name}\n\nStatus now: {status_line(node)}\n\nInterface: {interface(node)}\n\n"
              f"{node.description.strip()}"]
-    if node.parent is not None:
-        parent = node.parent
-        parts.append(f"## It is a subproblem of {parent.template_name}\n\nInterface of the parent: {interface(parent)}\n\n"
-                     f"{cut(parent.description, 2500)}")
-        siblings = [c for c in parent.children if c.path != node.path]
-        if siblings:  # their parts are done there: not again here
-            parts.append("## The other subproblems of the parent (their parts are not this node's)\n\n"
-                         + "\n".join(f"- {c.template_name}: {c.title}" for c in siblings))
+    if spec.exists(node):
+        parts.append("## The specification you wrote (spec.md)\n\n" + spec.text(node).split("\n", 1)[1].strip())
+    if node.parent is not None and (node.path / BRIEF).exists():
+        parts.append("## The brief of the parent's session (what it knows and the text does not say)\n\n"
+                     + cut((node.path / BRIEF).read_text(), 2500))
+    if (node.path / ANSWERS).exists():
+        parts.append("## A human answered questions of this node (act on them: they decide over your reading "
+                     "and over an example)\n\n" + cut((node.path / ANSWERS).read_text().split("\n", 1)[1], 3000))
+    if node.parent is not None:  # isolated, as a subagent: not the parent's text, nor its other parts
+        parts.append("## Scope\n\nThis node is a part of a larger problem, which you are not shown and do not "
+                     "need. Solve exactly what its text and requirements say, in its own predicates, for any input "
+                     "of its interface: whoever applies it maps its predicates onto theirs. Nothing else of the "
+                     "larger problem is this node's work.")
     parts.append("## Examples\n\n" + (_examples(node) or "(none yet)"))
     if node.children:
         parts.append("## Subproblems\n\n" + _children(node))
@@ -197,7 +202,9 @@ def _children(node: Node) -> str:
     for c in node.children:
         first = c.description.strip().split("\n\n")
         text = "\n\n".join(p for p in first[:3] if not p.startswith("#"))
-        found.append(f"### {c.path.name} ({checks.status(c)})\n\nTemplate: \"{c.template_name}\"; {interface(c)}\n\n{cut(text, 800)}")
+        found.append(f"### {c.path.name} ({checks.status(c)})\n\nTemplate: \"{c.template_name}\"; {interface(c)}\n\n{cut(text, 800)}"
+                     + (f"\n\nIts report: {cut((c.path / REPORT).read_text(), 1200)}" if (c.path / REPORT).exists()
+                        else ""))
     return "\n\n".join(found)
 
 
@@ -257,7 +264,7 @@ def find_templates(node: Node, query: str) -> str:
     """The templates that best match query (find_templates): dumbo-asp's, the shared library's, the tree's."""
     words = library.words(query)
     if not words:
-        return "Give some words: what the part computes or checks (e.g. cells connected orthogonally)."
+        return "Give some words: what the part computes or checks (e.g. nodes reachable from a start)."
     found = [_line(e.name, e.short_summary(200)) for e in Template.search_entries(query, limit=30)
              if e.topic not in INDEX_LEFT_OUT
              and not all(templates.is_hidden(node, n) for n in e.templates or (e.name,))][:FOUND]

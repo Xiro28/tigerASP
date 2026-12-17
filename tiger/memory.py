@@ -38,9 +38,22 @@ def add(node: Node, note: str, by: str) -> str:
     return line
 
 
+def visible(node: Node, found: str) -> str:
+    """The notes a session on node reads: all of them at the root; in a subproblem, isolated as a subagent, the
+    human's and those of sessions on it or below it (not the notes of the rest of the tree, about the larger
+    problem)."""
+    if node.parent is None:
+        return found
+    own = node.template_name
+    keep = [line for line in found.splitlines()
+            if not line.startswith("- ") or "(session on " not in line
+            or any(line.rsplit("(session on ", 1)[1].startswith(p) for p in (own + ",", own + "/"))]
+    return "\n".join(keep).strip()
+
+
 def section(node: Node) -> str:
     """The memory for a session prompt ('' when there is none)."""
-    found = text(node)
+    found = visible(node, text(node))
     if not found:
         return ""
     if len(found) > SHOWN:

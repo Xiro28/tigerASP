@@ -324,14 +324,21 @@ def test_the_catalogue_is_an_index_by_topic_and_find_templates_searches():
     assert "No template matches" in context.find_templates(nonogram, "zzzz qqqq")
 
 
-def test_a_subproblem_sees_its_siblings(tmp_path):
-    from tiger import context
-    root = init(tmp_path / "r", "R", ["node/1"], ["a/1"])
+def test_a_subproblem_is_isolated_from_the_larger_problem(tmp_path):
+    from tiger import context, memory
+    root = init(tmp_path / "r", "R", ["node/1"], ["a/1"], "The whole problem: three squares, all orthogonal.")
     for name in ("first", "second"):
-        init(root.path / "sub" / name, name.title(), ["node/1"], ["a/1"])
-    text = context.describe(Node(root.path / "sub" / "first"))
-    assert "## The other subproblems of the parent" in text and "- tiger/second: Second" in text
-    assert "tiger/first:" not in text
+        init(root.path / "sub" / name, name.title(), ["node/1"], ["a/1"], f"The {name} part.")
+    memory.add(root, "the squares are three", "session on tiger")
+    memory.add(root, "its rows come first", "session on tiger/first")
+    memory.add(root, "rows from 1", "by the user")
+    first = Node(root.path / "sub" / "first")
+    text = context.describe(first)
+    assert "The first part." in text and "## Scope" in text
+    assert "three squares" not in text and "tiger/second" not in text  # not the parent's text, nor its parts
+    shown = memory.section(first)
+    assert "its rows come first" in shown and "rows from 1" in shown and "the squares are three" not in shown
+    assert "the squares are three" in memory.section(root)
 
 
 

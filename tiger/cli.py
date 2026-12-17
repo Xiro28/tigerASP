@@ -7,6 +7,7 @@ is easy to encode. See tiger/node.py for the layout of a problem folder.
 import subprocess
 import re
 import sys
+import threading
 from pathlib import Path
 from typing import Annotated, Optional
 
@@ -468,10 +469,18 @@ def print_report(report, indent: str = "") -> None:
         console.print(f"{indent}  [dim]{' '.join(report.reason.split())}[/dim]", soft_wrap=True)
     for line in report.lines:
         console.print(f"{indent}  {line}", soft_wrap=True)
+    solution = (report.node.solution or "").strip()
     for a in report.tried:
         good = a.total and a.passed == a.total
-        console.print(f"{indent}  attempt {a.number} ({a.info['action']}): [{'green' if good else 'red'}]"
-                      f"{a.passed}/{a.total} passed[/]")
+        line = (f"{indent}  attempt {a.number} ({a.info['action']}): [{'green' if good else 'red'}]"
+                f"{a.passed}/{a.total} passed[/] when recorded")
+        if solution and a.code.strip() == solution:  # the solution: its examples may have changed since
+            outcomes = checks.check_all(report.node)
+            now = sum(o.ok for o in outcomes)
+            if (now, len(outcomes)) != (a.passed, a.total):
+                line += (f"; [{'green' if now == len(outcomes) else 'red'}]{now}/{len(outcomes)} now[/] "
+                         f"(the solution, on the examples as they are now)")
+        console.print(line, soft_wrap=True)
     for child in report.created:
         console.print(f"{indent}  created {child.path}")
     for child in report.children:
@@ -503,6 +512,31 @@ def decompose_command(path: PathArg = Path("."), hint: HintOpt = "", model: Mode
     agent(path, hint, model, turns, False, verbose, "auto", "decompose", note)
 
 
+ASKING = threading.Lock()  # one question on the terminal at a time (subproblems run at once)
+
+
+def at_terminal() -> bool:
+    return sys.stdin.isatty() and sys.stdout.isatty()
+
+
+def ask_human(display):
+    """What asks the human at the terminal a question of ask: the live display paused, the question shown, the
+    answer read (empty, Ctrl-D or Ctrl-C: none, the node waits as without a human)."""
+    def asking(node, question: str) -> str | None:
+        with ASKING:
+            display.pause()
+            try:
+                console.print(Panel(Markdown(question), title=f"[yellow]{node.template_name} asks you[/yellow]",
+                                    border_style="yellow"))
+                return console.input("[bold yellow]your answer[/bold yellow] (empty: leave it waiting) [bold]>[/bold] ")
+            except (EOFError, KeyboardInterrupt):
+                return None
+            finally:
+                console.print()
+                display.resume()
+    return asking
+
+
 def agent(path: Path, hint: str, model: str | None, turns: int | None, resume: bool, verbose: bool, decompose: str,
           task: str, note: str = "") -> None:
     """A session of the agent on the node (solve, decompose), its report and the tree's status after it. note:
@@ -515,12 +549,29 @@ def agent(path: Path, hint: str, model: str | None, turns: int | None, resume: b
         found = last_conversation(node)
         console.print(f"resuming {found.relative_to(node.path)}" if found else
                       "[yellow]nothing to resume (the last session ended with done or ask): a new session[/yellow]")
+    answers = []
     if hint and (waiting := tree.waiting_in(node)):  # the answer to its question: it goes to that node
-        tree.answered(waiting, f"hint: {hint}")
+        tree.answered(waiting, f"hint: {hint}", hint)
         console.print(f"answered the question of {waiting.template_name} with the hint")
+    elif at_terminal():  # the questions waiting, to the human here, one by one: each answered is removed
+        for waiting in tree.all_waiting(node):
+            question = (waiting.path / tree.QUESTION).read_text().split("## To answer")[0].strip()
+            console.print(Panel(Markdown(question), title=f"[yellow]{waiting.template_name} waits for you[/yellow]",
+                                border_style="yellow"))
+            try:
+                said = console.input("[bold yellow]your answer[/bold yellow] (empty: leave it waiting) "
+                                     "[bold]>[/bold] ").strip()
+            except (EOFError, KeyboardInterrupt):
+                break
+            if said:
+                tree.answered(waiting, f"by the human: {said}", said)
+                answers.append(f"The human answered the question of {waiting.template_name}: {said}")
+        hint = "\n".join(answers)
     from tiger.display import Rich
     with Rich(console, verbose) as display:
         session = session_for(model, display, turns, found, decompose)
+        if at_terminal():  # a question of ask is put to the human now, and the session goes on with the answer
+            session.human = ask_human(display)
         try:
             report = session.run(node, " ".join(x for x in (note, hint) if x), task=task)
         except (LLMError, ValueError) as e:

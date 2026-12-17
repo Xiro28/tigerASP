@@ -2,7 +2,7 @@
 what tiger does by itself between sessions (sharing solved subproblems, reconsidering a split)."""
 
 from tiger import attempts, checks, context, library, lint, mutants, state, templates
-from tiger.node import EXAMPLES, Node
+from tiger.node import ANSWERS, EXAMPLES, Node
 
 QUESTION = "question.md"  # in a node's folder: what the agent asks a human; the node waits until it is answered
 
@@ -51,10 +51,23 @@ def waiting(node: Node) -> bool:
     return True
 
 
-def answered(node: Node, how: str) -> None:
+def answered(node: Node, how: str, answer: str = "") -> None:
+    """The question of node is answered (how: by whom, for the log), and removed. A human's answer (answer) is kept
+    with its question in answers.md, which every later session on the node reads."""
     q = node.path / QUESTION
-    node.log(f"## Question answered: {how}\n{q.read_text().strip()}")
+    asked = q.read_text().strip()
+    node.log(f"## Question answered: {how}\n{asked}")
     q.unlink()
+    if str(answer).strip():
+        question = asked.split("## Evidence")[0].split("\n", 1)[-1].strip()
+        head = "" if (node.path / ANSWERS).exists() else "# The human's answers to this node's questions\n\n"
+        with (node.path / ANSWERS).open("a") as f:
+            f.write(f"{head}## Asked\n\n{question}\n\n## Answer\n\n{str(answer).strip()}\n\n")
+
+
+def all_waiting(node: Node) -> list[Node]:
+    """The nodes of the tree under node (node included) that wait for a human, subproblems first."""
+    return [n for c in node.children for n in all_waiting(c)] + ([node] if waiting(node) else [])
 
 
 def waiting_in(node: Node) -> Node | None:

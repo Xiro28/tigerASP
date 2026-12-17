@@ -4,7 +4,6 @@ it into subproblems given by name, text and interface only, and the node then co
 import pytest
 
 from tiger import arguments, checks, tree
-from tiger.node import Node
 from tiger.session import Session, decompose_mode
 from tiger.tests.test_session import APPLY_DEG, GOOD, SUB, Tools, guess, root_with_examples  # noqa: F401 (fixture)
 from tiger.tools import FLAT, Workbench
@@ -14,21 +13,39 @@ TWO_PARTS = [{"name": "choose", "description": "Some edges, as cycle.", "input":
              {"name": "degree", "description": "Every node has one cycle edge in and one out.",
               "input": ["node/1", "cycle/2"], "output": []}]
 TRI = "node(1..3). edge(1,2). edge(2,3). edge(3,1)."
+GUESS_SPEC = {"vocabulary": [{"predicate": "node/1", "role": "input", "meaning": "node(N): N is a node"},
+                             {"predicate": "edge/2", "role": "input", "meaning": "edge(X,Y): an edge from X to Y"},
+                             {"predicate": "cycle/2", "role": "output", "meaning": "cycle(X,Y): edge X->Y is chosen"}],
+              "requirements": [{"text": "Every node has one chosen edge out.",
+                                "quote": "every node has exactly one chosen edge leaving it"},
+                               {"text": "Every node has one chosen edge in.",
+                                "quote": "exactly one chosen edge entering it"}]}
 
 
 def test_a_fresh_node_is_planned_before_its_first_draft(guess):
+    tagged = "% R1, R2: one edge out and one in\n" + GOOD
     llm = Tools([("write", {"program": GOOD})],
-                [("plan", {"parts": [{"name": "guess", "description": "an edge out of each node"},
+                [("plan", {"parts": [{"name": "guess", "description": "x"}], "split": False, "reason": "r"})],
+                [("specify", GUESS_SPEC)],
+                [("plan", {"parts": [{"name": "guess", "description": "an edge out of each node", "covers": ["R1"]},
                                      {"name": "count", "description": "one edge into each node"}],
                            "split": False, "reason": "two rules"})],
-                [("write", {"program": GOOD})], [("done", {"reason": "it passes"})])
-    report = Session(llm, turns=6, decompose="auto").run(guess)
-    assert report.ended == "done" and guess.solution == GOOD
-    assert llm.results[0].startswith("Not written: plan first") and "plan it first (plan)" in llm.questions[0]
-    assert llm.results[1] == "Planned: one program for this node, its parts in the to-do list. Write the draft now."
+                [("plan", {"parts": [{"name": "guess", "description": "an edge out of each node", "covers": ["R1"]},
+                                     {"name": "count", "description": "one edge into each node", "covers": ["R2"]}],
+                           "split": False, "reason": "two rules"})],
+                [("write", {"program": GOOD})], [("done", {"reason": "it passes"})],
+                [("edit", {"old_text": GOOD, "new_text": tagged})], [("done", {"reason": "it passes"})])
+    report = Session(llm, turns=9, decompose="auto").run(guess)
+    assert report.ended == "done" and guess.solution == tagged
+    assert llm.results[0].startswith("Not written: specify first") and "(specify)" in llm.questions[0]
+    assert llm.results[1].startswith("Not planned: specify first")
+    assert llm.results[2].startswith("Written to spec.md") and "R2. Every node has one chosen edge in." in llm.results[2]
+    assert "count: it covers no requirement" in llm.results[3] and "in no part: R2" in llm.results[3]
+    assert llm.results[4] == "Planned: one program for this node, its parts in the to-do list. Write the draft now."
+    assert llm.results[6].startswith("Not done: no rule says R1 (Every node has one chosen edge out.); R2")
     assert "plan" in llm.offered[0] and "decompose" in llm.offered[0] and "plan" not in llm.offered[-1]
     assert "## Plan: one program (guess, count)" in guess.attempts
-    assert "A node with no program is planned first" in report.node.path.joinpath(
+    assert "A node with no program is first specified" in report.node.path.joinpath(
         "conversations", "001-session.yaml").read_text()  # the system prompt says when to split
 
 
@@ -42,22 +59,30 @@ def test_a_node_with_a_program_or_a_resumed_draft_is_not_planned_again(guess):
 def test_a_plan_that_splits_writes_the_subproblems_and_the_node_composes_them(tmp_path):
     root = root_with_examples(tmp_path)
     composed = '__apply_template__("tiger/choose").\n__apply_template__("tiger/degree").\n'
-    llm = Tools([("plan", {"parts": TWO_PARTS, "split": True, "reason": "a guess and a check"})],
+    (root.path / "problem.md").write_text("---\ninput: [node/1, edge/2]\noutput: [cycle/2]\n---\n# R\n\nChoose "
+                                          "edges as a cycle. Each node has one in and one out.\n")
+    vocabulary = [dict(v) for v in GUESS_SPEC["vocabulary"]]
+    llm = Tools([("specify", {"vocabulary": vocabulary, "requirements": [
+                    {"text": "Some edges are chosen.", "quote": "choose edges"},
+                    {"text": "One in, one out.", "quote": "each node has one in and one out"}]})],
+                [("plan", {"parts": [dict(TWO_PARTS[0], covers=["R1"]), dict(TWO_PARTS[1], covers=["R2"])],
+                           "split": True, "reason": "a guess and a check"})],
                 # sub/choose (one level down: too deep to split again, so no plan): its examples first
                 [("add_examples", {"examples": [{"name": "tri", "input": TRI, "expect": {
                     "contains": ["cycle(1,2). cycle(2,3). cycle(3,1)."]}}], "reason": "a triangle"}),
-                 ("write", {"program": "{ cycle(X,Y) : edge(X,Y) }.\n"})], [("done", {"reason": "any edges"})],
+                 ("write", {"program": "% R1\n{ cycle(X,Y) : edge(X,Y) }.\n"})], [("done", {"reason": "any edges"})],
                 # sub/degree
                 [("add_examples", {"examples": [
                     {"name": "ok", "input": "node(1..2). cycle(1,2). cycle(2,1).", "expect": {"sat": True}},
                     {"name": "bad", "input": "node(1..2). cycle(1,2).", "expect": {"sat": False}}],
                     "reason": "one in, one out"}),
-                 ("write", {"program": ":- node(Y), #count { X : cycle(X,Y) } != 1.\n"
+                 ("write", {"program": "% R2\n:- node(Y), #count { X : cycle(X,Y) } != 1.\n"
                                        ":- node(X), #count { Y : cycle(X,Y) } != 1.\n"})],
                 [("done", {"reason": "the counts"})],
                 # back on the root: its program applies them
                 [("write", {"program": composed})], [("done", {"reason": "it applies both"})])
-    report = Session(llm, turns=5, depth=1, decompose="auto").run(root)
+    report = Session(llm, turns=6, depth=1, decompose="auto").run(root)
+    assert "R2. One in, one out." in (root.path / "sub" / "degree" / "problem.md").read_text()
     planned = next(r for r in llm.results if "written, with" in r)  # plan's, after the sessions on the parts
     assert "tiger/choose: written, with 0 examples (its session writes them first)" in planned
     assert "tiger/degree: solved" in planned and 'write it (write), applying its subproblems' in planned
@@ -137,8 +162,8 @@ def test_always_splits_a_root_that_has_a_program(guess):
     guess.write_solution(GOOD)
     llm = Tools([("write", {"program": GOOD})], [("ask", {"blocker": "part", "question": "q", "evidence": "e"})])
     Session(llm, turns=3, decompose="always").run(guess, hint="again")
-    assert llm.results[0].startswith("Not written: plan first") and "plan" in llm.offered[0]
-    assert "This run decomposes the problem: plan it first (plan), with split true" in llm.questions[0]
+    assert llm.results[0].startswith("Not written: specify first") and "specify" in llm.offered[0]
+    assert "(specify)" in llm.questions[0] and "This run decomposes the problem: split it." in llm.questions[0]
 
 
 def test_arguments_are_validated_item_by_item():
@@ -148,3 +173,73 @@ def test_arguments_are_validated_item_by_item():
     assert good[0]["title"] == "" and good[0]["input"] == []
     schema = arguments.schema(arguments.Part)
     assert schema["required"] == ["name", "description"] and "$defs" not in schema and "title" in schema["properties"]
+
+
+def test_a_split_saying_the_same_thing_twice_is_refused(tmp_path):
+    node = root_with_examples(tmp_path)
+    bench = Workbench(node)
+    twice = [{"name": "rows", "description": "A Latin square.", "input": ["size/1"], "output": ["assign/3"]},
+             {"name": "cols", "description": "Another Latin square.", "input": ["size/1"], "output": ["assign/3"]}]
+    said = bench.decompose(twice, reason="r")
+    assert "Not written: cols: it says what rows says, on the same interface" in said and "apply it twice" in said
+    assert [c.path.name for c in node.children] == ["rows"]
+    said = bench.decompose([dict(twice[1], name="again")], reason="r")
+    assert "again: it has the interface of tiger/rows, a subproblem already: if it says the same thing, apply" in said
+    one = '__apply_template__("tiger/third", (cycle, cycle)).\n'
+    said = bench.decompose([dict(TWO_PARTS[0], name="third")], code=one, reason="r")
+    assert "Not written: the program would be one call of tiger/third" in said.replace("code: ", "Not written: ")
+
+
+def test_a_subproblem_is_one_program_until_a_draft_of_it_is_too_long(tmp_path):
+    root = root_with_examples(tmp_path)
+    Workbench(root).decompose(TWO_PARTS, reason="r")
+    child = next(c for c in root.children if c.path.name == "choose")
+    bench = Workbench(child, max_rules=2)
+    assert not bench.may_split and "decompose" not in [d["function"]["name"] for d in bench.offered()]
+    assert bench.decompose(TWO_PARTS, reason="r").startswith("Not split: a subproblem is written as one program")
+    assert bench.write(GOOD + "a(X) :- node(X).\n").startswith("Not written: the draft would have 3 rules")
+    assert bench.may_split and "decompose" in [d["function"]["name"] for d in bench.offered()]
+
+
+def test_a_program_that_is_one_call_of_its_subproblem_is_refused(tmp_path):
+    root = root_with_examples(tmp_path)
+    Workbench(root).decompose(TWO_PARTS, reason="r")
+    (root.path / "sub" / "choose" / "solution.lp").write_text("{ cycle(X,Y) : edge(X,Y) }.\n")
+    bench = Workbench(root)
+    one = '__apply_template__("tiger/choose", (cycle, cycle)).\n'
+    assert bench.write(one).startswith("Not written: the program would be one call of tiger/choose")
+    assert not bench.write(one + ":- node(X), not cycle(X,_).\n").startswith("Not written")
+
+
+def test_two_checks_on_the_same_input_are_one_only_when_they_say_the_same(tmp_path):
+    node = root_with_examples(tmp_path)
+    check = {"input": ["node/1", "cycle/2"], "output": []}
+    said = Workbench(node).decompose([
+        dict(check, name="first", description="The first components form a Latin square: once per row and column."),
+        dict(check, name="second", description="The second components form a Latin square, once per row and column."),
+        dict(check, name="reach", description="Every node is reachable from the start along the chosen edges.")],
+        reason="r")
+    assert "Not written: second: it says what first says" in said and "colour(X,C)" in said
+    assert sorted(c.path.name for c in node.children) == ["first", "reach"]
+
+
+def test_a_subproblem_must_read_the_data_its_requirements_need(tmp_path):
+    from tiger import spec
+    from tiger.node import init
+    root = init(tmp_path / "mols", "MOLS", ["size/1", "clue/4"], ["square/4"],
+                "Fill N x N squares: each value 1..N once per row and column.")
+    spec.write(root, [{"predicate": "size/1", "role": "input", "meaning": "size(N): the squares are N x N"},
+                      {"predicate": "clue/4", "role": "input", "meaning": "clue(K,R,C,V): a given cell"},
+                      {"predicate": "square/4", "role": "output", "meaning": "square(K,R,C,V): a cell"}],
+               [{"text": "Every value 1..N appears once in each row and column.",
+                 "quote": "each value 1..N once per row and column"}])
+    assert spec.bounds("values 1..N, and K..3, A and B") == {"N", "K"}
+    assert spec.carriers(root, "N") == ["size/1"] and spec.carriers(root, "V") == ["clue/4"]
+    latin = {"name": "latin", "description": "One Latin square.", "input": ["square/4"], "output": [],
+             "covers": ["R1"]}
+    bench = Workbench(root)
+    assert bench._missing_data([latin]) == [
+        'latin: it needs N ("..N" in what it covers), which size/1 gives, and it does not read it: add size/1 to its '
+        'input. A subproblem receives all the data it needs; its other predicates are its own.']
+    assert bench._missing_data([dict(latin, input=["square/4", "size/1"])]) == []
+    assert bench._missing_data([dict(latin, covers=[], description="A check.")]) == []  # needs no bound

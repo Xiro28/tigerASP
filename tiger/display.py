@@ -6,6 +6,7 @@ shows nothing. Status shows one line (tiger bench); Rich shows the work (tiger s
 verbose the reasoning and the programs in full.
 """
 
+import io
 import time
 
 from rich.console import Console, Group
@@ -17,7 +18,11 @@ from rich.syntax import Syntax
 from rich.text import Text
 
 PREVIEW_LINES = 6  # lines of the reasoning shown live while the model thinks
+SIDE_LINES = 8  # lines of the panel of a session running beside others (its last lines, then its stream)
 RESULT_LINES = 4  # lines of a tool's result shown (all with verbose)
+AGENT_LINES = 40  # of a tool that ran sessions on subproblems (plan, decompose, subproblem): their outcomes and
+# reports are what the parent learns, so they are shown
+AGENT_TOOLS = ("plan", "decompose", "subproblem")
 
 
 class Display:
@@ -29,32 +34,54 @@ class Display:
     def answer(self, message: dict) -> None: ...
     def call(self, name: str, arguments: dict) -> None: ...
     def result(self, name: str, text: str) -> None: ...
+    def pause(self) -> None: ...
+    def resume(self) -> None: ...
     def note(self, text: str) -> None: ...
     def end(self, report) -> None: ...
 
 
 class Status(Display):
-    """One line, updated: where the work is (tiger bench, and every command with a spinner)."""
+    """One line, updated: where the work is (tiger bench, and every command with a spinner). Sessions inside
+    sessions are a stack: when one ends, the line is its parent's again. Sessions beside each other (fork) share
+    the line, one part each."""
 
-    def __init__(self, update):
+    def __init__(self, update, board: dict | None = None):
         self.update = update
-        self.where = ""
+        self.board = board if board is not None else {}  # each Status of the line (id): what it shows
+        self.stack: list[str] = []  # the sessions open in this Status, the innermost last
+
+    @property
+    def where(self) -> str:
+        return self.stack[-1] if self.stack else ""
+
+    def _show(self, text: str | None) -> None:
+        if text is None:
+            self.board.pop(id(self), None)
+        else:
+            self.board[id(self)] = f"{self.where}: {text}"
+        if self.board:
+            self.update(" · ".join(self.board.values()))
 
     def session(self, node, level, conversation, went_on=""):
-        self.where = Rich.name(node)
-        self.update(f"{self.where}: session")
+        self.stack.append(Rich.name(node))
+        self._show("session")
 
     def turn(self, number, turns, context=0):
-        self.update(f"{self.where}: turn {number}")
+        self._show(f"turn {number}")
 
     def stream(self, kind, delta, tokens, seconds):
-        self.update(f"{self.where}: {'thinking' if kind == 'thinking' else 'writing'}, {tokens} tokens, {seconds:.0f}s")
+        self._show(f"{'thinking' if kind == 'thinking' else 'writing'}, {tokens} tokens, {seconds:.0f}s")
 
     def call(self, name, arguments):
-        self.update(f"{self.where}: {name}")
+        self._show(name)
 
     def note(self, text):
-        self.update(f"{self.where}: {text}")
+        self._show(text)
+
+    def end(self, report):
+        if self.stack:
+            self.stack.pop()
+        self._show(f"back, {report.ended or 'ended'} below" if self.stack else None)
 
 
 def call_line(name: str, arguments: dict) -> str:
@@ -157,11 +184,30 @@ class Rich(Display):
         what = f"{self.status} · {time.monotonic() - self.since:.0f}s" if not self.kind else (
             f"{'thinking' if self.kind == 'thinking' else 'writing'} · {self.tokens} tokens · {self.seconds:.0f}s")
         parts.append(Spinner("dots", text=Text(f"{self.pad}{what}", style="cyan")))
+        if sides := list(getattr(self, "sides", {}).values()):
+            parts.append(self._side_panels(sides))
         return Group(*parts)
+
+    def _side_panels(self, sides: list["Buffered"]):
+        """A panel per session running beside the others, one below the other, each as wide as the terminal."""
+        return Group(*(side.panel(self.console.width) for side in sides))
 
     def _refresh(self):
         if self.live is not None:
             self.live.refresh()
+
+    def beside(self, label: str, side: "Buffered | None") -> None:
+        """A session running beside others, with its own panel in the live part (None: it ended, its panel goes)."""
+        if not hasattr(self, "sides"):
+            self.sides: dict[str, Buffered] = {}
+        if side is None:
+            self.sides.pop(label, None)
+        else:
+            self.sides[label] = side
+        if isinstance(self, Buffered):  # nested: up to the display that is live
+            self.main.beside(label, side)
+            return
+        self._refresh()
 
     def _status(self, text: str) -> None:
         self.status, self.since = text, time.monotonic()
@@ -229,7 +275,7 @@ class Rich(Display):
         body, reminders = _split_reminders(text)
         lines = [line for line in body.strip().splitlines() if line.strip()]
         self.sent.append(f"{name}: {lines[0] if lines else '(nothing)'}")
-        shown = lines if self.verbose else lines[:RESULT_LINES]
+        shown = lines if self.verbose else lines[:AGENT_LINES if name in AGENT_TOOLS else RESULT_LINES]
         room = max(self.console.width - len(self.pad) - 5, 20)
         if not self.verbose:
             shown = [line if len(line) <= room else line[:room - 1] + "…" for line in shown]
@@ -241,6 +287,8 @@ class Rich(Display):
             self.print(Text(f"{self.pad}    … {len(lines) - len(shown)} more lines", style="dim"))
         for r in reminders:
             first = r.strip().splitlines()[0] if r.strip() else ""
+            if not self.verbose and len(first) > room:  # one line, indented as the session's
+                first = first[:room - 1] + "…"
             self.print(Text(f"{self.pad}  ⚑ ", style="yellow") + Text(first if not self.verbose else r.strip(),
                                                                        style="yellow"))
 
@@ -258,6 +306,68 @@ class Rich(Display):
         if self.levels:
             self.levels.pop()
         self._refresh()
+
+
+class Buffered(Rich):
+    """A session that runs beside others (subproblems solved at once): what it shows is kept, and printed whole on
+    the main display when it ends, indented as a session inside the parent's; nothing live."""
+
+    def __init__(self, main: Rich):
+        self.buffer = io.StringIO()
+        console = Console(file=self.buffer, width=main.console.width, force_terminal=main.console.is_terminal,
+                          color_system=main.console.color_system)
+        super().__init__(console, main.verbose, main.quiet)
+        self.main = main
+        self.levels = list(main.levels)
+        self.depth = len(self.levels)
+        self.label = ""
+
+    def _status(self, text: str) -> None:  # what it does now: its panel on the main display
+        super()._status(text)
+        if self.label:
+            self.main.beside(self.label, self)
+
+    def panel(self, width: int) -> Panel:
+        """Its own display, in the live part of the main one: what it does now, its last lines, and what the
+        model writes or thinks as it comes."""
+        what = (f"{'thinking' if self.kind == 'thinking' else 'writing'} · {self.tokens} tokens · {self.seconds:.0f}s"
+                if self.kind else f"{self.status} · {time.monotonic() - self.since:.0f}s")
+        room = max(width - 4, 10)
+        printed = Text.from_ansi(self.buffer.getvalue().rstrip("\n")).split("\n") if self.buffer.getvalue() else []
+        printed = [line for line in printed if line.plain.strip() and not line.plain.lstrip().startswith("╭ ")]
+        indent = min((len(line.plain) - len(line.plain.lstrip(" ")) for line in printed), default=0)
+        printed = [line[indent:] for line in printed]  # the session's own indentation is the panel's
+        streaming = "".join(self.text or self.thinking).strip().splitlines()
+        tail = streaming[-(SIDE_LINES // 2):] if streaming else []
+        lines = printed[-(SIDE_LINES - len(tail)):] + [Text(t, style="italic dim") for t in tail]
+        body = Text("\n").join(line if len(line.plain) <= room else line[:room - 1] + Text("…") for line in lines)
+        return Panel(body or Text("starting", style="dim"), title=Text(f"{self.label} · {what}", style="cyan"),
+                     title_align="left", border_style="cyan dim", width=width, height=SIDE_LINES + 2)
+
+    def session(self, node, level, conversation, went_on=""):
+        if len(self.levels) == self.depth:  # its own session: said at once on the main display
+            self.label = self.name(node)
+            self.main.print(Text(f"{self.pad}  ◦ {self.label}: a session beside the others (shown when it ends)",
+                                 style="dim"))
+        super().session(node, level, conversation, went_on)
+
+    def end(self, report):
+        super().end(report)
+        if len(self.levels) <= self.depth:  # its own session is over: its lines go out together
+            text = self.buffer.getvalue().rstrip("\n")
+            self.buffer.seek(0)
+            self.buffer.truncate()
+            self.main.beside(self.label, None)
+            if text:
+                self.main.print(Text.from_ansi(text))
+
+
+def fork(display: Display) -> Display:
+    """The display of a session that runs beside others: Rich's is buffered (inside a buffered one, into its
+    buffer: the blocks keep their order), the others are shared as they are."""
+    if isinstance(display, Status):
+        return Status(display.update, display.board)
+    return Buffered(display) if isinstance(display, Rich) else display
 
 
 def _split_reminders(text: str) -> tuple[str, list[str]]:

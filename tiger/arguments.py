@@ -38,12 +38,33 @@ class Part(BaseModel):
     input: list[str] = Field(default_factory=list, description="signatures name/arity (task/3), given to it as facts")
     output: list[str] = Field(default_factory=list, description="signatures name/arity of what it computes; none "
                                                                 "for a check")
+    covers: list[str] = Field(default_factory=list, description="the requirements of the specification it says "
+                                                                "(R1, R2, ...): every requirement is in some part")
+
+
+class Term(BaseModel):
+    """A predicate of the specification's vocabulary."""
+    model_config = ConfigDict(extra="ignore")
+    predicate: str = Field(description="name/arity, e.g. edge/2")
+    role: str = Field("helper", description="input (given as facts), output (computed), or helper (in between)")
+    meaning: str = Field(description="what an atom says, with its arguments: edge(X,Y): a road from X to Y")
+
+
+class Requirement(BaseModel):
+    """A requirement of the specification: one condition of the text, said plainly."""
+    model_config = ConfigDict(extra="ignore")
+    text: str = Field(description="one sentence, in the words of the vocabulary")
+    quote: str = Field(description="the words of the problem's text it comes from, copied exactly (pieces joined "
+                                   "with ...)")
 
 
 class Subproblem(Part):
     examples: list[dict] = Field(default_factory=list, max_length=6, description=(
         "optional: up to 6 small ones, in its own predicates, checkable at a glance; without them, its session writes "
         "its examples first"))
+    brief: str = Field("", description="optional: for the session that solves it, what you know and its text does "
+                                       "not say: a reading chosen, a pitfall, the shape this node will give its "
+                                       "input, how this node will apply it")
     code: str = Field("", description="optional: a program for it, its first attempt (tested on its examples); with "
                                       "split_program, the rules of this part copied from the current program "
                                       "(predicates may be renamed to the part's own, consistently)")

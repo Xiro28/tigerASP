@@ -108,3 +108,29 @@ def test_changes_that_never_improve_suggest_decompose(tmp_path):
     said = [bench.write(f"cycle(X,Y) :- edge(X,Y), X < 0, {i} = {i}.\n") for i in range(FLAT + 1)]
     flat = [i for i, s in enumerate(said) if "did no better than the best attempt" in s]
     assert flat == [FLAT] and "decompose with split_program" in said[FLAT]  # the first draft is recorded
+
+
+def test_a_long_draft_is_refused_while_the_node_may_be_split(tmp_path):
+    node = guess(tmp_path)
+    long = GOOD + "".join(f"aux{i}(X) :- node(X).\n" for i in range(5))  # 7 rules
+    bench = Workbench(node, max_rules=4)
+    said = bench.write(long)
+    assert said.startswith("Not written: the draft would have 7 rules of its own, more than the 4")
+    assert "decompose" in said and bench.draft == ""
+    assert bench.write(GOOD).startswith("The draft has 2 lines.")
+    assert bench.edit(GOOD.strip(), long.strip()).startswith("Not written")
+    calls = GOOD + "".join(f'__apply_template__("@dumbo/reachable nodes", (start, s{i}), (reached, r{i})).\n'
+                           for i in range(5))
+    assert not bench.write(calls).startswith("Not written")  # template calls do not count
+    bench.can_split = False  # too deep, or decomposition off: any length
+    assert not bench.write(long).startswith("Not written")
+    bench.can_split = True
+    shorter = long.replace("aux4(X) :- node(X).\n", "")
+    assert bench.write(shorter).startswith("The draft has")  # a long draft may shrink
+
+
+def test_check_gives_the_results_of_the_draft(tmp_path):
+    bench = Workbench(guess(tmp_path))
+    assert bench.check() == "The draft is empty: write it first."
+    bench.write(GOOD)
+    assert bench.check().startswith("All ")

@@ -7,6 +7,7 @@ new session goes on where an earlier one stopped, and a human may change the fol
 """
 
 import asyncio
+import copy
 import json
 import os
 import signal
@@ -20,12 +21,12 @@ from pydantic_ai import Agent
 from pydantic_ai.messages import (ModelRequest, RetryPromptPart, TextPart, ToolCallPart, ToolReturnPart,
                                   UserPromptPart)
 
-from tiger import attempts, checks, context, memory, skills, tree
-from tiger.display import Display
+from tiger import attempts, checks, context, memory, skills, spec, tree
+from tiger.display import Display, fork
 from tiger.llm import CONVERSATION_SUFFIXES, Client, Conversation, Cut, LLMError, TimeUp, as_message, load_conversation
-from tiger.node import Node
-from tiger.tools import (DRAFT, EXAMPLE_TOOLS, TODO, Workbench, reminder, saved_draft, scratch, todo_items, todo_text,
-                         toolset)
+from tiger.node import REPORT, Node
+from tiger.tools import (DRAFT, EXAMPLE_TOOLS, TODO, Workbench, reminder, saved_draft, scratch, subagents_from_env,
+                         todo_items, todo_text, toolset)
 
 TURNS = 40  # answers of the model in one session, at most
 DEPTH = 4  # sessions inside sessions (subproblems of subproblems), at most
@@ -76,6 +77,11 @@ class Report:
             text += f"; it waits for a human: {(node.path / tree.QUESTION).read_text().split('## Evidence')[0].strip()}"
         elif self.reason:
             text += f": {' '.join(self.reason.split())}"
+        if status in ("solved", "accepted (it fails only examples it disputes)") and node.parent is not None:
+            text += (f"\n  apply it: __apply_template__(\"{node.template_name}\", (its predicate, this node's), ...); "
+                     f"{context.interface(node)}")
+            if (node.path / REPORT).exists():
+                text += "\n  its report: " + "\n  ".join((node.path / REPORT).read_text().strip().splitlines())
         return text
 
 
@@ -95,18 +101,45 @@ DECOMPOSING = ("Decompose this node: split it into subproblems first (decompose)
 SPLIT_FIRST = ("This session decomposes the node: call decompose before anything else (the subproblems' names, texts "
                "and interfaces; their examples and code are optional). write and edit are refused until the node is "
                "split. A hint of the user that names the parts is the split to make.")
-DECOMPOSITION = """- Decompose as you would write functions and modules in Python, whatever the length of the program: a
-  node is split into subproblems when it has two or more concerns that can each be stated alone and checked on small
-  inputs of their own. Concerns are, for instance: a structure computed from the input (distances, reachable cells,
-  the cells of a region), the guess of a solution, the effect of an action on a state (a transition: the state at
-  step S and an action give the state at S+1), a check (the goal, a rule of the puzzle), an objective. A few rules
-  are no reason to keep two concerns together: a subproblem is easier than the whole node, its examples are small and
-  clear, and a mistake is found where it is, not in the whole program.
-- A node with no program is planned first (`plan`): name its concerns, and split when there are two or more.
-  Write one program only when the node says one thing (one concern), or when each concern is a template applied as
+SPLIT_RULE = """2. **Divide and conquer, and reuse.** Never write one big encoding. Split a node as you would split a Python
+   program into functions, by concern and whatever the length: a structure computed from the input (distances,
+   reachable cells, the cells of a region), the guess of a solution, the effect of an action on a state (from step S
+   to S+1), a check (the goal, a rule of the puzzle), an objective, the same logic applied twice (rows and columns).
+   Each concern becomes a subproblem (`plan` with split true, or `decompose`), solved and tested alone on small
+   examples of its own, in a session of its own; once solved it is a template, which this node's program applies
+   and connects with a few rules, and which other problems reuse. A part that a template already does is applied,
+   not written again.{cap}
+"""  # in the system prompt, when the node may be split (${split_rule}); {cap}: the cap on the node's own rules
+SUB_RULE = """2. **One concern, small, and reused.** This node is a subproblem: one concern of its parent, solved and tested
+   alone, then applied by the parent as a template (maybe more than once, with different mappings). Write it as
+   one short program, in its own predicates. Split it further only when tiger refuses a draft as too long
+   (more than {n} rules of its own): then `decompose` is offered. A part that a template already does is applied,
+   not written again.
+"""  # in the system prompt of a subproblem that may be split
+ONE_RULE = """2. **Small steps.** Write a few rules at a time and check them before adding more. A part that a template
+   already does is applied, not written again.
+"""  # in the system prompt of a node that cannot be split
+CAP = ("\n   tiger refuses a draft with more than {n} rules of its own (template calls do not count): a longer one is"
+       " several concerns.")
+PLANNING = """- A node with no program is first specified (`specify`), then planned (`plan`). The specification says the
+  problem again, cleaned up, in spec.md: the vocabulary (each predicate and what its atoms mean) and the
+  requirements R1, R2, ..., one plain sentence each, quoting the text they come from. It is free of ASP: it says
+  what, not how. The plan groups the requirements into concerns (each part `covers` some): split when there are
+  two or more. Write one program only when the node says one thing, or when each concern is a template applied as
   it is.
-- A subproblem's predicates may differ from this node's: it reads and defines its own, and this node's program
-  maps them. A transition reads the state at S (`at(S,...)`) and defines the next (`next(S+1,...)`); applied with
+"""  # in the system prompt, at the root ($decomposition)
+DECOMPOSITION = """- A subproblem's interface is its contract: its input is all the data it needs (a bound such as `size/1`
+  included, when it speaks of 1..N), its output what it produces or checks; every other predicate is its own.
+- This node's input and output are requirements of its interface, which its own program meets. A subproblem is
+  stated in predicates of its own, in the shape its concern needs and as general as it can be: a proper colouring
+  of one day reads `colour(X,C)`, not this node's `paint(X,D,C)` over days D. This node's program remaps them with
+  `__apply_template__`, and derives the shape they take when it differs:
+      monday(X,C) :- paint(X,1,C).    tuesday(X,C) :- paint(X,2,C).
+      __apply_template__("PREFIX/proper", (colour, monday)).
+      __apply_template__("PREFIX/proper", (colour, tuesday)).
+- The same logic twice (two days, two layers, rows and columns) is one subproblem, applied twice with different
+  mappings: never two subproblems that say the same thing.
+- A transition reads the state at S (`at(S,...)`) and defines the next (`next(S+1,...)`); applied with
   `(at, at), (next, at)` it extends the state step by step.
 - When drafts keep failing and you cannot see where, `decompose` the program as it is (split_program): the part
   that fails its own examples is the wrong one.
@@ -124,8 +157,10 @@ def last_conversation(root: Node) -> Path | None:
 
 class Session:
     def __init__(self, llm: Client | None, display: Display | None = None, turns: int = 0, depth: int = DEPTH,
-                 deadline: float | None = None, resume: Path | None = None, decompose: str = ""):
+                 deadline: float | None = None, resume: Path | None = None, decompose: str = "",
+                 human: Callable[[Node, str], str | None] | None = None):
         self.llm = llm
+        self.human = human  # asks a human at the terminal (a question of ask): the answer, or None (it waits)
         self.decompose = decompose_mode(decompose)  # auto, always or never (DECOMPOSE)
         self.resume = resume  # a conversation to go on with, in the session on its node (last_conversation)
         self.deadline = deadline  # time.monotonic() after which no turn starts (the session ends: minutes)
@@ -157,6 +192,14 @@ class Session:
                    and p.name[:3].isdigit()] if folder.exists() else []
         return f"conversations/{max(numbers, default=0) + 1:03d}-session.yaml"
 
+    def beside(self) -> "Session":
+        """The same settings, for a session that runs beside others (a sibling subproblem): its own display, and
+        no conversation to resume (that is the first session's)."""
+        other = copy.copy(self)
+        other.display = fork(self.display)
+        other.resume = None
+        return other
+
     def run(self, node: Node, hint: str = "", level: int = 0, by: str = "the user", task: str = "solve") -> Report:
         """A session on node: its subproblems that are not settled first (each in a session of its own), then the
         node itself, unless it is solved already (and no hint or task asks for more) or waits for a human. task:
@@ -172,12 +215,24 @@ class Session:
             report.reason = f"{waiting.template_name} waits for a human ({waiting.path / tree.QUESTION})"
             return report
         if level < self.depth and not self.late():
-            for child in [c for c in node.children if not tree.settled(c)]:
-                done = await self.arun(child, level=level + 1)
-                report.children.append(done)
-                if done.ended in ("ask", "waiting", "error", "minutes"):
-                    report.ended, report.reason = "waiting", done.outcome()
-                    return report
+            open_ = [c for c in node.children if not tree.settled(c)]
+            if len(open_) > 1 and subagents_from_env() > 1:  # at once, as subagents, each with its own display
+                limit = asyncio.Semaphore(subagents_from_env())
+
+                async def one(child: Node) -> Report:
+                    async with limit:
+                        return await self.beside().arun(child, level=level + 1)
+                done_all = list(await asyncio.gather(*(one(c) for c in open_)))
+            else:
+                done_all = []
+                for child in open_:
+                    done_all.append(await self.arun(child, level=level + 1))
+                    if done_all[-1].ended in ("ask", "waiting", "error", "minutes"):
+                        break
+            report.children += done_all
+            if stopped := next((d for d in done_all if d.ended in ("ask", "waiting", "error", "minutes")), None):
+                report.ended, report.reason = "waiting", stopped.outcome()
+                return report
         report.lines += tree.reconsider(node)
         if tree.settled(node) and not hint and task == "solve":
             report.ended, report.reason = "done", "already solved"
@@ -232,10 +287,11 @@ class Session:
         report.conversation = name
         self.display.session(node, level, name, ("chat " if listen else "") + ("stopped" if resumed else ""))
 
-        async def child_session(child: Node, note: str) -> str:
+        async def child_session(child: Node, note: str, alone: bool = True) -> str:
             if level + 1 > self.depth:
                 return f"{child.template_name}: not solved (too deep: a human may run tiger solve on it)."
-            done = await self.arun(child, note, level + 1, by=f"the session on the parent, {node.template_name}")
+            runner = self if alone else self.beside()
+            done = await runner.arun(child, note, level + 1, by=f"the session on the parent, {node.template_name}")
             report.children.append(done)
             return done.outcome()
 
@@ -246,14 +302,22 @@ class Session:
         only = EXAMPLE_TOOLS if task == "examples" else None
         bench = Workbench(node, model=self.llm.settings.model if self.llm else "", conversation=name,
                           run_child=child_session, task=task, only=only, on_call=self.display.call, on_result=told)
+        bench.human = self.human
         bench.can_split = ((self.decompose != "never" or task == "decompose") and level < self.depth
                            and task != "examples")  # a session asked to decompose splits whatever the mode
         bench.must_split = bench.can_split and (task == "decompose" or (self.decompose == "always" and level == 0
                                                                         and not node.children))
         fresh = node.solution is None and not node.children and not saved_draft(node).strip()
-        bench.plan_first = bench.can_split and task == "solve" and not resumed and (fresh or bench.must_split)
-        conversation.system = context.prompt("system", turns=str(self.turns),
-                                             decomposition=DECOMPOSITION if bench.can_split else "")
+        bench.plan_first = (bench.can_split and task == "solve" and not resumed and (fresh or bench.must_split)
+                            and (node.parent is None or bench.must_split))  # a subproblem is one program first
+        bench.spec_first = bench.plan_first and node.parent is None and not spec.exists(node)
+        conversation.system = context.prompt(
+            "system", turns=str(self.turns), decomposition=((PLANNING if bench.plan_first else "")
+                                                      + DECOMPOSITION.replace("PREFIX", node.template_name))
+            if bench.can_split else "",
+            split_rule=(SPLIT_RULE if node.parent is None or bench.must_split else SUB_RULE).format(
+                cap=CAP.format(n=bench.max_rules) if bench.max_rules else "", n=bench.max_rules or "a few")
+            if bench.can_split else ONE_RULE)
         agent = self.agent(conversation.system)
         if task == "examples" and not resumed:
             text = context.prompt("examples", context=context.describe(node), skills=skills.listing(),
@@ -278,7 +342,7 @@ class Session:
                         report.ended = report.ended or "stopped"
                         break
                     if report.ended == "ask" and (node.path / tree.QUESTION).exists():
-                        tree.answered(node, f"in the chat: {said.strip()}")
+                        tree.answered(node, f"in the chat: {said.strip()}", said)
                     text = "\n\n".join(x for x in (text, said.strip()) if x) or "Go on."
                     used = 0
                 if self.late():
@@ -379,6 +443,11 @@ class Session:
             notes.append("Your to-do list, as it was left:\n" + todo_text(items))
         if bench.task == "decompose":
             notes.insert(0, SPLIT_FIRST)
+        elif bench.spec_first and not spec.exists(node):
+            notes.insert(0, "Before planning this node, say the problem again, cleaned up (specify): the "
+                            "vocabulary, and each condition of the text as one plain requirement quoting it. Then "
+                            "plan: group the requirements into parts (covers)."
+                            + (" This run decomposes the problem: split it." if bench.must_split else ""))
         elif bench.plan_first and not bench.planned:
             notes.insert(0, ("This run decomposes the problem: plan it first (plan), with split true: name its "
                              "concerns, each a subproblem." if bench.must_split else

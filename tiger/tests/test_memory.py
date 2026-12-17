@@ -72,7 +72,10 @@ def test_the_memory_of_the_tree_is_in_every_session(tmp_path):
     assert "by the user" in out and (root.path / "memory.md").read_text().startswith("# Memory")
     llm = Tools([("done", {"reason": "x"})], "stop", "stop")
     Session(llm, turns=2).run(Node(root.path / "sub" / "connected"), hint="again")  # another node of the tree
-    assert "## Memory of this tree" in llm.questions[0] and "Edges are directed" in llm.questions[0]
+    # a sibling, isolated: the user's notes, not those of the other parts of the tree
+    assert "## Memory of this tree" in llm.questions[0] and "Count per node." in llm.questions[0]
+    assert "Edges are directed" not in llm.questions[0]
+    assert "Edges are directed" in memory.section(root) and "Edges are directed" in memory.section(guess)
     assert "Count per node. (by the user" in runner.invoke(cli.app, ["memory", str(guess.path)]).output
     (root.path / "memory.md").write_text("# Memory\n" + "".join(f"- note {i}\n" for i in range(800)))
     assert memory.section(root).count("- note") < 800 and "- note 799" in memory.section(root)

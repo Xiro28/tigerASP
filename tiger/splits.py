@@ -7,7 +7,7 @@ import shutil
 import tempfile
 from pathlib import Path
 
-from tiger import asp, checks, examples, templates
+from tiger import asp, checks, examples, spec, templates
 from tiger.examples import NAME
 from tiger.checks import clean_code
 from tiger.node import SUB, Node, init
@@ -74,7 +74,10 @@ def subproblem_problems(node: Node, answer: dict, need_code: bool = False) -> li
                     asp.signature(s)
                 except ValueError as e:
                     problems.append(f"{n}: {key}: {e}")
-        problems += [f"{n}: {p}" for p in examples.problems(sub.get("examples", []))]
+        sound = not any(p.startswith(f"{n}: input:") or p.startswith(f"{n}: output:") for p in problems)
+        problems += [f"{n}: {p}" for p in examples.problems(sub.get("examples", []),
+                                                             sub.get("input", []) if sound else None,
+                                                             sub.get("output", []) if sound else None)]
     if answer.get("subproblems") and (need_code or clean_code(str(answer.get("code", ""))).strip()):
         problems += code_problems(node, answer)
     return problems
@@ -129,15 +132,19 @@ def format_lines(node: Node, predicate: str) -> list[str]:
 
 
 def parent_format(node: Node, given: dict[str, str]) -> str:
-    """The section that a subproblem's text gets: how the parent's text describes the predicates it shares with
-    the parent, so that the subproblem reads them as the parent gives them (a count is not a list)."""
+    """The section that a subproblem's text gets: what the predicates it shares with the parent mean, so that it
+    reads them as the parent gives them (a count is not a list). The meaning comes from the specification's
+    vocabulary (spec.md of the parent or an ancestor), else from the parent's text, its bullets only: a subproblem
+    is isolated, and a sentence of the parent's text tells it about the larger problem."""
     found = []
     for there, here in given.items():
         renamed = "" if there == here else f" (here `{there}`, the parent's `{here}`)"
-        found += [f"{line}{renamed}" for line in format_lines(node, here)]
+        meaning = spec.meaning(node, here)
+        found += [f"- {meaning}{renamed}"] if meaning else [
+            f"{line}{renamed}" for line in format_lines(node, here) if line[:1] in "-*"]
     if not found:
         return ""
-    return "\n\n## Predicates shared with the parent (its text)\n\n" + "\n".join(dict.fromkeys(found))
+    return "\n\n## What its predicates hold\n\n" + "\n".join(dict.fromkeys(found))
 
 
 def code_problems(node: Node, answer: dict) -> list[str]:

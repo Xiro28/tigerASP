@@ -24,6 +24,13 @@ repository; TIGER_* first, then the names the rest of the repository uses):
     TIGER_MAX_TOKENS / MAX_TOKENS                 tokens of an answer, reasoning included (default 32768; 0: no cap)
     TIGER_THINK_TOKENS / THINK_TOKENS             reasoning with no text and no tool call past this is cut, and asked
                                                   again without reasoning (default 8000; 0: no budget)
+    TIGER_TRACE_ATOMS                             an answer with this many ground atoms that no prompt or result
+                                                  showed, before its first tool call, computes an output by hand: cut,
+                                                  and asked again without reasoning, told to run the draft or a
+                                                  scratch encoding (default 12; 0: off)
+    TIGER_TALK                                    characters an answer writes before its first tool call (reasoning
+                                                  counts a quarter): past them it is cut, and asked again without
+                                                  reasoning, told to act and let a run decide (default 1500; 0: off)
     TIGER_LLM_TIMEOUT / LLM_TIMEOUT               seconds for an answer (default 900)
     TIGER_SEED / SEED                             (default: none)
     TIGER_PRESENCE_PENALTY / PRESENCE_PENALTY     against repetition (default: the model's); an answer caught
@@ -32,6 +39,7 @@ repository; TIGER_* first, then the names the rest of the repository uses):
 
 import json
 import os
+import re
 import time
 from dataclasses import dataclass, field
 from functools import cached_property
@@ -80,9 +88,10 @@ class TimeUp(LLMError):
 class Cut(LLMError):
     """The answer reached the cap on an answer (window: the context window, which asking again cannot help)."""
 
-    def __init__(self, text: str, window: bool = False):
+    def __init__(self, text: str, window: bool = False, reminder: str = ""):
         super().__init__(text)
         self.window = window
+        self.reminder = reminder  # what the model is told when asked again (CUT_REMINDER when empty)
 
 
 class Repeating(LLMError):
@@ -94,9 +103,47 @@ LOOP_CHECK = 200  # stream events between two looks for a loop
 CUT_REMINDER = ("<system-reminder>\nYour last answer reasoned until it was cut, without calling a tool. Do not work out "
                 "the whole program first: call a tool now (write a first draft, or run a part), and let the results "
                 "show what to change.\n</system-reminder>")
+TRACE_REMINDER = ("<system-reminder>\nYour last answer was stopped: it was working out ground atoms by hand (e.g. "
+                  "{sample}). Never compute an output in your head, neither what the "
+                  "draft derives nor what an example should expect. Write the rules and let clingo compute it: to "
+                  "see what the draft does, edit it or check it, or run it on a small input with show; to know "
+                  "what an output should be, write a scratch encoding, the text said as directly as you can (brute "
+                  "force is fine), and run it alone (run with draft false and the rules) on that input. Call a tool "
+                  "now; reason only about what a result shows.\n</system-reminder>")
+TALK_REMINDER = ("<system-reminder>\nYour last answer was stopped: {chars} characters of reasoning without calling a "
+                 "tool. Work as a programmer at a terminal: a sentence or two on what you will try, then the call: "
+                 "write or edit the draft, run it on a small input with show, run a scratch encoding (draft false), "
+                 "check. Let the result tell you what is wrong; do not argue it out in words first. You had begun: "
+                 "\"{start}\". Call a tool now.\n</system-reminder>")
+THINKING_WEIGHT = 0.25  # a character of reasoning (thinking on) against the cap on talk: a quarter of one of text
+GROUND_ATOM = re.compile(r"\b[a-z][A-Za-z0-9_']*\(\s*(?:-?\d+|[a-z][A-Za-z0-9_]*)(?:\s*,\s*(?:-?\d+|[a-z][A-Za-z0-9_]*))*\s*\)")
 LOOP_LINES = 6  # the same line this many times among the last 12 lines: a loop
 LOOP_TAIL, LOOP_SPAN, LOOP_TIMES = 200, 4000, 3  # or: the last 200 characters 3 times in the last 4000
 PENALTY = 1.5  # the presence penalty of an answer asked again because it looped
+
+
+KNOWN_WEIGHT = 1 / 3  # an atom the conversation showed, listed again: quoting, or going over an input by hand
+
+
+def traced(text: str) -> list[str]:
+    """The distinct ground atoms in text (`cell(1,2)`, `in(a,3)`)."""
+    return list(dict.fromkeys(m.group(0).replace(" ", "") for m in GROUND_ATOM.finditer(text)))
+
+
+def by_hand(text: str, known: set[str]) -> tuple[float, list[str]]:
+    """How much text computes ground atoms by hand, and the atoms it invented: each new atom counts 1, each one the
+    conversation showed (a result, an example) KNOWN_WEIGHT. Many of them in an answer before any tool call mean
+    the model computes an output (what the program derives, what an example should expect) instead of having clingo
+    compute it; going over an example's facts one by one is the same work, though they were shown."""
+    atoms = traced(text)
+    new = [a for a in atoms if a not in known]
+    return len(new) + KNOWN_WEIGHT * (len(atoms) - len(new)), new or atoms
+
+
+def shown_atoms(messages: list) -> set[str]:
+    """The ground atoms the conversation gave the model: in its prompts and in the results of its tools."""
+    said = [str(getattr(p, "content", "")) for m in messages if isinstance(m, ModelRequest) for p in m.parts]
+    return set(traced("\n".join(said)))
 
 
 def repeating(text: str) -> str:
@@ -126,6 +173,8 @@ class Settings:
     num_ctx_given: bool = False  # TIGER_NUM_CTX set: else the context the server has the model loaded with
     max_tokens: int = 32768
     think_tokens: int = 8000  # reasoning with no text and no tool call past this is cut (asked again, no reasoning)
+    trace_atoms: int = 12  # new ground atoms in an answer before its first tool call: computed by hand, cut
+    talk_chars: int = 1500  # characters of an answer before its first tool call (reasoning counts a quarter): cut
     timeout: float = 900.0
     seed: int | None = None
     presence_penalty: float | None = None
@@ -149,6 +198,8 @@ class Settings:
                    num_ctx_given=bool(_env("TIGER_NUM_CTX", "NUM_CTX")),
                    max_tokens=int(_env("TIGER_MAX_TOKENS", "MAX_TOKENS", default="32768")),
                    think_tokens=int(_env("TIGER_THINK_TOKENS", "THINK_TOKENS", default="8000")),
+                   trace_atoms=int(_env("TIGER_TRACE_ATOMS", default="12")),
+                   talk_chars=int(_env("TIGER_TALK", default="1500")),
                    timeout=float(_env("TIGER_LLM_TIMEOUT", "LLM_TIMEOUT", default="900")),
                    seed=int(seed) if seed else None,
                    presence_penalty=float(penalty) if penalty else None)
@@ -406,7 +457,8 @@ class Client:
         penalty, think, retried = None, None, False
         while True:
             try:
-                return await self._turn(agent, conversation, text, deps, progress, answered, penalty, think)
+                return await self._turn(agent, conversation, text, deps, progress, answered, penalty, think,
+                                        watch=not retried)
             except Repeating:
                 if retried:
                     raise
@@ -415,16 +467,21 @@ class Client:
                 if retried or e.window:
                     raise
                 retried, think = True, False
-                text = "\n\n".join(x for x in (text, CUT_REMINDER) if x)
+                text = "\n\n".join(x for x in (text, e.reminder or CUT_REMINDER) if x)
 
     async def _turn(self, agent: Agent, conversation: Conversation, text: str | None, deps, progress, answered,
-                    penalty, think) -> Turn:
+                    penalty, think, watch: bool = True) -> Turn:
         s = self.settings
         if text is None and (not conversation.messages or isinstance(conversation.messages[-1], ModelResponse)):
             text = "Go on."  # nothing for the model to answer: the conversation ended with its own answer
         settings = self.model_settings(penalty, think, len(conversation.calls))
         start = time.monotonic()
         content, thinking, tokens, acting = [], [], 0, False
+        # an output computed by hand is looked for once: an answer asked again is not cut for it (that would end
+        # the session)
+        trace = s.trace_atoms if watch else 0
+        talk = s.talk_chars if watch else 0
+        known = shown_atoms(conversation.messages) | set(traced(text or "")) if trace else set()
 
         def stop(reason: str) -> None:
             conversation.calls.append({"model": s.model, "tokens": tokens, "done_reason": reason,
@@ -458,6 +515,21 @@ class Client:
                                 stop("reasoning")
                                 raise Cut(f"the answer reasoned {tokens} tokens without acting: it reached the budget "
                                           f"on reasoning ({budget} tokens, TIGER_THINK_TOKENS)")
+                            if trace and not acting and (
+                                    weight := by_hand("".join(thinking) + "".join(content), known))[0] >= trace:
+                                atoms = weight[1]
+                                stop("tracing")
+                                raise Cut(f"the answer computed ground atoms by hand (weight {weight[0]:.0f}: "
+                                          f"{', '.join(atoms[:4])}, ... before any tool call, TIGER_TRACE_ATOMS)",
+                                          reminder=TRACE_REMINDER.format(sample=", ".join(atoms[:4])))
+                            said = "".join(content)
+                            if talk and not acting and len(said) + THINKING_WEIGHT * len("".join(thinking)) >= talk:
+                                stop("talking")
+                                start_ = " ".join((said or "".join(thinking)).split())[:200]
+                                raise Cut(f"the answer talked {len(said)} characters (and reasoned "
+                                          f"{len(''.join(thinking))}) before any tool call (TIGER_TALK, {talk})",
+                                          reminder=TALK_REMINDER.format(chars=len(said) + len("".join(thinking)),
+                                                                        start=start_ + "..."))
                         if tokens % LOOP_CHECK == 0 and (line := repeating("".join(thinking) + "".join(content))):
                             stop("repeating")
                             raise Repeating(f"the model repeats itself after {tokens} tokens: {line[:120]}")

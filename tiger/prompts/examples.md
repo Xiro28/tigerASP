@@ -7,8 +7,9 @@ $memory
 $hint
 - List the requirements of the text with `todo`; for each, see whether an example above tests it already.
 - Each new example tests something the others do not: one requirement, on the smallest input that shows it.
-- Work out the expected output from the text, by hand, on that small input. To check a count or an enumeration you
-  are unsure of, `run` a few rules of your own (`draft: false`).
+- Never work out an expected output in your head: write a scratch encoding of the requirement, the text said as
+  directly as you can (brute force is fine), and `run` it alone (`draft: false`, the rules in `rules`) on that
+  small input. Its answer sets, checked against the text, are the expectation (`all`, `models`, `rejects`, ...).
 - Include examples that a program accepting too much would fail: `sat: false`, `rejects`, `all`, `models`, `never`.
   `contains` alone never fails such a program.
 - When the text is ambiguous, `ask` instead of choosing a reading.

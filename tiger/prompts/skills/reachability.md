@@ -16,9 +16,8 @@ description: "Reachability, connectivity, paths and cycles written by hand: recu
 - Connected: one start (`start(X) :- X = #min { Y : node(Y) }.`), then `:- node(X), not reach(X).`
 - Cells of a grid: link the neighbours that belong to the region,
   `link((R,C),(R2,C2)) :- in(R,C), in(R2,C2), |R-R2| + |C-C2| = 1.`, then the same.
-- One cycle through every node: one successor and one predecessor per node (choice and count), then every node
-  reached from the start along the chosen successors. The counts alone also accept several separate cycles; the
-  reach constraint rejects them.
+- One piece (a single cycle, path or tree made of chosen links): counts per node (degrees) alone also accept
+  several separate pieces; require every node reached from a start along the chosen links.
 - Transitive closure: `tc(X,Y) :- link(X,Y).` and `tc(X,Z) :- tc(X,Y), link(Y,Z).`; acyclic is `:- tc(X,X).`
 - Distances, bounded by the input: `dist(X,0) :- start(X).` and
   `dist(Y,D+1) :- dist(X,D), link(X,Y), D < N, nodes(N).`; the shortest is `#min { D : dist(Y,D) }`. It grounds
