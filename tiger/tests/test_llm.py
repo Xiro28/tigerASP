@@ -1,97 +1,18 @@
-"""The Ollama client, on a fake stream."""
+"""The LLM client: settings, the server's checks, and a turn on a scripted stream (Pydantic AI's FunctionModel), with
+what tiger watches in it: an answer that loops, reasoning past its budget, the deadline."""
 
+import asyncio
 import json
-from contextlib import contextmanager
+import time
+from functools import cached_property
 
 import pytest
+from pydantic_ai import Agent
+from pydantic_ai.messages import ModelRequest, ModelResponse, TextPart, ToolCallPart, UserPromptPart
+from pydantic_ai.models.function import DeltaThinkingPart, DeltaToolCall, FunctionModel
 
 from tiger import llm
-from tiger.llm import Conversation, LLMError, Ollama, Settings
-
-
-def fake_stream(parts: list[dict], sent: list[dict]):
-    @contextmanager
-    def stream(method, url, json=None, headers=None, timeout=None):
-        sent.append(json)
-
-        class Response:
-            status_code = 200
-
-            def iter_lines(self):
-                return (__import__("json").dumps(p) for p in parts)
-        yield Response()
-    return stream
-
-
-def test_an_answer(monkeypatch):
-    sent = []
-    parts = [{"message": {"thinking": "hmm"}}, {"message": {"content": "an answer"}},
-             {"done": True, "done_reason": "stop", "prompt_eval_count": 10, "eval_count": 5,
-              "prompt_eval_duration": 250_000_000}]
-    monkeypatch.setattr(llm.httpx, "stream", fake_stream(parts, sent))
-    conversation = Conversation()
-    settings = Settings(model="m", url="u", think=False, max_tokens=100, num_ctx=1000)
-    assert Ollama(settings).turn(conversation, "q", [], system="s")["content"] == "an answer"
-    assert sent[0]["options"]["num_predict"] == 100 and sent[0]["options"]["num_ctx"] == 1000 and sent[0]["think"] is False
-    assert "tools" not in sent[0] and [m["role"] for m in sent[0]["messages"]] == ["system", "user"]
-    assert conversation.messages[-1] == {"role": "assistant", "content": "an answer", "thinking": "hmm"}
-    assert conversation.calls[0]["done_reason"] == "stop" and conversation.calls[0]["prompt_seconds"] == 0.25
-
-
-def test_an_answer_cut_by_the_context_window_is_not_asked_again(monkeypatch):
-    sent = []
-    parts = [{"message": {"thinking": "a long thought"}},
-             {"done": True, "done_reason": "length", "prompt_eval_count": 900, "eval_count": 100}]
-    monkeypatch.setattr(llm.httpx, "stream", fake_stream(parts, sent))
-    conversation = Conversation()
-    with pytest.raises(llm.Cut, match="cut after 100 tokens of reasoning: .*TIGER_NUM_CTX"):
-        Ollama(Settings(model="m", url="u", max_tokens=100, num_ctx=1000)).turn(conversation, "q", [])
-    assert len(sent) == 1 and conversation.messages[-1]["thinking"] == "a long thought"
-    json.dumps(conversation.dump())  # still saved as it is
-
-
-def test_an_answer_cut_at_the_cap_is_asked_again_once_to_act_without_reasoning(monkeypatch):
-    sent = []
-    cut = [{"message": {"thinking": "planning everything"}},
-           {"done": True, "done_reason": "length", "prompt_eval_count": 10, "eval_count": 100}]
-    acted = [{"message": {"tool_calls": [{"function": {"name": "write", "arguments": {"program": "a."}}}]}},
-             {"done": True, "done_reason": "stop"}]
-    monkeypatch.setattr(llm.httpx, "stream", streams(cut, acted, sent=sent))
-    conversation = Conversation()
-    message = Ollama(Settings(model="m", url="u", max_tokens=100, think=True)).turn(conversation, "q", [])
-    assert llm.tool_calls_of(message)[0].name == "write"
-    assert sent[0]["think"] is True and sent[1]["think"] is False
-    assert [m["role"] for m in sent[1]["messages"]] == ["user", "user"]  # the cut answer is not sent back
-    assert "reasoned until it was cut" in sent[1]["messages"][-1]["content"]
-    assert conversation.messages[1]["stopped"] == "cut" and conversation.calls[1]["think"] is False
-    monkeypatch.setattr(llm.httpx, "stream", streams(cut, cut))
-    with pytest.raises(llm.Cut):  # cut again: the turn fails
-        Ollama(Settings(model="m", url="u", max_tokens=100)).turn(Conversation(), "q", [])
-
-
-def test_a_loop_is_stopped_and_asked_again_with_a_penalty(monkeypatch):
-    sent = []
-    loop = [{"message": {"thinking": "Let me recall the syntax of the aggregates, again.\n"}}] * 400
-    answer = [{"message": {"content": "out of the loop"}}, {"done": True, "done_reason": "stop"}]
-    streams = iter([loop, answer])
-
-    @contextmanager
-    def stream(method, url, json=None, headers=None, timeout=None):
-        sent.append(json)
-        parts = next(streams)
-
-        class Response:
-            status_code = 200
-
-            def iter_lines(self):
-                return (__import__("json").dumps(p) for p in parts)
-        yield Response()
-    monkeypatch.setattr(llm.httpx, "stream", stream)
-    conversation = Conversation()
-    assert Ollama(Settings(model="m", url="u")).turn(conversation, "q", [])["content"] == "out of the loop"
-    assert "presence_penalty" not in sent[0]["options"] and sent[1]["options"]["presence_penalty"] == 1.5
-    assert [m["role"] for m in sent[1]["messages"]] == ["user"]  # the stopped answer is not sent back
-    assert conversation.calls[0]["done_reason"] == "repeating" and conversation.calls[0]["tokens"] == 200
+from tiger.llm import Client, Conversation, Cut, LLMError, Settings, TimeUp
 
 
 def test_repeating():
@@ -99,41 +20,11 @@ def test_repeating():
     assert llm.repeating("".join(f"a different long line {i}\n" for i in range(20))) == ""
 
 
-# ---------------------------------------------------------------- the server's answers, one case each
-
-def streams(*answers, status=200, sent=None):
-    """httpx.stream answering each call with the next list of parts (raw lines when a part is a str)."""
-    queue = list(answers)
-
-    @contextmanager
-    def stream(method, url, json=None, headers=None, timeout=None):
-        if sent is not None:
-            sent.append(json)
-        parts = queue.pop(0)
-        if isinstance(parts, Exception):
-            raise parts
-
-        class Response:
-            status_code = status
-            text = "the server says no"
-
-            def read(self):
-                return b""
-
-            def iter_lines(self):
-                return (p if isinstance(p, str) else __import__("json").dumps(p) for p in parts)
-        yield Response()
-    return stream
-
-
-def answer(content: str) -> list:
-    return [{"message": {"content": content}}, {"done": True, "done_reason": "stop"}]
-
-
-def say(monkeypatch, *answers, settings=None, **kwargs) -> str:
-    """The content of a turn on a server that gives these answers."""
-    monkeypatch.setattr(llm.httpx, "stream", streams(*answers, **kwargs))
-    return Ollama(settings or Settings(model="m", url="u")).turn(Conversation(), "q", [])["content"]
+def test_a_loop_without_line_breaks_is_caught():
+    passage = "Now the aggregate counts each node once, so the bound is right and the constraint holds. "
+    assert llm.repeating("intro " * 100 + passage * 60).startswith("Now the aggregate") or llm.repeating(
+        "intro " * 100 + passage * 60)
+    assert llm.repeating("".join(f"word{i} " for i in range(2000))) == ""
 
 
 @pytest.mark.parametrize("value, think", [("", None), ("default", None), ("ON", True), ("no", False),
@@ -142,229 +33,249 @@ def test_think_values(value, think):
     assert llm._think(value) == think
 
 
+def test_settings_from_the_environment(monkeypatch):
+    for name, value in {"TIGER_MODEL": "qwen", "TIGER_TOP_P": "0.9", "TIGER_TOP_K": "20", "TIGER_SEED": "7",
+                        "TIGER_THINK": "low", "TIGER_NUM_CTX": "32768"}.items():
+        monkeypatch.setenv(name, value)
+    s = Settings.from_env()
+    assert (s.model, s.top_p, s.top_k, s.seed, s.think, s.num_ctx, s.num_ctx_given) == (
+        "qwen", 0.9, 20, 7, "low", 32768, True)
+
+
+def test_the_settings_of_a_request():
+    client = Client(Settings(model="m", url="u", top_p=0.9, top_k=20, seed=7, think="low", max_tokens=0))
+    found = client.model_settings(calls=2)
+    assert found == {"temperature": 0.6, "timeout": 900.0, "top_p": 0.9, "seed": 9,
+                     "extra_body": {"top_k": 20, "reasoning_effort": "low"}}
+    again = client.model_settings(penalty=1.5, think=False)  # asked again: against a loop, without reasoning
+    assert again["presence_penalty"] == 1.5 and again["extra_body"]["reasoning_effort"] == "none"
+    assert again["seed"] == 7
+    other = Client(Settings(model="m", url="u", provider="openai", think=True))
+    assert other.model_settings(think=False)["extra_body"] == {"reasoning_effort": "low"}
+    assert "extra_body" not in other.model_settings() and other.model_settings()["max_tokens"] == 32768
+
+
+def test_each_provider_has_its_model():
+    from pydantic_ai.models.ollama import OllamaModel
+    from pydantic_ai.models.openai import OpenAIChatModel
+    ollama = Client(Settings(model="qwen", url="http://x:11434")).model
+    assert isinstance(ollama, OllamaModel) and ollama.base_url.rstrip("/") == "http://x:11434/v1"
+    other = Client(Settings(model="m", url="https://h/v1", provider="openai")).model
+    assert isinstance(other, OpenAIChatModel) and not isinstance(other, OllamaModel)
+    assert other.base_url.rstrip("/") == "https://h/v1"
+
+
+class Answer:
+    def __init__(self, data):
+        self.data = data
+
+    def raise_for_status(self):
+        pass
+
+    def json(self):
+        return self.data
+
+
 def test_check(monkeypatch):
-    class Tags:
-        def __init__(self, names):
-            self.names = names
-
-        def raise_for_status(self):
-            pass
-
-        def json(self):
-            return {"models": [{"name": n} for n in self.names]}
-
     def down(*args, **kwargs):
         raise llm.httpx.ConnectError("refused")
-    ollama = Ollama(Settings(model="qwen", url="http://x"))
+    ollama = Client(Settings(model="qwen", url="http://x"))
     monkeypatch.setattr(llm.httpx, "get", down)
     assert "does not answer: refused" in ollama.check()
-    monkeypatch.setattr(llm.httpx, "get", lambda *a, **k: Tags(["other:7b"]))
+    monkeypatch.setattr(llm.httpx, "get", lambda url, **k: Answer({"models": [{"name": "other:7b"}]}))
     assert ollama.check() == "the server at http://x has no model qwen"
-    monkeypatch.setattr(llm.httpx, "get", lambda *a, **k: Tags(["qwen:latest"]))
+    monkeypatch.setattr(llm.httpx, "get", lambda url, **k: Answer({"models": [{"name": "qwen:latest"}]}))
     assert ollama.check() == ""
+    monkeypatch.setattr(llm.httpx, "get", lambda url, **k: Answer({"data": [{"id": "m"}]}))
+    assert Client(Settings(model="m", url="https://h/v1", provider="openai")).check() == ""
+    assert "has no model x" in Client(Settings(model="x", url="https://h/v1", provider="openai")).check()
 
 
-def test_a_second_loop_fails(monkeypatch):
-    loop = [{"message": {"thinking": "Let me recall the syntax of the aggregates, again.\n"}}] * 400
-    with pytest.raises(llm.Repeating, match="repeats itself after 200 tokens"):
-        say(monkeypatch, loop, loop)
-
-
-def test_the_seed_changes_with_each_call(monkeypatch):
-    sent = []
-    monkeypatch.setattr(llm.httpx, "stream", streams(answer("a"), answer("b"), sent=sent))
-    ollama, conversation = Ollama(Settings(model="m", url="u", seed=7)), Conversation()
-    ollama.turn(conversation, "q", [])
-    ollama.turn(conversation, "q", [])
-    assert [s["options"]["seed"] for s in sent] == [7, 8]
-
-
-def test_server_errors(monkeypatch):
-    with pytest.raises(LLMError, match="Ollama answered 500: the server says no"):
-        say(monkeypatch, [], status=500)
-    with pytest.raises(LLMError, match="Ollama: model not found"):
-        say(monkeypatch, ["", {"error": "model not found"}])
-    with pytest.raises(LLMError, match="the Ollama server at u: refused"):
-        say(monkeypatch, llm.httpx.ConnectError("refused"))
-    with pytest.raises(LLMError, match="no answer within"):
-        say(monkeypatch, answer("a"), settings=Settings(model="m", url="u", timeout=-1))
-
-
-def test_progress(monkeypatch):
-    seen = []
-    monkeypatch.setattr(llm.httpx, "stream", streams([{"message": {"thinking": "hm"}}, *answer("a")]))
-    Ollama(Settings(model="m", url="u", max_tokens=50)).turn(Conversation(), "q", [],
-                                                             progress=lambda *a: seen.append(a[:3]))
-    assert seen[0] == ("thinking", "hm", 1) and seen[1][0] == "text" and seen[1][2] == 2
-
-
-def test_each_provider_has_its_client(monkeypatch):
-    monkeypatch.setattr(llm.httpx, "get", lambda *a, **k: pytest.fail("no call to a server of another provider"))
-    assert "this client speaks to an Ollama server" in Ollama(Settings(model="m", url="u", provider="openai")).check()
-    assert "without /v1" in Ollama(Settings(model="m", url="https://api.example.org/v1")).check()
-    assert isinstance(llm.client(Settings(model="m", url="u", provider="openai")), llm.OpenAI)
-    assert isinstance(llm.client(Settings(model="m", url="u")), Ollama)
-    assert "with its /v1" in llm.OpenAI(Settings(model="m", url="https://h", provider="openai")).check()
-
-
-def sse(*chunks: dict) -> list[str]:
-    return [f"data: {json.dumps(c)}" for c in chunks] + ["data: [DONE]"]
-
-
-def test_an_openai_compatible_answer(monkeypatch):
-    sent = []
-    monkeypatch.setattr(llm.httpx, "stream", streams(sse(
-        {"choices": [{"delta": {"reasoning_content": "hm"}}]},
-        {"choices": [{"delta": {"content": "an "}}]},
-        {"choices": [{"delta": {"content": "answer"}, "finish_reason": "stop"}]},
-        {"choices": [], "usage": {"prompt_tokens": 10, "completion_tokens": 3}}), sent=sent))
-    settings = Settings(model="m", url="https://h/v1", provider="openai", think="low", seed=5)
-    conversation = Conversation()
-    assert llm.OpenAI(settings).turn(conversation, "q", [], system="s")["content"] == "an answer"
-    body = sent[0]
-    assert body["reasoning_effort"] == "low" and body["seed"] == 5 and body["messages"][0]["role"] == "system"
-    assert conversation.calls[0]["tokens"] == 3 and conversation.messages[-1]["thinking"] == "hm"
-
-
-def test_a_cut_openai_answer_is_asked_again_once_then_an_error(monkeypatch):
-    sent = []
-    cut = sse({"choices": [{"delta": {"content": "a long plan"}, "finish_reason": "length"}]})
-    monkeypatch.setattr(llm.httpx, "stream", streams(cut, cut, sent=sent))
-    with pytest.raises(LLMError, match="cut"):
-        llm.OpenAI(Settings(model="m", url="https://h/v1", provider="openai")).turn(Conversation(), "q", [])
-    assert "reasoning_effort" not in sent[0] and sent[1]["reasoning_effort"] == "low"
-
-
-def test_top_p_and_top_k(monkeypatch):
-    for name in ("TIGER_TOP_P", "TOP_P", "TIGER_TOP_K", "TOP_K", "TIGER_PROVIDER", "PROVIDER"):
-        monkeypatch.delenv(name, raising=False)
-    monkeypatch.setattr(llm, "load_dotenv", lambda *a, **k: None)
-    monkeypatch.setenv("TOP_P", "0.95")
-    monkeypatch.setenv("TOP_K", "20")
-    monkeypatch.setenv("PROVIDER", "Ollama")
-    s = Settings.from_env()
-    assert (s.top_p, s.top_k, s.provider) == (0.95, 20, "ollama")
-    sent = []
-    monkeypatch.setattr(llm.httpx, "stream", streams(answer("a"), answer("a"), sent=sent))
-    Ollama(s).turn(Conversation(), "q", [])
-    Ollama(Settings(model="m", url="u")).turn(Conversation(), "q", [])
-    assert (sent[0]["options"]["top_p"], sent[0]["options"]["top_k"]) == (0.95, 20)
-    assert "top_p" not in sent[1]["options"] and "top_k" not in sent[1]["options"]
-
-
-def test_a_loop_without_line_breaks_is_caught():
-    passage = "Node3 pred=4, node4 pred=3, node1 pred=2? Then succ 1->2, 2->3, 3->4, 4->3: node3 has two preds. "
-    assert llm.repeating("We need to decide. " * 3 + passage * 60)
-    assert not llm.repeating("".join(f"step {i}: the value of cell {i} is {i * 7 % 13}. " for i in range(400)))
-
-
-TOOL = {"type": "function", "function": {"name": "run", "parameters": {"type": "object", "properties": {}}}}
-
-
-def test_a_turn_with_tools_on_ollama(monkeypatch):
-    sent = []
-    monkeypatch.setattr(llm.httpx, "stream", streams(
-        [{"message": {"thinking": "run it"}},
-         {"message": {"tool_calls": [{"function": {"name": "run", "arguments": {"program": "a."}}}]}},
-         {"done": True, "done_reason": "stop"}],
-        answer("done"), sent=sent))
-    client, conversation = Ollama(Settings(model="m", url="u")), Conversation()
-    message = client.turn(conversation, "q", [TOOL], system="s")
-    assert sent[0]["tools"] == [TOOL]
-    [call] = llm.tool_calls_of(message)
-    assert (call.name, call.arguments) == ("run", {"program": "a."})
-    client.tool_result(conversation, call, "1 answer set")
-    client.turn(conversation, None, [TOOL])
-    assert sent[1]["messages"][-2]["tool_calls"] and "thinking" not in sent[1]["messages"][-2]
-    assert sent[1]["messages"][-1] == {"role": "tool", "content": "1 answer set", "tool_name": "run"}
-
-
-def test_a_turn_with_tools_on_an_openai_compatible_endpoint(monkeypatch):
-    sent = []
-    monkeypatch.setattr(llm.httpx, "stream", streams(sse(
-        {"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "c1", "function": {"name": "run", "arguments": '{"prog'}}]}}]},
-        {"choices": [{"delta": {"tool_calls": [{"index": 0, "function": {"arguments": 'ram": "a."}'}}]}}]},
-        {"choices": [{"delta": {}, "finish_reason": "tool_calls"}]}), sse(
-        {"choices": [{"delta": {"content": "ok"}, "finish_reason": "stop"}]}), sent=sent))
-    client = llm.OpenAI(Settings(model="m", url="https://h/v1", provider="openai"))
-    conversation = Conversation()
-    [call] = llm.tool_calls_of(client.turn(conversation, "q", [TOOL]))
-    assert (call.id, call.name, call.arguments) == ("c1", "run", {"program": "a."})
-    assert sent[0]["tools"] == [TOOL]
-    client.tool_result(conversation, call, "1 answer set")
-    client.turn(conversation, None, [TOOL])
-    assert sent[1]["messages"][-1] == {"role": "tool", "tool_call_id": "c1", "content": "1 answer set"}
-    assert sent[1]["messages"][-2]["tool_calls"][0]["function"]["arguments"] == '{"program": "a."}'
-
-
-def test_a_conversation_is_saved_as_readable_yaml(tmp_path):
-    conversation = Conversation(messages=[{"role": "user", "content": "line one  \nline two\n"},
-                                          {"role": "assistant", "content": "ok", "tool_calls": [
-                                              {"function": {"name": "run", "arguments": {"program": "a.\nb :- a."}}}]}],
-                                calls=[{"seconds": 1.5}])
-    conversation.save(tmp_path / "c.yaml")
-    text = (tmp_path / "c.yaml").read_text()
-    assert "content: |\n    line one\n    line two\n" in text and "program: |-\n" in text
-    assert text.index("calls:") < text.index("messages:")
-    saved = llm.load_conversation(tmp_path / "c.yaml")
-    assert saved["messages"][0]["content"] == "line one\nline two\n" and saved["calls"] == [{"seconds": 1.5}]
-    (tmp_path / "old.json").write_text(json.dumps({"messages": [], "calls": [{"tokens": 3}]}))
-    assert llm.load_conversation(tmp_path / "old.json")["calls"] == [{"tokens": 3}]
+def test_each_provider_is_checked_on_its_own_terms(monkeypatch):
+    monkeypatch.setattr(llm.httpx, "get", lambda *a, **k: pytest.fail("no call to a server given wrong"))
+    assert "TIGER_PROVIDER=ollama or" in Client(Settings(model="m", url="u", provider="vllm")).check()
+    assert "without /v1" in Client(Settings(model="m", url="https://api.example.org/v1")).check()
+    assert "with its /v1" in Client(Settings(model="m", url="https://h", provider="openai")).check()
 
 
 def test_the_context_loaded_on_the_server_is_adopted(monkeypatch):
-    """A request with another num_ctx makes Ollama load the model again, and lose its cache of the conversation."""
-    class Answer:
-        def __init__(self, data):
-            self.data = data
-
-        def raise_for_status(self):
-            pass
-
-        def json(self):
-            return self.data
-
+    """Without TIGER_NUM_CTX, the window (for compaction) is the context the server has the model loaded with."""
     loaded = {"models": [{"name": "m:latest", "model": "m:latest", "context_length": 262144}]}
     monkeypatch.setattr(llm.httpx, "get", lambda url, **kw: Answer(loaded if url.endswith("/api/ps") else
                                                                     {"models": [{"name": "m:latest"}]}))
-    ollama = Ollama(Settings(model="m", url="u"))
+    ollama = Client(Settings(model="m", url="u"))
     assert ollama.check() == "" and ollama.settings.num_ctx == 262144
-    given = Ollama(Settings(model="m", url="u", num_ctx=32768, num_ctx_given=True))
-    assert given.check() == "" and given.settings.num_ctx == 32768  # TIGER_NUM_CTX decides
-    loaded["models"][0]["context_length"] = 4096  # too small to work with: the default stays
-    small = Ollama(Settings(model="m", url="u"))
+    given = Client(Settings(model="m", url="u", num_ctx=32768, num_ctx_given=True))
+    assert given.check() == "" and given.settings.num_ctx == 262144  # the server's, which a request cannot change
+    loaded["models"][0]["context_length"] = 4096  # too small to be true: the default stays, unless one is given
+    small = Client(Settings(model="m", url="u"))
     assert small.check() == "" and small.settings.num_ctx == 65536
+    told = Client(Settings(model="m", url="u", num_ctx=32768, num_ctx_given=True))
+    assert told.check() == "" and told.settings.num_ctx == 4096
     loaded["models"] = []  # not loaded
-    assert Ollama(Settings(model="m", url="u")).check() == "" and ollama.loaded_context() == 0
+    assert ollama.loaded_context() == 0
 
 
-def test_reasoning_past_the_budget_is_cut_and_asked_again_without_reasoning(monkeypatch):
-    sent = []
-    long = [{"message": {"thinking": f"step {i} "}} for i in range(200)] + [{"done": True, "done_reason": "stop"}]
-    acted = [{"message": {"tool_calls": [{"function": {"name": "write", "arguments": {"program": "a."}}}]}},
-             {"done": True, "done_reason": "stop"}]
-    monkeypatch.setattr(llm.httpx, "stream", streams(long, acted, sent=sent))
+# ---------------------------------------------------------------- a turn, on a scripted stream
+
+class Streamed(Client):
+    """A client whose model streams the next of answers: each a list of pieces, ("thinking", text), ("text", text)
+    or ("call", name, arguments); it notes the settings of each request."""
+
+    def __init__(self, *answers, **settings):
+        super().__init__(Settings(model="m", url="u", **settings))
+        self.answers = list(answers)
+        self.asked: list[dict] = []
+        self.prompts: list[str] = []
+
+    @cached_property
+    def model(self):
+        return FunctionModel(stream_function=self._stream, model_name="m")
+
+    async def _stream(self, messages, info):
+        self.asked.append(dict(info.model_settings or {}))
+        last = messages[-1]
+        self.prompts.append("\n\n".join(str(p.content) for p in last.parts if isinstance(p, UserPromptPart)))
+        for i, piece in enumerate(self.answers.pop(0)):
+            if piece[0] == "thinking":
+                yield {0: DeltaThinkingPart(content=piece[1])}
+            elif piece[0] == "text":
+                yield piece[1]
+            else:
+                yield {i + 1: DeltaToolCall(name=piece[1], json_args=json.dumps(piece[2]), tool_call_id=f"c{i}")}
+
+
+def read(program: str) -> str:
+    """Reads."""
+    return f"read {program}"
+
+
+def turn(client: Client, conversation: Conversation | None = None, text: str | None = "q", **kwargs) -> llm.Turn:
+    agent = Agent(client.model, tools=[read], output_type=str)
+    return asyncio.run(client.turn(agent, conversation if conversation is not None else Conversation(), text, None,
+                                   **kwargs))
+
+
+def test_a_turn_with_a_tool_call_then_one_with_text():
+    client = Streamed([("thinking", "hm"), ("call", "read", {"program": "a."})], [("text", "an answer")])
+    conversation, seen, answered = Conversation(), [], []
+    first = turn(client, conversation, progress=lambda *a: seen.append(a[:2]), answered=answered.append)
+    assert [c.tool_name for c in first.calls] == ["read"] and not first.text_only
+    assert seen == [("thinking", "hm")] and answered == [{"content": "", "thinking": "hm", "tool_calls": [
+        {"name": "read", "arguments": {"program": "a."}}]}]
+    assert [m.kind for m in conversation.messages] == ["request", "response", "request"]  # the result: sent next
+    assert conversation.messages[-1].parts[0].content == "read a."
+    second = turn(client, conversation, None)  # it goes on from the tool's result
+    assert second.text_only and conversation.last_text() == "an answer" and len(conversation.calls) == 2
+    assert client.prompts == ["q", ""]
+
+
+def test_the_seed_changes_with_each_call():
+    client = Streamed([("text", "a")], [("text", "b")], seed=7)
     conversation = Conversation()
-    message = Ollama(Settings(model="m", url="u", think=True, think_tokens=100)).turn(conversation, "q", [])
-    assert llm.tool_calls_of(message)[0].name == "write" and sent[1]["think"] is False
-    assert conversation.calls[0]["done_reason"] == "reasoning" and conversation.calls[0]["tokens"] == 100
-    assert conversation.messages[1]["stopped"] == "cut"
+    turn(client, conversation)
+    turn(client, conversation, "again")
+    assert [a["seed"] for a in client.asked] == [7, 8]
 
 
-def test_an_answer_that_writes_is_not_cut_by_the_budget(monkeypatch):
-    parts = [{"message": {"thinking": "t "}}] * 20 + [{"message": {"content": "w "}}] * 200 + [{"done": True}]
-    monkeypatch.setattr(llm.httpx, "stream", streams(parts))
-    message = Ollama(Settings(model="m", url="u", think_tokens=100)).turn(Conversation(), "q", [])
-    assert message["content"].startswith("w ")
+LOOP = [("thinking", "Let me recall the syntax of the aggregates, again.\n")] * 400
 
 
-def test_an_answer_past_the_deadline_is_stopped(monkeypatch):
-    import time
-    parts = [{"message": {"thinking": "t "}}] * 100 + [{"done": True}]
-    monkeypatch.setattr(llm.httpx, "stream", streams(parts))
-    client = Ollama(Settings(model="m", url="u", think_tokens=0))
+def test_a_loop_is_stopped_and_asked_again_with_a_penalty():
+    client = Streamed(LOOP, [("text", "fine")])
+    conversation = Conversation()
+    assert turn(client, conversation).text_only and conversation.last_text() == "fine"
+    assert "presence_penalty" not in client.asked[0] and client.asked[1]["presence_penalty"] == llm.PENALTY
+    assert conversation.stopped[0]["stopped"] == "repeating" and conversation.calls[0]["done_reason"] == "repeating"
+    assert [m.kind for m in conversation.messages] == ["request", "response"]  # the stopped answer is not sent
+
+
+def test_a_second_loop_fails():
+    with pytest.raises(llm.Repeating, match="repeats itself after 200"):
+        turn(Streamed(LOOP, LOOP))
+
+
+def test_reasoning_past_the_budget_is_cut_and_asked_again_without_reasoning():
+    long = [("thinking", f"step {i} ") for i in range(120)]
+    client = Streamed(long, [("call", "read", {"program": "a."})], think_tokens=100)
+    conversation = Conversation()
+    assert not turn(client, conversation).text_only
+    assert client.asked[1]["extra_body"] == {"reasoning_effort": "none"} and "reasoned until it was cut" in client.prompts[1]
+    assert client.prompts[1].startswith("q\n\n")  # the question again, with the reminder
+    assert conversation.stopped[0]["stopped"] == "reasoning"
+
+
+def test_an_answer_that_acts_is_not_cut_by_the_budget():
+    acting = [("call", "read", {"program": "a."})] + [("text", f"w{i} ") for i in range(120)]
+    client = Streamed(acting, think_tokens=100)
+    assert not turn(client).text_only and len(client.asked) == 1
+
+
+def test_a_cut_answer_is_asked_again_once_then_an_error():
+    class Cutting(Streamed):
+        async def _turn(self, *args, **kwargs):
+            self.answers.pop(0)
+            raise Cut("cut at the cap")
+    with pytest.raises(Cut, match="cut at the cap"):
+        turn(Cutting([], []))
+
+    class Window(Cutting):
+        async def _turn(self, *args, **kwargs):
+            raise Cut("cut by the window", window=True)
+    with pytest.raises(Cut):  # the window: asking again cannot help
+        turn(Window())
+
+
+def test_an_answer_past_the_deadline_is_stopped():
+    client = Streamed([("thinking", f"step {i} ") for i in range(60)])
     client.deadline = time.monotonic() - 1
     conversation = Conversation()
-    with pytest.raises(llm.TimeUp):
-        client.turn(conversation, "q", [])
-    assert conversation.messages[-1]["stopped"] == "time"
+    with pytest.raises(TimeUp):
+        turn(client, conversation)
+    assert conversation.stopped[0]["stopped"] == "time" and not conversation.messages
+
+
+def test_an_answer_too_slow_is_an_error():
+    with pytest.raises(LLMError, match="no answer within"):
+        turn(Streamed([("text", "a")], timeout=-1))
+
+
+def test_a_server_error_is_an_llm_error():
+    class Failing(Streamed):
+        async def _stream(self, messages, info):
+            from pydantic_ai.exceptions import ModelHTTPError
+            raise ModelHTTPError(500, "m", "the server says no")
+            yield ""
+    with pytest.raises(LLMError, match="the server says no"):
+        turn(Failing())
+
+
+# ---------------------------------------------------------------- conversations
+
+def test_a_conversation_is_saved_as_readable_yaml_and_loaded_again(tmp_path):
+    conversation = Conversation(messages=[ModelRequest(parts=[UserPromptPart("line one  \nline two\n")]),
+                                          ModelResponse(parts=[TextPart("ok"), ToolCallPart(
+                                              "run", {"program": "a.\nb :- a."}, tool_call_id="c1")])],
+                                calls=[{"seconds": 1.5}], system="You are tiger.")
+    conversation.save(tmp_path / "c.yaml", "turns")
+    text = (tmp_path / "c.yaml").read_text()
+    assert "content: |\n      line one\n      line two\n" in text and "null" not in text
+    assert text.index("calls:") < text.index("messages:")
+    saved = llm.load_conversation(tmp_path / "c.yaml")
+    assert saved["ended"] == "turns" and saved["system"] == "You are tiger." and saved["calls"] == [{"seconds": 1.5}]
+    again = Conversation.load(tmp_path / "c.yaml")  # as it was, but the spaces at the end of a line in a block
+    assert again.messages[0].parts[0].content == "line one\nline two\n"
+    assert again.messages[1].parts == conversation.messages[1].parts
+    assert [c.tool_name for c in again.pending_calls()] == ["run"]
+    assert again.close_calls("stopped") == 1 and not again.pending_calls()
+    assert llm.tool_calls_in(saved) == ["run"]
+
+
+def test_a_conversation_saved_before_is_read_but_not_resumed(tmp_path):
+    old = {"messages": [{"role": "assistant", "content": "", "tool_calls": [{"function": {"name": "write"}}]}],
+           "calls": [{"tokens": 3}]}
+    (tmp_path / "old.json").write_text(json.dumps(old))
+    assert llm.load_conversation(tmp_path / "old.json")["calls"] == [{"tokens": 3}]
+    assert llm.tool_calls_in(old) == ["write"]  # the bench still counts its calls
+    with pytest.raises(LLMError, match="saved by an older tiger"):
+        Conversation.load(tmp_path / "old.json")

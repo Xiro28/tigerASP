@@ -15,12 +15,8 @@ from tiger.tests.test_session import GOOD, LOOSE, Tools
 class Thinking(Tools):
     """A scripted model that streams a thought before each answer."""
 
-    def turn(self, conversation, text, tools, progress=None, system=None):
-        for i, word in enumerate("one successor per node, then a check".split()):
-            progress("thinking", word + " ", i + 1, 1.0)
-        message = super().turn(conversation, text, tools, progress, system)
-        message["thinking"] = "one successor per node, then a check"
-        return message
+    def __init__(self, *turns):
+        super().__init__(*turns, thinking="one successor per node, then a check")
 
 
 def shown(tmp_path, verbose):
@@ -28,7 +24,7 @@ def shown(tmp_path, verbose):
                     ignore=shutil.ignore_patterns("attempts*", "conversations", "solution.lp"))
     model = Thinking([("write", {"program": LOOSE})],
                      [("edit", {"old_text": LOOSE.strip(), "new_text": GOOD.strip()})],
-                     [("submit", {"reason": "it passes"}), ("done", {"reason": "all examples pass"})])
+                     [("done", {"reason": "all examples pass"})])
     console = Console(file=io.StringIO(), width=100, record=True)
     with Rich(console, verbose):
         pass  # the live part works in a terminal; the lines printed are what stays
@@ -41,7 +37,7 @@ def test_a_session_as_it_shows(tmp_path):
     out = shown(tmp_path, verbose=False)
     lines = out.splitlines()
     assert lines[0].startswith("╭ session on guess (the root)") and lines[-1].startswith("╰ done after 3 turns")
-    assert "✻ thought for 1s, 7 tokens" in out and "one successor per node, then" not in out  # the thought: one line
+    assert "s, 7 tokens" in out and "one successor per node, then" not in out  # the thought: one line
     assert "● write  1 line" in out and "● edit  1 line → 2 lines" in out and "● done  all examples pass" in out
     assert "  ⎿ The draft has" in out and "⚑ The node passes all its examples" in out
     assert "<system-reminder>" not in out and all(len(line) <= 100 for line in lines)

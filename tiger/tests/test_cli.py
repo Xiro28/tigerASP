@@ -127,10 +127,10 @@ def scripted(monkeypatch):
 def test_solve(demo, scripted):
     guess = demo / "sub" / "guess"
     (guess / "solution.lp").unlink()
-    scripted.turns = [[("write", {"program": "cycle(X,Y) :- edge(X,Y)."})], [("submit", {"reason": "nothing yet"})]]
+    scripted.turns = [[("write", {"program": "cycle(X,Y) :- edge(X,Y)."})], [("read", {})]]
     out = run("solve", guess, "--turns", "2")
-    assert "tiger/guess turns" in out and "write 1, submit 1" in out and "(submit): 1/2 passed" in out
-    scripted.turns = [[("write", {"program": GOOD}), ("submit", {"reason": "counts"})], [("done", {"reason": "passes"})]]
+    assert "tiger/guess turns" in out and "write 1, read 1" in out
+    scripted.turns = [[("write", {"program": GOOD})], [("done", {"reason": "passes"})]]
     out = run("solve", guess, "--hint", "keep it short")
     assert "tiger/guess done" in out and "2/2 passed" in out
     assert "solve: " not in out and "keep it short" in scripted.questions[-1]
@@ -145,8 +145,7 @@ def test_solve_resume(demo, scripted):
     # session then fails: no turn is scripted, so conversation 001 ends with an error)
     scripted.turns = [[("write", {"program": "cycle(X,Y) :- edge(X,Y)."})]]
     run("solve", guess, "--turns", "1")  # ends with its turns: it may go on
-    scripted.turns = [[("edit", {"old_text": "cycle(X,Y) :- edge(X,Y).", "new_text": GOOD.strip()}),
-                       ("submit", {"reason": "counts"})], [("done", {"reason": "passes"})]]
+    scripted.turns = [[("edit", {"old_text": "cycle(X,Y) :- edge(X,Y).", "new_text": GOOD.strip()})], [("done", {"reason": "passes"})]]
     out = run("solve", guess, "--resume")
     assert "resuming conversations/002-session.yaml" in out and "tiger/guess done" in out
     assert "This session was stopped, and goes on now" in scripted.questions[-1]
@@ -156,9 +155,9 @@ def test_solve_resume(demo, scripted):
 def test_ping(monkeypatch):
     monkeypatch.setattr(cli, "Settings", Settings, raising=False)
     from tiger import llm
-    monkeypatch.setattr(llm.Ollama, "check", lambda self: "")
+    monkeypatch.setattr(llm.Client, "check", lambda self: "")
     assert "ok" in run("ping", "--model", "m")
-    monkeypatch.setattr(llm.Ollama, "check", lambda self: "no server")
+    monkeypatch.setattr(llm.Client, "check", lambda self: "no server")
     assert "no server" in run("ping", code=2)
 
 
@@ -186,9 +185,9 @@ def test_expand_is_highlighted_on_a_terminal(demo, monkeypatch):
 def test_session_for_checks_the_server(monkeypatch):
     from tiger import llm
     status = type("Status", (), {"update": lambda self, text: None})()
-    monkeypatch.setattr(llm.Ollama, "check", lambda self: "")
+    monkeypatch.setattr(llm.Client, "check", lambda self: "")
     assert isinstance(cli.session_for("m", status), Session)
-    monkeypatch.setattr(llm.Ollama, "check", lambda self: "no server")
+    monkeypatch.setattr(llm.Client, "check", lambda self: "no server")
     with pytest.raises(cli.typer.Exit):
         cli.session_for("m", status)
 
@@ -227,7 +226,7 @@ def test_solve_stops_at_a_question_and_a_hint_answers_it(demo, scripted):
     (guess / "question.md").write_text("# A question\n\nWhat blocks it: text\n\nWhich edges?\n\n## To answer\n\n...\n")
     out = run("solve", demo)
     assert "waiting for a human" in out and "Which edges?" in out and "waits for a human (question.md)" in out
-    scripted.turns = [[("write", {"program": "#show cycle/2."}), ("submit", {"reason": "now clear"})]]
+    scripted.turns = [[("write", {"program": "#show cycle/2."})]]
     out = run("solve", demo, "--hint", "every edge is given", "--turns", "1")
     assert "answered the question of tiger/guess with the hint" in out and not (guess / "question.md").exists()
     assert "## Question answered: hint: every edge is given" in (guess / "attempts.md").read_text()

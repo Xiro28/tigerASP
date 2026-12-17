@@ -6,44 +6,15 @@ from pathlib import Path
 import pytest
 
 from tiger import attempts, checks, context, examples, splits, state, tree
-from tiger.llm import Settings, load_conversation
+from tiger.llm import Conversation, Settings, load_conversation
 from tiger.node import Node, init
 from tiger.session import Session
+from tiger.tests.scripted import Tools  # noqa: F401 (the other tests take it from here)
 from tiger.tools import Workbench, definitions, run_program
 
 DEMO = Path(__file__).parent.parent / "demo" / "hamiltonian"
 GOOD = "{ cycle(X,Y) : edge(X,Y) } = 1 :- node(X).\n:- node(Y), #count { X : cycle(X,Y) } != 1.\n"
 LOOSE = "{ cycle(X,Y) : edge(X,Y) }.\n"
-
-
-class Tools:
-    """An LLM that works with tools: each turn is a list of (tool, arguments), or a text with no call. A turn may
-    also be a function of the node's path, for a session on a subproblem (it gets the path of its node)."""
-
-    def __init__(self, *turns):
-        self.turns = list(turns)
-        self.questions: list[str] = []
-        self.results: list[str] = []  # what the tools gave, in order
-        self.offered: list[list[str]] = []  # the tools offered at each turn
-        self.settings = Settings(model="scripted", url="")
-
-    def turn(self, conversation, text, tools, progress=None, system=None):
-        if system is not None and not conversation.messages:
-            conversation.messages.append({"role": "system", "content": system})
-        if text is not None:
-            conversation.messages.append({"role": "user", "content": text})
-            self.questions.append(text)
-        self.offered.append([t["function"]["name"] for t in tools])
-        planned = self.turns.pop(0)
-        message = {"role": "assistant", "content": planned if isinstance(planned, str) else ""}
-        if not isinstance(planned, str):
-            message["tool_calls"] = [{"function": {"name": n, "arguments": a}} for n, a in planned]
-        conversation.messages.append(message)
-        return message
-
-    def tool_result(self, conversation, call, text):
-        self.results.append(text)
-        conversation.messages.append({"role": "tool", "content": text, "tool_name": call.name})
 
 
 @pytest.fixture
@@ -65,7 +36,9 @@ def test_a_session_writes_edits_and_ends_with_done_its_drafts_recorded_by_tiger(
     first, second = report.tried
     assert second.info["action"] == "draft" and second.info["conversation"] == "conversations/001-session.yaml"
     saved = load_conversation(guess.path / "conversations" / "001-session.yaml")
-    assert saved["messages"][0]["role"] == "system" and "Hint from the user: keep it short" in saved["messages"][1]["content"]
+    assert "You are" in saved["system"] and "Hint from the user: keep it short" in saved["messages"][0]["parts"][0]["content"]
+    assert [m.kind for m in Conversation.load(guess.path / "conversations" / "001-session.yaml").messages] == [
+        "request", "response", "request", "response", "request", "response", "request"]  # it goes on (--resume)
     assert (guess.path / "conversations" / ".gitignore").read_text() == "*\n"
     assert "Examples" in llm.questions[0] and "@dumbo/" in llm.questions[0]
     assert "## Session (done, 3 turns)" in guess.attempts
@@ -75,7 +48,6 @@ def test_a_session_writes_edits_and_ends_with_done_its_drafts_recorded_by_tiger(
 
 def test_done_is_refused_until_the_node_passes(guess):
     llm = Tools([("done", {"reason": "sure"})], "I am finished.", [("write", {"program": GOOD}),
-                                                                   ("submit", {"reason": "r"}),
                                                                    ("done", {"reason": "now"})])
     report = Session(llm, turns=5).run(guess)
     assert llm.results[0].startswith("Not done: it has no solution") and report.ended == "done"
@@ -186,16 +158,16 @@ def test_decompose_writes_subproblems_and_solves_each_in_a_session_of_its_own(tm
                 [("decompose", {"subproblems": [SUB], "code": APPLY_DEG, "reason": "degrees are general"})],
                 # the session on sub/deg: a fresh node, planned first
                 [("plan", {"parts": [{"name": "deg", "description": "one in, one out"}], "split": False,
-                           "reason": "two counts"}), ("write", {"program": GOOD}), ("submit", {"reason": "counts"})],
+                           "reason": "two counts"}), ("write", {"program": GOOD})],
                 [("done", {"reason": "passes"})],
                 # back on the root, which passes now
                 [("done", {"reason": "it applies deg"})])
     report = Session(llm, turns=5, decompose="auto").run(root)
     assert llm.results[0].startswith("Nothing written") and "lowercase" in llm.results[0]
     assert llm.results[1].startswith("Planned: one program for this node.")
-    assert "tiger/deg: written, with 3 examples" in llm.results[5]
-    assert "tiger/deg: solved, after 2 turns (done): passes" in llm.results[5]
-    assert "This node's program now passes 1 of 1 examples" in llm.results[5]
+    assert "tiger/deg: written, with 3 examples" in llm.results[4]
+    assert "tiger/deg: solved, after 2 turns (done): passes" in llm.results[4]
+    assert "This node's program now passes 1 of 1 examples" in llm.results[4]
     assert report.ended == "done" and [c.node.template_name for c in report.children] == ["tiger/deg"]
     assert "subproblem" in llm.offered[-1] and "subproblem" not in llm.offered[0]
     deg = Node(root.path / "sub" / "deg")
@@ -225,7 +197,7 @@ def test_without_a_session_for_them_subproblems_wait(tmp_path):
 def test_a_session_solves_the_subproblems_not_solved_first(tmp_path):
     root = root_with_examples(tmp_path)
     Workbench(root).decompose([SUB], APPLY_DEG, "r")
-    llm = Tools([("write", {"program": GOOD}), ("submit", {"reason": "r"}), ("done", {"reason": "r"})])
+    llm = Tools([("write", {"program": GOOD}), ("done", {"reason": "r"})])
     report = Session(llm, turns=3).run(root)
     assert [c.node.path.name for c in report.children] == ["deg"] and report.reason == "already solved"
 
@@ -467,3 +439,4 @@ def test_a_subproblem_example_name_is_made_valid(tmp_path):
     text = Workbench(root).decompose([renamed], APPLY_DEG, "r")
     assert "Left out" not in text and "written, with 3 examples" in text
     assert {e.name for e in Node(root.path / "sub" / "deg").examples} == {e["name"] for e in SUB["examples"]}
+

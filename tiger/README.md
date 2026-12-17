@@ -367,7 +367,12 @@ tiger ping                                   # the server answers and has the mo
 
 The agent works as Claude Code does (`tiger/session.py`): **one session per node**, a conversation in which the
 model calls tools with native tool calls, a few sentences of reasoning before each, and sees each result before its
-next step. A doubt is settled by running, not by reasoning: in one long answer, as earlier versions asked, the
+next step. It runs on [Pydantic AI](https://ai.pydantic.dev): a session is an agent whose dependencies are the node's
+`Workbench` (`tiger/tools.py`), whose tools are offered step by step (plan until the node is planned, subproblem
+once it is split), and whose run tiger drives one request at a time (`agent.iter`), to keep its own loop: the turns,
+the deadline, the reminders, compaction, and the stream it watches for an answer that loops or reasons too long
+(`tiger/llm.py`). A session on a subproblem runs inside the tool that starts it (`plan`, `decompose`,
+`subproblem`), awaited as Claude Code awaits a subagent. A doubt is settled by running, not by reasoning: in one long answer, as earlier versions asked, the
 model checked its program in its head, sometimes until it looped. The folder stays the only state: a session starts
 from what the folder says, so a new session (or a human) goes on where the last one stopped.
 
@@ -382,11 +387,13 @@ from what the folder says, so a new session (or a human) goes on where the last 
   turn under way: `tiger solve` starts a new session from the draft, and `tiger solve --resume` goes on with the
   conversation itself: the last one written in the tree, when it did not end with `done` or `ask`. It is read
   again whole once (the server's KV cache does not survive), a tool call left without a result gets one ("not
-  done"), and a reminder gives the draft's results now; the turns start again. `done` removes the draft.
+  done"), and a reminder gives the draft's results now; the turns start again. `done` removes the draft. A
+  conversation saved by tiger before Pydantic AI is read (by `tiger bench`, by a human) but not resumed: a new
+  session starts from the folder.
 - **Memory** (`tiger/memory.py`), as Claude Code's `CLAUDE.md`: `memory.md` at the root of the tree, in git, is in
   the prompt of every session of every node (its last 4,000 characters). A human writes there what holds for the
   whole problem (`tiger memory PATH --add TEXT`, or by hand); the model adds a dated note with `remember`.
-- **Compaction**, as Claude Code's: when the last call used 75% of the context window (`TIGER_NUM_CTX`), or an
+- **Compaction**, as Claude Code's: when the last call used 75% of the context window, or an
   answer is cut by the window, the model summarizes the conversation (`prompts/compact.md`: what the node requires
   as it now understands it, what it tried and what each try showed, what is still wrong, what comes next; long
   texts are cut in the middle so that the request still fits). The conversation is saved as it was (ended
@@ -458,7 +465,10 @@ from what the folder says, so a new session (or a human) goes on where the last 
 - **Between sessions** tiger does by itself: subproblems not solved come first; a split kept aside is compared again
   once its subproblems are solved; solved subproblems go into the shared library, when there is one.
 - **Conversations** are saved in `conversations/NNN-session.yaml` of the node, out of git
-  (`conversations/.gitignore`), to be read: each prompt, reasoning, tool call and result as a block. Each attempt
+  (`conversations/.gitignore`), to be read: each prompt, reasoning, tool call and result as a block. They are
+  Pydantic AI's messages (`format: 2`: `messages`, each request or response with its `parts`), after the calls
+  (tokens, seconds, why each answer ended), the system prompt (`system`), and the answers stopped before they ended
+  (`stopped`: cut, looping, out of time; or the summary of a compacted one), which are never sent back. Each attempt
   says which conversation wrote it. A hint is labelled by where it comes from: the user, or the session on the
   parent (the note of its `subproblem` call). (Older trees have other names and `.json` ones; both are read.)
 - **Prompts** (`tiger/prompts/`: `system.md`, `session.md`) follow Claude Code's: the system prompt says how to
@@ -476,15 +486,15 @@ Settings (environment or `.env`; `TIGER_*` first, then the names the rest of the
 
 | variable | default |
 |---|---|
-| `TIGER_PROVIDER` / `PROVIDER` | `ollama` (its native API, where the context size can be set), or `openai`: any OpenAI-compatible endpoint (vLLM, llama.cpp, OpenRouter, ...) with tool calls |
+| `TIGER_PROVIDER` / `PROVIDER` | `ollama` (through its OpenAI-compatible API, Pydantic AI's `OllamaModel`), or `openai`: any OpenAI-compatible endpoint (vLLM, llama.cpp, OpenRouter, ...) with tool calls |
 | `TIGER_MODEL` / `MODEL_NAME` | `gpt-oss:20b` |
 | `TIGER_OLLAMA_URL` / `TIGER_BASE_URL` / `PROVIDER_BASE_URL` | `http://localhost:11434` (Ollama: without `/v1`; openai: with it) |
 | `TIGER_OLLAMA_KEY` / `TIGER_API_KEY` / `PROVIDER_API_KEY` | none |
-| `TIGER_THINK` / `THINK` | the model's (`true`, `false`, `low`, `medium`, `high`) |
+| `TIGER_THINK` / `THINK` | the model's (`true`, `false`, `low`, `medium`, `high`), sent as `reasoning_effort` (`false`: `none` on Ollama, `low` elsewhere) |
 | `TIGER_PRESENCE_PENALTY` / `PRESENCE_PENALTY` | the model's; an answer caught repeating itself is asked again once with 1.5 |
 | `TIGER_TEMPERATURE` / `TEMPERATURE` | 0.6 |
-| `TIGER_TOP_P` / `TOP_P`, `TIGER_TOP_K` / `TOP_K` | the model's |
-| `TIGER_NUM_CTX` / `NUM_CTX` | the context the server has the model loaded with (at least 16384), else 65536: a request with another size makes Ollama load the model again and lose its cache (each `load_seconds` in a conversation's calls shows a load) |
+| `TIGER_TOP_P` / `TOP_P`, `TIGER_TOP_K` / `TOP_K` | the model's (Ollama's OpenAI-compatible API does not read `top_k`) |
+| `TIGER_NUM_CTX` / `NUM_CTX` | the context window, for compaction: the one the server has the model loaded with, which a request cannot change (`OLLAMA_CONTEXT_LENGTH` sets it); when the model is not loaded, this, else 65536 |
 | `TIGER_PARALLEL` | examples checked at once (default: 4, or fewer cores): an edit whose examples all time out waits one timeout, not one per example |
 | `TIGER_MAX_TOKENS` / `MAX_TOKENS` | 32768 (reasoning included; 0: no cap) |
 | `TIGER_THINK_TOKENS` / `THINK_TOKENS` | 8000: an answer that reasons this long with no text and no tool call is cut and asked again without reasoning, with a reminder to act (0: no budget). An answer still going when a bench run's time is up is stopped there |

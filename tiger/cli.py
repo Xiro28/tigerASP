@@ -699,11 +699,12 @@ def ping(model: ModelOpt = None):
 
 
 def context_source(llm) -> str:
-    """Where the context size comes from: TIGER_NUM_CTX, the model as the server has it loaded, or the default."""
-    if llm.settings.num_ctx_given:
-        return "TIGER_NUM_CTX"
+    """Where the context size comes from: the model as the server has it loaded (a request cannot change it), else
+    TIGER_NUM_CTX or the default."""
     loaded = getattr(llm, "loaded_context", lambda: 0)()
-    return "as the server has the model loaded" if loaded == llm.settings.num_ctx else \
+    if loaded and loaded == llm.settings.num_ctx:
+        return "as the server has the model loaded"
+    return "TIGER_NUM_CTX: the model is not loaded" if llm.settings.num_ctx_given else \
         "the default: the model is not loaded"
 
 

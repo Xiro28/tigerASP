@@ -27,11 +27,16 @@ tiger's findings come with the results, as reminders: constraints no example tes
 failures, a subproblem that cannot give what the node needs (blame).
 """
 
+import asyncio
+import inspect
 import re
 from dataclasses import dataclass, field
-from typing import Callable
+from typing import Awaitable, Callable
 
 import yaml
+from pydantic_ai import RunContext, Tool
+from pydantic_ai.tools import ToolDefinition
+from pydantic_ai.toolsets import AbstractToolset, FunctionToolset
 
 from tiger import arguments, asp, attempts, checks, context, lint, memory, mutants, skills, splits, state, templates, tree
 from tiger import examples as ex  # "examples" is the argument of add_examples
@@ -49,6 +54,8 @@ TODO_STATES = ("pending", "in_progress", "done")
 BLOCKERS = ["example", "text", "interface", "part", "other"]  # what an ask is about
 RUNS = 6  # run calls in a row (no change to the draft or the examples) after which tiger says so, again every RUNS
 FLAT = 5  # changes of the draft in a row with no improvement, before decompose is suggested
+ASYNC_TOOLS = ("plan", "decompose", "subproblem")  # they may run a session on a subproblem
+NOT_TOOLS = ("call", "acall", "notes", "results", "offered", "toolset")
 EXAMPLE_TOOLS = ("run", "skill", "todo", "add_examples", "ask", "done")  # a session that writes examples (tiger examples)
 
 
@@ -252,6 +259,33 @@ def _definitions(node: Node) -> list[dict]:
     return found
 
 
+TOOL_NAMES = ("write", "edit", "read", "run", "template", "find_templates", "skill", "plan", "todo", "remember",
+              "add_examples", "decompose", "subproblem", "ask", "done")
+
+
+def _tool_function(name: str):
+    async def call(ctx: RunContext["Workbench"], **arguments) -> str:
+        return await ctx.deps.acall(name, arguments)
+    call.__name__ = name
+    return call
+
+
+async def _prepare(ctx: RunContext["Workbench"], defs: list[ToolDefinition]) -> list[ToolDefinition]:
+    """The tools offered at this request, as the workbench says now (plan until planned, subproblem once split,
+    decompose when the node may be split), each with its schema."""
+    return [ToolDefinition(name=d["function"]["name"], description=d["function"]["description"],
+                           parameters_json_schema=d["function"]["parameters"], sequential=True)
+            for d in ctx.deps.offered(ctx.deps.only) if d["function"]["name"] in TOOL_NAMES]
+
+
+def toolset() -> AbstractToolset:
+    """The tools, for a Pydantic AI agent whose deps is the session's Workbench: each passes its arguments to the
+    workbench as given (acall), one at a time; which are offered is decided before each request."""
+    tools = [Tool.from_schema(_tool_function(name), name, "", {"type": "object", "properties": {}},
+                              takes_ctx=True, sequential=True) for name in TOOL_NAMES]
+    return FunctionToolset(tools).prepared(_prepare)
+
+
 def example_name(name) -> str:
     """A name as examples have them (lowercase letters, digits and _): "Empty-2x2" is empty_2x2."""
     return re.sub(r"_+", "_", re.sub(r"[^a-z0-9_]", "_", str(name).strip().lower())).strip("_") or str(name)
@@ -269,9 +303,12 @@ class Workbench:
     node: Node
     model: str = ""
     conversation: str = ""  # the file of the session, for the attempts it records
-    run_child: Callable[[Node, str], str] | None = None
+    run_child: Callable[[Node, str], Awaitable[str]] | None = None  # async: the child's session runs in the loop
+    on_call: Callable[[str, dict], None] | None = None  # told of each call, and of its result (the display)
+    on_result: Callable[[str, str], None] | None = None
     draft: str | None = None  # the program the model works on: the one left by a session, else the solution
     ended: str = ""  # "done" or "ask": the session is over
+    ending: str = ""  # the reason given with it (done), or the question (ask)
     used: dict = field(default_factory=dict)
     tried: list = field(default_factory=list)  # the attempts recorded
     created: list = field(default_factory=list)  # the subproblems written
@@ -284,6 +321,7 @@ class Workbench:
     planned: bool = False  # plan was called: one program, or a split made
     can_split: bool = True  # decompose and plan with split are offered (off: --decompose never, or too deep)
     must_split: bool = False  # plan must split (--decompose always, at the root)
+    only: tuple[str, ...] | None = None  # the tools of the session, when not all (EXAMPLE_TOOLS)
 
     def __post_init__(self):
         if self.draft is None:
@@ -310,15 +348,35 @@ class Workbench:
         (self.node.path / DRAFT).write_text(code)
 
     def call(self, name: str, arguments: dict) -> str:
+        """A tool called by name, out of a session (tiger draft, tests)."""
+        return asyncio.run(self.acall(name, arguments))
+
+    async def acall(self, name: str, arguments: dict) -> str:
+        """A tool called by the model: by name, its arguments as given (each tool says what is wrong with them). A
+        tool that may start a session on a subproblem is a coroutine (a + its name). After done or ask, the calls
+        left in the same answer are not made."""
+        if self.ended:
+            return f"Not done: the session ended ({self.ended}) before this call."
         self.used[name] = self.used.get(name, 0) + 1
-        method = getattr(self, name, None)
-        if name.startswith("_") or name in ("call", "notes", "results") or not callable(method):
-            return f"There is no tool {name!r}."
-        try:
-            text = method(**{k: v for k, v in (arguments or {}).items() if not k.startswith("_")})
-        except TypeError as e:
-            return f"{name}: {e}"
-        return text if len(text) <= TOOL_CHARS else text[:TOOL_CHARS] + "\n... (cut)"
+        arguments = {k: v for k, v in (arguments or {}).items() if not k.startswith("_")}
+        if self.on_call:
+            self.on_call(name, arguments)
+        method = getattr(self, f"a{name}", None) if name in ASYNC_TOOLS else getattr(self, name, None)
+        if name.startswith("_") or name in NOT_TOOLS or not callable(method):
+            text = f"There is no tool {name!r}."
+        else:
+            try:
+                text = method(**arguments)
+                if inspect.isawaitable(text):
+                    text = await text
+            except TypeError as e:
+                text = f"{name}: {e}"
+        text = text if len(text) <= TOOL_CHARS else text[:TOOL_CHARS] + "\n... (cut)"
+        if self.ended:
+            self.ending = str(arguments.get("reason") or arguments.get("question") or "")
+        if self.on_result:
+            self.on_result(name, text)
+        return text
 
     # ------------------------------------------------------------ the draft
     def write(self, program: str = "") -> str:
@@ -535,6 +593,9 @@ class Workbench:
         return "\n".join(lines)
 
     def plan(self, parts: list | None = None, split: bool = False, reason: str = "") -> str:
+        return asyncio.run(self.aplan(parts, split, reason))
+
+    async def aplan(self, parts: list | None = None, split: bool = False, reason: str = "") -> str:
         split = split is True or str(split).lower() == "true"
         given, wrong = arguments.validate(arguments.Part, parts or [], "part")
         if wrong:
@@ -549,7 +610,7 @@ class Workbench:
         if split:
             if len(given) < 2:
                 return "Not planned: a split has at least 2 parts; with one, plan with split false."
-            return self.decompose(given, "", reason)
+            return await self.adecompose(given, "", reason)
         self.planned = True
         if len(given) > 1:
             self.todo([{"text": f"{p['name']}: {' '.join(p['description'].split())}", "status": "pending"}
@@ -560,6 +621,10 @@ class Workbench:
 
     def decompose(self, subproblems: list | None = None, code: str = "", reason: str = "",
                   split_program: bool = False) -> str:
+        return asyncio.run(self.adecompose(subproblems, code, reason, split_program))
+
+    async def adecompose(self, subproblems: list | None = None, code: str = "", reason: str = "",
+                         split_program: bool = False) -> str:
         node = self.node
         if not self.can_split:
             return "This node cannot be split (too deep, or decomposition is off): write its program."
@@ -634,21 +699,25 @@ class Workbench:
             lines.append("This node's code was not recorded" + (": a subproblem it may apply was not written" if
                          rejected else "") + ":\n" + "\n".join(f"- {p}" for p in code_wrong)
                          + "\nWrite it (write) once the subproblems are solved.")
-        return "\n".join(lines + [self._solve(child, "") for child in children] + [self._standing()])
+        return "\n".join(lines + [await self._solve(child, "") for child in children] + [self._standing()])
 
     def subproblem(self, name: str = "", note: str = "") -> str:
+        return asyncio.run(self.asubproblem(name, note))
+
+    async def asubproblem(self, name: str = "", note: str = "") -> str:
         child = next((c for c in self.node.children if c.path.name == str(name).strip()), None)
         if child is None:
             return (f"There is no subproblem {name!r}: they are "
                     f"{', '.join(c.path.name for c in self.node.children) or '(none)'}.")
         written = [line for line in ex.write_counterexamples(self.node) if line.startswith(child.template_name)]
         head = "".join(f"Written into it: {line}\n" for line in written)
-        return head + self._solve(child, str(note)) + "\n" + self._standing()
+        return head + await self._solve(child, str(note)) + "\n" + self._standing()
 
-    def _solve(self, child: Node, note: str) -> str:
+    async def _solve(self, child: Node, note: str) -> str:
         if self.run_child is None:
             return f"{child.template_name}: to be solved in a session of its own."
-        return self.run_child(child, note)
+        said = self.run_child(child, note)
+        return await said if inspect.isawaitable(said) else said
 
     def _standing(self) -> str:
         node = self.node

@@ -1,24 +1,29 @@
-"""The LLM: an Ollama server (its native API), or an OpenAI-compatible endpoint (vLLM, llama.cpp, OpenRouter, ...),
-asked turn by turn to call tools (native tool calls: `turn`, with the calls of a message in `tool_calls_of` and
-their results added by `tool_result`).
+"""The LLM, through Pydantic AI: an Ollama server (its OpenAI-compatible API), or any OpenAI-compatible endpoint
+(vLLM, llama.cpp, OpenRouter, ...). A session asks it turn by turn (`Client.turn`): one request of the model, streamed
+(tiger watches it: the deadline, a budget on reasoning, an answer that loops), then the tools it calls, run by
+Pydantic AI on the session's Workbench (tiger/tools.py).
 
 Settings, from the environment or a .env file (the one in the current folder or above it, as for the rest of the
 repository; TIGER_* first, then the names the rest of the repository uses):
 
-    TIGER_PROVIDER / PROVIDER                     ollama (its native API, where the context size can be set), or
-                                                  openai (any OpenAI-compatible endpoint with tool calls)
+    TIGER_PROVIDER / PROVIDER                     ollama, or openai (any OpenAI-compatible endpoint with tool calls)
     TIGER_MODEL / MODEL_NAME                      the model (default gpt-oss:20b)
     TIGER_OLLAMA_URL / TIGER_BASE_URL / PROVIDER_BASE_URL
                                                   the server: Ollama's without /v1 (default http://localhost:11434),
                                                   an OpenAI-compatible one with it (https://host/v1)
     TIGER_OLLAMA_KEY / TIGER_API_KEY / PROVIDER_API_KEY
                                                   sent as a Bearer key, when the server wants one
-    TIGER_THINK / THINK                           reasoning: true, false, low, medium, high (default: the model's);
-                                                  on openai, low/medium/high is sent as reasoning_effort
+    TIGER_THINK / THINK                           reasoning: true, false, low, medium, high (default: the model's),
+                                                  sent as reasoning_effort (false: none on Ollama, low elsewhere)
     TIGER_TEMPERATURE / TEMPERATURE               (default 0.6)
-    TIGER_TOP_P / TOP_P, TIGER_TOP_K / TOP_K      (default: the model's)
-    TIGER_NUM_CTX / NUM_CTX                       context window in tokens (default 65536)
+    TIGER_TOP_P / TOP_P, TIGER_TOP_K / TOP_K      (default: the model's; top_k is not read by Ollama's /v1)
+    TIGER_NUM_CTX / NUM_CTX                       the context window in tokens, for compaction, when the server does
+                                                  not have the model loaded (default 65536): Ollama's OpenAI-compatible
+                                                  API cannot set it, the server does (OLLAMA_CONTEXT_LENGTH), and the
+                                                  context it has the model loaded with is the window
     TIGER_MAX_TOKENS / MAX_TOKENS                 tokens of an answer, reasoning included (default 32768; 0: no cap)
+    TIGER_THINK_TOKENS / THINK_TOKENS             reasoning with no text and no tool call past this is cut, and asked
+                                                  again without reasoning (default 8000; 0: no budget)
     TIGER_LLM_TIMEOUT / LLM_TIMEOUT               seconds for an answer (default 900)
     TIGER_SEED / SEED                             (default: none)
     TIGER_PRESENCE_PENALTY / PRESENCE_PENALTY     against repetition (default: the model's); an answer caught
@@ -29,11 +34,20 @@ import json
 import os
 import time
 from dataclasses import dataclass, field
+from functools import cached_property
 from typing import Callable
 
 import httpx
 import yaml
 from dotenv import find_dotenv, load_dotenv
+
+from pydantic_ai import Agent
+from pydantic_ai.exceptions import AgentRunError, ModelAPIError, UnexpectedModelBehavior, UserError
+from pydantic_ai.messages import (ModelMessage, ModelMessagesTypeAdapter, ModelRequest, ModelResponse,
+                                  PartDeltaEvent, PartStartEvent, TextPart, TextPartDelta, ThinkingPart,
+                                  ThinkingPartDelta, ToolCallPart, ToolCallPartDelta, ToolReturnPart)
+from pydantic_ai.models import Model
+from pydantic_ai.settings import ModelSettings
 
 
 def _env(*names: str, default: str = "") -> str:
@@ -71,21 +85,18 @@ class Cut(LLMError):
         self.window = window
 
 
-LIMIT_CHECK = 50  # tokens between two checks of the deadline and of the budget on reasoning
-CUT_REMINDER = ("<system-reminder>\nYour last answer reasoned until it was cut, without calling a tool. Do not work out "
-                "the whole program first: call a tool now (write a first draft, or run a part), and let the results "
-                "show what to change.\n</system-reminder>")
-
-
 class Repeating(LLMError):
     """The answer was caught repeating the same line: a loop it would not leave before the token cap."""
 
 
+LIMIT_CHECK = 50  # stream events between two checks of the deadline and of the budget on reasoning
+LOOP_CHECK = 200  # stream events between two looks for a loop
+CUT_REMINDER = ("<system-reminder>\nYour last answer reasoned until it was cut, without calling a tool. Do not work out "
+                "the whole program first: call a tool now (write a first draft, or run a part), and let the results "
+                "show what to change.\n</system-reminder>")
 LOOP_LINES = 6  # the same line this many times among the last 12 lines: a loop
-LOOP_CHECK = 200  # look every this many tokens
-
-
 LOOP_TAIL, LOOP_SPAN, LOOP_TIMES = 200, 4000, 3  # or: the last 200 characters 3 times in the last 4000
+PENALTY = 1.5  # the presence penalty of an answer asked again because it looped
 
 
 def repeating(text: str) -> str:
@@ -145,25 +156,8 @@ class Settings:
 
 MIN_CONTEXT = 16384  # a context loaded on the server smaller than this is not adopted (TIGER_NUM_CTX decides)
 
-
-@dataclass
-class Conversation:
-    """The messages of a session, kept to be saved (conversations/ of the node)."""
-    messages: list[dict] = field(default_factory=list)
-    calls: list[dict] = field(default_factory=list)  # per call: tokens, seconds
-
-    def dump(self) -> dict:
-        return {"messages": self.messages, "calls": self.calls}
-
-    def save(self, path, ended: str = "") -> None:
-        """As YAML, for a human to read: each prompt, reasoning or program as a block, as it was. ended: how the
-        session ended ('' while it runs, or when it was killed)."""
-        path.write_text(to_yaml({"ended": ended, "calls": self.calls, "messages": self.messages}))
-
-    @classmethod
-    def load(cls, path) -> "Conversation":
-        data = load_conversation(path)
-        return cls(messages=list(data.get("messages") or []), calls=list(data.get("calls") or []))
+# ------------------------------------------------------------------------------------------- conversations
+FORMAT = 2  # conversations saved as Pydantic AI messages (1, before: the server's own messages, not resumable)
 
 
 class _Readable(yaml.SafeDumper):
@@ -189,40 +183,97 @@ CONVERSATION_SUFFIXES = (".yaml", ".json")  # .json: those saved before
 
 
 def load_conversation(path) -> dict:
-    """A saved conversation ({"calls", "messages"}), YAML or (older) JSON."""
+    """A saved conversation as it is in its file ({"ended", "calls", "messages", ...}), YAML or (older) JSON."""
     text = path.read_text()
     return (json.loads(text) if path.suffix == ".json" else yaml.safe_load(text)) or {}
 
 
+@dataclass
+class Conversation:
+    """The messages of a session (Pydantic AI's), kept to be saved in conversations/ of the node, and to go on with.
+    system: the instructions it was asked with. stopped: the answers stopped before they ended (cut, looping, out of
+    time), kept for the record and never sent."""
+    messages: list[ModelMessage] = field(default_factory=list)
+    calls: list[dict] = field(default_factory=list)  # per call: tokens, seconds, why it ended
+    system: str = ""
+    stopped: list[dict] = field(default_factory=list)
+
+    def save(self, path, ended: str = "") -> None:
+        """As YAML, for a human to read: each prompt, reasoning or program as a block, as it was. ended: how the
+        session ended ('' while it runs, or when it was killed)."""
+        path.write_text(to_yaml({"format": FORMAT, "ended": ended, "calls": self.calls, "system": self.system,
+                                 "stopped": self.stopped,
+                                 "messages": ModelMessagesTypeAdapter.dump_python(self.messages, mode="json",
+                                                                                exclude_none=True)}))
+
+    @classmethod
+    def load(cls, path) -> "Conversation":
+        data = load_conversation(path)
+        if data.get("format") != FORMAT:
+            raise LLMError(f"{path.name} was saved by an older tiger: a new session starts from the folder instead")
+        return cls(messages=list(ModelMessagesTypeAdapter.validate_python(data.get("messages") or [])),
+                   calls=list(data.get("calls") or []), system=str(data.get("system") or ""),
+                   stopped=list(data.get("stopped") or []))
+
+    def pending_calls(self) -> list[ToolCallPart]:
+        """The tool calls of the last answer that have no result yet (a session stopped between them)."""
+        if not self.messages or not isinstance(self.messages[-1], ModelResponse):
+            return []
+        return [p for p in self.messages[-1].parts if isinstance(p, ToolCallPart)]
+
+    def close_calls(self, text: str) -> int:
+        """Each tool call left without a result gets text as its result: the conversation can go on."""
+        calls = self.pending_calls()
+        if calls:
+            self.messages.append(ModelRequest(parts=[ToolReturnPart(c.tool_name, text, tool_call_id=c.tool_call_id)
+                                                     for c in calls]))
+        return len(calls)
+
+    def last_text(self) -> str:
+        """The text of the last answer of the model."""
+        last = next((m for m in reversed(self.messages) if isinstance(m, ModelResponse)), None)
+        return "".join(p.content for p in last.parts if isinstance(p, TextPart)) if last else ""
+
+
+def as_message(response: ModelResponse) -> dict:
+    """An answer of the model in a few words: its text, reasoning and tool calls (for the display)."""
+    return {"content": "".join(p.content for p in response.parts if isinstance(p, TextPart)),
+            "thinking": "".join(p.content for p in response.parts if isinstance(p, ThinkingPart)),
+            "tool_calls": [{"name": p.tool_name, "arguments": p.args_as_dict()} for p in response.parts
+                           if isinstance(p, ToolCallPart)]}
+
+
+def tool_calls_in(saved: dict) -> list[str]:
+    """The names of the tools a saved conversation called, in order (either format: Pydantic AI's parts, or the
+    server's tool_calls of the conversations saved before)."""
+    found = []
+    for message in saved.get("messages") or []:
+        for part in message.get("parts") or []:
+            if part.get("part_kind") == "tool-call":
+                found.append(str(part.get("tool_name", "")))
+        for call in message.get("tool_calls") or []:
+            found.append(str((call.get("function") or {}).get("name", "")))
+    return found
+
+
+# ------------------------------------------------------------------------------------------- the client
 Progress = Callable[[str, str, int, float], None]  # while the answer comes: (kind, piece, tokens, seconds), kind
 # "thinking" or "text", each piece as it is streamed (tiger.display shows them)
 
 
 @dataclass
-class ToolCall:
-    name: str
-    arguments: dict
-    id: str = ""
+class Turn:
+    """A turn: the model's answer, and whether it ended the run with text (no tool call)."""
+    response: ModelResponse
+    text_only: bool
 
-
-def tool_calls_of(message: dict) -> list[ToolCall]:
-    """The tool calls of a message (either provider's form: arguments as an object, or as a JSON string)."""
-    found = []
-    for i, call in enumerate(message.get("tool_calls") or []):
-        function = call.get("function") or {}
-        arguments = function.get("arguments") or {}
-        if isinstance(arguments, str):
-            try:
-                arguments = json.loads(arguments) if arguments.strip() else {}
-            except json.JSONDecodeError:
-                arguments = {"_unparsed": arguments}
-        found.append(ToolCall(str(function.get("name", "")), arguments if isinstance(arguments, dict) else {},
-                              str(call.get("id") or i)))
-    return found
+    @property
+    def calls(self) -> list[ToolCallPart]:
+        return [p for p in self.response.parts if isinstance(p, ToolCallPart)]
 
 
 class Client:
-    """What every server does: a turn of a conversation with tools, asked again once when it loops."""
+    """The model of the settings (a Pydantic AI model) and what tiger asks of the server around it."""
 
     def __init__(self, settings: Settings):
         self.settings = settings
@@ -232,77 +283,88 @@ class Client:
     def headers(self) -> dict:
         return {"Authorization": f"Bearer {self.settings.key}"} if self.settings.key else {}
 
+    @property
+    def ollama(self) -> bool:
+        return self.settings.provider != "openai"
+
+    @cached_property
+    def model(self) -> Model:
+        """The Pydantic AI model: Ollama through its OpenAI-compatible API (/v1), or another such endpoint."""
+        s = self.settings
+        if self.ollama:
+            from pydantic_ai.models.ollama import OllamaModel
+            from pydantic_ai.providers.ollama import OllamaProvider
+            return OllamaModel(s.model, provider=OllamaProvider(base_url=f"{s.url}/v1", api_key=s.key or "ollama"))
+        from pydantic_ai.models.openai import OpenAIChatModel
+        from pydantic_ai.providers.openai import OpenAIProvider
+        return OpenAIChatModel(s.model, provider=OpenAIProvider(base_url=s.url, api_key=s.key or "none"))
+
+    def model_settings(self, penalty: float | None = None, think=None, calls: int = 0) -> ModelSettings:
+        """The settings of one request: penalty and think, when asked again; the seed changes with each call."""
+        s = self.settings
+        found: ModelSettings = {"temperature": s.temperature, "timeout": s.timeout}
+        extra = {}  # in the body as they are: what Ollama's /v1 (and vLLM) read, whatever the model's profile says
+        if s.top_p is not None:
+            found["top_p"] = s.top_p
+        if s.top_k is not None:
+            extra["top_k"] = s.top_k  # vLLM's; Ollama's /v1 has no top_k (the model's own applies)
+        if s.max_tokens > 0:
+            found["max_tokens"] = s.max_tokens
+        if s.seed is not None:
+            found["seed"] = s.seed + calls
+        if penalty is not None or s.presence_penalty is not None:
+            found["presence_penalty"] = penalty if penalty is not None else s.presence_penalty
+        think = s.think if think is None else think
+        if isinstance(think, str):
+            extra["reasoning_effort"] = think
+        elif think is False:  # Ollama: no reasoning; elsewhere the least an OpenAI-compatible endpoint takes
+            extra["reasoning_effort"] = "none" if self.ollama else "low"
+        elif think is True and self.ollama:
+            extra["reasoning_effort"] = "medium"  # on: Ollama's level for gpt-oss, and true for the others
+        if extra:
+            found["extra_body"] = extra
+        return found
+
+    def tool_result(self, name: str, text: str) -> None:
+        """What a tool gave, as the session hands it to the model (a hook: a scripted model records it)."""
+
+    # ------------------------------------------------------------ the server
     def check(self) -> str:
-        raise NotImplementedError
-
-    def _chat(self, conversation: "Conversation", progress: "Progress | None", penalty: float | None = None,
-              tools: list[dict] | None = None, think=None) -> dict:
-        raise NotImplementedError
-
-    def turn(self, conversation: "Conversation", text: str | None, tools: list[dict],
-             progress: "Progress | None" = None, system: str | None = None) -> dict:
-        """One turn with tools: text (when given) as a user message, then the model's message (content, maybe
-        tool calls: tool_calls_of), added to the conversation and returned. A turn caught repeating itself is asked
-        again once, with a penalty against repetition; one cut at the cap on an answer (it reasoned and never acted),
-        once, with a reminder to act and no reasoning. The stopped answer stays in the conversation, not sent."""
-        if system is not None and not conversation.messages:
-            conversation.messages.append({"role": "system", "content": system})
-        if text is not None:
-            conversation.messages.append({"role": "user", "content": text})
-        penalty, think, retried = None, None, False
-        while True:
+        """'' when the server answers and has the model; else what is wrong."""
+        s = self.settings
+        if s.provider not in ("ollama", "openai"):
+            return (f"PROVIDER={s.provider}: tiger speaks to TIGER_PROVIDER=ollama or TIGER_PROVIDER=openai (an "
+                    "OpenAI-compatible endpoint)")
+        if self.ollama:
+            if s.url.endswith("/v1"):
+                return (f"{s.url} is an OpenAI-compatible endpoint: tiger needs the Ollama server's URL, without /v1 "
+                        "(TIGER_OLLAMA_URL or PROVIDER_BASE_URL)")
             try:
-                message = self._chat(conversation, progress, penalty, tools, think)
-            except Repeating:
-                if retried:
-                    raise
-                retried, penalty = True, 1.5
-                continue
-            except Cut as e:
-                if retried or e.window:
-                    raise
-                conversation.messages[-1]["stopped"] = "cut"
-                conversation.messages.append({"role": "user", "content": CUT_REMINDER})
-                retried, think = True, False
-                continue
-            conversation.messages.append(message)
-            return message
+                response = httpx.get(f"{s.url}/api/tags", headers=self.headers, timeout=10)
+                response.raise_for_status()
+            except httpx.HTTPError as e:
+                return f"the Ollama server at {s.url} does not answer: {e}"
+            names = {m["name"] for m in response.json().get("models", [])}
+            if s.model not in names and f"{s.model}:latest" not in names:
+                return f"the server at {s.url} has no model {s.model}"
+            self.adopt_context()
+            return ""
+        if not s.url.rstrip("/").endswith("/v1"):
+            return f"{s.url}: an OpenAI-compatible endpoint is given with its /v1 (TIGER_BASE_URL or PROVIDER_BASE_URL)"
+        try:
+            response = httpx.get(f"{s.url}/models", headers=self.headers, timeout=10)
+            response.raise_for_status()
+        except httpx.HTTPError as e:
+            return f"the server at {s.url} does not answer: {e}"
+        names = {m.get("id") for m in response.json().get("data", [])}
+        if names and s.model not in names:
+            return f"the server at {s.url} has no model {s.model}"
+        return ""
 
-
-    def tool_result(self, conversation: "Conversation", call: "ToolCall", text: str) -> None:
-        """The result of a tool call, as the next message (Ollama: by the tool's name)."""
-        conversation.messages.append({"role": "tool", "content": text, "tool_name": call.name})
-
-    def _stopped(self, conversation: "Conversation", start: float, tokens: int, content: list[str],
-                 thinking: list[str], penalty, acting: bool = False) -> None:
-        """Every LOOP_CHECK tokens: a loop it would not leave is stopped (Repeating). Past the deadline, the answer is
-        stopped (TimeUp); reasoning past the budget (think_tokens) with no text and no tool call yet, cut (Cut)."""
-        if tokens % LIMIT_CHECK == 0:
-            def stop(reason: str) -> None:
-                conversation.calls.append({"model": self.settings.model, "tokens": tokens, "done_reason": reason,
-                                           "seconds": round(time.monotonic() - start, 1)})
-                conversation.messages.append({"role": "assistant", "content": "".join(content),
-                                              "thinking": "".join(thinking)})
-            if self.deadline is not None and time.monotonic() > self.deadline:
-                stop("time")
-                conversation.messages[-1]["stopped"] = "time"
-                raise TimeUp(f"the session's time ran out while the model answered ({tokens} tokens)")
-            budget = self.settings.think_tokens
-            if budget and tokens >= budget and not acting and not "".join(content).strip():
-                stop("reasoning")
-                raise Cut(f"the answer reasoned {tokens} tokens without acting: it reached the budget on reasoning "
-                          f"({budget} tokens, TIGER_THINK_TOKENS)")
-        if tokens % LOOP_CHECK == 0 and (line := repeating("".join(thinking) + "".join(content))):
-            conversation.calls.append({"model": self.settings.model, "seconds": round(time.monotonic() - start, 1),
-                                       "tokens": tokens, "done_reason": "repeating", "presence_penalty": penalty})
-            conversation.messages.append({"role": "assistant", "content": "".join(content),
-                                          "thinking": "".join(thinking), "stopped": "repeating"})
-            raise Repeating(f"the model repeats itself after {tokens} tokens: {line[:120]}")
-
-
-class Ollama(Client):
     def capabilities(self) -> list[str]:
-        """What the server says the model can do (completion, tools, thinking, ...); [] when it does not say."""
+        """What an Ollama server says the model can do (completion, tools, thinking, ...); [] when it does not say."""
+        if not self.ollama:
+            return []
         try:
             response = httpx.post(f"{self.settings.url}/api/show", json={"model": self.settings.model},
                                   headers=self.headers, timeout=10)
@@ -311,28 +373,10 @@ class Ollama(Client):
         except (httpx.HTTPError, ValueError):
             return []
 
-    def check(self) -> str:
-        """'' when the server answers and has the model; else what is wrong."""
-        if self.settings.provider != "ollama":
-            return (f"PROVIDER={self.settings.provider}: this client speaks to an Ollama server; tiger speaks to "
-                    "TIGER_PROVIDER=ollama or TIGER_PROVIDER=openai (an OpenAI-compatible endpoint)")
-        if self.settings.url.endswith("/v1"):
-            return (f"{self.settings.url} is an OpenAI-compatible endpoint: tiger needs the Ollama server's URL, "
-                    "without /v1 (TIGER_OLLAMA_URL or PROVIDER_BASE_URL)")
-        try:
-            response = httpx.get(f"{self.settings.url}/api/tags", headers=self.headers, timeout=10)
-            response.raise_for_status()
-        except httpx.HTTPError as e:
-            return f"the Ollama server at {self.settings.url} does not answer: {e}"
-        names = {m["name"] for m in response.json().get("models", [])}
-        model = self.settings.model
-        if model not in names and f"{model}:latest" not in names:
-            return f"the server at {self.settings.url} has no model {model}"
-        self.adopt_context()
-        return ""
-
     def loaded_context(self) -> int:
-        """The context the server has the model loaded with (0: not loaded)."""
+        """The context an Ollama server has the model loaded with (0: not loaded, or not Ollama)."""
+        if not self.ollama:
+            return 0
         try:
             response = httpx.get(f"{self.settings.url}/api/ps", headers=self.headers, timeout=10)
             response.raise_for_status()
@@ -344,204 +388,128 @@ class Ollama(Client):
                      if m.get("name") in (model, f"{model}:latest") or m.get("model") in (model, f"{model}:latest")), 0)
 
     def adopt_context(self) -> None:
-        """Without TIGER_NUM_CTX, tiger asks for the context the model is loaded with: a request with another one
-        makes Ollama load the model again, and its cache of the conversation is lost (each turn, when another
-        client, as Claude Code, uses the model at the same time)."""
+        """The window is the context the server has the model loaded with, when it has it loaded: its OpenAI-compatible
+        API cannot ask for another (OLLAMA_CONTEXT_LENGTH decides), and compaction must come before it is reached.
+        Without the model loaded, TIGER_NUM_CTX (or 65536) stands for it."""
         loaded = self.loaded_context()
-        if not self.settings.num_ctx_given and loaded >= MIN_CONTEXT:
+        if loaded >= MIN_CONTEXT or (loaded and self.settings.num_ctx_given):
             self.settings.num_ctx = loaded
 
-    def _chat(self, conversation: Conversation, progress: Progress | None, penalty: float | None = None,
-              tools: list[dict] | None = None, think=None) -> dict:
+    # ------------------------------------------------------------ a turn
+    async def turn(self, agent: Agent, conversation: Conversation, text: str | None, deps,
+                   progress: Progress | None = None, answered: Callable[[dict], None] | None = None) -> Turn:
+        """One turn: text (when given) as a user message, the model's answer (streamed: progress), then the tools it
+        calls, run on deps; the conversation gets them all. answered gets the answer before its tools run. An answer
+        caught looping is asked again once, with a penalty against repetition; one that reasoned until it was cut
+        (at the cap, or past the budget on reasoning, with no tool call), once, without reasoning and with a
+        reminder to act. A stopped answer is kept in conversation.stopped, never sent."""
+        penalty, think, retried = None, None, False
+        while True:
+            try:
+                return await self._turn(agent, conversation, text, deps, progress, answered, penalty, think)
+            except Repeating:
+                if retried:
+                    raise
+                retried, penalty = True, PENALTY
+            except Cut as e:
+                if retried or e.window:
+                    raise
+                retried, think = True, False
+                text = "\n\n".join(x for x in (text, CUT_REMINDER) if x)
+
+    async def _turn(self, agent: Agent, conversation: Conversation, text: str | None, deps, progress, answered,
+                    penalty, think) -> Turn:
         s = self.settings
-        options = {"temperature": s.temperature, "num_ctx": s.num_ctx}
-        if s.top_p is not None:
-            options["top_p"] = s.top_p
-        if s.top_k is not None:
-            options["top_k"] = s.top_k
-        if penalty is not None or s.presence_penalty is not None:
-            options["presence_penalty"] = penalty if penalty is not None else s.presence_penalty
-        if s.max_tokens > 0:
-            options["num_predict"] = s.max_tokens
-        if s.seed is not None:
-            options["seed"] = s.seed + len(conversation.calls)
-        body = {"model": s.model, "messages": [_sent(m) for m in conversation.messages if "stopped" not in m],
-                "stream": True, "options": options}
-        if tools:
-            body["tools"] = tools
-        think = s.think if think is None else think
-        if think is not None:
-            body["think"] = think
+        if text is None and (not conversation.messages or isinstance(conversation.messages[-1], ModelResponse)):
+            text = "Go on."  # nothing for the model to answer: the conversation ended with its own answer
+        settings = self.model_settings(penalty, think, len(conversation.calls))
         start = time.monotonic()
-        content, thinking, tokens, last, calls = [], [], 0, {}, []
+        content, thinking, tokens, acting = [], [], 0, False
+
+        def stop(reason: str) -> None:
+            conversation.calls.append({"model": s.model, "tokens": tokens, "done_reason": reason,
+                                       "seconds": round(time.monotonic() - start, 1), "presence_penalty": penalty})
+            conversation.stopped.append({"stopped": reason, "content": "".join(content),
+                                         "thinking": "".join(thinking)})
         try:
-            with httpx.stream("POST", f"{s.url}/api/chat", json=body, headers=self.headers,
-                              timeout=httpx.Timeout(s.timeout, connect=10)) as response:
-                if response.status_code != 200:
-                    response.read()
-                    raise LLMError(f"Ollama answered {response.status_code}: {response.text[:300]}")
-                for line in response.iter_lines():
-                    if not line:
-                        continue
-                    part = json.loads(line)
-                    if "error" in part:
-                        raise LLMError(f"Ollama: {part['error']}")
-                    message = part.get("message", {})
-                    content.append(message.get("content", ""))
-                    thinking.append(message.get("thinking", ""))
-                    calls += message.get("tool_calls") or []
-                    tokens += 1
-                    if progress:
-                        piece = message.get("content") or ""
-                        kind, piece = ("text", piece) if piece else ("thinking", message.get("thinking") or "")
-                        progress(kind, piece, tokens, time.monotonic() - start)
-                    if time.monotonic() - start > s.timeout:
-                        raise LLMError(f"no answer within {s.timeout:g}s")
-                    self._stopped(conversation, start, tokens, content, thinking, options.get("presence_penalty"),
-                                  bool(calls))
-                    last = part
-        except httpx.HTTPError as e:
-            raise LLMError(f"the Ollama server at {s.url}: {e}") from None
-        conversation.calls.append({"model": s.model, "seconds": round(time.monotonic() - start, 1),
-                                   "prompt_tokens": last.get("prompt_eval_count"), "tokens": last.get("eval_count"),
-                                   # the time spent on the prompt: small when the server reused its cache of the
-                                   # conversation so far (the same prefix), large when it read it all again
-                                   "prompt_seconds": round((last.get("prompt_eval_duration") or 0) / 1e9, 2),
-                                   # the time spent loading the model: not 0 when it was loaded again (another
-                                   # context size, another model, or unloaded after keep_alive)
-                                   "load_seconds": round((last.get("load_duration") or 0) / 1e9, 2),
-                                   "done_reason": last.get("done_reason"), "think": think})
-        message = {"role": "assistant", "content": "".join(content)}
-        if any(thinking):
-            message["thinking"] = "".join(thinking)
-        if calls:
-            message["tool_calls"] = calls
-        if last.get("done_reason") == "length":  # cut: asking again would most likely be cut again
-            conversation.messages.append(message)
-            used = (last.get("prompt_eval_count") or 0) + (last.get("eval_count") or 0)
-            limit = (f"the context window ({s.num_ctx} tokens, TIGER_NUM_CTX)" if used >= s.num_ctx
-                     else f"the cap on an answer ({s.max_tokens} tokens, TIGER_MAX_TOKENS)")
-            raise Cut(f"the answer was cut after {last.get('eval_count')} tokens"
-                      f"{' of reasoning' if not ''.join(content) else ''}: it reached {limit}", window=used >= s.num_ctx)
-        return message
-
-
-class OpenAI(Client):
-    """An OpenAI-compatible endpoint (/v1/chat/completions, streamed), with tool calls."""
-
-    def check(self) -> str:
-        if not self.settings.url.rstrip("/").endswith("/v1"):
-            return (f"{self.settings.url}: an OpenAI-compatible endpoint is given with its /v1 "
-                    "(TIGER_BASE_URL or PROVIDER_BASE_URL)")
-        try:
-            response = httpx.get(f"{self.settings.url}/models", headers=self.headers, timeout=10)
-            response.raise_for_status()
-        except httpx.HTTPError as e:
-            return f"the server at {self.settings.url} does not answer: {e}"
-        names = {m.get("id") for m in response.json().get("data", [])}
-        if names and self.settings.model not in names:
-            return f"the server at {self.settings.url} has no model {self.settings.model}"
-        return ""
-
-    def body(self, conversation: "Conversation", penalty: float | None, tools: list[dict] | None = None,
-             think=None) -> dict:
-        s = self.settings
-        body = {"model": s.model, "messages": [_sent_openai(m) for m in conversation.messages if "stopped" not in m],
-                "stream": True, "stream_options": {"include_usage": True}, "temperature": s.temperature}
-        if tools:
-            body["tools"] = tools
-        if s.top_p is not None:
-            body["top_p"] = s.top_p
-        if s.max_tokens > 0:
-            body["max_tokens"] = s.max_tokens
-        if s.seed is not None:
-            body["seed"] = s.seed + len(conversation.calls)
-        if penalty is not None or s.presence_penalty is not None:
-            body["presence_penalty"] = penalty if penalty is not None else s.presence_penalty
-        think = s.think if think is None else think
-        if isinstance(think, str):
-            body["reasoning_effort"] = think
-        elif think is False:
-            body["reasoning_effort"] = "low"  # the least an OpenAI-compatible endpoint takes
-        return body
-
-    def tool_result(self, conversation: "Conversation", call: ToolCall, text: str) -> None:
-        conversation.messages.append({"role": "tool", "tool_call_id": call.id, "content": text,
-                                      "tool_name": call.name})  # the name is kept for the record, not sent
-
-    def _chat(self, conversation: "Conversation", progress: "Progress | None", penalty: float | None = None,
-              tools: list[dict] | None = None, think=None) -> dict:
-        s = self.settings
-        body = self.body(conversation, penalty, tools, think)
-        start = time.monotonic()
-        content, thinking, tokens, finish, usage, calls = [], [], 0, None, {}, {}
-        try:
-            with httpx.stream("POST", f"{s.url}/chat/completions", json=body, headers=self.headers,
-                              timeout=httpx.Timeout(s.timeout, connect=10)) as response:
-                if response.status_code != 200:
-                    response.read()
-                    raise LLMError(f"the server answered {response.status_code}: {response.text[:300]}")
-                for line in response.iter_lines():
-                    if not line.startswith("data:"):
-                        continue
-                    data = line[5:].strip()
-                    if data == "[DONE]":
-                        break
-                    part = json.loads(data)
-                    if "error" in part:
-                        raise LLMError(f"the server: {part['error']}")
-                    usage = part.get("usage") or usage
-                    for choice in part.get("choices", []):
-                        delta = choice.get("delta", {})
-                        content.append(delta.get("content") or "")
-                        thinking.append(delta.get("reasoning_content") or delta.get("reasoning") or "")
-                        for piece in delta.get("tool_calls") or []:  # streamed in pieces, by index
-                            call = calls.setdefault(piece.get("index", len(calls)), {
-                                "id": "", "type": "function", "function": {"name": "", "arguments": ""}})
-                            call["id"] = piece.get("id") or call["id"]
-                            function = piece.get("function") or {}
-                            call["function"]["name"] += function.get("name") or ""
-                            call["function"]["arguments"] += function.get("arguments") or ""
-                        finish = choice.get("finish_reason") or finish
+            async with agent.iter(text, message_history=conversation.messages, deps=deps,
+                                  model_settings=settings) as run:
+                node = run.next_node
+                while not Agent.is_model_request_node(node):
+                    node = await run.next(node)
+                async with node.stream(run.ctx) as events:
+                    async for event in events:
+                        kind, piece = _piece(event)
+                        if kind == "tool":
+                            acting = True
+                        elif kind:
+                            (content if kind == "text" else thinking).append(piece)
                         tokens += 1
-                    if progress:
-                        kind, piece = ("text", content[-1]) if content and content[-1] else (
-                            "thinking", thinking[-1] if thinking else "")
-                        progress(kind, piece, tokens, time.monotonic() - start)
-                    if time.monotonic() - start > s.timeout:
-                        raise LLMError(f"no answer within {s.timeout:g}s")
-                    self._stopped(conversation, start, tokens, content, thinking, body.get("presence_penalty"),
-                                  bool(calls))
-        except httpx.HTTPError as e:
+                        if progress and kind in ("text", "thinking"):
+                            progress(kind, piece, tokens, time.monotonic() - start)
+                        if time.monotonic() - start > s.timeout:
+                            raise LLMError(f"no answer within {s.timeout:g}s")
+                        if tokens % LIMIT_CHECK == 0:
+                            if self.deadline is not None and time.monotonic() > self.deadline:
+                                stop("time")
+                                raise TimeUp(f"the session's time ran out while the model answered ({tokens} tokens)")
+                            budget = s.think_tokens
+                            if budget and tokens >= budget and not acting and not "".join(content).strip():
+                                stop("reasoning")
+                                raise Cut(f"the answer reasoned {tokens} tokens without acting: it reached the budget "
+                                          f"on reasoning ({budget} tokens, TIGER_THINK_TOKENS)")
+                        if tokens % LOOP_CHECK == 0 and (line := repeating("".join(thinking) + "".join(content))):
+                            stop("repeating")
+                            raise Repeating(f"the model repeats itself after {tokens} tokens: {line[:120]}")
+                tools_node = await run.next(node)
+                response = tools_node.model_response
+                usage = response.usage
+                conversation.calls.append({"model": s.model, "seconds": round(time.monotonic() - start, 1),
+                                           "prompt_tokens": usage.input_tokens, "tokens": usage.output_tokens,
+                                           "done_reason": response.finish_reason,
+                                           "think": (settings.get("extra_body") or {}).get("reasoning_effort")})
+                if response.finish_reason == "length":  # cut: asking again would most likely be cut again
+                    used = (usage.input_tokens or 0) + (usage.output_tokens or 0)
+                    window = used >= s.num_ctx
+                    conversation.stopped.append({"stopped": "cut", **as_message(response)})
+                    limit = (f"the context window ({s.num_ctx} tokens, TIGER_NUM_CTX)" if window
+                             else f"the cap on an answer ({s.max_tokens} tokens, TIGER_MAX_TOKENS)")
+                    raise Cut(f"the answer was cut after {usage.output_tokens} tokens"
+                              f"{'' if as_message(response)['content'] else ' of reasoning'}: it reached {limit}",
+                              window=window)
+                if answered:
+                    answered(as_message(response))
+                after = await run.next(tools_node)
+                messages = list(run.all_messages())
+                if Agent.is_model_request_node(after):  # the results of the tools: the next turn sends them
+                    messages.append(after.request)
+                conversation.messages = messages
+                return Turn(response, text_only=Agent.is_end_node(after))
+        except (ModelAPIError, UnexpectedModelBehavior, UserError, AgentRunError) as e:
             raise LLMError(f"the server at {s.url}: {e}") from None
-        conversation.calls.append({"model": s.model, "seconds": round(time.monotonic() - start, 1),
-                                   "prompt_tokens": usage.get("prompt_tokens"), "tokens": usage.get("completion_tokens"),
-                                   "done_reason": finish, "think": s.think})
-        message = {"role": "assistant", "content": "".join(content)}
-        if any(thinking):
-            message["thinking"] = "".join(thinking)
-        if calls:
-            message["tool_calls"] = [calls[i] for i in sorted(calls)]
-        if finish == "length":
-            conversation.messages.append(message)
-            raise Cut(f"the answer was cut after {usage.get('completion_tokens', tokens)} tokens: it reached the cap "
-                      f"on an answer ({s.max_tokens} tokens, TIGER_MAX_TOKENS) or the context window")
-        return message
+
+
+def _piece(event) -> tuple[str, str]:
+    """What a stream event adds: ("text" or "thinking", the piece), ("tool", "") for a tool call, ("", "")."""
+    if isinstance(event, PartStartEvent):
+        part = event.part
+        if isinstance(part, TextPart):
+            return "text", part.content
+        if isinstance(part, ThinkingPart):
+            return "thinking", part.content
+        if isinstance(part, ToolCallPart):
+            return "tool", ""
+    elif isinstance(event, PartDeltaEvent):
+        delta = event.delta
+        if isinstance(delta, TextPartDelta):
+            return "text", delta.content_delta
+        if isinstance(delta, ThinkingPartDelta):
+            return "thinking", delta.content_delta or ""
+        if isinstance(delta, ToolCallPartDelta):
+            return "tool", ""
+    return "", ""
 
 
 def client(settings: Settings) -> Client:
-    """The client of the provider of settings (TIGER_PROVIDER): Ollama's native API, or OpenAI-compatible."""
-    return OpenAI(settings) if settings.provider == "openai" else Ollama(settings)
-
-
-def _sent(message: dict) -> dict:
-    """A message as sent: earlier reasoning is not sent back."""
-    return {k: v for k, v in message.items() if k not in ("thinking", "stopped")}
-
-
-def _sent_openai(message: dict) -> dict:
-    """The same, for an OpenAI-compatible endpoint: a tool result goes by its call's id, not by the tool's name."""
-    sent = _sent(message)
-    if sent.get("role") == "tool":
-        sent.pop("tool_name", None)
-    return sent
+    """The client of settings (TIGER_PROVIDER: ollama or openai)."""
+    return Client(settings)

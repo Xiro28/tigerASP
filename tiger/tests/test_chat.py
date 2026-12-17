@@ -35,7 +35,7 @@ def test_text_ends_the_turn_and_the_next_message_goes_on(tmp_path):
     model = Tools("I would guess one successor per node. Shall I write it?",
                   [("write", {"program": LOOSE})],
                   "It accepts too much: the second example fails.",
-                  [("edit", {"old_text": LOOSE.strip(), "new_text": GOOD.strip()}), ("submit", {"reason": "ok"}),
+                  [("edit", {"old_text": LOOSE.strip(), "new_text": GOOD.strip()}),
                    ("done", {"reason": "both pass"})],
                   "The second rule keeps one edge into each node.")
     report = Session(model, turns=5).chat(node, user("what is your plan?", "yes", "fix it", "why the second rule?"))
@@ -44,13 +44,14 @@ def test_text_ends_the_turn_and_the_next_message_goes_on(tmp_path):
     first = model.questions[0]
     assert "You work with the user in a chat" in first and first.rstrip().endswith("what is your plan?")
     assert model.questions[1:] == ["yes", "fix it", "why the second rule?"]  # no reminder to call a tool
-    said = [m["content"] for m in conversation(node) if m["role"] == "assistant" and m.get("content")]
+    said = [p["content"] for m in conversation(node) if m["kind"] == "response" for p in m["parts"]
+            if p["part_kind"] == "text"]
     assert said[-1] == "The second rule keeps one edge into each node."
 
 
 def test_done_gives_the_turn_back_and_the_chat_ends_done(tmp_path):
     node = guess(tmp_path)
-    model = Tools([("write", {"program": GOOD}), ("submit", {"reason": "ok"}), ("done", {"reason": "both pass"})])
+    model = Tools([("write", {"program": GOOD}), ("done", {"reason": "both pass"})])
     report = Session(model, turns=5).chat(node, user(""))
     assert report.ended == "done" and report.reason == "both pass"
     assert model.questions[0].rstrip().endswith("</system-reminder>")  # an empty message: the opening alone

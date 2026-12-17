@@ -225,7 +225,7 @@ def tree_nodes(root: Node) -> list[Node]:
 def measure(run: Run, root: Node) -> None:
     """What the tree holds at the end: its status, scores, size, attempts and LLM calls."""
     from tiger import tree
-    from tiger.llm import CONVERSATION_SUFFIXES, load_conversation, tool_calls_of
+    from tiger.llm import CONVERSATION_SUFFIXES, load_conversation, tool_calls_in
     run.status = "accepted" if tree.accepted(root) else checks.status(root)  # accepted: fails only examples the
     # model kept against a solution that passes every example of the human
     outcomes = checks.check_all(root)
@@ -257,9 +257,8 @@ def measure(run: Run, root: Node) -> None:
                 run.prompt_tokens += call.get("prompt_tokens") or 0
                 run.tokens += call.get("tokens") or 0
                 run.llm_seconds += call.get("seconds") or 0
-            for message in saved.get("messages", []):  # its tool calls (check, run, submit, ...)
-                for call in tool_calls_of(message):
-                    run.tools[call.name] = run.tools.get(call.name, 0) + 1
+            for name in tool_calls_in(saved):  # its tool calls (write, run, done, ...)
+                run.tools[name] = run.tools.get(name, 0) + 1
 
 
 @contextmanager

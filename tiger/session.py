@@ -6,18 +6,26 @@ The node's folder stays the source of truth: a session starts from what the fold
 new session goes on where an earlier one stopped, and a human may change the folder in between.
 """
 
+import asyncio
+import json
 import os
-from collections.abc import Callable
+import signal
+import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from pydantic_ai import Agent
+from pydantic_ai.messages import (ModelRequest, RetryPromptPart, TextPart, ToolCallPart, ToolReturnPart,
+                                  UserPromptPart)
+
 from tiger import attempts, checks, context, memory, skills, tree
 from tiger.display import Display
-from tiger.llm import (CONVERSATION_SUFFIXES, Conversation, Cut, LLMError, Ollama, TimeUp, load_conversation,
-                       tool_calls_of)
+from tiger.llm import CONVERSATION_SUFFIXES, Client, Conversation, Cut, LLMError, TimeUp, as_message, load_conversation
 from tiger.node import Node
-from tiger.tools import DRAFT, EXAMPLE_TOOLS, TODO, Workbench, reminder, saved_draft, scratch, todo_items, todo_text
+from tiger.tools import (DRAFT, EXAMPLE_TOOLS, TODO, Workbench, reminder, saved_draft, scratch, todo_items, todo_text,
+                         toolset)
 
 TURNS = 40  # answers of the model in one session, at most
 DEPTH = 4  # sessions inside sessions (subproblems of subproblems), at most
@@ -102,7 +110,7 @@ def last_conversation(root: Node) -> Path | None:
 
 
 class Session:
-    def __init__(self, llm: Ollama | None, display: Display | None = None, turns: int = 0, depth: int = DEPTH,
+    def __init__(self, llm: Client | None, display: Display | None = None, turns: int = 0, depth: int = DEPTH,
                  deadline: float | None = None, resume: Path | None = None, decompose: str = ""):
         self.llm = llm
         self.decompose = decompose_mode(decompose)  # auto, always or never (DECOMPOSE)
@@ -136,19 +144,14 @@ class Session:
                    and p.name[:3].isdigit()] if folder.exists() else []
         return f"conversations/{max(numbers, default=0) + 1:03d}-session.yaml"
 
-    def _close_calls(self, conversation: Conversation) -> None:
-        """A conversation stopped between a model's tool calls and their results: each call left gets a result."""
-        last = max((i for i, m in enumerate(conversation.messages) if m.get("role") == "assistant"), default=None)
-        if last is None:
-            return
-        answered = sum(1 for m in conversation.messages[last + 1:] if m.get("role") == "tool")
-        for call in tool_calls_of(conversation.messages[last])[answered:]:
-            self.llm.tool_result(conversation, call, "Not done: the session was stopped before this call.")
-
     def run(self, node: Node, hint: str = "", level: int = 0, by: str = "the user", task: str = "solve") -> Report:
         """A session on node: its subproblems that are not settled first (each in a session of its own), then the
         node itself, unless it is solved already (and no hint or task asks for more) or waits for a human. task:
         solve, or decompose (tiger decompose: the session splits the node, solved or not)."""
+        return asyncio.run(self.arun(node, hint, level, by, task))
+
+    async def arun(self, node: Node, hint: str = "", level: int = 0, by: str = "the user",
+                   task: str = "solve") -> Report:
         start = time.monotonic()
         report = Report(node)
         if waiting := tree.waiting_in(node):
@@ -157,7 +160,7 @@ class Session:
             return report
         if level < self.depth and not self.late():
             for child in [c for c in node.children if not tree.settled(c)]:
-                done = self.run(child, level=level + 1)
+                done = await self.arun(child, level=level + 1)
                 report.children.append(done)
                 if done.ended in ("ask", "waiting", "error", "minutes"):
                     report.ended, report.reason = "waiting", done.outcome()
@@ -166,7 +169,7 @@ class Session:
         if tree.settled(node) and not hint and task == "solve":
             report.ended, report.reason = "done", "already solved"
         else:
-            self.session(node, hint, report, level, by, task=task)
+            await self.session(node, hint, report, level, by, task=task)
         report.lines += tree.share(node)
         report.seconds = time.monotonic() - start
         return report
@@ -175,7 +178,7 @@ class Session:
         """A session that writes examples for node from its text (tiger examples): no program, no subproblems."""
         start = time.monotonic()
         report = Report(node)
-        self.session(node, hint, report, 0, "the user", task="examples", count=count)
+        asyncio.run(self.session(node, hint, report, 0, "the user", task="examples", count=count))
         report.seconds = time.monotonic() - start
         return report
 
@@ -185,46 +188,65 @@ class Session:
         tool, or calls done or ask; the turns count from each message of the user."""
         start = time.monotonic()
         report = Report(node)
-        self.session(node, "", report, 0, "the user", listen=listen)
+        asyncio.run(self.session(node, "", report, 0, "the user", listen=listen))
         report.seconds = time.monotonic() - start
         return report
 
-    def session(self, node: Node, hint: str, report: Report, level: int, by: str, task: str = "solve",
-                count: int = 0, listen: Callable[[], str | None] | None = None) -> None:
+    def agent(self, system: str, tools: bool = True) -> Agent:
+        """The Pydantic AI agent of a session: the model, the instructions, and the tools on its Workbench."""
+        return Agent(self.llm.model, deps_type=Workbench, instructions=system, output_type=str, retries=RETRIES,
+                     toolsets=[toolset()] if tools else [])
+
+    def _opened(self, node: Node, folder: Path, report: Report) -> tuple[str, Conversation, bool]:
+        """The conversation of the session: the one to go on with (--resume), when it is this node's, else a new one."""
+        if self.resume is not None and self.resume.parent == folder:
+            file, self.resume = self.resume, None
+            try:
+                conversation = Conversation.load(file)
+            except (LLMError, ValueError) as e:
+                self.note(f"{file.name} cannot be resumed ({e}): a new session starts")
+                report.lines.append(f"not resumed: {e}")
+            else:
+                if conversation.close_calls("Not done: the session was stopped before this call."):
+                    self.note("the calls the session was stopped before are answered as not done")
+                return f"conversations/{file.name}", conversation, True
+        return self.conversation_file(node), Conversation(), False
+
+    async def session(self, node: Node, hint: str, report: Report, level: int, by: str, task: str = "solve",
+                      count: int = 0, listen: Callable[[], str | None] | None = None) -> None:
         folder = scratch(node)
-        resumed = self.resume is not None and self.resume.parent == folder
-        if resumed:
-            name, conversation, self.resume = f"conversations/{self.resume.name}", Conversation.load(self.resume), None
-            self._close_calls(conversation)
-        else:
-            name, conversation = self.conversation_file(node), Conversation()
+        name, conversation, resumed = self._opened(node, folder, report)
         report.conversation = name
         self.display.session(node, level, name, ("chat " if listen else "") + ("stopped" if resumed else ""))
 
-        def child_session(child: Node, note: str) -> str:
+        async def child_session(child: Node, note: str) -> str:
             if level + 1 > self.depth:
                 return f"{child.template_name}: not solved (too deep: a human may run tiger solve on it)."
-            done = self.run(child, note, level + 1, by=f"the session on the parent, {node.template_name}")
+            done = await self.arun(child, note, level + 1, by=f"the session on the parent, {node.template_name}")
             report.children.append(done)
             return done.outcome()
 
+        def told(name: str, text: str) -> None:
+            self.display.result(name, text)
+            self.llm.tool_result(name, text)
+
+        only = EXAMPLE_TOOLS if task == "examples" else None
         bench = Workbench(node, model=self.llm.settings.model if self.llm else "", conversation=name,
-                          run_child=child_session, task=task)
+                          run_child=child_session, task=task, only=only, on_call=self.display.call, on_result=told)
         bench.can_split = ((self.decompose != "never" or task == "decompose") and level < self.depth
                            and task != "examples")  # a session asked to decompose splits whatever the mode
         bench.must_split = bench.can_split and (task == "decompose" or (self.decompose == "always" and level == 0))
         fresh = node.solution is None and not node.children and not saved_draft(node).strip()
         bench.plan_first = bench.can_split and fresh and task != "examples" and not resumed
-        system = context.prompt("system", turns=str(self.turns),
-                                decomposition=DECOMPOSITION if bench.can_split else "")
-        only = EXAMPLE_TOOLS if task == "examples" else None
+        conversation.system = context.prompt("system", turns=str(self.turns),
+                                             decomposition=DECOMPOSITION if bench.can_split else "")
+        agent = self.agent(conversation.system)
         if task == "examples" and not resumed:
             text = context.prompt("examples", context=context.describe(node), skills=skills.listing(),
                                   memory=memory.section(node), hint=context.hint_text(hint, by),
                                   count=f"Write at most {count} new examples." if count else "")
         else:
             text = self.opening(node, bench, hint, by, STOPPED if resumed else "")
-        tools = bench.offered(only)
         if listen is not None:
             text = text + "\n" + reminder(CHAT)
         over = listen is not None  # chat: the turn is the user's (first: their message joins the opening)
@@ -234,10 +256,10 @@ class Session:
                 if over:  # chat: the model waits for the user
                     over = False
                     conversation.save(node.path / name)
-                    said = listen()
+                    said = _listening(listen)
                     while said is not None and said.strip() == "/compact":
-                        conversation, name = self.compact(node, conversation, name, bench, report)
-                        said = listen()
+                        conversation, name = await self.compact(node, conversation, name, bench, report)
+                        said = _listening(listen)
                     if said is None:  # the user leaves
                         report.ended = report.ended or "stopped"
                         break
@@ -262,16 +284,16 @@ class Session:
                 self.display.turn(used, self.turns, (last.get("prompt_tokens") or 0) + (last.get("tokens") or 0))
                 try:
                     try:
-                        message = self.llm.turn(conversation, text, tools, self.display.stream, system=system)
+                        turn = await self.llm.turn(agent, conversation, text, bench, self.display.stream,
+                                                   self.display.answer)
                     except Cut as e:
                         if not e.window:
                             raise
-                        conversation, name = self.compact(node, conversation, name, bench, report)
-                        message = self.llm.turn(conversation, None, tools, self.display.stream)
-                    self.display.answer(message)
+                        conversation, name = await self.compact(node, conversation, name, bench, report)
+                        turn = await self.llm.turn(agent, conversation, text, bench, self.display.stream,
+                                                   self.display.answer)
                     text = None
-                    calls = tool_calls_of(message)
-                    if not calls:  # an answer with no tool call: the model is finished, lost its way, or talks
+                    if not turn.calls:  # an answer with no tool call: the model is finished, lost its way, or talks
                         if listen is not None:  # to the user, who answers (as in Claude Code)
                             over = True
                             continue
@@ -279,29 +301,18 @@ class Session:
                         text = reminder("No tool was called. Go on with the tools: change the draft until it "
                                         "passes every example, then call done; ask when only a human can decide.")
                         continue
-                    ending = None
-                    for call in calls:
-                        self.display.call(call.name, call.arguments)
-                        result = bench.call(call.name, call.arguments)
-                        self.display.result(call.name, result)
-                        self.llm.tool_result(conversation, call, result)
-                        if bench.ended:  # done or ask: the calls after it are not made
-                            ending = call
-                            break
-                except KeyboardInterrupt:
+                except (KeyboardInterrupt, asyncio.CancelledError) as e:
                     if listen is None:
                         raise
-                    self._close_calls(conversation)  # the calls not made get a result: the conversation goes on
+                    if isinstance(e, asyncio.CancelledError) and (task_now := asyncio.current_task()):
+                        task_now.uncancel()  # Ctrl-C in a chat: the turn stops, the chat goes on
+                    conversation.close_calls("Not done: the user stopped the session before this call.")
                     text = None
                     self.note("interrupted: say what to do")
                     over = True
                     continue
-                now = bench.offered(only)  # a decomposition adds the subproblem tool; a plan made removes plan
-                if [t["function"]["name"] for t in now] != [t["function"]["name"] for t in tools]:
-                    tools = now
                 if bench.ended:
-                    report.ended = bench.ended
-                    report.reason = str(ending.arguments.get("reason") or ending.arguments.get("question", ""))
+                    report.ended, report.reason = bench.ended, bench.ending
                     if listen is None:
                         break
                     bench.ended = ""  # in a chat, done and ask give the turn to the user
@@ -312,15 +323,12 @@ class Session:
                                     "draft is kept for the next session.")
                 conversation.save(node.path / name)  # at each turn: a session killed can go on (--resume)
                 if self.full(conversation):  # before the window is reached, as Claude Code compacts
-                    if text is not None:  # the reminder goes into the new conversation instead
-                        conversation.messages.append({"role": "user", "content": text})
-                        text = None
-                    conversation, name = self.compact(node, conversation, name, bench, report)
+                    conversation, name = await self.compact(node, conversation, name, bench, report)
         except TimeUp:
             report.ended = "minutes"
         except LLMError as e:
             report.ended, report.reason = "error", str(e)
-        except KeyboardInterrupt:
+        except (KeyboardInterrupt, asyncio.CancelledError):
             report.ended = "stopped"
             raise
         finally:
@@ -374,57 +382,76 @@ class Session:
         used = (last.get("prompt_tokens") or 0) + (last.get("tokens") or 0)
         return bool(settings and settings.num_ctx) and used >= COMPACT_AT * settings.num_ctx
 
-    def compact(self, node: Node, conversation: Conversation, name: str, bench: Workbench,
-                report: Report) -> tuple[Conversation, str]:
+    async def compact(self, node: Node, conversation: Conversation, name: str, bench: Workbench,
+                      report: Report) -> tuple[Conversation, str]:
         """The conversation summarized by the model, as Claude Code compacts: the old one is saved as it was (ended
-        "compacted"), and the session goes on in a new conversation (the next file) that starts with the node as it
-        is now and the summary. The draft and the to-do list are kept as they are."""
+        "compacted", with the summary), and the session goes on in a new conversation (the next file) that starts with
+        the node as it is now and the summary. The draft and the to-do list are kept as they are."""
         self.note("compacting the conversation: the model summarizes it")
-        for m in conversation.messages:
-            if m.get("role") == "assistant" and not m.get("content") and not m.get("tool_calls"):
-                m.setdefault("stopped", "empty")  # a cut answer: not sent to the summary
-        brief = Conversation(messages=[_trimmed(m) for m in conversation.messages if "stopped" not in m])
-        answer = self.llm.turn(brief, context.prompt("compact"), [], self.display.stream)
-        summary = (answer.get("content") or "").strip() or (answer.get("thinking") or "").strip()[-3000:]
+        brief = Conversation(system=conversation.system)
+        prompt = "The conversation so far:\n\n" + transcript(conversation.messages) + "\n\n" + context.prompt("compact")
+        await self.llm.turn(self.agent(conversation.system, tools=False), brief, prompt, None, self.display.stream)
+        last = as_message(brief.messages[-1]) if brief.messages else {}
+        summary = (last.get("content") or "").strip() or (last.get("thinking") or "").strip()[-3000:]
         conversation.calls += brief.calls
-        conversation.messages.append({"role": "user", "content": "(compacted)", "stopped": "compacted",
-                                      "summary": summary})
+        conversation.stopped.append({"stopped": "compacted", "summary": summary})
         conversation.save(node.path / name, "compacted")
         report.compactions += 1
         went_on = (f"The conversation went on too long for the context window, and was compacted: the earlier one "
                    f"is {name}. Your summary of it:\n\n{summary}\n\nThe draft is as it was; its results now:")
-        fresh = Conversation(messages=[conversation.messages[0],
-                                       {"role": "user", "content": self.opening(node, bench, went_on=went_on)}])
         name = self.conversation_file(node)
         bench.conversation = name
+        fresh = Conversation(messages=[ModelRequest(parts=[UserPromptPart(self.opening(node, bench, went_on=went_on))])],
+                             system=conversation.system)
         fresh.save(node.path / name)
         return fresh, name
 
     def compact_file(self, file: Path) -> Path:
         """`tiger compact`: the conversation in file compacted, so that --resume goes on from its summary."""
         node = Node(file.parent.parent)
-        report = Report(node)
         conversation = Conversation.load(file)
-        self._close_calls(conversation)
-        _, name = self.compact(node, conversation, f"conversations/{file.name}", Workbench(node), report)
+        conversation.close_calls("Not done: the session was stopped before this call.")
+        _, name = asyncio.run(self.compact(node, conversation, f"conversations/{file.name}", Workbench(node),
+                                           Report(node)))
         return node.path / name
 
 
 TRIMMED = 1500  # characters of a long text in the conversation sent to be summarized
+RETRIES = 1000  # a tool call the model gets wrong (no such tool, arguments that are not JSON) is said so, and the
+# session goes on: its turns, not Pydantic AI's retries, bound it
 
 
 def _cut(text: str) -> str:
     return text if len(text) <= TRIMMED else text[:TRIMMED // 2] + "\n... (cut) ...\n" + text[-TRIMMED // 2:]
 
 
-def _trimmed(message: dict) -> dict:
-    """A message as sent to be summarized: long texts cut in the middle, so that a full conversation still fits."""
-    found = {k: v for k, v in message.items() if k != "thinking"}
-    if isinstance(found.get("content"), str) and message.get("role") != "system":
-        found["content"] = _cut(found["content"])
-    if found.get("tool_calls"):
-        found["tool_calls"] = [{**c, "function": {**c.get("function", {}), "arguments": {
-            k: _cut(v) if isinstance(v, str) else v for k, v in (c.get("function", {}).get("arguments") or {}).items()}
-            if isinstance(c.get("function", {}).get("arguments"), dict) else c.get("function", {}).get("arguments")}}
-            for c in found["tool_calls"]]
-    return found
+def transcript(messages: list) -> str:
+    """The conversation as text to be summarized: no reasoning, long texts cut in the middle, so that a full
+    conversation still fits."""
+    lines = []
+    for message in messages:
+        for part in message.parts:
+            if isinstance(part, UserPromptPart):
+                lines.append(f"[user]\n{_cut(str(part.content))}")
+            elif isinstance(part, ToolReturnPart):
+                lines.append(f"[result of {part.tool_name}]\n{_cut(str(part.content))}")
+            elif isinstance(part, RetryPromptPart):
+                lines.append(f"[tool error]\n{_cut(part.model_response())}")
+            elif isinstance(part, TextPart) and part.content.strip():
+                lines.append(f"[you]\n{_cut(part.content)}")
+            elif isinstance(part, ToolCallPart):
+                arguments = {k: _cut(v) if isinstance(v, str) else v for k, v in part.args_as_dict().items()}
+                lines.append(f"[you call {part.tool_name}]\n{json.dumps(arguments, ensure_ascii=False)}")
+    return "\n\n".join(lines)
+
+
+def _listening(listen: Callable[[], str | None]) -> str | None:
+    """The user's next message, read with Ctrl-C as Python has it (asyncio's handler only cancels the task)."""
+    if threading.current_thread() is not threading.main_thread():
+        return listen()
+    before = signal.getsignal(signal.SIGINT)
+    signal.signal(signal.SIGINT, signal.default_int_handler)
+    try:
+        return listen()
+    finally:
+        signal.signal(signal.SIGINT, before)

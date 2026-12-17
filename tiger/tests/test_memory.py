@@ -30,16 +30,13 @@ class Counted(Tools):
         self.used = used
         self.settings = Settings(model="scripted", url="", num_ctx=window)
 
-    def turn(self, conversation, text, tools, progress=None, system=None):
+    async def turn(self, agent, conversation, text, deps, progress=None, answered=None):
         if self.turns and self.turns[0] is Cut:
             self.turns.pop(0)
-            if text is not None:
-                conversation.messages.append({"role": "user", "content": text})
-            conversation.messages.append({"role": "assistant", "content": "", "thinking": "long"})
             raise Cut("cut by the window", window=True)
-        message = super().turn(conversation, text, tools, progress, system)
-        conversation.calls.append({"prompt_tokens": self.used, "tokens": 5})
-        return message
+        turn = await super().turn(agent, conversation, text, deps, progress, answered)
+        conversation.calls[-1].update(prompt_tokens=self.used, tokens=5)
+        return turn
 
 
 def test_the_todo_list_is_kept_with_the_node(guess):
@@ -60,7 +57,7 @@ def test_the_todo_list_is_kept_with_the_node(guess):
 
 def test_done_removes_the_todo_list(guess):
     Workbench(guess).todo([{"text": "all", "status": "pending"}])
-    llm = Tools([("write", {"program": GOOD}), ("submit", {"reason": "r"})], [("done", {"reason": "ok"})])
+    llm = Tools([("write", {"program": GOOD})], [("done", {"reason": "ok"})])
     assert Session(llm, turns=3).run(guess).ended == "done" and not (guess.path / TODO).exists()
 
 
@@ -83,16 +80,16 @@ def test_the_memory_of_the_tree_is_in_every_session(tmp_path):
 
 def test_a_conversation_near_the_window_is_compacted(guess):
     llm = Counted([("write", {"program": LOOSE})], "Tried a free choice: too loose.",
-                  [("edit", {"old_text": LOOSE.strip(), "new_text": GOOD.strip()}), ("submit", {"reason": "r"})],
+                  [("edit", {"old_text": LOOSE.strip(), "new_text": GOOD.strip()})],
                   "Fixed with the counts.", [("done", {"reason": "ok"})], used=800, window=1000)
     report = Session(llm, turns=6).run(guess)  # each call uses 80% of the window: compacted after each turn
     assert report.ended == "done" and report.compactions == 2 and report.turns == 3
     assert report.conversation == "conversations/003-session.yaml"
     first = load_conversation(guess.path / "conversations" / "001-session.yaml")
-    assert first["ended"] == "compacted" and first["messages"][-1]["summary"] == "Tried a free choice: too loose."
+    assert first["ended"] == "compacted" and first["stopped"][-1]["summary"] == "Tried a free choice: too loose."
     second = load_conversation(guess.path / "conversations" / "002-session.yaml")
-    opening = second["messages"][1]["content"]
-    assert [m["role"] for m in second["messages"][:2]] == ["system", "user"] and "# Node guess (the root of the tree)" in opening
+    opening = second["messages"][0]["parts"][0]["content"]
+    assert second["system"] and "# Node guess (the root of the tree)" in opening
     assert "was compacted: the earlier one is conversations/001-session.yaml" in opening
     assert "Your summary of it:\n\nTried a free choice: too loose." in opening and "1 of 2 examples pass" in opening
     assert "The conversation is too long for the context window" in llm.questions[1]
@@ -100,7 +97,7 @@ def test_a_conversation_near_the_window_is_compacted(guess):
 
 def test_an_answer_cut_by_the_window_compacts_and_goes_on(guess):
     llm = Counted([("write", {"program": LOOSE})], Cut, "Wrote a loose choice.",
-                  [("edit", {"old_text": LOOSE.strip(), "new_text": GOOD.strip()}), ("submit", {"reason": "r"})],
+                  [("edit", {"old_text": LOOSE.strip(), "new_text": GOOD.strip()})],
                   [("done", {"reason": "ok"})])
     report = Session(llm, turns=5).run(guess)
     assert report.ended == "done" and report.compactions == 1
@@ -116,7 +113,7 @@ def test_compact_a_stopped_conversation_then_resume(guess, monkeypatch):
     assert "compacted conversations/001-session.yaml into conversations/002-session.yaml" in out
     found = last_conversation(guess)
     assert found.name == "002-session.yaml"
-    llm.turns = [[("edit", {"old_text": LOOSE.strip(), "new_text": GOOD.strip()}), ("submit", {"reason": "r"})],
+    llm.turns = [[("edit", {"old_text": LOOSE.strip(), "new_text": GOOD.strip()})],
                  [("done", {"reason": "ok"})]]
     assert Session(llm, turns=3, resume=found).run(guess).ended == "done"
-    assert "Your summary of it:\n\nWrote a loose choice" in load_conversation(found)["messages"][1]["content"]
+    assert "Your summary of it:\n\nWrote a loose choice" in load_conversation(found)["messages"][0]["parts"][0]["content"]
