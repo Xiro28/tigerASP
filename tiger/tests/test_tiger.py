@@ -65,13 +65,6 @@ def test_open_and_decomposed(tmp_path):
     assert part.template_name == "tiger/part" and deep.template_name == "tiger/part/deep"
 
 
-def test_promote_to_library(tree):
-    templates.promote(Node(tree.path / "sub" / "connected"), "connected_from_min")
-    assert ("lib/connected_from_min", "The chosen edges are connected") in templates.available(tree)
-    tree.write_solution('__apply_template__("tiger/guess").\n__apply_template__("lib/connected_from_min").\n')
-    assert checks.status(tree) == "solved"
-
-
 def test_timeout():
     assert asp.solve("p(X) :- X = 1..100000000.", timeout=0.5).status == "TIMEOUT"
 
@@ -96,14 +89,14 @@ def test_a_worse_attempt_does_not_replace_the_solution(tree):
     good = tree.solution
     attempts.sync(tree)
     worse = attempts.record(tree, '__apply_template__("tiger/guess").\n#show cycle/2.\n', "refine",
-                            reason="no connectivity", parent=1, conversation="conversations/001-refine.json")
-    assert (worse.number, worse.passed, worse.info["from"]) == (2, 1, 1)
+                            reason="no connectivity", conversation="conversations/001-refine.json")
+    assert (worse.number, worse.passed) == (2, 1) and "from" not in worse.info
     assert tree.solution == good and attempts.current(tree).number == 1
     assert worse.info["conversation"] == "conversations/001-refine.json"
     assert "not kept as the solution" in tree.attempts and "- square: fail" in tree.attempts
     assert [o.status for o in worse.outcomes].count("fail") == 2
 
-    same = attempts.record(tree, good + "% the same, again\n", "refine", parent=2)
+    same = attempts.record(tree, good + "% the same, again\n", "refine")
     assert tree.solution.endswith("% the same, again\n")  # as good as the best: the latest wins
     attempts.restore(tree, 2)
     assert attempts.current(tree).number == 2 and same.number == 3
@@ -185,9 +178,6 @@ def test_template_edge_cases(tree, tmp_path):
     guess.write_solution(guess.solution + "ok :- node(1).\n:- not ok.\n")  # a helper of arity 0
     assert "__ok :- node(1)." in templates.template_of(guess)
     assert templates._doc("no documentation here") == ""
-    tree.library.mkdir()
-    (tree.library / "plain.lp").write_text('__template__("lib/plain").\na :- b.\n__end__.\n')
-    assert ("lib/plain", "") in templates.available(tree)
     bare = init(tmp_path / "bare", "Bare", [], [])
     with pytest.raises(ValueError, match="has no solution.lp: it cannot be a template"):
         templates.template_of(bare)
@@ -246,7 +236,7 @@ def test_the_predicate_of_an_atom():
 
 def hide(root: Node, *patterns: str) -> Node:
     """The root, read again, with these templates hidden."""
-    text = (root.path / "problem.md").read_text()
+    text = re.sub(r"^hide_templates:.*\n", "", (root.path / "problem.md").read_text(), flags=re.M)  # the demo's own
     (root.path / "problem.md").write_text(text.replace("---\n", f"---\nhide_templates: {list(patterns)}\n", 1))
     return Node(root.path)
 
@@ -318,12 +308,20 @@ def test_an_expectation_says_its_count():
     assert _meaning("contains: [a]\n") == _meaning(": [") == _meaning("- a") == ""
 
 
-def test_the_catalogue_shows_the_best_matches_and_the_tree():
+def test_the_catalogue_is_an_index_by_topic_and_find_templates_searches():
     from tiger import context
-    text = context.catalogue(Node(Path(__file__).parents[1] / "demo" / "nonogram"))
-    assert "@dumbo/runs in line" in text and "@dumbo/transpose grid" in text  # the problem's words: line, row, column
+    nonogram = Node(Path(__file__).parents[1] / "demo" / "nonogram")
+    text = context.catalogue(nonogram)
+    assert "dumbo-asp, grids:\n" in text and "@dumbo/transpose grid" in text and "@dumbo/cycle detection" in text
+    assert "@dumbo/runs in line" not in text  # hidden in the demo: it is sub/line/runs
     assert '"tiger/line"' in text and '"tiger/line/runs"' in text  # the subproblems of the tree
-    assert "@dumbo/collect arguments" not in text and len(text) < context.CATALOGUE_CHARS + 1500
+    assert "@dumbo/collect arguments" not in text and "debug" not in text  # utilities and debugging: not parts
+    found = context.find_templates(nonogram, "no cycle among the chosen edges")
+    assert found.splitlines()[1].startswith("- @dumbo/cycle detection")
+    assert "@dumbo/runs in line" not in context.find_templates(nonogram, "runs in a line")  # hidden
+    assert '"tiger/line/runs"' in context.find_templates(nonogram, "runs")
+    assert "Give some words" in context.find_templates(nonogram, "  ")
+    assert "No template matches" in context.find_templates(nonogram, "zzzz qqqq")
 
 
 def test_a_subproblem_sees_its_siblings(tmp_path):
@@ -358,12 +356,11 @@ def test_an_all_of_single_atoms_is_a_warning(tree):
     assert any("2 answer sets of one atom each" in i.text for i in lint.lint(tree))
 
 
-def test_the_history_is_past_and_ends_with_the_results_now(tree):
+def test_the_prompt_gives_the_results_now_not_the_log(tree):
     from tiger import context
     tree.log("## Attempt 9: decompose, 0/3 passed\n- two_loops: error (it has no solution.lp yet)\n")
     text = context.describe(tree)
-    assert "Each entry as it was then" in text and "run now: these are the current ones" in text
-    assert text.rstrip().endswith("(the subproblems it applies may have been solved since the last entry).")
+    assert "run now: these are the current ones" in text and "Attempt 9" not in text
 
 
 def test_prompts_may_be_replaced_file_by_file(tmp_path, monkeypatch):

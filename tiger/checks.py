@@ -24,6 +24,7 @@ constraints, #minimize), "answer set" means optimal answer set everywhere: an ex
 rejected one may be an answer set that is not optimal, models/all/brave/cautious/never count optimal ones only.
 """
 
+import os
 import re
 import shlex
 import subprocess
@@ -293,8 +294,8 @@ class _Run:
         wanted = "" if output is None else forcing(output, self.outputs)
         timeout = min(self.timeout, DIAGNOSE_TIMEOUT)
 
-        def possible(kept: list[str], extra: str = "") -> bool | None:
-            text = "\n".join(rules + kept) + "\n" + self.facts + "\n" + wanted + extra
+        def possible(kept: list[str]) -> bool | None:
+            text = "\n".join(rules + kept) + "\n" + self.facts + "\n" + wanted
             result = asp.solve(text, 1, timeout, OPTN)
             return {"SAT": True, "UNSAT": False}.get(result.status)
 
@@ -509,10 +510,33 @@ def check_all(node: Node, timeout: float | None = None, code: str | None = None,
         program = expand(node, code)
     except Exception as e:
         return [Outcome(e_.name, ERROR, f"template expansion: {e}") for e_ in examples]
-    return [check(node, e, program, timeout) for e in examples]
+    from tiger import lint  # lint imports this module
+    if lint.unbounded_recursion(code):  # its grounding cannot end: no need to wait the whole timeout
+        timeout = min(timeout or ENDLESS_TIMEOUT, ENDLESS_TIMEOUT)
+    if len(examples) < 2 or PARALLEL < 2:
+        return [check(node, e, program, timeout) for e in examples]
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(min(PARALLEL, len(examples))) as pool:  # each clingo call is a process of its own
+        return list(pool.map(lambda e: check(node, e, program, timeout), examples))
+
+
+ENDLESS_TIMEOUT = 3.0  # seconds per example, for a program with a recursion whose numbers grow without bound
+
+# examples checked at once: an edit whose examples all time out waits one timeout, not one per example
+PARALLEL = int(os.environ.get("TIGER_PARALLEL") or min(4, os.cpu_count() or 1))
 
 
 ERROR_LINE = re.compile(r"<(block|string)>:(\d+):")  # where clingo, or dumbo-asp's parser, locates an error
+
+
+FENCE = re.compile(r"^```[a-z]*\n(.*?)\n```$", re.S)
+
+
+def clean_code(text: str) -> str:
+    """A program as the model gives it: without a Markdown fence around it, ending with a newline."""
+    text = text.strip()
+    match = FENCE.match(text)
+    return (match.group(1) if match else text).strip() + "\n"
 
 
 def quoted(messages: str, program: str, expanded: str | None = None) -> list[str]:
@@ -536,6 +560,10 @@ HINTS = [
     (re.compile(r"\([^()]*[<>=][^()]*;[^()]*\)"), "a rule body is a conjunction: `(A ; B)` is not a disjunction there; "
      "write one rule per case"),
     (re.compile(r"=<|=>"), "clingo writes `<=` and `>=`: `=<` and `=>` are syntax errors"),
+    (re.compile(r"//|\bdiv\b"), "integer division in clingo is `/` (`(R-1)/K`); `//` and `div` are syntax errors; "
+     "the remainder is `\\`"),
+    (re.compile(r"#(count|sum|min|max)\s*(\[|\{[^}]*\|)"), "an aggregate is `#count { T1,...,Tn : conditions }`, its "
+     "elements separated by `;`: no `|`, no square brackets"),
     (re.compile(r"^line \d+: (?!.*:-)[A-Z]\w*\s*=\s*#(count|sum|min|max)\b"), "`N = #count { ... }.` defines nothing: "
      "with no head it is a constraint, with N unsafe. Give the value a predicate, "
      "`total(N) :- N = #count { X : item(X) }.`, and use `total(N)` where it is needed"),

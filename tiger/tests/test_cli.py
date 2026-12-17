@@ -1,5 +1,6 @@
 """The commands, through typer's runner; the agent's with a scripted LLM; the pytest plugin, in this process."""
 
+import re
 import shutil
 from pathlib import Path
 
@@ -8,17 +9,17 @@ import pytest
 from typer.testing import CliRunner
 
 from tiger import cli
-from tiger.agent import Agent
+from tiger.session import Session
 from tiger.llm import LLMError, Settings
 from tiger.node import Node
-from tiger.tests.test_agent import Scripted
+from tiger.tests.test_session import GOOD, Tools
 
 DEMO = Path(__file__).parent.parent / "demo" / "hamiltonian"
 runner = CliRunner()
 
 
-def run(*args: str, code: int = 0) -> str:
-    result = runner.invoke(cli.app, [str(a) for a in args])
+def run(*args: str, code: int = 0, input: str | None = None) -> str:
+    result = runner.invoke(cli.app, [str(a) for a in args], input=input)
     assert result.exit_code == code, (result.exit_code, result.output, result.exception)
     return result.output
 
@@ -53,24 +54,24 @@ def test_check(demo):
     assert "3/3" in out and "holdout 1/1" in out and "connected" in out
     (demo / "solution.lp").write_text("#show cycle/2.\n")  # nothing applied: everything fails
     assert "fail" in run("check", demo, "--no-mutations", code=1)
+    (demo / "solution.lp").write_text('__apply_template__("tiger/guess").\n__apply_template__("tiger/connected").\n'
+                                      ":- cycle(X,Y).\n#show cycle/2.\n")  # subproblems applied, and a failure: blame
+    assert "blame (parent) tiger: square" in run("check", demo, "--no-mutations", code=1)
 
 
-def test_attempts_diff_restore(demo):
+def test_attempts_restore(demo):
     assert "← solution" in run("attempts", demo)
     (demo / "solution.lp").write_text((demo / "solution.lp").read_text() + "% a comment\n")
     run("check", demo, "--no-mutations")  # records the hand-written change as attempt 2
-    assert "+% a comment" in run("diff", demo, "1", "2")
-    assert "no change" in run("diff", demo, "2")
     assert "attempt 1" in run("restore", demo, "1")
     assert "% a comment" not in (demo / "solution.lp").read_text()
-    run("diff", demo, "9", code=1)
     run("restore", demo, "9", code=1)
 
 
 def test_expand_is_plain_asp_for_clingo(demo, tmp_path):
     code = run("expand", demo, "--show")
     assert "__apply_template__" not in code and code.rstrip().endswith("#show cycle/2.")
-    run("transpile", demo, "-o", tmp_path / "out.lp")
+    run("expand", demo, "--show", "-o", tmp_path / "out.lp")
     control = clingo.Control(["0"])
     control.load(str(tmp_path / "out.lp"))
     control.load(str(demo / "examples" / "square.in.lp"))
@@ -81,11 +82,8 @@ def test_expand_is_plain_asp_for_clingo(demo, tmp_path):
     run("expand", demo, code=1)
 
 
-def test_templates_template_promote(demo):
+def test_templates(demo):
     assert "tiger/guess" in run("templates", demo, "--search", "guess")
-    assert "__template__" in run("template", demo / "sub" / "guess")
-    assert "written" in run("promote", demo / "sub" / "connected", "connected")
-    assert "lib/connected" in run("templates", demo, "--search", "lib/")
 
 
 def test_test_runs_pytest_with_the_plugin(demo, monkeypatch):
@@ -108,38 +106,51 @@ def test_the_plugin_collects_examples_and_holdout(demo, capsys):
     assert "failed" in out and "skipped" not in out or "SKIPPED" in out
 
 
-class Answering(Scripted):
-    """Scripted, but with no answer left it fails as a server that does not answer."""
+class Answering(Tools):
+    """Tools, but with no turn left it fails as a server that does not answer."""
 
-    def ask(self, *args, **kwargs):
-        if not self.answers or self.answers[0] is None:  # None: this call fails
-            self.answers[:1] = []
+    def turn(self, *args, **kwargs):
+        if not self.turns:
             raise LLMError("no answer within 900s")
-        return super().ask(*args, **kwargs)
+        return super().turn(*args, **kwargs)
 
 
 @pytest.fixture
 def scripted(monkeypatch):
-    """The agent commands use this LLM, given its answers."""
+    """The agent commands use this LLM, given its turns."""
     llm = Answering()
-    monkeypatch.setattr(cli, "agent_for", lambda model, fixes, status, **kw: Agent(llm, fixes=fixes))
+    monkeypatch.setattr(cli, "session_for", lambda model, status, turns=None, resume=None, decompose="": Session(llm, turns=turns or 10,
+                                                                                                    resume=resume))
     return llm
 
 
-def test_agent_commands(demo, scripted):
+def test_solve(demo, scripted):
     guess = demo / "sub" / "guess"
-    from tiger import state
-    state.update(Node(guess), lambda s: setattr(s, "text_reviewed", True))
-    scripted.answers = [{"reason": "it is done", "action": "done", "hint": ""}]
-    assert "done" in run("decide", guess)
-    code = (guess / "solution.lp").read_text()
-    scripted.answers = [{"reason": "the same, again", "code": code}]
-    out = run("refine", guess, "--hint", "keep it")
-    assert "refine" in out and "2/2 passed" in out
-    scripted.answers = [{"reason": "it is done", "action": "done", "hint": ""}]
-    assert "done" in run("step", guess, "--steps", "3")
-    scripted.answers = []  # an answer that does not come
-    assert "encode: no answer" in run("encode", guess, code=1)
+    (guess / "solution.lp").unlink()
+    scripted.turns = [[("write", {"program": "cycle(X,Y) :- edge(X,Y)."})], [("submit", {"reason": "nothing yet"})]]
+    out = run("solve", guess, "--turns", "2")
+    assert "tiger/guess turns" in out and "write 1, submit 1" in out and "(submit): 1/2 passed" in out
+    scripted.turns = [[("write", {"program": GOOD}), ("submit", {"reason": "counts"})], [("done", {"reason": "passes"})]]
+    out = run("solve", guess, "--hint", "keep it short")
+    assert "tiger/guess done" in out and "2/2 passed" in out
+    assert "solve: " not in out and "keep it short" in scripted.questions[-1]
+    scripted.turns = []  # an answer that does not come: the session ends with the error
+    assert "tiger/guess error" in run("solve", guess, "--hint", "again")
+
+
+def test_solve_resume(demo, scripted):
+    guess = demo / "sub" / "guess"
+    (guess / "solution.lp").unlink()
+    assert "nothing to resume" in run("solve", guess, "--resume", "--turns", "1")  # no conversation yet (the
+    # session then fails: no turn is scripted, so conversation 001 ends with an error)
+    scripted.turns = [[("write", {"program": "cycle(X,Y) :- edge(X,Y)."})]]
+    run("solve", guess, "--turns", "1")  # ends with its turns: it may go on
+    scripted.turns = [[("edit", {"old_text": "cycle(X,Y) :- edge(X,Y).", "new_text": GOOD.strip()}),
+                       ("submit", {"reason": "counts"})], [("done", {"reason": "passes"})]]
+    out = run("solve", guess, "--resume")
+    assert "resuming conversations/002-session.yaml" in out and "tiger/guess done" in out
+    assert "This session was stopped, and goes on now" in scripted.questions[-1]
+    assert "nothing to resume" in run("solve", guess, "--resume")
 
 
 def test_ping(monkeypatch):
@@ -172,53 +183,23 @@ def test_expand_is_highlighted_on_a_terminal(demo, monkeypatch):
     assert "#show cycle/2." in run("expand", demo)
 
 
-def test_promote_warns_when_the_node_is_not_solved(demo):
-    (demo / "sub" / "guess" / "solution.lp").write_text("#show cycle/2.\n")
-    assert "warning: the node does not pass all its examples" in run("promote", demo / "sub" / "guess", "g")
-
-
-def test_agent_for_checks_the_server(monkeypatch):
+def test_session_for_checks_the_server(monkeypatch):
     from tiger import llm
     status = type("Status", (), {"update": lambda self, text: None})()
     monkeypatch.setattr(llm.Ollama, "check", lambda self: "")
-    assert isinstance(cli.agent_for("m", 1, status), Agent)
+    assert isinstance(cli.session_for("m", status), Session)
     monkeypatch.setattr(llm.Ollama, "check", lambda self: "no server")
     with pytest.raises(cli.typer.Exit):
-        cli.agent_for("m", 1, status)
+        cli.session_for("m", status)
 
 
-def test_agent_actions_and_their_reports(demo, tmp_path, scripted):
-    from tiger.tests.test_agent import SUB
-    run("init", tmp_path / "r", "--input", "node/1,edge/2", "--output", "cycle/2")
-    scripted.answers = [{"reason": "split", "subproblems": [SUB], "code": '__apply_template__("tiger/deg").'}]
-    assert "created" in run("decompose", tmp_path / "r")
-
-    guess = demo / "sub" / "guess"
-    new = {"name": "loop", "input": "node(1). edge(1,1).", "expect": {"contains": ["cycle(1,1)."]}}
-    scripted.answers = [{"reason": "a self loop", "examples": [new]}]
-    assert "1 new examples" in run("examples", guess)
-
-    scripted.answers = [{"reason": "apply both", "code": (demo / "solution.lp").read_text()}]
-    assert "3/3 passed" in run("compose", demo)
-
-    (guess / "solution.lp").unlink()
-    scripted.answers = [{"reason": "a leaf", "action": "solve", "hint": "keep it short"},
-                        {"reason": "nothing yet", "code": "#show cycle/2."}]
-    out = run("step", guess, "--steps", "1")
-    assert "chose solve" in out and "0/3 passed" in out and "two_loops: fail (not an answer set" in out
-
-    scripted.answers = [{"reason": "try", "action": "solve", "hint": "use a choice"}]
-    assert "hint: use a choice" in run("decide", guess)
-    scripted.answers = []
-    assert "decide: no answer" in run("decide", guess, code=1)
-    assert "step: no answer" in run("step", guess, "--steps", "1", code=1)
-    # one failed call ends its step only; two in a row stop
-    out = run("step", guess, "--steps", "3", code=1)
-    assert out.count("step: no answer") == 2
-    scripted.answers = [None, {"reason": "again", "action": "solve", "hint": ""},
-                        {"reason": "nothing yet", "code": "#show cycle/2."}]
-    out = run("step", guess, "--steps", "2")
-    assert "step: no answer" in out and "chose solve" in out
+def test_run_command(demo, tmp_path):
+    rules = tmp_path / "rules.lp"
+    rules.write_text(":- node(1).\n")
+    assert "No answer set" in run("run", demo / "sub" / "guess", rules, "forced")
+    facts = tmp_path / "facts.lp"
+    facts.write_text("node(2).\n")
+    assert "1 answer set" in run("run", demo / "sub" / "guess", rules, facts)
 
 
 def test_the_plugin_reports_other_errors_as_pytest_does(demo, monkeypatch, capsys):
@@ -233,48 +214,31 @@ def test_the_plugin_reports_other_errors_as_pytest_does(demo, monkeypatch, capsy
 
 
 def test_templates_lists_the_hidden_ones_apart(demo):
-    text = (demo / "problem.md").read_text()
+    text = re.sub(r"^hide_templates:.*\n", "", (demo / "problem.md").read_text(), flags=re.M)  # the demo's own
     (demo / "problem.md").write_text(text.replace("---\n", "---\nhide_templates: ['@dumbo/reachable*']\n", 1))
     out = run("templates", demo)
     assert "1 hidden: @dumbo/reachable nodes" in out.replace("\n", " ")
     assert "@dumbo/reachable nodes" not in out.split("hidden")[0]
 
 
-def test_template_brings_the_templates_it_applies(tmp_path):
-    import shutil
-    from typer.testing import CliRunner
-    from tiger.cli import app
-    tree = tmp_path / "nonogram"
-    shutil.copytree(Path(__file__).parents[1] / "demo" / "nonogram", tree)
-    done = CliRunner().invoke(app, ["template", str(tree / "sub" / "line")])
-    assert done.exit_code == 0, done.output
-    assert done.output.index('__template__("tiger/line/runs")') < done.output.index('__template__("tiger/line")')
-    assert "\n    __doc__(" in done.output and "\n    #false :- clue(" in done.output
-    alone = CliRunner().invoke(app, ["template", "--alone", str(tree / "sub" / "line")])
-    assert "tiger/line/runs\")." not in alone.output.replace('__apply_template__("tiger/line/runs"', "")
-
-
-def test_step_stops_at_a_question_and_a_hint_answers_it(demo, scripted):
+def test_solve_stops_at_a_question_and_a_hint_answers_it(demo, scripted):
     guess = demo / "sub" / "guess"
     (guess / "solution.lp").unlink()
     (guess / "question.md").write_text("# A question\n\nWhat blocks it: text\n\nWhich edges?\n\n## To answer\n\n...\n")
-    out = run("step", demo)
+    out = run("solve", demo)
     assert "waiting for a human" in out and "Which edges?" in out and "waits for a human (question.md)" in out
-    scripted.answers = [{"reason": "now clear", "action": "solve", "hint": ""},
-                        {"thought": "", "reason": "", "code": "#show cycle/2."}]
-    out = run("step", demo, "--hint", "every edge is given", "--steps", "1")
+    scripted.turns = [[("write", {"program": "#show cycle/2."}), ("submit", {"reason": "now clear"})]]
+    out = run("solve", demo, "--hint", "every edge is given", "--turns", "1")
     assert "answered the question of tiger/guess with the hint" in out and not (guess / "question.md").exists()
     assert "## Question answered: hint: every edge is given" in (guess / "attempts.md").read_text()
 
 
-def test_blame_and_counterexample_commands(demo):
+def test_blame_command(demo):
     from tiger.tests.test_blame import SHORT_SIGHTED
     assert "nothing to blame" in run("blame", demo)
     (demo / "sub" / "connected" / "solution.lp").write_text(SHORT_SIGHTED)
     out = run("blame", demo)
     assert "child" in out and "counterexample for sub/connected" in out
-    assert "from_parent_square" in run("counterexample", demo)
-    assert (demo / "sub" / "connected" / "examples" / "from_parent_square.in.lp").exists()
 
 
 def test_library_commands(demo, tmp_path, monkeypatch):
@@ -287,6 +251,18 @@ def test_library_commands(demo, tmp_path, monkeypatch):
     assert "2/2" in run("library", "check")
 
 
-def test_extract_needs_a_solution(tmp_path, scripted):
-    run("init", tmp_path / "p", "--input", "a/1", "--output", "b/1")
-    assert "no solution to split" in run("extract", tmp_path / "p", code=1)
+def test_decompose_command_and_mode(demo, scripted):
+    scripted.turns = [[("done", {"reason": "r"})], [("ask", {"blocker": "part", "question": "how?", "evidence": "e"})]]
+    out = run("decompose", demo, "--split", "--turns", "2")  # the root is solved: a session anyway
+    assert "tiger ask" in out and "Not done: this session decomposes the node" in scripted.results[0]
+    assert "Split the current program as it is" in scripted.questions[0]
+    assert "This session decomposes the node" in scripted.questions[0]
+
+
+def test_an_unknown_decompose_mode_is_refused_before_the_server_is_called():
+    with pytest.raises(cli.typer.Exit):
+        cli.session_for("m", None, decompose="sometimes")
+    from tiger import bench
+    before = set(bench.RESULTS.iterdir()) if bench.RESULTS.exists() else set()
+    run("bench", "-p", "sudoku", "--decompose", "sometimes", code=2)
+    assert (set(bench.RESULTS.iterdir()) if bench.RESULTS.exists() else set()) == before  # no results folder

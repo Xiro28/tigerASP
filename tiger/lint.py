@@ -211,6 +211,79 @@ def distinct(element: str) -> str:
     return f"{','.join([weight, *names])} : {condition}"
 
 
+def _variables(term) -> set[str]:
+    found = set()
+    term.visit(lambda x: found.add(x.name) if x.ast_type == ast.ASTType.Variable else None) if hasattr(term, "visit") \
+        else None
+    if not found:
+        found = set(re.findall(r"(?<![\w'])([A-Z][A-Za-z0-9_']*)", str(term)))
+    return found
+
+
+def unbounded_recursion(code: str) -> list[str]:
+    """Recursive rules that compute a number (`L = R+M`) with nothing to bound it: each round derives a bigger one
+    (a longer walk around a cycle), so grounding never ends. A bound is a comparison of the number (`L <= D`), or an
+    atom outside the recursion that holds it (`step(N)`)."""
+    try:
+        rules = [s for s in templates.statements(code) if s.ast_type == ast.ASTType.Rule]
+    except Exception:
+        return []
+    reads: dict = {}
+    for r in rules:
+        body = {_predicate(l.atom) for l in r.body
+                if l.ast_type == ast.ASTType.Literal and l.atom.ast_type == ast.ASTType.SymbolicAtom}
+        for h in filter(None, map(_predicate, _head_atoms(r.head))):
+            reads.setdefault(h, set()).update(filter(None, body))
+
+    def reaches(a, b) -> bool:
+        seen, todo = set(), [a]
+        while todo:
+            for q in reads.get(todo.pop(), ()):
+                if q == b:
+                    return True
+                if q not in seen:
+                    seen.add(q)
+                    todo.append(q)
+        return False
+
+    bounding = {ast.ComparisonOperator.LessThan, ast.ComparisonOperator.LessEqual,
+                ast.ComparisonOperator.GreaterThan, ast.ComparisonOperator.GreaterEqual}
+    found = []
+    for r in rules:
+        heads = set(filter(None, map(_predicate, _head_atoms(r.head))))
+        atoms = [l.atom for l in r.body if l.ast_type == ast.ASTType.Literal and l.sign == ast.Sign.NoSign
+                 and l.atom.ast_type == ast.ASTType.SymbolicAtom]
+        recursive = [a for a in atoms if (q := _predicate(a)) and any(reaches(q, h) or q == h for h in heads)]
+        if not recursive:
+            continue
+        computed, bounded = set(), set()
+        for l in r.body:
+            if l.ast_type != ast.ASTType.Literal or l.atom.ast_type != ast.ASTType.Comparison:
+                continue
+            c = l.atom
+            for g in c.guards:
+                sides = (c.term, g.term)
+                if g.comparison == ast.ComparisonOperator.Equal:
+                    for x, y in (sides, sides[::-1]):
+                        if x.ast_type == ast.ASTType.Variable and y.ast_type == ast.ASTType.BinaryOperation:
+                            computed.add(x.name)
+                elif g.comparison in bounding:
+                    bounded |= _variables(c.term) | _variables(g.term)
+        for a in atoms:
+            if a not in recursive:
+                bounded |= _variables(a)
+        in_head = set().union(*(_variables(h) for h in _head_atoms(r.head))) if heads else set()
+        loose = (computed & in_head) - bounded
+        for h in _head_atoms(r.head):  # t(N+1) :- t(N).
+            for arg in getattr(h.symbol, "arguments", []):
+                if arg.ast_type == ast.ASTType.BinaryOperation and not _variables(arg) & bounded:
+                    loose.add(str(arg))
+        if loose and not (computed & bounded):
+            found.append(f"`{' '.join(str(r).split())}`: {', '.join(sorted(loose))} grows with each step of the "
+                         f"recursion and nothing bounds it")
+    return found
+
+
 def sums_of_one_term(code: str) -> list[str]:
     """The elements of #sum aggregates whose tuple is the weight alone: equal weights would count once."""
     found = []

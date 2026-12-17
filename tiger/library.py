@@ -5,10 +5,9 @@
     $TIGER_LIBRARY/<name>/examples/         that node's examples: the template must still pass them
     $TIGER_LIBRARY/<name>/origin.yaml       where it comes from (tree, node, attempt, time)
 
-The library of a tree (library/ at its root, `tiger promote`) is its own; the shared one is a folder named by
-TIGER_LIBRARY, none when it is not set. A name in both is the tree's. Every node may apply a shared template as
+The library is a folder named by TIGER_LIBRARY, none when it is not set. Every node may apply a shared template as
 "lib/<name>", and the prompts show those whose text best matches the node's (search). A subproblem that is solved
-and reviewed is added to it by `tiger step` (Agent.share), when it applies no template of its own tree: a template
+and reviewed is added to it by `tiger solve` (tree.share), when it applies no template of its own tree: a template
 of the library must not need another tree.
 """
 

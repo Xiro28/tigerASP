@@ -1,6 +1,7 @@
 ---
 input: [size/1, clue/4]
 output: [square/4]
+hide_templates: ["@dumbo/*Latin*", "@dumbo/Sudoku"]
 ---
 # Three mutually orthogonal Latin squares
 

@@ -4,8 +4,8 @@ is easy to encode. See tiger/node.py for the layout of a problem folder.
     tiger --help        (installed by poetry install; or: python -m tiger --help)
 """
 
-import difflib
 import subprocess
+import re
 import sys
 from pathlib import Path
 from typing import Annotated, Optional
@@ -18,7 +18,7 @@ from rich.syntax import Syntax
 from rich.table import Table
 from rich.tree import Tree
 
-from tiger import attempts, checks, lint as linting, mutants, state as node_state, templates
+from tiger import attempts, checks, lint as linting, mutants, state as node_state, templates, tree
 from tiger.node import SUB, Node, init as init_node
 
 app = typer.Typer(no_args_is_help=True, add_completion=False, help=__doc__.split("\n\n")[0])
@@ -100,22 +100,20 @@ def status(path: PathArg = Path("."),
             held = checks.check_all(n, holdout=True)
             colour = "green" if all(o.ok for o in held) else "red"
             tried += f" [{colour}]holdout {summary(held)}[/]"
-        asks = " [yellow]waits for a human (question.md)[/yellow]" if (n.path / "question.md").exists() else ""
-        if run and n.solution is not None and state == "failing":
-            from tiger.agent import Agent
-            if Agent.accepted(n):
-                asks += " [cyan]accepted: fails only examples the model kept against it[/cyan]"
+        asks = " [yellow]waits for a human (question.md)[/yellow]" if (n.path / tree.QUESTION).exists() else ""
+        if run and n.solution is not None and state == "failing" and tree.accepted(n):
+            asks += " [cyan]accepted: fails only examples the model kept against it[/cyan]"
         if shared := node_state.load(n).shared.get("name"):
             asks += f" [dim]shared as {shared}[/dim]"
         return f"[bold]{n.path.name}[/bold] [{STYLE.get(state, 'white')}]{state}[/]{passed}{tried}{asks}  {io}"
 
-    def grow(tree: Tree, n: Node) -> None:
+    def grow(branch: Tree, n: Node) -> None:
         for child in n.children:
-            grow(tree.add(label(child)), child)
+            grow(branch.add(label(child)), child)
 
-    tree = Tree(label(node))
-    grow(tree, node)
-    console.print(tree)
+    shown = Tree(label(node))
+    grow(shown, node)
+    console.print(shown)
 
 
 @app.command()
@@ -165,7 +163,7 @@ def check(path: PathArg = Path("."),
             failed |= print_outcomes(held, f"{n.template_name}: holdout {summary(held)} (never shown to the agent)")
         if n.children and any(o.status == checks.FAIL for o in outcomes):
             from tiger import context
-            for f in context.findings(n, outcomes):
+            for f in context.findings(n):
                 colour = {"child": "yellow", "parent": "red"}.get(f.verdict, "dim")
                 console.print(f"[{colour}]blame ({f.verdict})[/] {n.template_name}: {f.line()}", soft_wrap=True)
         if mutations and outcomes and all(o.ok or o.status == "skip" for o in outcomes):
@@ -224,32 +222,15 @@ def list_attempts(path: PathArg = Path(".")):
     """The attempts of a node: action, examples passed, which one is the solution."""
     node = node_at(path)
     now = attempts.sync(node)
-    table = Table("#", "action", "from", "passed", "time", "reason / hint", title=f"{node.template_name}: attempts")
+    table = Table("#", "action", "passed", "time", "reason", title=f"{node.template_name}: attempts")
     for a in attempts.all_of(node):
         info = a.info
         mark = "[green]← solution[/green]" if now and a.number == now.number else ""
         colour = "green" if a.passed == a.total and a.total else "red"
-        note = " ".join(a.reason.split())[:80] + (f" [dim](hint: {info['hint']})[/dim]" if info.get("hint") else "")
-        table.add_row(f"{a.number} {mark}", info.get("action", ""), str(info.get("from") or ""),
+        note = " ".join(a.reason.split())[:80]
+        table.add_row(f"{a.number} {mark}", info.get("action", ""),
                       f"[{colour}]{a.passed}/{a.total}[/]", str(info.get("time", "")).replace("T", " "), note)
     console.print(table)
-
-
-@app.command()
-def diff(path: PathArg,
-         a: Annotated[int, typer.Argument(help="an attempt")],
-         b: Annotated[Optional[int], typer.Argument(help="another attempt (default: the solution)")] = None):
-    """The changes from attempt A to attempt B (or to solution.lp)."""
-    node = node_at(path)
-    try:
-        old = attempts.get(node, a)
-        new_code, new_name = (attempts.get(node, b).code, f"attempt {b}") if b is not None else (node.solution or "", "solution.lp")
-    except KeyError as e:
-        console.print(f"[red]{e.args[0]}[/red]")
-        raise typer.Exit(1)
-    lines = difflib.unified_diff(old.code.splitlines(), new_code.splitlines(), f"attempt {a}", new_name, lineterm="")
-    text = "\n".join(lines)
-    console.print(Syntax(text, "diff", word_wrap=True) if text else "[dim]no change[/dim]")
 
 
 @app.command()
@@ -297,24 +278,20 @@ def expand(path: PathArg = Path("."),
         sys.stdout.write(code)
 
 
-@app.command()
-def transpile(path: PathArg = Path("."),
-              output: Annotated[Optional[Path], typer.Option("--output", "-o", help="write it to this file")] = None,
-              show: ShowOpt = False):
-    """The same as expand."""
-    expand(path, output, show)
-
-
 @app.command("templates")
 def list_templates(path: PathArg = Path("."),
-                   search: Annotated[str, typer.Option(help="only those whose name or doc contains this")] = ""):
+                   search: Annotated[str, typer.Option(help="the best matches for these words, as the agent's "
+                                                            "find_templates gives them")] = ""):
     """The templates a solution of PATH may apply: dumbo-asp's, the library's, its subproblems'; not the hidden ones
     (hide_templates in the root's problem.md, TIGER_HIDE_TEMPLATES)."""
+    from tiger import context
     node = node_at(path)
+    if search:
+        console.print(context.find_templates(node, search), markup=False, highlight=False)
+        return
     table = Table("template", "documentation")
     for name, doc in templates.available(node):
-        if search.lower() in (name + doc).lower():
-            table.add_row(name, doc)
+        table.add_row(name, doc)
     console.print(table)
     default = set(templates.hidden_by_default())
     hidden = [n for n in templates.all_names(node) if templates.is_hidden(node, n) and n not in default]
@@ -324,26 +301,42 @@ def list_templates(path: PathArg = Path("."),
 
 
 @app.command()
-def template(path: PathArg = Path("."),
-             alone: Annotated[bool, typer.Option("--alone", help="only this node's template, not those it applies")] = False):
-    """Print the template a solved node gives to its parent, after the templates it applies (its subproblems',
-    the library's): with dumbo-asp, all a program needs to apply it."""
-    node = node_at(path)
-    text = templates.template_of(node) if alone else templates.with_definitions(node)
-    if sys.stdout.isatty():
-        console.print(Syntax(text, "prolog", word_wrap=True))
-    else:
-        print(text, end="")
+def template(path: PathArg, name: Annotated[str, typer.Argument(help='"@dumbo/...", "lib/..." or "tiger/..."')]):
+    """The documentation of a template, as the agent's template tool gives it: what it does, the shape of each
+    predicate, an example call."""
+    from tiger import context
+    console.print(context.template_doc(node_at(path), name.strip().strip('"')), markup=False, highlight=False)
 
 
 @app.command()
-def promote(path: PathArg, name: Annotated[str, typer.Argument(help="its name in the library: lib/NAME")]):
-    """Copy a node's template into the library of the tree, so that any node may apply it as lib/NAME."""
-    node = node_at(path)
-    if checks.status(node) != "solved":
-        console.print("[yellow]warning: the node does not pass all its examples[/yellow]")
-    console.print(f"[green]written[/green] {templates.promote(node, name)}")
+def skills(name: Annotated[str, typer.Argument(help="a skill: its whole note (default: the list)")] = ""):
+    """The skills: notes on ASP for kinds of problems (tiger/prompts/skills), as the agent's skill tool gives them."""
+    from tiger import skills as notes
+    if name:
+        console.print(notes.text(name), markup=False, highlight=False)
+        return
+    for s in notes.available().values():
+        console.print(f"[bold]{s.name}[/bold]" + (f" [dim](pushed: {s.push})[/dim]" if s.push else "")
+                      + f": {s.description}", highlight=False)
 
+
+@app.command()
+def draft(path: PathArg = Path("."),
+          submit: Annotated[bool, typer.Option("--submit", help="record it as an attempt, whatever it does (the "
+                                                                 "agent's drafts are recorded only when better)")] = False):
+    """The draft a session left, when it is not the solution (conversations/draft.lp), with its results on the examples;
+    the next session starts from it."""
+    from tiger.tools import Workbench
+    node = node_at(path)
+    bench = Workbench(node)
+    if not bench.unsubmitted:
+        console.print("[dim]no draft: the next session starts from the solution[/dim]")
+        return
+    console.print(Syntax(bench.draft, "prolog", word_wrap=True) if sys.stdout.isatty() else bench.draft,
+                  markup=False, highlight=False)
+    said = bench.submit("submitted by the user") if submit else bench.results()
+    said = re.sub(r"\n?<system-reminder>.*?</system-reminder>", "", said, flags=re.S)  # for the agent, not for you
+    console.print(said, markup=False, highlight=False)
 
 
 # ---------------------------------------------------------------- the shared library (TIGER_LIBRARY: tiger/library.py)
@@ -406,159 +399,272 @@ def library_check():
 
 
 # ---------------------------------------------------------------- the agent (LLM: tiger/llm.py)
-HintOpt = Annotated[str, typer.Option(help="advice for the model: what to do or to avoid")]
+HintOpt = Annotated[str, typer.Option(help="for the model: what to do or to avoid, or the answer to its question")]
 ModelOpt = Annotated[Optional[str], typer.Option(help="the model (default TIGER_MODEL, else MODEL_NAME)")]
-FixesOpt = Annotated[int, typer.Option(help="fixes asked for a program that does not run (syntax, safety, templates)")]
-SamplesOpt = Annotated[Optional[int], typer.Option(help="programs asked at once for a code action, each checked: the "
-                                                        "best is kept (default TIGER_SAMPLES, else 1)")]
-ProbesOpt = Annotated[Optional[int], typer.Option(help="programs the model may run before it answers a code action "
-                                                       "(default TIGER_PROBES, else 0)")]
+TurnsOpt = Annotated[Optional[int], typer.Option(help="turns of a session on a node, at most (default TIGER_TURNS, "
+                                                      "else 40)")]
 
 
-def agent_for(model: str | None, fixes: int, status, samples: int | None = None, probes: int | None = None):
-    from tiger.agent import Agent, probes_from_env, samples_from_env
+VerboseOpt = Annotated[bool, typer.Option("--verbose", "-v", help="the model's reasoning, the programs and the "
+                                                                  "tools' results in full")]
+DecomposeOpt = Annotated[str, typer.Option(help="auto: a node with no program is planned first, and the model decides "
+                                                "whether to split it; always: the root is split; never (default "
+                                                "TIGER_DECOMPOSE, else auto)")]
+
+
+def session_for(model: str | None, shown, turns: int | None = None, resume=None, decompose: str = ""):
+    """A session with the model; shown: a tiger.display.Display, or a console.status spinner (one line)."""
+    from tiger.display import Display, Status
     from tiger.llm import Settings, client
+    from tiger.session import Session, decompose_mode
+    try:
+        mode = decompose_mode(decompose)
+    except ValueError as e:
+        console.print(f"[red]{e}[/red]")
+        raise typer.Exit(2)
     llm = client(Settings.from_env(model))
     problem = llm.check()
     if problem:
         console.print(f"[red]{problem}[/red] (settings: tiger/llm.py)")
         raise typer.Exit(2)
-    return Agent(llm, progress=lambda text: status.update(f"[cyan]{text}[/cyan]"), fixes=fixes,
-                 samples=samples_from_env() if samples is None else samples,
-                 probes=probes_from_env() if probes is None else probes)
+    display = shown if isinstance(shown, Display) else Status(lambda text: shown.update(f"[cyan]{text}[/cyan]"))
+    return Session(llm, display=display, turns=turns or 0, resume=resume, decompose=mode)
 
 
 def print_report(report, indent: str = "") -> None:
-    title = f"{indent}[bold]{report.action}[/bold] {report.node.template_name}"
-    console.print(title)
+    tools = ", ".join(f"{k} {v}" for k, v in report.tools.items())
+    colour = {"done": "green", "ask": "yellow", "waiting": "yellow"}.get(report.ended, "red")
+    console.print(f"{indent}[bold]{report.node.template_name}[/bold] [{colour}]{report.ended}[/]"
+                  + (f" [dim]{report.turns} turns, {report.seconds / 60:.1f} min{'; ' + tools if tools else ''}[/dim]"
+                     if report.turns else ""), soft_wrap=True)
     if report.reason:
         console.print(f"{indent}  [dim]{' '.join(report.reason.split())}[/dim]", soft_wrap=True)
     for line in report.lines:
         console.print(f"{indent}  {line}", soft_wrap=True)
     for a in report.tried:
-        colour = "green" if a.total and a.passed == a.total else "red"
-        mark = " ← solution" if (now := attempts.current(report.node)) and now.number == a.number else ""
-        console.print(f"{indent}  attempt {a.number} ({a.info['action']}): [{colour}]{a.passed}/{a.total} passed[/]{mark}")
-        for o in a.outcomes:
-            if not o.ok:
-                console.print(f"{indent}    {o.text().splitlines()[0]}", soft_wrap=True)
+        good = a.total and a.passed == a.total
+        console.print(f"{indent}  attempt {a.number} ({a.info['action']}): [{'green' if good else 'red'}]"
+                      f"{a.passed}/{a.total} passed[/]")
     for child in report.created:
         console.print(f"{indent}  created {child.path}")
-    if report.then is not None:
-        print_report(report.then, indent + "  ")
+    for child in report.children:
+        print_report(child, indent + "  ")
 
 
-def run_action(path: Path, action: str, hint: str, model: str | None, fixes: int, samples: int | None = None,
-               probes: int | None = None) -> None:
+@app.command()
+def solve(path: PathArg = Path("."), hint: HintOpt = "", model: ModelOpt = None, turns: TurnsOpt = None,
+          resume: Annotated[bool, typer.Option("--resume", help="go on with the last conversation of the tree, if it "
+                                                                "did not end with done or ask")] = False,
+          verbose: VerboseOpt = False, decompose: DecomposeOpt = ""):
+    """The agent works on the node in a session, with tools (plan, write, edit, run, template, skill, add_examples,
+    decompose, ask, done), as Claude Code does: subproblems not solved come first, each in a session of its own. A
+    node with no program is planned first: split into subproblems, or one program (--decompose). A hint answers the
+    question a node waits on. A session stopped keeps its draft (the next one starts from it), and --resume goes on
+    with its conversation."""
+    agent(path, hint, model, turns, resume, verbose, decompose, "solve")
+
+
+@app.command("decompose")
+def decompose_command(path: PathArg = Path("."), hint: HintOpt = "", model: ModelOpt = None, turns: TurnsOpt = None,
+                      split: Annotated[bool, typer.Option("--split", help="split the current program as it is (each "
+                                                                           "part's rules), to find the part that is "
+                                                                           "wrong")] = False,
+                      verbose: VerboseOpt = False):
+    """The agent splits the node into subproblems (in sub/NAME), solved or not, each solved in a session of its own;
+    then it writes the node's program applying them. --split: the current program is split as it is."""
+    note = "Split the current program as it is: decompose with split_program true." if split else ""
+    agent(path, hint, model, turns, False, verbose, "auto", "decompose", note)
+
+
+def agent(path: Path, hint: str, model: str | None, turns: int | None, resume: bool, verbose: bool, decompose: str,
+          task: str, note: str = "") -> None:
+    """A session of the agent on the node (solve, decompose), its report and the tree's status after it. note:
+    tiger's own instruction for the session, given with the hint (which alone answers a question)."""
     from tiger.llm import LLMError
+    from tiger.session import last_conversation
     node = node_at(path)
-    with console.status("starting") as status:
-        agent = agent_for(model, fixes, status, samples=samples, probes=probes)
+    found = None
+    if resume:
+        found = last_conversation(node)
+        console.print(f"resuming {found.relative_to(node.path)}" if found else
+                      "[yellow]nothing to resume (the last session ended with done or ask): a new session[/yellow]")
+    if hint and (waiting := tree.waiting_in(node)):  # the answer to its question: it goes to that node
+        tree.answered(waiting, f"hint: {hint}")
+        console.print(f"answered the question of {waiting.template_name} with the hint")
+    from tiger.display import Rich
+    with Rich(console, verbose) as display:
+        session = session_for(model, display, turns, found, decompose)
         try:
-            report = getattr(agent, action)(node, hint)
+            report = session.run(node, " ".join(x for x in (note, hint) if x), task=task)
         except (LLMError, ValueError) as e:
-            console.print(f"[red]{action}: {e}[/red]")
+            console.print(f"[red]{task}: {e}[/red]")
+            raise typer.Exit(1)
+        except KeyboardInterrupt:
+            console.print("[yellow]stopped[/yellow]: the draft and the conversation are saved; `tiger solve --resume` "
+                          "goes on with them (`tiger solve` starts a new session from the draft)")
+            raise typer.Exit(130)
+    print_report(report)
+    if waiting := tree.waiting_in(node):
+        console.print(f"\n[yellow]waiting for a human:[/yellow] {waiting.path / tree.QUESTION}\n")
+        console.print((waiting.path / tree.QUESTION).read_text().split("## To answer")[0].strip(), soft_wrap=True)
+    console.print()
+    status(path, run=True)
+
+
+CHAT_HELP = """/check   the examples on the solution        /draft   the draft and its results
+/todo    the model's to-do list                /memory  the memory of the tree
+/decompose [TEXT]  ask the model to split the node into subproblems (TEXT: how)
+/compact summarize the conversation            /exit    leave (Ctrl-D); `tiger chat --resume` goes on
+Ctrl-C stops the model's turn; an empty line tells it to go on."""
+CHAT_DECOMPOSE = ("Decompose this node: split it into subproblems with the decompose tool (names, texts and "
+                  "interfaces; examples and code are optional), each solved in a session of its own, then write this "
+                  "node's program applying them. Do not write one program for the whole node.")
+
+
+@app.command()
+def chat(path: PathArg = Path("."), model: ModelOpt = None, turns: TurnsOpt = None,
+         resume: Annotated[bool, typer.Option("--resume", help="go on with the node's last conversation")] = False,
+         verbose: VerboseOpt = False, decompose: DecomposeOpt = ""):
+    """Work on the node with the agent, as in Claude Code: you write, it works with the tools until it answers you
+    (text with no tool, done or ask), then you write again, in the same conversation. /help for the commands."""
+    from tiger.display import Rich
+    from tiger.llm import LLMError, load_conversation
+    node = node_at(path)
+    found = None
+    if resume:
+        saved = [f for f in (node.path / "conversations").glob("[0-9][0-9][0-9]-*.yaml")
+                 if (load_conversation(f).get("ended") or "") != "compacted"]
+        found = max(saved, key=lambda f: f.stat().st_mtime, default=None)
+        console.print(f"resuming {found.relative_to(node.path)}" if found else "[yellow]no conversation: a new one")
+    console.print(f"[dim]chat on {node.path}: /help for the commands, /exit or Ctrl-D to leave[/dim]")
+    with Rich(console, verbose) as display:
+        def listen() -> str | None:
+            display.pause()
+            try:
+                while True:
+                    said = console.input("[bold cyan]> [/bold cyan]")
+                    command = said.strip()
+                    if command in ("/exit", "/quit"):
+                        return None
+                    shown = {"/help": lambda: console.print(CHAT_HELP, markup=False, highlight=False),
+                             "/check": lambda: check(path, recursive=False, timeout=None, mutations=False),
+                             "/draft": lambda: draft(path, submit=False), "/todo": lambda: todo(path),
+                             "/memory": lambda: memory(path, add="")}.get(command)
+                    if shown is not None:
+                        try:
+                            shown()
+                        except typer.Exit:  # it found nothing to show, or a failure: said already
+                            pass
+                    elif command.split(" ", 1)[0] == "/decompose":
+                        return " ".join([CHAT_DECOMPOSE, command.removeprefix("/decompose").strip()]).strip()
+                    elif command.startswith("/") and command != "/compact":
+                        console.print(f"[yellow]unknown command {command}[/yellow] (/help)")
+                    else:
+                        return said
+            except (EOFError, KeyboardInterrupt):
+                return None
+            finally:
+                display.resume()
+
+        session = session_for(model, display, turns, found, decompose)
+        try:
+            report = session.chat(node, listen)
+        except (LLMError, ValueError) as e:
+            console.print(f"[red]chat: {e}[/red]")
             raise typer.Exit(1)
     print_report(report)
 
 
 @app.command()
-def step(path: PathArg = Path("."), hint: HintOpt = "", model: ModelOpt = None, fixes: FixesOpt = 2,
-         steps: Annotated[int, typer.Option(help="how many steps, at most: it stops when the tree is solved, or a "
-                                                 "node waits for a human")] = 30,
-         samples: SamplesOpt = None, probes: ProbesOpt = None):
-    """Steps until the tree is solved or a node asks a human: a subproblem not solved comes first; otherwise the
-    agent chooses: solve, decompose, examples, or ask. A hint answers the question a node waits on."""
-    from tiger.agent import Agent
+def examples(path: PathArg = Path("."), hint: HintOpt = "", model: ModelOpt = None, turns: TurnsOpt = None,
+             count: Annotated[int, typer.Option(help="new examples, at most (0: as many as the text needs)")] = 0,
+             verbose: VerboseOpt = False):
+    """The agent writes examples for the node from its text, as its add_examples tool does: one per requirement the
+    examples do not test yet. They are the model's (they never replace yours, and count less); with a solution,
+    each one it fails is shown, to decide by the text."""
     from tiger.llm import LLMError
+    from tiger.display import Rich
     node = node_at(path)
-    if hint and (waiting := Agent.waiting_in(node)):  # the answer to its question: it goes to that node
-        Agent.answered(waiting, f"hint: {hint}")
-        console.print(f"answered the question of {waiting.template_name} with the hint")
-    failed = 0  # model calls failed in a row: one ends its step, the next steps go on; two in a row stop
-    for i in range(steps):
-        with console.status("starting") as spinner:
-            agent = agent_for(model, fixes, spinner, samples=samples, probes=probes)
-            try:
-                report = agent.step(node, hint if i == 0 else "")
-            except LLMError as e:
-                failed += 1
-                console.print(f"[red]step: {e}[/red]")
-                if failed == 2 or i == steps - 1:
-                    raise typer.Exit(1)
-                continue
-            except ValueError as e:
-                console.print(f"[red]step: {e}[/red]")
-                raise typer.Exit(1)
-        failed = 0
-        print_report(report)
-        if waiting := Agent.waiting_in(node):
-            console.print(f"\n[yellow]waiting for a human:[/yellow] {waiting.path / 'question.md'}\n")
-            console.print((waiting.path / "question.md").read_text().split("## To answer")[0].strip(), soft_wrap=True)
-            break
-        if report.then is None:  # done
-            break
-    console.print()
-    status(path, run=True)
-
-
-@app.command()
-def decide(path: PathArg = Path("."), hint: HintOpt = "", model: ModelOpt = None):
-    """What step would do on the node, and why, without doing it."""
-    from tiger.llm import LLMError
-    node = node_at(path)
-    with console.status("starting") as status:
-        agent = agent_for(model, 0, status)
+    with Rich(console, verbose) as display:
+        session = session_for(model, display, turns)
         try:
-            d = agent.decide(node, hint)
+            report = session.examples(node, hint, count)
         except LLMError as e:
-            console.print(f"[red]decide: {e}[/red]")
+            console.print(f"[red]examples: {e}[/red]")
             raise typer.Exit(1)
-    console.print(f"[bold]{d.action}[/bold]{' ' + d.child if d.child else ''}  [dim]{' '.join(d.reason.split())}[/dim]",
-                  soft_wrap=True)
-    if d.hint:
-        console.print(f"hint: {' '.join(d.hint.split())}", soft_wrap=True)
+    print_report(report)
+    console.print(f"\nwritten: {', '.join(report.examples)}" if report.examples else "\nno example written")
+    if report.examples and node.solution is not None:
+        check(path, recursive=False, timeout=None, mutations=False)
 
 
 @app.command()
-def encode(path: PathArg = Path("."), hint: HintOpt = "", model: ModelOpt = None, fixes: FixesOpt = 2,
-           samples: SamplesOpt = None, probes: ProbesOpt = None):
-    """The agent writes a solution from scratch (recorded as an attempt)."""
-    run_action(path, "encode", hint, model, fixes, samples, probes)
+def todo(path: PathArg = Path(".")):
+    """The to-do list the agent keeps for the node (its todo tool): [ ] pending, [>] in progress, [x] done."""
+    from tiger.tools import todo_items, todo_text
+    items = todo_items(node_at(path))
+    console.print(todo_text(items) if items else "[dim]no to-do list[/dim]", markup=False, highlight=False)
 
 
 @app.command()
-def refine(path: PathArg = Path("."), hint: HintOpt = "", model: ModelOpt = None, fixes: FixesOpt = 2,
-           samples: SamplesOpt = None, probes: ProbesOpt = None):
-    """The agent changes the solution to pass the failing examples (recorded as an attempt)."""
-    run_action(path, "refine", hint, model, fixes, samples, probes)
+def memory(path: PathArg = Path("."),
+           add: Annotated[str, typer.Option("--add", help="a note for every later session of the tree")] = ""):
+    """The memory of the tree (memory.md at its root, as Claude Code's CLAUDE.md): read by every session of every
+    node. --add writes a note."""
+    from tiger import memory as tree_memory
+    node = node_at(path)
+    if add:
+        console.print(f"written to {tree_memory.path(node)}: {tree_memory.add(node, add, 'by the user')}",
+                      markup=False)
+        return
+    console.print(tree_memory.text(node) or "[dim]no memory yet: tiger memory PATH --add TEXT[/dim]",
+                  markup=not tree_memory.text(node), highlight=False)
 
 
 @app.command()
-def compose(path: PathArg = Path("."), hint: HintOpt = "", model: ModelOpt = None, fixes: FixesOpt = 2,
-           samples: SamplesOpt = None, probes: ProbesOpt = None):
-    """The agent writes the solution by applying the templates of the subproblems (recorded as an attempt)."""
-    run_action(path, "compose", hint, model, fixes, samples, probes)
+def compact(path: PathArg = Path("."), model: ModelOpt = None):
+    """Compact the last conversation of the tree (as Claude Code's /compact): the model summarizes it, and
+    `tiger solve --resume` goes on from the summary. Sessions also compact by themselves, near the context window."""
+    from tiger.llm import LLMError
+    from tiger.session import last_conversation
+    node = node_at(path)
+    found = last_conversation(node)
+    if found is None:
+        console.print("[yellow]nothing to compact (the last session ended with done or ask)[/yellow]")
+        raise typer.Exit(1)
+    with console.status("compacting") as spinner:
+        try:
+            made = session_for(model, spinner).compact_file(found)
+        except LLMError as e:
+            console.print(f"[red]compact: {e}[/red]")
+            raise typer.Exit(1)
+    console.print(f"compacted {found.relative_to(node.path)} into {made.relative_to(node.path)}: "
+                  "`tiger solve --resume` goes on from it")
 
 
 @app.command()
-def decompose(path: PathArg = Path("."), hint: HintOpt = "", model: ModelOpt = None, fixes: FixesOpt = 2):
-    """The agent splits the problem into subproblems, sub/NAME, each with its examples."""
-    run_action(path, "decompose", hint, model, fixes)
+def run(path: PathArg,
+        program: Annotated[Path, typer.Argument(help="a file of ASP rules (they may apply templates)")],
+        given: Annotated[str, typer.Argument(help="the name of an example of the node, or a file of facts")]):
+    """Run some rules on one input of the node, as the agent's run tool does: the first answer sets (no LLM)."""
+    from tiger.tools import run_program
+    node = node_at(path)
+    facts = Path(given).read_text() if Path(given).is_file() else given
+    console.print(run_program(node, program.read_text(), facts), soft_wrap=True)
 
 
 @app.command()
-def extract(path: PathArg = Path("."), hint: HintOpt = "", model: ModelOpt = None, fixes: FixesOpt = 2):
-    """The agent splits the current program into its parts, sub/NAME, each starting with its rules: the part that
-    fails its own examples is the wrong one. The split must behave as the program."""
-    run_action(path, "extract", hint, model, fixes)
-
-
-@app.command()
-def blame(path: PathArg = Path(".")):
+def blame(path: PathArg = Path("."),
+          write: Annotated[bool, typer.Option("--write", help="write each counterexample into its subproblem, as the "
+                                                               "agent's subproblem tool does")] = False):
     """Where the failures of a node that applies subproblems are: a subproblem, or the node's own rules (no LLM)."""
     from tiger import blame as blaming
     node = node_at(path)
+    if write:
+        from tiger import examples as writing
+        lines = writing.write_counterexamples(node)
+        console.print("\n".join(lines) if lines else "[dim]no counterexample to write[/dim]", markup=not lines)
+        return
     found = blaming.blame(node)
     if not found:
         console.print("nothing to blame: the node passes, or applies no solved subproblem, or no failure misses an "
@@ -570,23 +676,10 @@ def blame(path: PathArg = Path(".")):
         if f.counterexample:
             import yaml
             ce = f.counterexample
-            console.print(f"  counterexample for sub/{f.child} (`tiger counterexample` writes it):\n"
+            console.print(f"  counterexample for sub/{f.child} (`tiger blame --write` writes it):\n"
                           f"    examples/{ce['name']}.in.lp: {ce['input']}\n"
                           f"    examples/{ce['name']}.expect.yaml: "
                           f"{yaml.safe_dump(ce['expect'], default_flow_style=True).strip()}", soft_wrap=True)
-
-
-@app.command()
-def counterexample(path: PathArg = Path(".")):
-    """Write into each blamed subproblem the example the node needs from it (no LLM)."""
-    from tiger.agent import Agent
-    print_report(Agent(None).counterexample(node_at(path)))
-
-
-@app.command("examples")
-def write_examples(path: PathArg = Path("."), hint: HintOpt = "", model: ModelOpt = None):
-    """The agent writes new examples for the node."""
-    run_action(path, "examples", hint, model, 0)
 
 
 @app.command()
@@ -594,12 +687,33 @@ def ping(model: ModelOpt = None):
     """Check the LLM settings: the server answers and has the model."""
     from tiger.llm import Settings, client
     settings = Settings.from_env(model)
-    problem = client(settings).check()
+    llm = client(settings)
+    problem = llm.check()
     if problem:
         console.print(f"[red]{problem}[/red]")
         raise typer.Exit(2)
-    console.print(f"[green]ok[/green] {settings.model} on {settings.url}, {settings.provider} (think: {settings.think}, "
-                  f"temperature {settings.temperature}, context {settings.num_ctx})")
+    console.print(f"[green]ok[/green] {settings.model} on {settings.url}, {settings.provider} "
+                  f"(think: {think_text(settings.think, getattr(llm, 'capabilities', list)())}, "
+                  f"temperature {settings.temperature}, context {settings.num_ctx} ({context_source(llm)}), "
+                  f"answer at most {settings.max_tokens} tokens)")
+
+
+def context_source(llm) -> str:
+    """Where the context size comes from: TIGER_NUM_CTX, the model as the server has it loaded, or the default."""
+    if llm.settings.num_ctx_given:
+        return "TIGER_NUM_CTX"
+    loaded = getattr(llm, "loaded_context", lambda: 0)()
+    return "as the server has the model loaded" if loaded == llm.settings.num_ctx else \
+        "the default: the model is not loaded"
+
+
+def think_text(think, capabilities: list[str]) -> str:
+    """What TIGER_THINK means for this model: unset, the server decides (Ollama: a model that can think, thinks)."""
+    if think is None:
+        if "thinking" in capabilities:
+            return "on, the model's default (TIGER_THINK=false turns it off)"
+        return "off, the model cannot think" if capabilities else "the server's default"
+    return {True: "on", False: "off"}.get(think, str(think))
 
 
 @app.command("bench")
@@ -607,25 +721,33 @@ def bench_command(
         problems: Annotated[str, typer.Option("-p", "--problems", help="comma-separated (default: all)")] = "",
         runs: Annotated[int, typer.Option("-n", "--runs", help="runs of each problem")] = 1,
         label: Annotated[str, typer.Option(help="a name for the results folder")] = "",
-        steps: Annotated[int, typer.Option(help="steps of a run, at most")] = 40,
-        minutes: Annotated[float, typer.Option(help="minutes of a run, at most (checked between steps)")] = 60,
-        model: ModelOpt = None, fixes: FixesOpt = 2, samples: SamplesOpt = None, probes: ProbesOpt = None,
+        sessions: Annotated[int, typer.Option(help="sessions of a run on the root, at most (a session that runs out "
+                                                   "of turns is followed by a new one)")] = 3,
+        minutes: Annotated[float, typer.Option(help="minutes of a run, at most (checked between turns)")] = 60,
+        model: ModelOpt = None, turns: TurnsOpt = None,
         prompts: Annotated[Optional[Path], typer.Option(help="a folder of prompts replacing tiger's, file by file "
                                                              "(TIGER_PROMPTS): an ablation")] = None,
         shared: Annotated[Optional[Path], typer.Option("--library", help="the shared library (TIGER_LIBRARY), shared "
                                                                        "by the runs; default: none")] = None,
         prepare: Annotated[Optional[Path], typer.Option(help="only make the trees, in this folder")] = None,
         listing: Annotated[bool, typer.Option("--list", help="list the problems and exit")] = False,
+        decompose: DecomposeOpt = "",
         agents: Annotated[str, typer.Option("--agent", help="comma-separated: tiger, claude-code (Claude Code on the "
                                                             "same LLM server, the same tree, as a baseline)")] = "tiger"):
     """tiger on the benchmark problems: a tree per problem (examples: the example and two instances; holdout: the
-    others), tiger step on it, the holdout scored. Results in results/tiger-bench/<time>-<label>/."""
+    others), tiger solve on it, the holdout scored. Results in results/tiger-bench/<time>-<label>/."""
     import json
     from dataclasses import asdict
     from datetime import datetime
     from tiger import bench
-    from tiger.agent import probes_from_env, samples_from_env
+    from tiger.session import turns_from_env
     from tiger.llm import Settings
+    from tiger.session import decompose_mode
+    try:
+        mode = decompose_mode(decompose)
+    except ValueError as e:
+        console.print(f"[red]{e}[/red]")
+        raise typer.Exit(2)
     folders = bench.problems()
     if listing:
         for f in folders:
@@ -654,13 +776,13 @@ def bench_command(
     out = bench.RESULTS / (datetime.now().strftime("%Y%m%d-%H%M%S") + (f"-{label}" if label else ""))
     out.mkdir(parents=True)
     env = {"TIGER_PROMPTS": str(prompts.resolve()) if prompts else "",
-           "TIGER_LIBRARY": str(shared.resolve()) if shared else ""}
+           "TIGER_LIBRARY": str(shared.resolve()) if shared else "", "TIGER_DECOMPOSE": mode}
     with bench.environment(env):
         settings = Settings.from_env(model)
         info = {"model": settings.model, "provider": settings.provider, "think": settings.think,
-                "samples": samples if samples is not None else samples_from_env(),
-                "probes": probes if probes is not None else probes_from_env(), "steps": steps, "minutes": minutes,
-                "prompts": env["TIGER_PROMPTS"], "library": env["TIGER_LIBRARY"], "agents": ", ".join(chosen)}
+                "turns": turns if turns is not None else turns_from_env(), "sessions": sessions, "minutes": minutes,
+                "prompts": env["TIGER_PROMPTS"], "library": env["TIGER_LIBRARY"], "agents": ", ".join(chosen),
+                "decompose": mode}
         done = []
         console.print(f"[bold]tiger bench[/bold] → {out}")
         console.print("  " + ", ".join(f"{k} {v}" for k, v in info.items() if v not in (None, "")), soft_wrap=True)
@@ -689,9 +811,10 @@ def bench_command(
                     console.print(f"[red]{e}[/red]")
                     raise typer.Exit(2)
             else:
-                with console.status("starting") as spinner:
-                    agent = agent_for(model, fixes, spinner, samples=samples, probes=probes)
-                    run = bench.solve(root, agent, steps, minutes, say=say)
+                from tiger.display import Rich
+                with Rich(console, quiet=True) as display:  # what the model does now, cleared each turn
+                    session = session_for(model, display, turns)
+                    run = bench.solve(root, session, sessions, minutes, say=say)
             run.problem, run.run = f.name, i
             bench.measure(run, root)
             done.append(run)

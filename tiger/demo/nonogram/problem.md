@@ -1,6 +1,7 @@
 ---
 input: [height/1, width/1, row_clue/3, col_clue/3]
 output: [filled/2]
+hide_templates: ["@dumbo/runs in line"]
 ---
 # Nonogram
 

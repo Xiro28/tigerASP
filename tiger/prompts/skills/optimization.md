@@ -1,0 +1,19 @@
+---
+description: "The problem asks for the best solution (minimize or maximize): weak constraints, priorities, and what an `optimum` example checks."
+push: optimum
+---
+# Optimization
+
+- What the text requires stays a constraint (`:- ...`); what it prefers is a weak constraint or a #minimize. They
+  choose among the answer sets; they never make one exist.
+- `:~ late(J,D). [D@1,J]` costs D for every distinct tuple `D,J`: the terms after the level say what is counted
+  once. `[D@1]` adds each distinct D once, however many jobs are late by D; `[1@1,J]` costs 1 per late job.
+- `#minimize { D@1,J : late(J,D) }.` is the same as that weak constraint (with no `@`, the level is 0);
+  `#maximize { V,I : take(I), value(I,V) }.` maximizes. The same rule for distinct tuples.
+- Priorities: a higher level is more important. `[1@2]` is minimized first, and costs at level 1 only break ties.
+  Use levels when the text ranks its goals ("first ..., then ..."); otherwise one level, the costs added.
+- An example's `optimum` is the optimal cost, one number per level, highest level first (`optimum: [3, 7]`). With
+  it, `all`, `models` and `contains` speak of the optimal answer sets only; `rejects` may give an answer set that is
+  valid but costs more.
+- "found 0: no weak constraint applies to this input": the atoms in the weak constraint are never derived. `run`
+  the draft with `show` on them.

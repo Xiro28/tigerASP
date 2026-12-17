@@ -307,11 +307,11 @@ def test_a_missing_answer_set_says_why(tmp_path):
 
 
 def test_the_fix_prompt_quotes_the_line_and_gives_a_hint(tmp_path):
-    from tiger.agent import Agent
+    from tiger.tools import run_errors
     code = CHOICE + "a(X) :- p(X), not (p(Y), Y > X).\n"
     n = node(tmp_path, code)
     example(n, "one", sat=True)
-    found = Agent.errors(n, code, checks.check_all(n))
+    found = run_errors(n, code, checks.check_all(n))
     assert f"line {len(code.splitlines())}: a(X) :- p(X), not (p(Y), Y > X)." in found
     assert any(f.startswith("hint: `not` applies to one atom") for f in found)
 

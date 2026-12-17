@@ -6,9 +6,9 @@ import pytest
 import yaml
 
 from tiger import bench, checks
-from tiger.agent import Agent
+from tiger.session import Session
 from tiger.node import Node, init
-from tiger.tests.test_agent import Scripted
+from tiger.tests.test_session import Tools
 from tiger.tests.test_cli import run
 
 SUDOKU = bench.PROBLEMS / "sudoku"
@@ -29,6 +29,12 @@ def test_a_tree_from_a_problem_with_a_reference(tmp_path):
     reference = (SUDOKU / "reference.lp").read_text()  # the reference passes every example and the holdout
     assert all(o.ok for o in checks.check_all(root, code=reference))
     assert all(o.ok for o in checks.check_all(root, code=reference, holdout=True))
+
+
+def test_a_problem_may_hide_the_templates_that_solve_it(tmp_path):
+    root = bench.make_tree(bench.PROBLEMS / "graeco_latin_scratch", tmp_path / "gl")
+    assert root.meta["hide_templates"] == ["@dumbo/*Latin*", "@dumbo/Sudoku"]
+    assert "hide_templates" not in bench.make_tree(bench.PROBLEMS / "graeco_latin", tmp_path / "plain").meta
 
 
 def test_a_tree_from_official_solutions(tmp_path):
@@ -72,16 +78,17 @@ def test_the_judge_expectation(tmp_path):
 def test_a_run_and_its_summary(tmp_path):
     root = bench.make_tree(SUDOKU, tmp_path / "sudoku")
     reference = (SUDOKU / "reference.lp").read_text()
-    llm = Scripted({"action": "solve", "reason": "small", "hint": ""},
-                   {"reason": "the reference", "code": reference},
-                   {"reason": "all tested", "examples": []})
-    result = bench.solve(root, Agent(llm), steps=5, minutes=5)
+    llm = Tools([("write", {"program": reference})], [("done", {"reason": "it passes"})])
+    result = bench.solve(root, Session(llm, turns=10), sessions=2, minutes=5)
     result.problem, result.run = "sudoku", 1
     bench.measure(result, root)
     assert result.stopped == "done" and result.status == "solved" and result.holdout_correct
-    assert result.actions == {"encode": 1} and result.steps >= 2
+    assert result.actions == {"draft": 1} and result.steps == 2 and result.sessions == 1
+    assert result.tools == {"write": 1, "done": 1}
     text = bench.summary([result], {"model": "scripted"})
-    assert "| sudoku | tiger | 1 |" in text and "✓" in text and "tiger: holdout all correct in 1 of 1 runs" in text
+    assert result.first_pass is not None and result.first_pass < 60  # its first attempt passed every example
+    assert "| sudoku | tiger | 1 |" in text and "✓" in text and "holdout all correct in 1 of 1 runs" in text
+    assert "tiger: passed every example in 1 of 1 runs, after 0." in text
 
 
 def test_bench_command_lists_and_prepares(tmp_path):
@@ -101,7 +108,9 @@ seen = {"holdout": (here / "holdout").exists(), "config": os.environ["CLAUDE_CON
 shutil.copy(os.environ["REFERENCE"], here / "solution.lp")
 first = sorted((here / "examples").glob("*.expect.yaml"))[0]
 first.write_text("sat: false\\n")  # an example changed: it must not count
-print(json.dumps({"type": "assistant", "message": {"usage": {"input_tokens": 100, "output_tokens": 7},
+print(json.dumps({"type": "assistant", "message": {"id": "m1", "usage": {"input_tokens": 100, "output_tokens": 0},
+      "content": [{"type": "thinking", "thinking": "a block of the same call"}]}}))
+print(json.dumps({"type": "assistant", "message": {"id": "m1", "usage": {"input_tokens": 100, "output_tokens": 7},
       "content": [{"type": "tool_use", "name": "Bash", "input": {"command": "tiger check ."}}]}}))
 print("[claude-code:unrecognized_model] a notice, not an error")
 print(json.dumps({"type": "result", "subtype": "success", "num_turns": 3, "duration_api_ms": 1500, "is_error": False,
@@ -123,7 +132,9 @@ def test_claude_code_on_a_copy_of_the_tree(tmp_path, monkeypatch):
     said = []
     result = bench.claude_code(root, Settings(model="m", url="http://server"), 1, say=said.append)
     seen = json.loads((tmp_path / "seen.json").read_text())
-    assert seen == {"holdout": False, "config": seen["config"], "base": "http://server", "model": "m", "dontAsk": True}
+    assert seen == {"holdout": False, "config": seen["config"], "base": seen["base"], "model": "m", "dontAsk": True}
+    assert seen["base"].startswith("http://127.0.0.1:")  # the recording proxy, in front of http://server
+    assert "messages: []" in (root.path / "claude-code.yaml").read_text()  # it made no LLM call
     assert not seen["config"].startswith(str(Path.home()))  # a configuration of its own
     assert result.stopped == "done" and result.steps == 3 and result.llm_calls == 1 and result.tokens == 70
     assert result.prompt_tokens == 250 and "notice" not in result.error
@@ -135,4 +146,5 @@ def test_claude_code_on_a_copy_of_the_tree(tmp_path, monkeypatch):
     assert result.holdout_correct and result.status == "solved"  # scored on the original examples
     assert (root.path / "claude-code.jsonl").exists()
     text = bench.summary([result], {})
-    assert "| claude-code |" in text and "claude-code: holdout all correct in 1 of 1" in text
+    assert "| claude-code |" in text and "holdout all correct in 1 of 1" in text
+    assert result.first_pass is not None  # its solution.lp, seen by the snapshots, passed every example

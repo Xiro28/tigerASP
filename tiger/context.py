@@ -7,14 +7,11 @@ from pathlib import Path
 import yaml
 from dumbo_asp.primitives.templates import Template
 
-from tiger import attempts, blame, checks, library, lint, mutants, state, templates
+from tiger import attempts, blame, checks, library, lint, state, templates
 from tiger.node import Node
 
 PROMPTS = Path(__file__).parent / "prompts"
 EXAMPLE_CHARS = 1500  # an input or an expectation longer than this is cut
-HISTORY = 6  # entries of attempts.md shown
-
-
 PROMPTS_ENV = "TIGER_PROMPTS"  # a folder of prompts that replace tiger's, file by file (an ablation, a variant)
 
 
@@ -46,9 +43,11 @@ def outcome_lines(outcomes: list[checks.Outcome]) -> str:
     return "\n".join(f"- {o.text()}" for o in outcomes) or "- (no examples)"
 
 
-def describe(node: Node, *, results: bool = True) -> str:
-    """The node: problem, interface, parent, examples, subproblems, solution and its results, issues, history."""
-    parts = [f"# Node {node.template_name}\n\nStatus now: {status_line(node)}\n\nInterface: {interface(node)}\n\n"
+def describe(node: Node) -> str:
+    """The node: problem, interface, parent, examples, subproblems, solution and its results, issues. tiger's
+    findings (blame, stuck, untested constraints) come apart, as reminders (Workbench.notes)."""
+    name = node.template_name if node.template_name != "tiger" else f"{node.path.name} (the root of the tree)"
+    parts = [f"# Node {name}\n\nStatus now: {status_line(node)}\n\nInterface: {interface(node)}\n\n"
              f"{node.description.strip()}"]
     if node.parent is not None:
         parent = node.parent
@@ -61,69 +60,43 @@ def describe(node: Node, *, results: bool = True) -> str:
     parts.append("## Examples\n\n" + (_examples(node) or "(none yet)"))
     if node.children:
         parts.append("## Subproblems\n\n" + _children(node))
-    current = checks.check_all(node) if node.solution is not None and results else None  # run once, used twice
     if node.solution is not None:
-        parts.append(_solution(node, current))
-    where = blame_text(node, current)
-    if where:
-        parts.append(where)
-    stuck = stuck_text(node)
-    if stuck:
-        parts.append(stuck)
-    untested = mutants.untested_cached(node) if node.solution is not None and checks.status(node) == "solved" else []
-    if untested:
-        parts.append("## Constraints no example tests\n\nThe solution passes all the examples also without any one of "
-                     "these constraints: either it is not needed, or the examples are too weak to notice a solution "
-                     "without it. An example that fails without it (an input it must reject, or an output it must "
-                     "exclude) would test it.\n\n" + "\n".join(f"- `{c}`" for c in untested))
+        parts.append(_solution(node, checks.check_all(node)))
     issues = lint.lint(node)
     if issues:
         parts.append("## Issues found in the node\n\n" + "\n".join(f"- {i.line()}" for i in issues))
-    if node.attempts.strip():
-        entries = ["## " + e if not e.startswith("## ") else e for e in node.attempts.strip().split("\n## ")]
-        shown = entries[-HISTORY:]
-        more = f" (the last {len(shown)} of {len(entries)})" if len(shown) < len(entries) else ""
-        now = ""
-        if current is not None:
-            now = (f"\n\nNow, after all of it: the current solution passes {sum(o.ok for o in current)} of "
-                   f"{len(current)} examples" + (" (the subproblems it applies may have been solved since the "
-                                                   "last entry)" if node.children else "") + ".")
-        parts.append(f"## History{more}\n\nEach entry as it was then: its results may be out of date (see the "
-                     f"current results above).\n\n" + "\n\n".join(e.replace("## ", "### ", 1) for e in shown) + now)
     return "\n\n".join(parts) + "\n"
 
 
-def findings(node: Node, current: list | None = None) -> list[blame.Finding]:
+def findings(node: Node) -> list[blame.Finding]:
     """Where the failures of a node that applies solved subproblems are (tiger/blame.py); [] otherwise."""
     if not node.children or node.solution is None:
         return []
-    outcomes = checks.check_all(node) if current is None else current
-    if not any(o.status == checks.FAIL for o in outcomes):
+    if not any(o.status == checks.FAIL for o in checks.check_all(node)):
         return []
     return blame.blame_cached(node)
 
 
-def blame_text(node: Node, current: list | None = None) -> str:
-    found = findings(node, current)
+def blame_text(node: Node) -> str:
+    found = findings(node)
     if not found:
         return ""
-    text = ("## Where the failure is (found by tiger)\n\nEach application of a subproblem was replaced in turn by a "
+    text = ("Where the failure is: each application of a subproblem was replaced in turn by a "
             "free choice of its outputs, to see which part cannot give the expected answer set. A subproblem is "
             "tested only on its own examples, which the model wrote: it may be wrong.\n\n"
             + "\n".join(f"- {f.line()}" for f in found))
     if any(f.counterexample for f in found):
-        text += ("\n\nThe step `counterexample` writes what the node needs into the blamed subproblem, as an example "
-                 "in its own predicates: the subproblem is then fixed first, tested alone.")
+        text += ("\n\nThe tool `subproblem` writes what the node needs into the blamed subproblem, as an example in "
+                 "its own predicates, and works on it: it is fixed there, tested alone.")
     return text
 
 
-def only_disputed_fail(node: Node, outcomes: list | None = None) -> bool:
+def only_disputed_fail(node: Node) -> bool:
     """The solution fails only examples the model wrote and kept against it, and passes every example of the human
     (there is at least one): the solution is not what is in doubt, the examples are."""
     if node.solution is None or not state.human(node):
         return False
-    outcomes = checks.check_all(node) if outcomes is None else outcomes
-    failing = {o.example for o in outcomes if not o.ok and o.status != checks.SKIP}
+    failing = {o.example for o in checks.check_all(node) if not o.ok and o.status != checks.SKIP}
     return bool(failing) and failing <= set(state.load(node).disputed) & state.model_written(node)
 
 
@@ -152,7 +125,7 @@ def stuck_text(node: Node) -> str:
     count, failing = stuck(node)
     if count < STUCK:
         return ""
-    return (f"## Stuck\n\nThe last {count} attempts passed no more examples than the best one before them"
+    return (f"The last {count} attempts passed no more examples than the best one before them"
             + (f"; failing in all of them: {', '.join(failing)}" if failing else "") + ". Another change to the whole "
             "program is unlikely to find what is wrong. Isolate it: read the diagnosis under the failing examples "
             "(the constraint that rejects an expected answer set, or what the other rules force), or split the "
@@ -161,7 +134,7 @@ def stuck_text(node: Node) -> str:
 
 
 def status_line(node: Node) -> str:
-    """Where the node is now, in one line: the history below is about the past."""
+    """Where the node is now, in one line."""
     examples = len(node.examples)
     waiting = [c.template_name for c in node.children if node.solution is not None
                and c.template_name in templates.CALLED.findall(node.solution) and checks.status(c) != "solved"]
@@ -182,14 +155,6 @@ def status_line(node: Node) -> str:
         text += f"; {solved} of {len(node.children)} subproblems solved"
     tried = len(attempts.all_of(node))
     return text + f"; {examples} examples; {tried} attempts so far"
-
-
-MODEL_WRITTEN = "## Examples written by the model: "  # an entry of attempts.md, with the names of the examples it wrote
-
-
-def model_written(node: Node) -> set[str]:
-    """The examples the model wrote (state.model_written)."""
-    return state.model_written(node)
 
 
 def _meaning(expect: str, by_model: bool = False) -> str:
@@ -213,12 +178,12 @@ def _meaning(expect: str, by_model: bool = False) -> str:
         said.append("every answer set (up to 2) must be accepted by the problem's own checker, which tiger runs")
     if by_model:  # the model wrote it: it may be wrong, and it may be corrected
         return f" ({'; '.join(said) + ': ' if said else ''}written by the model, may be wrong: if it contradicts the " \
-               f"text, correct it with an examples step, same name)"
+               f"text, correct it with add_examples, same name)"
     return f" ({'; '.join(said)}: a fact, checked by tiger)" if said else ""
 
 
 def _examples(node: Node) -> str:
-    found, by_model = [], model_written(node)
+    found, by_model = [], state.model_written(node)
     for e in node.examples:
         expect = e.expect.read_text() if e.expect else "(no expectations)"
         meaning = _meaning(expect, e.name in by_model) if e.expect else ""
@@ -230,10 +195,9 @@ def _examples(node: Node) -> str:
 def _children(node: Node) -> str:
     found = []
     for c in node.children:
-        state = checks.status(c)
         first = c.description.strip().split("\n\n")
         text = "\n\n".join(p for p in first[:3] if not p.startswith("#"))
-        found.append(f"### {c.path.name} ({state})\n\nTemplate: \"{c.template_name}\"; {interface(c)}\n\n{cut(text, 800)}")
+        found.append(f"### {c.path.name} ({checks.status(c)})\n\nTemplate: \"{c.template_name}\"; {interface(c)}\n\n{cut(text, 800)}")
     return "\n\n".join(found)
 
 
@@ -254,37 +218,83 @@ def _solution(node: Node, current: list | None) -> str:
     return text
 
 
-CATALOGUE_CHARS = 2500  # the dumbo-asp templates shown, at most (the best matches for the problem first)
+INDEX_LEFT_OUT = ("debugging", "utilities")  # dumbo-asp's topics not in the index: never a part of a solution
+LIBRARY_LISTED = 5  # the shared library is listed whole up to this many templates; beyond, find_templates searches it
+INDEX_CHARS = 180  # a template's first sentence in the index: whole (the longest is 174)
+FOUND = 6  # templates find_templates gives, at most, from each source
+
+
+def _line(name: str, summary: str) -> str:
+    return f"- {name}: {' '.join(summary.split())}"
 
 
 def catalogue(node: Node) -> str:
-    """The templates a solution of node may apply: dumbo-asp's that best match the problem's text, with interface
-    and an example call, then those of the tree (library, subproblems); hidden ones left out."""
-    shown, length = [], 0
-    for entry in Template.search_entries(f"{node.title} {node.description}", limit=20):
-        if all(templates.is_hidden(node, name) for name in entry.templates or (entry.name,)):
+    """The templates a solution of node may apply, as an index (as Claude Code lists its skills): every dumbo-asp
+    template by topic, name and summary (the template tool gives the rest); the subproblems of the tree; the shared
+    library, whole while it is small. Hidden ones left out. find_templates searches all of them."""
+    topics: dict[str, list[str]] = {}
+    for entry in Template.catalogue_entries():
+        if entry.topic in INDEX_LEFT_OUT or all(templates.is_hidden(node, n) for n in entry.templates or (entry.name,)):
             continue
-        text = Template.format_entry(entry)
-        if shown and length + len(text) > CATALOGUE_CHARS:
-            break
-        shown.append(text)
-        length += len(text)
-    own = [f"- \"{name}\": {' '.join(doc.split())}" for name, doc in templates.available(node, shared=False)
+        topics.setdefault(entry.topic, []).append(_line(entry.name, entry.short_summary(INDEX_CHARS)))
+    text = ("## Templates\n\nTested pieces of ASP that a program may apply. `template` gives one's interface and an "
+            "example call; `find_templates` searches them all, and the shared library, with your own words.\n\n"
+            + "\n\n".join(f"dumbo-asp, {topic}:\n" + "\n".join(lines) for topic, lines in topics.items()))
+    own = [_line(f'"{name}"', doc) for name, doc in templates.available(node, shared=False)
            if not name.startswith("@dumbo/")]
-    tree = {name for name, _ in templates.available(node, shared=False)}
-    shared = [f"- \"{e.template_name}\": {e.summary()}" for e in library.search(f"{node.title} {node.description}")
-              if e.template_name not in tree and not templates.is_hidden(node, e.template_name)]
-    text = ("## Templates you can apply\n\nA template is tested: applying one is safer than writing its logic "
-            "again. Map its predicates to yours; tuples make cells and pairs one term (`node((R,C))`).\n\n"
-            "From dumbo-asp, the best matches for this problem (more exist):\n\n" + "\n".join(shown))
     if own:
-        text += "\n\nOf this tree:\n" + "\n".join(own)
-    if shared:
-        text += ("\n\nFrom the shared library (solved and tested in other problems; the best matches):\n"
-                 + "\n".join(shared))
+        text += "\n\nSolved subproblems of this tree:\n" + "\n".join(own)
+    shared = [e for e in library.entries() if not templates.is_hidden(node, e.template_name)]
+    if 0 < len(shared) <= LIBRARY_LISTED:
+        text += ("\n\nThe shared library (solved in other problems):\n"
+                 + "\n".join(_line(f'"{e.template_name}"', e.summary()) for e in shared))
+    elif shared:
+        text += f"\n\nThe shared library has {len(shared)} templates solved in other problems: `find_templates`."
     return text
 
 
-def hint_text(hint: str) -> str:
-    return f"\nHint from the user: {hint}\n" if hint else ""
+def find_templates(node: Node, query: str) -> str:
+    """The templates that best match query (find_templates): dumbo-asp's, the shared library's, the tree's."""
+    words = library.words(query)
+    if not words:
+        return "Give some words: what the part computes or checks (e.g. cells connected orthogonally)."
+    found = [_line(e.name, e.short_summary(200)) for e in Template.search_entries(query, limit=30)
+             if e.topic not in INDEX_LEFT_OUT
+             and not all(templates.is_hidden(node, n) for n in e.templates or (e.name,))][:FOUND]
+    found += [_line(f'"{e.template_name}"', e.summary()) for e in library.search(query, FOUND)
+              if not templates.is_hidden(node, e.template_name)]
+    found += [_line(f'"{name}"', doc) for name, doc in templates.available(node, shared=False)
+              if not name.startswith("@dumbo/") and words & library.words(f"{name} {doc}")][:FOUND]
+    if not found:
+        return "No template matches these words: try others (what the part computes or checks), or write the rules."
+    return "The best matches, first:\n" + "\n".join(found)
 
+
+def hint_text(hint: str, by: str = "the user") -> str:
+    """A hint, said with where it comes from: the user (tiger solve --hint), or the session on the parent."""
+    lines = [line.strip() for line in hint.splitlines() if line.strip()]
+    return f"\nHint from {by}: " + " ".join(lines) + "\n" if lines else ""
+
+
+def template_doc(node: Node, name: str) -> str:
+    """The documentation of a template (the template tool): what it does, the shape of each predicate, an example
+    call; for a subproblem, its text and interface. Never its rules: a template is used by what it reads and gives."""
+    import difflib
+    if not name:
+        return "Give the name of a template."
+    if templates.is_hidden(node, name):
+        return str(templates.hidden_error(name))
+    for entry in Template.catalogue_entries() if name.startswith("@dumbo/") else ():
+        if name == entry.name or name in entry.templates:
+            text = Template.format_entry(entry, with_descriptions=True, max_summary_length=10_000)
+            if entry.description and " ".join(entry.description.split()) not in " ".join(text.split()):
+                text += "\n\n" + entry.description.strip()
+            return text
+    docs = dict(templates.available(node))
+    if name in docs:
+        sub = next((d for d in node.root.descendants() if d.template_name == name), None)
+        if sub is not None:
+            return f"{name}: {sub.title}\n\nInterface: {interface(sub)}\n\n{cut(sub.description, 2500)}"
+        return f"{name}: {docs[name]}"
+    close = difflib.get_close_matches(name, list(docs), 5, 0.5)
+    return f"There is no template {name!r}." + (f" Close names: {', '.join(close)}." if close else "")

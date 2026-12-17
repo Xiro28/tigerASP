@@ -150,7 +150,7 @@ def _missing(outcome: checks.Outcome) -> bool:
                                     "has no answer set", "no answer set:"))
 
 
-def blame(node: Node, outcomes: list[checks.Outcome] | None = None) -> list[Finding]:
+def blame(node: Node) -> list[Finding]:
     """The findings on node's failing examples (none when it applies no solved subproblem, or passes all)."""
     code = node.solution
     if code is None:
@@ -161,7 +161,7 @@ def blame(node: Node, outcomes: list[checks.Outcome] | None = None) -> list[Find
         return []
     if not calls or any(checks.status(c.child) != "solved" for c in calls):
         return []
-    outcomes = checks.check_all(node) if outcomes is None else outcomes
+    outcomes = checks.check_all(node)
     found = []
     for o in [o for o in outcomes if o.status == checks.FAIL and _missing(o)][:EXAMPLES]:
         example = next(e for e in node.examples if e.name == o.example)

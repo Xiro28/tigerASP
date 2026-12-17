@@ -2,8 +2,8 @@
 
     attempts/NNN/solution.lp        the code, exactly as it ran
     attempts/NNN/result.json        the outcome of every example (status, reason, atoms found and expected)
-    attempts/NNN/info.md            front matter: action, from (the attempt it started from), hint, model, time,
-                                    passed, total; body: the reason given for it
+    attempts/NNN/info.md            front matter: action, model, conversation, time, passed, total; body: the
+                                    reason given for it
     attempts.md                     one entry per attempt, written here: what it was, how it went
 
 Every action that writes code records an attempt; so does a solution.lp edited by hand (action "manual"), the next
@@ -93,19 +93,13 @@ def score_of(node: Node, outcomes: list[checks.Outcome]) -> tuple[int, int]:
     return sum(o.ok for o in outcomes if o.example in human), sum(o.ok for o in outcomes)
 
 
-def score(node: Node, attempt: "Attempt") -> tuple[int, int]:
+def score(node: Node, attempt: Attempt) -> tuple[int, int]:
     return score_of(node, attempt.outcomes)
 
 
 def best(node: Node) -> Attempt | None:
     """The attempt with the best score (score_of: the human's examples first); the latest among equals."""
-    found = all_of(node)
-    if not found:
-        return None
-    human = state.human(node)
-    def key(a: Attempt) -> tuple[int, int]:
-        return sum(o.ok for o in a.outcomes if o.example in human), a.passed
-    return max(reversed(found), key=key)
+    return max(reversed(all_of(node)), key=lambda a: score(node, a), default=None)
 
 
 def current(node: Node) -> Attempt | None:
@@ -117,8 +111,7 @@ def current(node: Node) -> Attempt | None:
 
 
 def record(node: Node, code: str, action: str, outcomes: list[checks.Outcome] | None = None, *, reason: str = "",
-           hint: str = "", parent: int | None = None, model: str = "", conversation: str = "",
-           replace: bool = False) -> Attempt:
+           model: str = "", conversation: str = "", replace: bool = False) -> Attempt:
     """A new attempt with code: checked (unless outcomes are given), saved, logged in attempts.md; it becomes the
     solution when no earlier attempt has a better score (the human's examples first, score_of), or always with
     replace (a decomposition: a new way to solve the node, which passes nothing until its subproblems are solved)."""
@@ -138,7 +131,7 @@ def record(node: Node, code: str, action: str, outcomes: list[checks.Outcome] | 
     (path / "solution.lp").write_text(code if code.endswith("\n") else code + "\n")
     _write_result(path, outcomes)
     passed = sum(o.ok for o in outcomes)
-    info = {"action": action, "from": parent, "hint": hint or None, "model": model or None,
+    info = {"action": action, "model": model or None,
             "conversation": conversation or None,
             "time": datetime.now().isoformat(timespec="seconds"), "passed": passed, "total": len(outcomes)}
     info = {k: v for k, v in info.items() if v is not None}
@@ -159,12 +152,8 @@ def _write_result(path: Path, outcomes: list[checks.Outcome]) -> None:
 def _summary(attempt: Attempt, outcomes: list[checks.Outcome], solution: bool) -> str:
     info = attempt.info
     head = f"## Attempt {attempt.number}: {info['action']}"
-    if info.get("from"):
-        head += f" (from {info['from']})"
     head += f", {info['passed']}/{info['total']} passed, {info['time'].replace('T', ' ')}"
     lines = [head + ("" if solution else ", not kept as the solution")]
-    if info.get("hint"):
-        lines.append(f"Hint: {info['hint']}")
     if attempt.reason:
         lines.append(attempt.reason)
     lines += [f"- {o.example}: {o.status}" + (f" ({o.reason})" if o.reason else "") for o in outcomes if not o.ok]

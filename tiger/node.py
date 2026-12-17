@@ -14,7 +14,10 @@
                         __apply_template__("tiger/<name>", ...), the ones of dumbo-asp ("@dumbo/...") and of the library
     attempts/NNN/       every code tried, with its results (tiger/attempts.py); solution.lp is the best one
     attempts.md         the log: one entry per attempt, decomposition, new examples (written by tiger)
-    conversations/      the LLM exchanges of the agent (not in git)
+    state.json          what tiger remembers about the node (tiger/state.py)
+    question.md         a question of the agent for a human: the node waits until it is answered (tiger/tree.py)
+    conversations/      the LLM exchanges of the agent, the draft and the to-do list (not in git)
+    memory.md           at the root only: notes read by every session of the tree (tiger/memory.py)
     sub/<name>/         a subproblem, with the same layout (its own sub/ for its subproblems)
 
 The root of a tree is the node that is not inside the sub/ folder of another node. A node's template is named after
@@ -33,7 +36,6 @@ ATTEMPTS = "attempts.md"
 EXAMPLES = "examples"
 HOLDOUT = "holdout"
 SUB = "sub"  # subproblems: sub/<name>/, each one a node
-LIBRARY = "library"  # at the root: promoted templates, one per file
 
 
 @dataclass(frozen=True)
@@ -164,10 +166,6 @@ class Node:
             names.append(node.path.name)
             node = up
         return "/".join(["tiger", *reversed(names)])
-
-    @property
-    def library(self) -> Path:
-        return self.root.path / LIBRARY
 
 
 def init(path: Path, title: str, inputs: list[str], outputs: list[str], text: str = "") -> Node:

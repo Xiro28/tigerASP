@@ -26,13 +26,13 @@ def removable(statement) -> bool:
         and not head.atom.value
 
 
-def untested(node: Node, timeout: float | None = None) -> list[str]:
+def untested(node: Node) -> list[str]:
     """The constraints of node's solution whose removal no example notices; [] when the solution does not pass all
     its examples (there is nothing to compare with)."""
     code = node.solution
     if code is None:
         return []
-    outcomes = checks.check_all(node, timeout)
+    outcomes = checks.check_all(node)
     if not any(o.ok for o in outcomes) or not all(o.ok or o.status == checks.SKIP for o in outcomes):
         return []
     try:
@@ -44,7 +44,7 @@ def untested(node: Node, timeout: float | None = None) -> list[str]:
         if not removable(s):
             continue
         mutant = "\n".join(str(t) for j, t in enumerate(statements) if j != i) + "\n"
-        if all(o.ok or o.status == checks.SKIP for o in checks.check_all(node, timeout, code=mutant)):
+        if all(o.ok or o.status == checks.SKIP for o in checks.check_all(node, code=mutant)):
             found.append(str(s))
     return found
 

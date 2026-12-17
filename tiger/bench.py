@@ -1,4 +1,4 @@
-"""tiger on the benchmark problems (benchmarks/problems): a tree made from each problem, `tiger step` on it, the
+"""tiger on the benchmark problems (benchmarks/problems): a tree made from each problem, `tiger solve` on it, the
 holdout scored at the end. It shares the problems with bench.py (v4), not its code.
 
 A problem folder has problem.md, meta.yaml (output: [...], score: checker | derby | none), instances/*.lp (example.lp
@@ -29,6 +29,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from datetime import datetime
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -47,6 +48,7 @@ REFERENCE_ALL = 10  # with at most this many, the expectation lists them all
 REFERENCE_TIMEOUT = 60.0
 HOLDOUT_TIMEOUT = 60  # seconds per clingo call on a holdout instance
 JUDGE_FOLDER = ".judge"
+HOLDOUT_ONLY = "h_"  # instances named h_*: never shown as examples (added to make the holdout larger)
 LEFT_OUT = {"derby": "scored on the entertainment of an order (bench.py): no expectation says it"}
 
 JUDGE = '''"""The contest's checker of {problem}, as tiger's judge: the atoms of an answer set on stdin, one per line; the
@@ -93,7 +95,8 @@ def problems(folder: Path = PROBLEMS) -> list[Path]:
 def seen_instances(folder: Path) -> list[Path]:
     """The smallest and the largest instance (by the size of their facts), preferring those with an official
     solution: as bench.py chooses them."""
-    given = sorted(f for f in (folder / "instances").glob("*.lp") if f.stem != "example")
+    given = sorted(f for f in (folder / "instances").glob("*.lp") if f.stem != "example"
+                   and not f.stem.startswith(HOLDOUT_ONLY))
     solved = [f for f in given if f.with_suffix(".expected").exists()] or given
     by_size = sorted(solved, key=lambda f: (f.stat().st_size, f.name))
     if not by_size:
@@ -160,8 +163,10 @@ def make_tree(folder: Path, dest: Path) -> Node:
     if dest.exists():
         shutil.rmtree(dest)
     dest.mkdir(parents=True)
-    front = yaml.safe_dump({"input": input_signatures(instances), "output": list(meta["output"])},
-                           default_flow_style=None, sort_keys=False)
+    front = {"input": input_signatures(instances), "output": list(meta["output"])}
+    if meta.get("hide_templates"):  # a variant that must be written without the templates that solve it
+        front["hide_templates"] = list(meta["hide_templates"])
+    front = yaml.safe_dump(front, default_flow_style=None, sort_keys=False)
     (dest / "problem.md").write_text(f"---\n{front}---\n{(folder / 'problem.md').read_text().strip()}\n")
     for f, kind, expect in plan:
         (dest / kind).mkdir(exist_ok=True)
@@ -188,8 +193,9 @@ class Run:
     folder: str
     agent: str = "tiger"  # or claude-code (claude_code)
     status: str = ""  # of the root: solved, failing, decomposed, open
-    stopped: str = ""  # done, waiting, steps, minutes, error
-    steps: int = 0
+    stopped: str = ""  # done, waiting, sessions, minutes, error
+    steps: int = 0  # turns of the model (tiger: in all its sessions)
+    sessions: int = 0
     seconds: float = 0.0
     examples: str = ""  # passed/total
     holdout_passed: int = 0
@@ -202,8 +208,10 @@ class Run:
     prompt_tokens: int = 0
     tokens: int = 0
     llm_seconds: float = 0.0
-    tools: dict = field(default_factory=dict)  # claude-code: its tool calls, by tool
+    tools: dict = field(default_factory=dict)  # its tool calls, by tool 
     error: str = ""
+    started: str = ""  # when the run began (ISO time)
+    first_pass: float | None = None  # seconds from the start until a solution first passed every example
 
     @property
     def holdout_correct(self) -> bool:
@@ -216,13 +224,19 @@ def tree_nodes(root: Node) -> list[Node]:
 
 def measure(run: Run, root: Node) -> None:
     """What the tree holds at the end: its status, scores, size, attempts and LLM calls."""
-    from tiger.agent import Agent
-    run.status = "accepted" if Agent.accepted(root) else checks.status(root)  # accepted: fails only examples the
+    from tiger import tree
+    from tiger.llm import CONVERSATION_SUFFIXES, load_conversation, tool_calls_of
+    run.status = "accepted" if tree.accepted(root) else checks.status(root)  # accepted: fails only examples the
     # model kept against a solution that passes every example of the human
     outcomes = checks.check_all(root)
     run.examples = f"{sum(o.ok for o in outcomes)}/{len(outcomes)}"
     holdout = checks.check_all(root, holdout=True)
     run.holdout_passed, run.holdout_total = sum(o.ok for o in holdout), len(holdout)
+    if run.agent == "tiger" and run.started:  # the first attempt of the root that passed every example
+        passing = [a for a in attempts.all_of(root) if a.info.get("total") and a.info.get("passed") == a.info["total"]]
+        if passing:
+            first = min(datetime.fromisoformat(str(a.info["time"])) for a in passing)
+            run.first_pass = max(0.0, (first - datetime.fromisoformat(run.started)).total_seconds())
     nodes = tree_nodes(root)
     run.nodes = len(nodes)
     run.depth = max(len(n.template_name.split("/")) - 1 for n in nodes)
@@ -231,12 +245,21 @@ def measure(run: Run, root: Node) -> None:
             run.attempts += 1
             action = a.info.get("action", "?")
             run.actions[action] = run.actions.get(action, 0) + 1
-        for f in sorted((n.path / "conversations").glob("*.json")) if (n.path / "conversations").is_dir() else []:
-            for call in json.loads(f.read_text()).get("calls", []):
+        folder = n.path / "conversations"
+        for f in sorted(folder.iterdir()) if folder.is_dir() else []:
+            if f.suffix not in CONVERSATION_SUFFIXES:
+                continue
+            saved = load_conversation(f)
+            if not isinstance(saved, dict):  # not a conversation: the todo list (todo.yaml), ...
+                continue
+            for call in saved.get("calls", []):
                 run.llm_calls += 1
                 run.prompt_tokens += call.get("prompt_tokens") or 0
                 run.tokens += call.get("tokens") or 0
                 run.llm_seconds += call.get("seconds") or 0
+            for message in saved.get("messages", []):  # its tool calls (check, run, submit, ...)
+                for call in tool_calls_of(message):
+                    run.tools[call.name] = run.tools.get(call.name, 0) + 1
 
 
 @contextmanager
@@ -258,47 +281,50 @@ def environment(values: dict[str, str | None]):
                 os.environ[k] = v
 
 
-def solve(root: Node, agent, steps: int, minutes: float, say: Callable[[str], None] = lambda text: None) -> Run:
-    """tiger step on root until it is done, a node waits for a human, or the steps or the minutes are over."""
-    from tiger.agent import Agent
-    from tiger.llm import LLMError
-    run = Run(problem="", run=0, folder=str(root.path))
-    start, failed = time.monotonic(), 0
-    run.stopped = "steps"
-    for _ in range(steps):
-        if time.monotonic() - start > minutes * 60:
-            run.stopped = "minutes"
-            break
-        run.steps += 1
+def solve(root: Node, session, sessions: int, minutes: float, say: Callable[[str], None] = lambda text: None) -> Run:
+    """tiger solve on root: sessions until the root is done, a node waits for a human, or the sessions or the minutes
+    are over (a session that runs out of turns is followed by a new one, which starts from the folder)."""
+    from tiger import tree
+    run = Run(problem="", run=0, folder=str(root.path), started=datetime.now().isoformat(timespec="seconds"))
+    start = time.monotonic()
+    session.deadline = start + minutes * 60
+    run.stopped = "sessions"
+    for _ in range(sessions):
+        run.sessions += 1
         try:
-            report = agent.step(root)
-        except LLMError as e:
-            failed += 1
-            say(f"step {run.steps}: {e}")
-            if failed == 2:
-                run.stopped, run.error = "error", str(e)
-                break
-            continue
+            report = session.run(root)
         except ValueError as e:
             run.stopped, run.error = "error", str(e)
             break
-        failed = 0
-        say(f"step {run.steps}: " + " / ".join(_chain(report)))
-        if Agent.waiting_in(root):
+        for line in _chain(report):
+            say(line)
+        run.steps += _turns(report)
+        if report.ended == "error":
+            run.stopped, run.error = "error", report.reason
+            break
+        if tree.waiting_in(root):
             run.stopped = "waiting"
             break
-        if report.then is None:
+        if report.ended == "minutes" or time.monotonic() > session.deadline:
+            run.stopped = "minutes"
+            break
+        if report.ended == "done" and tree.settled(root):
             run.stopped = "done"
             break
     run.seconds = round(time.monotonic() - start, 1)
     return run
 
 
-def _chain(report) -> list[str]:
-    found = []
-    while report is not None:
-        found.append(f"{report.node.template_name} {report.action}" + (f" ({report.lines[0]})" if report.lines else ""))
-        report = report.then
+def _turns(report) -> int:
+    return report.turns + sum(_turns(c) for c in report.children)
+
+
+def _chain(report, indent: str = "") -> list[str]:
+    tools = ", ".join(f"{k} {v}" for k, v in report.tools.items())
+    found = [f"{indent}{report.node.template_name}: {report.ended}, {report.turns} turns" + (f" ({tools})" if tools
+                                                                                             else "")]
+    for child in report.children:
+        found += _chain(child, indent + "  ")
     return found
 
 
@@ -316,7 +342,14 @@ every / no answer set), judge (the problem's own checker must accept every answe
 other instances too, which you do not see: it must be correct in general, not only on the examples.
 
 Run `tiger check .` to test solution.lp on every example (it says which expectation fails and why); you can also \
-run `clingo` directly. Do not change problem.md or the examples. Stop when every example passes."""
+run `clingo` directly. Put files of your own (test instances, other encodings) in scratch/: only this folder can \
+be written, and the shell runs clingo, tiger check and commands that only read (cat, ls, head, grep, diff, ...). Do not change \
+problem.md or the examples. Stop when every example passes."""
+
+# Claude Code's shell in tiger bench: clingo, tiger check, and commands that only read (each part of a command with
+# && ; | is checked on its own). Not find, timeout, loops, echo or an interpreter: they can run or write anything.
+CLAUDE_BASH = ("clingo", "time clingo", "tiger check", "cat", "ls", "head", "tail", "wc", "grep", "sort", "uniq",
+               "diff", "which", "pwd", "cd")
 
 
 def claude_command() -> str:
@@ -345,8 +378,12 @@ def claude_code(root: Node, settings, minutes: float, say: Callable[[str], None]
     """Claude Code on a copy of root's tree, outside the repository and without the holdout (nor the judge's
     holdout inputs), in dontAsk mode: it may read and write in that folder and run clingo and `tiger check`. Its
     solution.lp (and the attempts `tiger check` recorded) come back to root; the examples it may have changed do
-    not. Its stream (claude-code.jsonl in root) gives its turns, tokens and tool calls."""
-    run = Run(problem="", run=0, folder=str(root.path), agent="claude-code")
+    not. Its stream (claude-code.jsonl in root, without its progress events) gives its turns, tokens and tool calls;
+    a recording proxy between it and the LLM server gives its conversation, prompts included (claude-code.yaml)."""
+    from tiger.llm import to_yaml
+    from tiger.proxy import Recorder, anthropic_conversation
+    run = Run(problem="", run=0, folder=str(root.path), agent="claude-code",
+              started=datetime.now().isoformat(timespec="seconds"))
     command = claude_command()
     holdout = {e.name for e in root.holdout}
     with tempfile.TemporaryDirectory(prefix="tiger-cc-") as temporary:
@@ -356,19 +393,23 @@ def claude_code(root: Node, settings, minutes: float, say: Callable[[str], None]
             (work / JUDGE_FOLDER / "instances" / f"{name}.in").unlink(missing_ok=True)
         config = Path(temporary) / "config"
         config.mkdir()
-        allowed = [f"Read(/{work}/**)", f"Edit(/{work}/**)", f"Write(/{work}/**)", "Glob", "Grep",
-                   "Bash(clingo:*)", "Bash(tiger check:*)", "TodoWrite"]
+        (work / "scratch").mkdir(exist_ok=True)
+        allowed = [f"Read(/{work}/**)", f"Edit(/{work}/**)", f"Write(/{work}/**)", "Glob", "Grep", "TodoWrite",
+                   *(f"Bash({c}:*)" for c in CLAUDE_BASH)]
         args = [command, "-p", CLAUDE_PROMPT, "--model", settings.model, "--output-format", "stream-json", "--verbose",
                 "--permission-mode", "dontAsk", "--strict-mcp-config", "--allowedTools", *allowed]
         log = root.path / "claude-code.jsonl"
         say(f"Claude Code ({command}) with {settings.model} on {settings.url}, in {work}; its stream: {log}")
         start = time.monotonic()
-        with log.open("w") as out:
-            process = subprocess.Popen(args, cwd=work, env=claude_environment(settings, config), stdout=out,
+        with log.open("w") as out, Recorder(settings.url) as proxy:
+            env = claude_environment(settings, config) | {"ANTHROPIC_BASE_URL": proxy.url}
+            process = subprocess.Popen(args, cwd=work, env=env, stdout=out,
                                        stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, text=True)
             seen = 0  # the lines of the stream said so far: its tool calls are said while it runs
             run.stopped = "done"
+            snapshots: list[tuple[float, str]] = []  # solution.lp each time it changed, with the seconds since start
             while process.poll() is None:
+                snapshot(work / "solution.lp", snapshots, start)
                 if time.monotonic() - start > minutes * 60:
                     process.kill()
                     process.wait()
@@ -377,7 +418,11 @@ def claude_code(root: Node, settings, minutes: float, say: Callable[[str], None]
                 time.sleep(1)
                 seen = follow(log, seen, say)
             follow(log, seen, say)
+            snapshot(work / "solution.lp", snapshots, start)
         run.seconds = round(time.monotonic() - start, 1)
+        recorded = anthropic_conversation(proxy.exchanges)
+        (root.path / "claude-code.yaml").write_text(to_yaml(recorded))
+        quiet(log)
         if (work / "solution.lp").exists():
             shutil.copy(work / "solution.lp", root.path / "solution.lp")
         if (work / "attempts").is_dir():
@@ -390,11 +435,53 @@ def claude_code(root: Node, settings, minutes: float, say: Callable[[str], None]
         if changed:
             run.error = f"it changed the examples {', '.join(changed)} (scored on the original ones)"
     read_stream(run, log, say=lambda text: None)  # said while it ran
+    if calls := recorded.get("calls"):  # the proxy saw every call: its totals, also when the run was cut
+        run.llm_calls = len(calls)
+        run.tokens = sum(c.get("tokens") or 0 for c in calls)
+        run.prompt_tokens = sum(c.get("prompt_tokens") or 0 for c in calls)
+        run.llm_seconds = round(sum(c.get("seconds") or 0 for c in calls), 1)
+    run.first_pass = first_passing(root, snapshots)
     if final := last_message(log):
         say(f"its last message: {final[:300]}")
     if run.error:
         say(f"error: {run.error}")
     return run
+
+
+def snapshot(file: Path, snapshots: list[tuple[float, str]], start: float) -> None:
+    """solution.lp now, when it changed since the last snapshot."""
+    try:
+        code = file.read_text()
+    except OSError:
+        return
+    if code.strip() and (not snapshots or snapshots[-1][1] != code):
+        snapshots.append((round(time.monotonic() - start, 1), code))
+
+
+def first_passing(root: Node, snapshots: list[tuple[float, str]]) -> float | None:
+    """The seconds at which a snapshot of solution.lp first passed every example of root, if one did."""
+    for seconds, code in snapshots:
+        outcomes = checks.check_all(root, code=code)
+        if outcomes and all(o.ok for o in outcomes):
+            return seconds
+    return None
+
+
+NOISE = ("thinking_tokens",)  # subtypes of the stream's system events left out of the log: progress, one per token
+
+
+def quiet(log: Path) -> None:
+    """The stream without its progress events (thousands of them, one per token of reasoning)."""
+    kept = []
+    for line in log.read_text().splitlines():
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError:
+            kept.append(line)
+            continue
+        if not (event.get("type") == "system" and event.get("subtype") in NOISE):
+            kept.append(line)
+    log.write_text("\n".join(kept) + "\n")
 
 
 def tool_line(block: dict) -> str:
@@ -435,7 +522,7 @@ def read_stream(run: Run, log: Path, say: Callable[[str], None]) -> None:
     """Turns, tokens and tool calls of a Claude Code stream (stream-json): the totals from its result event (the
     usage of each message in the stream is partial); its error, if it ended with one. Lines that are not JSON are
     Claude Code's notices (an unrecognized model name, for one): an error only when there is no result."""
-    notices, result = [], None
+    notices, result, calls = [], None, set()
     for line in log.read_text().splitlines():
         try:
             event = json.loads(line)
@@ -446,7 +533,8 @@ def read_stream(run: Run, log: Path, say: Callable[[str], None]) -> None:
         if event.get("type") == "assistant":
             message = event.get("message", {})
             usage = message.get("usage") or {}
-            run.llm_calls += 1
+            calls.add(message.get("id") or len(calls))  # a line per content block: one call is one message id
+            run.llm_calls = len(calls)
             run.tokens += usage.get("output_tokens") or 0
             run.prompt_tokens += (usage.get("input_tokens") or 0) + (usage.get("cache_read_input_tokens") or 0)
             for block in message.get("content", []):
@@ -471,14 +559,15 @@ def read_stream(run: Run, log: Path, say: Callable[[str], None]) -> None:
 
 def summary(runs: list[Run], settings: dict) -> str:
     lines = ["# tiger benchmark", "", " ".join(f"{k}: {v}." for k, v in settings.items() if v not in (None, "")), "",
-             "| problem | agent | run | holdout | examples | status | stopped | steps | nodes | depth | attempts | "
-             "actions | LLM calls | tokens out | minutes |",
-             "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+             "| problem | agent | run | holdout | examples | status | stopped | first pass (min) | turns | nodes | depth | "
+             "attempts | actions | LLM calls | tokens out | minutes |",
+             "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for r in runs:
         mark = " ✓" if r.holdout_correct else ""
-        actions = ", ".join(f"{k} {v}" for k, v in sorted((r.tools or r.actions).items()))
+        actions = "; ".join(", ".join(f"{k} {v}" for k, v in sorted(d.items())) for d in (r.actions, r.tools) if d)
         lines.append(f"| {r.problem} | {r.agent} | {r.run} | {r.holdout_passed}/{r.holdout_total}{mark} | {r.examples} | {r.status} "
-                     f"| {r.stopped}{' (' + r.error[:60] + ')' if r.error else ''} | {r.steps} | {r.nodes} | {r.depth} "
+                     f"| {r.stopped}{' (' + r.error[:60] + ')' if r.error else ''} "
+                     f"| {'-' if r.first_pass is None else f'{r.first_pass / 60:.1f}'} | {r.steps} | {r.nodes} | {r.depth} "
                      f"| {r.attempts} | {actions} | {r.llm_calls} | {r.tokens} | {r.seconds / 60:.1f} |")
     for agent in dict.fromkeys(r.agent for r in runs):
         mine = [r for r in runs if r.agent == agent]
@@ -488,7 +577,10 @@ def summary(runs: list[Run], settings: dict) -> str:
         correct = sum(r.holdout_correct for r in scored)
         instances = sum(r.holdout_passed for r in scored), sum(r.holdout_total for r in scored)
         decomposed = sum(r.nodes > 1 for r in mine)
-        lines += ["", f"{agent}: holdout all correct in {correct} of {len(scored)} runs; holdout instances: "
+        passes = sorted(r.first_pass for r in mine if r.first_pass is not None)
+        first = (f"passed every example in {len(passes)} of {len(mine)} runs, after {passes[len(passes) // 2] / 60:.1f} "
+                 f"min (median); " if passes else "never passed every example; ")
+        lines += ["", f"{agent}: {first}holdout all correct in {correct} of {len(scored)} runs; holdout instances: "
                       f"{instances[0]} of {instances[1]}. Runs that decomposed: {decomposed} of {len(mine)}. Tokens "
                       f"generated: {sum(r.tokens for r in mine)}; read: {sum(r.prompt_tokens for r in mine)}; minutes: "
                       f"{sum(r.seconds for r in mine) / 60:.1f}."]

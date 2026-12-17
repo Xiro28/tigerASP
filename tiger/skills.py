@@ -1,0 +1,108 @@
+"""Skills: notes on ASP for kinds of problems, as Claude Code's skills are. The session prompt lists each with its
+one-line description; the `skill` tool gives the whole text. A skill may also name a symptom (`push`) that tiger
+detects itself, so that a model that does not ask still gets the note when it applies:
+
+    optimum   an example expects an optimal cost (with the session prompt)
+    timeout   an example of the draft timed out (with the results of write and edit)
+    untested  the solution passes every example also without some constraint (when a draft is recorded)
+    stuck     the node fails the same way attempt after attempt (when a draft is recorded)
+
+Each is given once a session, as a reminder, and not at all once the model asked for the skill.
+
+The skills are tiger/prompts/skills/NAME.md, with front matter:
+
+    ---
+    description: one line, what the skill is for and when it helps
+    push: timeout            (optional)
+    ---
+
+A folder of prompts in TIGER_PROMPTS replaces them file by file (its skills/NAME.md); an empty file there leaves a
+skill out (an ablation).
+"""
+
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+import yaml
+
+from tiger import checks
+from tiger.context import PROMPTS, PROMPTS_ENV
+from tiger.node import Node
+
+FOLDER = "skills"
+OPTIMUM, TIMEOUT, UNTESTED, STUCK = "optimum", "timeout", "untested", "stuck"
+WHY = {OPTIMUM: "The examples expect an optimal cost", TIMEOUT: "An example timed out",
+       UNTESTED: "Some constraints are tested by no example", STUCK: "The node fails the same way again"}
+
+
+@dataclass(frozen=True)
+class Skill:
+    name: str
+    description: str
+    text: str
+    push: str = ""
+
+
+def _parse(name: str, source: str) -> Skill | None:
+    if not source.strip():
+        return None
+    front, body = {}, source
+    if source.startswith("---"):
+        _, head, body = source.split("---", 2)
+        try:
+            front = yaml.safe_load(head) or {}
+        except yaml.YAMLError as e:
+            raise ValueError(f"the skill {name}: its front matter is not YAML ({e})") from e
+    return Skill(name, " ".join(str(front.get("description", "")).split()), body.strip(), str(front.get("push", "")))
+
+
+def available() -> dict[str, Skill]:
+    """The skills by name: tiger's, replaced (or left out, by an empty file) by those of TIGER_PROMPTS."""
+    files = {f.stem: f for f in sorted((PROMPTS / FOLDER).glob("*.md"))}
+    if folder := os.environ.get(PROMPTS_ENV, "").strip():
+        files |= {f.stem: f for f in sorted((Path(folder) / FOLDER).glob("*.md"))}
+    found = {name: _parse(name, f.read_text()) for name, f in sorted(files.items())}
+    return {name: skill for name, skill in found.items() if skill}
+
+
+def listing() -> str:
+    """The skills, one line each, for the session prompt ('' when there are none)."""
+    skills = available()
+    if not skills:
+        return ""
+    return ("## Skills\n\nNotes on ASP for kinds of problems: call `skill` with a name for the whole note, when the "
+            "problem is of that kind or a result shows the issue.\n\n"
+            + "\n".join(f"- {s.name}: {s.description}" for s in skills.values()) + "\n")
+
+
+def text(name: str) -> str:
+    """What the skill tool answers."""
+    skills = available()
+    if skill := skills.get(str(name).strip()):
+        return skill.text
+    return f"No skill named {name!r}. The skills: " + ", ".join(skills) + "."
+
+
+def symptoms(node: Node, outcomes: list[checks.Outcome] | None = None) -> set[str]:
+    """The symptoms tiger sees: in the node's examples (outcomes None) or in the draft's results."""
+    if outcomes is None:
+        found = set()
+        for example in node.examples:
+            try:
+                if checks.spec_of(example).optimum is not None:
+                    found.add(OPTIMUM)
+            except (ValueError, OSError, yaml.YAMLError):  # a broken example is reported elsewhere
+                pass
+        return found
+    return {TIMEOUT} if any(o.status == checks.TIMEOUT for o in outcomes) else set()
+
+
+def pushed(seen: set[str], given: set[str]) -> list[str]:
+    """The texts of the skills these symptoms call for, not given yet in the session (given is updated)."""
+    found = []
+    for skill in available().values():
+        if skill.push in seen and skill.name not in given:
+            given.add(skill.name)
+            found.append(f"{WHY.get(skill.push, skill.push)}: the skill `{skill.name}` applies.\n\n{skill.text}")
+    return found

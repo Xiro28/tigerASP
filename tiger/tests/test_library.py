@@ -1,12 +1,13 @@
 """The shared library: a template solved in one tree, applied in another, with its examples."""
 
+import re
 import shutil
 from pathlib import Path
 
 import pytest
 
 from tiger import checks, context, library, state, templates
-from tiger.agent import Agent
+from tiger import tree as tree_
 from tiger.node import Node, init
 
 DEMO = Path(__file__).parent.parent / "demo" / "hamiltonian"
@@ -27,7 +28,7 @@ def tree(tmp_path) -> Node:
 
 def test_no_library_unless_it_is_set(monkeypatch, tree):
     monkeypatch.delenv(library.ENV, raising=False)
-    assert library.entries() == [] and library.search("graph") == [] and Agent.share(tree) == []
+    assert library.entries() == [] and library.search("graph") == [] and tree_.share(tree) == []
     with pytest.raises(ValueError, match="no shared library"):
         library.add(Node(tree.path / "sub" / "guess"))
 
@@ -55,8 +56,8 @@ def test_a_node_applying_its_own_trees_templates_is_not_shared(shared, tree):
 
 def test_the_tree_hides_shared_templates_too(shared, tree):
     library.add(Node(tree.path / "sub" / "guess"))
-    (tree.path / "problem.md").write_text((tree.path / "problem.md").read_text().replace(
-        "output: [cycle/2]", 'output: [cycle/2]\nhide_templates: ["lib/*"]'))
+    text = re.sub(r"^hide_templates:.*\n", "", (tree.path / "problem.md").read_text(), flags=re.M)  # the demo's own
+    (tree.path / "problem.md").write_text(text.replace("output: [cycle/2]", 'output: [cycle/2]\nhide_templates: ["lib/*"]'))
     assert templates.is_hidden(tree, "lib/guess") and '"lib/guess"' not in context.catalogue(tree)
 
 
@@ -69,12 +70,12 @@ def test_search_ranks_by_the_words_of_the_text(shared, tree):
 def test_step_shares_solved_and_reviewed_subproblems_once_per_attempt(shared, tree):
     for child in tree.children:
         state.update(child, lambda s: s.reviewed.extend(range(1, 5)))  # their constraints were looked at
-    lines = Agent.share(tree)
+    lines = tree_.share(tree)
     assert lines == ["shared tiger/connected as lib/connected", "shared tiger/guess as lib/guess"]
-    assert Agent.share(tree) == []
+    assert tree_.share(tree) == []
     guess = Node(tree.path / "sub" / "guess")
     guess.write_solution(guess.solution + "% a new attempt\n:- cycle(X,X).\n")
     state.update(guess, lambda s: s.reviewed.extend(range(1, 5)))
-    assert Agent.share(tree) == ["shared tiger/guess as lib/guess"]  # replaced: the same node
+    assert tree_.share(tree) == ["shared tiger/guess as lib/guess"]  # replaced: the same node
     assert ":- cycle(X,X)" in (shared / "guess" / "template.lp").read_text().replace("#false", "")
     assert sorted(p.name for p in shared.iterdir()) == ["connected", "guess"]

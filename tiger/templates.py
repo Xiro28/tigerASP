@@ -10,7 +10,8 @@ The template of a node is its solution.lp, wrapped:
 
 Its interface is the input and output predicates of its problem.md; the parent applies it with
     __apply_template__("tiger/<path>", (template_predicate, parent_predicate), ...).
-The templates available to a node: dumbo-asp's ("@dumbo/..."), those of the library at the root ("lib/<name>")
+The templates available to a node: dumbo-asp's ("@dumbo/..."), those of the shared library ("lib/<name>",
+tiger/library.py)
 and those of its descendants. Only the ones applied are defined, each after the templates it applies.
 """
 
@@ -18,7 +19,6 @@ import fnmatch
 import functools
 import os
 import re
-from pathlib import Path
 
 import clingo
 from clingo import ast
@@ -141,14 +141,6 @@ def template_of(node: Node) -> str:
         raise ValueError(f"in the template {node.template_name} ({node.path / 'solution.lp'}): {e}") from None
 
 
-def with_definitions(node: Node) -> str:
-    """node's template after the definitions of the templates it applies (its subproblems', the library's): all
-    a parent needs, but dumbo-asp's own templates, which dumbo-asp knows."""
-    own = template_of(node)
-    used = definitions(node, node.solution or "")
-    return f"{used}\n{own}" if used else own
-
-
 def _template(node: Node, code: str) -> str:
     doc = " ".join(node.title.split()).replace('"', "'")
     body = "\n".join("    " + line if line.strip() else line for line in template_body(node, code).splitlines())
@@ -168,12 +160,9 @@ def template_body(node: Node, code: str) -> str:
 
 
 def library_templates(node: Node, shared: bool = True) -> dict[str, str]:
-    """name -> definition, the templates in the library of node's tree (library/<name>.lp), and with shared those of
-    the shared library (tiger/library.py; a name in both is the tree's)."""
+    """name -> definition, the templates of the shared library (tiger/library.py), when shared."""
     from tiger import library
-    folder = node.library
-    own = {f"lib/{f.stem}": f.read_text() for f in sorted(folder.glob("*.lp"))} if folder.exists() else {}
-    return (library.definitions() | own) if shared else own
+    return library.definitions() if shared else {}
 
 
 CALLED = re.compile(r'__apply_template__\(\s*"([^"]+)"')  # the name of an applied template
@@ -298,12 +287,3 @@ def _doc(text: str) -> str:
         if line.strip().startswith("__doc__("):
             return line.strip()[len('__doc__("'):].rstrip(").").rstrip('"')
     return ""
-
-
-def promote(node: Node, name: str) -> Path:
-    """Put node's template in the library of its tree, as lib/<name>: any node of the tree may then apply it."""
-    text = template_of(node).replace(f'__template__("{node.template_name}")', f'__template__("lib/{name}")', 1)
-    node.library.mkdir(exist_ok=True)
-    file = node.library / f"{name}.lp"
-    file.write_text(f"% from {node.template_name}; input {', '.join(node.inputs)}; output {', '.join(node.outputs)}\n" + text)
-    return file

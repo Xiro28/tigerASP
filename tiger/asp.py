@@ -2,6 +2,7 @@
 
 import contextlib
 import multiprocessing
+import threading
 import sys
 from dataclasses import dataclass, field
 
@@ -63,6 +64,9 @@ _CONTEXT = multiprocessing.get_context("forkserver")
 _CONTEXT.set_forkserver_preload(["clingo", "tiger.asp"])
 
 
+_STARTING = threading.Lock()  # one child starts at a time: _no_main changes the main module for every thread
+
+
 @contextlib.contextmanager
 def _no_main():
     """A child of the forkserver imports the main program again (its file, or its module), as __mp_main__: a script
@@ -88,7 +92,7 @@ def solve(program: str, models: int = 1, timeout: float = TIMEOUT, options: tupl
     context = _CONTEXT
     receive, send = context.Pipe(duplex=False)
     child = context.Process(target=_child, args=(program, [str(models), *options], send), daemon=True)
-    with _no_main():
+    with _STARTING, _no_main():
         child.start()
     send.close()
     try:

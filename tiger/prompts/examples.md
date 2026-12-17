@@ -1,26 +1,15 @@
-Write new examples for this node: small inputs with what the solution must do on them. An example with errors
-(see the issues), one kept against the solution, or one written by the model that the solution fails, can be
-written again: give it with the same name, fixed (if it contradicts the text). The human's examples are never
-replaced. Work out each expectation in "thought", briefly.
+Write examples for this node, not its program: inputs, each with what the text says about its output, so that a
+program that passes them all does what the text says. $count
 
 $context
+$skills
+$memory
 $hint
-Each example: "name" (lowercase: a new name, or the name of one that can be written again), "input" (its input facts) and "expect":
-- "sat": false when there must be no answer set, true when there must be one;
-- "contains": outputs that must be answer sets; "rejects": outputs that must not be;
-- "models": how many answer sets (distinct on the output predicates); "all": the outputs of all the answer sets, one
-  string per answer set ("a(1). b(2)." is one answer set; "a(1).", "b(2)." are two);
-- "optimum": the optimal cost per priority level;
-- "cautious", "brave", "never": atoms each true in all / some / no answer set (each atom alone, not as a
-  combination: an atom in "never" must be in no expected output).
-An output is written as facts: "a(1). b(2,3)." ("" for an empty output). Cover what the existing examples do not:
-edge cases, and the constraints no example tests, if any (an input or output that a solution without that
-constraint would get wrong). Include inputs that a plausible wrong solution gets wrong: one that checks a weaker or a stronger condition
-than the text says, or that accepts too much (an input it must reject, an output it must not give).
-An example meant to test one constraint must break that constraint only: if the input is rejected for another
-reason too (it cannot satisfy some other rule), it tests nothing. Keep it small and change one thing from a
-valid input.
-Check each expectation by hand against the text of the problem: a wrong example is worse than none.
-
-Answer with "thought" (each expectation worked out, briefly), "reason" (what the new examples cover) and
-"examples" (2 to 4).
+- List the requirements of the text with `todo`; for each, see whether an example above tests it already.
+- Each new example tests something the others do not: one requirement, on the smallest input that shows it.
+- Work out the expected output from the text, by hand, on that small input. To check a count or an enumeration you
+  are unsure of, `run` a few rules of your own (`draft: false`).
+- Include examples that a program accepting too much would fail: `sat: false`, `rejects`, `all`, `models`, `never`.
+  `contains` alone never fails such a program.
+- When the text is ambiguous, `ask` instead of choosing a reading.
+- Call `done` when every requirement has an example.
