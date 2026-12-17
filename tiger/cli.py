@@ -278,6 +278,33 @@ def expand(path: PathArg = Path("."),
         sys.stdout.write(code)
 
 
+@app.command()
+def solution(path: PathArg = Path("."),
+             template: Annotated[bool, typer.Option("--template", help="the node's own code as its template, the "
+                                                                       "one its parent applies")] = False,
+             output: Annotated[Optional[Path], typer.Option("--output", "-o", help="write it to this file")] = None):
+    """The solution as written, after the templates it applies (its subproblems', the library's, each after those it
+    applies): with dumbo-asp, all it needs (dumbo-asp's own templates are known to dumbo-asp). Highlighted on a
+    terminal, plain when piped or written."""
+    node = node_at(path)
+    try:
+        if node.solution is None:
+            raise ValueError(f"{node.path} has no solution")
+        own = templates.template_of(node) if template else node.solution
+        used = templates.definitions(node, node.solution)
+    except ValueError as e:
+        console.print(f"[red]{e}[/red]")
+        raise typer.Exit(1)
+    code = f"{used}\n{own}" if used else own
+    if output is not None:
+        output.write_text(code)
+        console.print(f"[green]written[/green] {output}")
+    elif sys.stdout.isatty():
+        console.print(Syntax(code, "prolog", word_wrap=True))
+    else:
+        sys.stdout.write(code)
+
+
 @app.command("templates")
 def list_templates(path: PathArg = Path("."),
                    search: Annotated[str, typer.Option(help="the best matches for these words, as the agent's "

@@ -120,6 +120,27 @@ def test_the_decompose_task_ends_only_once_the_node_is_split(guess):
     assert "decompose" in llm.offered[0]  # the task splits, whatever the mode
 
 
+def test_the_decompose_task_splits_before_any_draft(tmp_path):
+    root = root_with_examples(tmp_path)
+    root.write_solution(GOOD)
+    llm = Tools([("edit", {"old_text": "{ cycle(X,Y)", "new_text": "{ cycle(X,Y)"})],
+                [("decompose", {"subproblems": [SUB], "reason": "degrees are general"})],
+                [("write", {"program": GOOD})], [("done", {"reason": "sub solved"})],  # sub/deg: too deep to split
+                [("write", {"program": APPLY_DEG})], [("done", {"reason": "it applies deg"})])
+    report = Session(llm, turns=4, depth=1, decompose="never").run(root, task="decompose")
+    assert llm.questions[0].startswith("Decompose this node: split it into subproblems first")
+    assert llm.results[0].startswith("Not written: this session decomposes the node: call decompose first")
+    assert root.solution == APPLY_DEG and report.ended == "done"
+
+
+def test_always_splits_a_root_that_has_a_program(guess):
+    guess.write_solution(GOOD)
+    llm = Tools([("write", {"program": GOOD})], [("ask", {"blocker": "part", "question": "q", "evidence": "e"})])
+    Session(llm, turns=3, decompose="always").run(guess, hint="again")
+    assert llm.results[0].startswith("Not written: plan first") and "plan" in llm.offered[0]
+    assert "This run decomposes the problem: plan it first (plan), with split true" in llm.questions[0]
+
+
 def test_arguments_are_validated_item_by_item():
     good, wrong = arguments.validate(arguments.Part, [{"name": "a", "description": "x", "input": "p/1"},
                                                       {"name": "b", "description": "y", "extra": 1}], "part")

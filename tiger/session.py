@@ -85,16 +85,29 @@ CHAT = ("You work with the user in a chat: they read what you write and answer. 
         "when you want them to read or to decide something: your turn ends, and they answer; done and ask also give "
         "them the turn. When their message is a question, or asks you to wait, answer it with text alone: they "
         "decide what comes next. When it asks for work, work with the tools as in any session.")
-DECOMPOSING = ("This session decomposes the node: split it into subproblems with decompose (split_program true: "
-               "the current program, split as it is, to find the part that is wrong), then write its program applying "
-               "them, until it passes its examples; then done.")
-DECOMPOSITION = """- A node with no program is planned first (`plan`): name its parts, and decide whether to split it into
-  subproblems. Split when two or more parts can each be stated and tested alone (a structure computed from the
-  input, a guess, a check, an objective), when the same logic applies twice (rows and columns), or when a general
-  problem sits inside the node (reachability, a Latin square, a path): each subproblem is solved and tested alone, in
-  a session of its own, and becomes a template that this tree and others apply again; the node's program then
-  applies them and connects them. One block of rules for several such parts is harder to debug and cannot be
-  reused. Write one program when it is short and says one thing.
+SOLVING = ("Solve this node: a program that passes all its examples (applying its subproblems, when it is split), "
+           "then `done`. The draft starts as the node's current solution (empty when it has none), or as the draft an "
+           "earlier session left.")
+DECOMPOSING = ("Decompose this node: split it into subproblems first (decompose), each solved and tested in a session "
+               "of its own; then write this node's program applying them, until it passes all its examples; then "
+               "`done`. The draft (the node's current program, if any) is not changed before the split: read it for "
+               "ideas, but the program you write applies the subproblems.")
+SPLIT_FIRST = ("This session decomposes the node: call decompose before anything else (the subproblems' names, texts "
+               "and interfaces; their examples and code are optional). write and edit are refused until the node is "
+               "split. A hint of the user that names the parts is the split to make.")
+DECOMPOSITION = """- Decompose as you would write functions and modules in Python, whatever the length of the program: a
+  node is split into subproblems when it has two or more concerns that can each be stated alone and checked on small
+  inputs of their own. Concerns are, for instance: a structure computed from the input (distances, reachable cells,
+  the cells of a region), the guess of a solution, the effect of an action on a state (a transition: the state at
+  step S and an action give the state at S+1), a check (the goal, a rule of the puzzle), an objective. A few rules
+  are no reason to keep two concerns together: a subproblem is easier than the whole node, its examples are small and
+  clear, and a mistake is found where it is, not in the whole program.
+- A node with no program is planned first (`plan`): name its concerns, and split when there are two or more.
+  Write one program only when the node says one thing (one concern), or when each concern is a template applied as
+  it is.
+- A subproblem's predicates may differ from this node's: it reads and defines its own, and this node's program
+  maps them. A transition reads the state at S (`at(S,...)`) and defines the next (`next(S+1,...)`); applied with
+  `(at, at), (next, at)` it extends the state step by step.
 - When drafts keep failing and you cannot see where, `decompose` the program as it is (split_program): the part
   that fails its own examples is the wrong one.
 """  # in the system prompt, when the node may be split ($decomposition)
@@ -235,9 +248,10 @@ class Session:
                           run_child=child_session, task=task, only=only, on_call=self.display.call, on_result=told)
         bench.can_split = ((self.decompose != "never" or task == "decompose") and level < self.depth
                            and task != "examples")  # a session asked to decompose splits whatever the mode
-        bench.must_split = bench.can_split and (task == "decompose" or (self.decompose == "always" and level == 0))
+        bench.must_split = bench.can_split and (task == "decompose" or (self.decompose == "always" and level == 0
+                                                                        and not node.children))
         fresh = node.solution is None and not node.children and not saved_draft(node).strip()
-        bench.plan_first = bench.can_split and fresh and task != "examples" and not resumed
+        bench.plan_first = bench.can_split and task == "solve" and not resumed and (fresh or bench.must_split)
         conversation.system = context.prompt("system", turns=str(self.turns),
                                              decomposition=DECOMPOSITION if bench.can_split else "")
         agent = self.agent(conversation.system)
@@ -356,22 +370,25 @@ class Session:
         notes = bench.notes()
         if bench.unsubmitted and not went_on:
             notes.insert(0, "The draft is not the solution: an earlier session left it, and it did no better. Its "
-                         "results:\n" + bench.results() + "\nRead it, and go on from it; or start "
-                         "again with write.")
+                         "results:\n" + bench.results() + ("\nRead it for ideas: the program written after the split "
+                         "applies the subproblems." if bench.task == "decompose" else "\nRead it, and go on from it; "
+                         "or start again with write."))
         if went_on:
             notes.insert(0, went_on + "\n" + bench.results())
         if (items := todo_items(node)) and any(i.get("status") != "done" for i in items):
             notes.append("Your to-do list, as it was left:\n" + todo_text(items))
         if bench.task == "decompose":
-            notes.insert(0, DECOMPOSING)
+            notes.insert(0, SPLIT_FIRST)
         elif bench.plan_first and not bench.planned:
-            notes.insert(0, "This node has no program yet: plan it first (plan): name its parts, and decide whether "
-                            "to split it into subproblems or to write one program."
-                            + (" This run decomposes the problem: split it." if bench.must_split else ""))
+            notes.insert(0, ("This run decomposes the problem: plan it first (plan), with split true: name its "
+                             "concerns, each a subproblem." if bench.must_split else
+                             "This node has no program yet: plan it first (plan): name its concerns, and split it "
+                             "into subproblems when there are two or more."))
         if went_on == STOPPED:
             return reminder("\n\n".join(notes) + (context.hint_text(hint, by) if hint else ""))
         notes = skills.pushed(skills.symptoms(node), bench.skills_given) + notes
-        text = context.prompt("session", context=context.describe(node), templates=context.catalogue(node),
+        text = context.prompt("session", task=DECOMPOSING if bench.task == "decompose" else SOLVING,
+                              context=context.describe(node), templates=context.catalogue(node),
                               skills=skills.listing(), memory=memory.section(node), hint=context.hint_text(hint, by))
         return text + ("\n" + reminder("\n\n".join(notes)) if notes else "")
 

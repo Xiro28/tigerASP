@@ -278,6 +278,8 @@ tiger templates PATH [--search WORDS]   # all of them; --search: the best matche
 tiger template PATH NAME   # a template's documentation (the agent's template tool)
 tiger skills [NAME]        # the skills, or one's whole note (the agent's skill tool)
 tiger expand PATH [--show] [-o FILE]   # the transpiled program: plain ASP, templates expanded
+tiger solution PATH [--template] [-o FILE]   # the solution as written, after the templates it applies (the
+                           # subproblems', the library's); --template: the node's own code as its template
 tiger attempts PATH        # the attempts: action, passed, which one is the solution
 tiger restore PATH N       # attempt N becomes solution.lp again
 tiger run PATH RULES.lp EXAMPLE|FACTS.lp   # some rules on one input: the first answer sets (the agent's run tool)
@@ -432,13 +434,16 @@ from what the folder says, so a new session (or a human) goes on where the last 
   - `add_examples`: for a requirement no example tests, or to correct one of the model's (same name); the human's
     are never replaced. A new example that a solved node fails comes back with the solution's answer sets on it, to
     decide by the text. Examples are never forced: a node that passes all its examples is done;
-  - `plan` (**planning**): before the first draft of a node with no program, the model names its parts (name, text,
-    interface) and decides: `split`, and each part becomes a subproblem, as `decompose` makes them; or one program,
-    and the parts become its to-do list. `write` and `edit` are refused until then. The decomposition mode decides
+  - `plan` (**planning**): before the first draft of a node with no program, the model names its concerns (name,
+    text, interface) and decides: `split`, and each becomes a subproblem, as `decompose` makes them; or one program,
+    and the parts become its to-do list. The prompt asks to split by concern, as a Python program into functions,
+    whatever the length (a structure computed from the input, a guess, a transition from step S to S+1, a check, an
+    objective): one program only when the node says one thing. `write` and `edit` are refused until then. The decomposition mode decides
     when (`--decompose`, `TIGER_DECOMPOSE`): `auto` (the default) plans every fresh node that may still be split
-    (up to 4 levels), and the model decides; `always` refuses one program at the root; `never` offers neither
-    `plan` nor `decompose`, and the system prompt says nothing of splitting. A session that goes on (`--resume`), or
-    a node with a program or a draft, is not planned again;
+    (up to 4 levels), and the model decides; `always` plans the root, even with a program or a draft, and refuses one
+    program there (unless it is split already); `never` offers neither `plan` nor `decompose`, and the system prompt
+    says nothing of splitting. A session that goes on (`--resume`), or a node with a program or a draft, is not
+    planned again (but by `always`, at the root);
   - `decompose`: subproblems in `sub/<name>`, each given by its name, text and interface; examples (up to 6) and
     code are optional: a subproblem without examples writes its own in its session, and the node's program can be
     written with `write` once its subproblems are solved. Each subproblem is checked on its own, and written when it
@@ -459,7 +464,8 @@ from what the folder says, so a new session (or a human) goes on where the last 
     "..."` (the hint goes to the node that asked), or deleting the file;
   - `done`: ends the session, refused unless the node passes its examples, or fails only examples the model wrote
     and kept against a solution that passes every example of the human (the attempt is then **accepted**); in a
-    session of `tiger decompose`, also until it has split the node.
+    session of `tiger decompose`, also until it has split the node. That session opens with "Decompose this
+    node", and refuses `write` and `edit` until the split is made (a hint naming the parts is the split to make).
 - **Turns**: `--turns N` (or `TIGER_TURNS`, default 40) bounds the answers of the model in a session; the last but
   one says so. A session that ends with no `done` leaves everything in the folder for the next one.
 - **Between sessions** tiger does by itself: subproblems not solved come first; a split kept aside is compared again

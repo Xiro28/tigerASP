@@ -175,15 +175,19 @@ def _definitions(node: Node) -> list[dict]:
               - The session prompt lists the skills; call one when the problem is of its kind, before writing that
               part.""",
               {"name": _string("a skill of the list")}, ["name"]),
-        _tool("plan", f"""Before the first draft of this node: name its parts, and decide whether to split it into
-              subproblems or to write one program.
-              - A part is a piece that can be stated alone: a structure computed from the input, a guess, a check,
-              an objective, a general problem inside this one (reachability, a Latin square, a path).
-              - split true when two or more parts can each be stated and tested alone, or the same logic applies
-              twice (rows and columns): each part becomes a subproblem (sub/NAME), solved and tested in a session
-              of its own, and this node's program then applies their templates
-              (`__apply_template__("{prefix}/NAME", (P, Q), ...)`) and connects them.
-              - split false when one short program says it all: the parts become your to-do list.
+        _tool("plan", f"""Before the first draft of this node: name its concerns, and decide whether to split it
+              into subproblems or to write one program. Split as you would split a Python program into functions:
+              by concern, not by length.
+              - A concern can be stated alone and checked on small inputs of its own: a structure computed from the
+              input (distances, reachable cells), a guess, the effect of an action on a state (a transition from
+              step S to S+1), a check (the goal, a rule), an objective, a general problem inside this one
+              (reachability, a Latin square, a path).
+              - split true when there are two or more concerns, even of a few rules each: each becomes a subproblem
+              (sub/NAME), solved and tested in a session of its own, easier than the whole node; this node's
+              program then applies their templates (`__apply_template__("{prefix}/NAME", (P, Q), ...)`) and
+              connects them.
+              - split false when the node says one thing, or each concern is a template applied as it is: the parts
+              become your to-do list.
               - A part that a template does exactly is no subproblem: apply the template.""",
               {"parts": {"type": "array", "items": PART, "description": "the parts, usually 2 to 4"},
                "split": {"type": "boolean", "description": "true: each part becomes a subproblem"},
@@ -216,9 +220,13 @@ def _definitions(node: Node) -> list[dict]:
               interface), solved in a session of its own before you go on. This node's program applies their
               templates: `__apply_template__("{prefix}/NAME", (P, Q), ...)`, P the subproblem's predicate and Q
               this node's.
-              - Worth it when the node combines parts that can each be stated and tested alone (a structure
-              computed from the input, a check, the same logic applied twice, a general problem inside this one),
-              split evenly: no subproblem is almost the whole node.
+              - Split by concern, as a Python program into functions, whatever the length: each part can be stated
+              alone and checked on small inputs of its own (a structure computed from the input, a guess, a
+              transition from step S to S+1, a check, the same logic applied twice, a general problem inside this
+              one). No subproblem is almost the whole node.
+              - A subproblem has its own predicates; this node's program maps them. A transition reads the state at
+              S and defines the state at S+1 under another name (next); applied with (at, at), (next, at), it
+              extends this node's state step by step.
               - Examples and code are optional: a subproblem without examples writes its own in its session, and
               this node's program can be written (write) once the subproblems are solved.
               - Each subproblem is written on its own: one with a mistake is reported and left out, the others are
@@ -337,6 +345,9 @@ class Workbench:
         return definitions(self.node, only, plan=self.plan_first and not self.planned, split=self.can_split)
 
     def _unplanned(self) -> str:
+        if self.task == "decompose" and not self.created:
+            return ("Not written: this session decomposes the node: call decompose first (the subproblems' names, "
+                    "texts and interfaces). Write this node's program, applying them, once they are split.")
         if self.plan_first and not self.planned:
             return ("Not written: plan first. Call plan with the parts of this node and whether to split it into "
                     "subproblems; then write the draft.")

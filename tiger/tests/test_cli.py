@@ -82,6 +82,18 @@ def test_expand_is_plain_asp_for_clingo(demo, tmp_path):
     run("expand", demo, code=1)
 
 
+def test_solution_comes_after_the_templates_it_applies(demo):
+    code = run("solution", demo)
+    assert code.rstrip().endswith((demo / "solution.lp").read_text().rstrip())
+    assert '__template__("tiger/guess")' in code and code.index("__template__") < code.index("__apply_template__")
+    assert run("solution", demo, "--template").rstrip().endswith("__end__.")
+    (demo / "solution.lp").write_text('__apply_template__("tiger/nothing").\n')
+    assert run("solution", demo) == '__apply_template__("tiger/nothing").\n'
+    (demo / "sub" / "guess" / "solution.lp").unlink()
+    (demo / "solution.lp").write_text('__apply_template__("tiger/guess").\n')
+    run("solution", demo, code=1)
+
+
 def test_templates(demo):
     assert "tiger/guess" in run("templates", demo, "--search", "guess")
 
