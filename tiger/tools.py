@@ -856,6 +856,7 @@ class Workbench:
                                                  for p in problems)]
         problems += self._same_interfaces(sound)
         problems += self._missing_data(sound)
+        problems += self._composing(sound)
         problems += [p for p in self._coverage(given, complete=False) if ": it covers no requirement" not in p]
         if answer["code"].strip() and (wrapper := self._wrapper(answer["code"], {s["name"] for s in given})):
             problems.append("code: " + wrapper.removeprefix("Not written: "))
@@ -922,6 +923,22 @@ class Workbench:
                          rejected else "") + ":\n" + "\n".join(f"- {p}" for p in code_wrong)
                          + "\nWrite it (write) once the subproblems are solved.")
         return "\n".join(lines + await self._solve_all(children) + [self._standing()])
+
+    def _composing(self, given: list[dict]) -> list[str]:
+        """The subproblems that compose the others of the split (their text names one: "applies line_check to the
+        rows"): that is this node's own program, written after the split; a subproblem is one part, solved in a
+        session that knows nothing of the other parts."""
+        found = []
+        for sub in given:
+            named = [o["name"] for o in given if o is not sub and re.search(rf"(?<![\w/]){re.escape(o['name'])}(?!\w)",
+                                                                          sub.get("description", ""))]
+            if named:
+                found.append(f"{sub['name']}: it uses {', '.join(named)}, another part of this split: putting the "
+                             f"parts together (guess, apply each, define the output) is this node's own program, "
+                             f"written after the split with __apply_template__. Leave {sub['name']} out, or make it "
+                             f"one part that says something of its own, without the others (its session does not "
+                             f"see them).")
+        return found
 
     def _missing_data(self, given: list[dict]) -> list[str]:
         """The subproblems that do not receive the data they need: a requirement they cover (or their text) bounds

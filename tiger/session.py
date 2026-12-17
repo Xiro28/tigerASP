@@ -137,6 +137,8 @@ DECOMPOSITION = """- A subproblem's interface is its contract: its input is all 
       monday(X,C) :- paint(X,1,C).    tuesday(X,C) :- paint(X,2,C).
       __apply_template__("PREFIX/proper", (colour, monday)).
       __apply_template__("PREFIX/proper", (colour, tuesday)).
+- Putting the parts together (the guess, each part applied, the output defined) is this node's own program,
+  written after the split: never a subproblem (`main`, `combine`), whose session would not see the other parts.
 - The same logic twice (two days, two layers, rows and columns) is one subproblem, applied twice with different
   mappings: never two subproblems that say the same thing.
 - A transition reads the state at S (`at(S,...)`) and defines the next (`next(S+1,...)`); applied with

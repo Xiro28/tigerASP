@@ -243,3 +243,14 @@ def test_a_subproblem_must_read_the_data_its_requirements_need(tmp_path):
         'input. A subproblem receives all the data it needs; its other predicates are its own.']
     assert bench._missing_data([dict(latin, input=["square/4", "size/1"])]) == []
     assert bench._missing_data([dict(latin, covers=[], description="A check.")]) == []  # needs no bound
+
+
+def test_a_subproblem_that_puts_the_other_parts_together_is_refused(guess):
+    line = {"name": "line_check", "description": "A line reads as its clue.", "input": ["node/1", "edge/2"],
+            "output": []}
+    main = {"name": "main", "description": "Guesses the cycle, applies line_check to rows and columns.",
+            "input": ["node/1", "edge/2"], "output": ["cycle/2"]}
+    found = Workbench(guess)._composing([line, main])
+    assert len(found) == 1 and found[0].startswith("main: it uses line_check, another part of this split")
+    alone = dict(main, description="Guesses the cycle; tiger/line_check_rows is not a part.")
+    assert Workbench(guess)._composing([line, alone]) == []
