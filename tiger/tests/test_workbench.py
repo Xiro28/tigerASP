@@ -107,7 +107,7 @@ def test_changes_that_never_improve_suggest_decompose(tmp_path):
     bench = Workbench(guess(tmp_path))
     said = [bench.write(f"cycle(X,Y) :- edge(X,Y), X < 0, {i} = {i}.\n") for i in range(FLAT + 1)]
     flat = [i for i, s in enumerate(said) if "did no better than the best attempt" in s]
-    assert flat == [FLAT] and "decompose with split_program" in said[FLAT]  # the first draft is recorded
+    assert flat == [FLAT] and "hand it to a subagent (delegate)" in said[FLAT]  # the first draft is recorded
 
 
 def test_check_gives_the_results_of_the_draft(tmp_path):
@@ -226,3 +226,47 @@ def test_the_same_call_again_and_again_ends_the_session(tmp_path):
     said = [bench.call("read", {}) for _ in range(LOOP + 1)]
     assert said[1].startswith("The same call as your last one") and bench.ended == "loop"
     assert said[-1].startswith(f"The session ends: the same read call {LOOP + 1} times in a row")
+
+
+def test_the_same_program_written_again_and_again_is_a_loop(tmp_path):
+    # in ball_sort, one program that did not run was written 9 times in a row
+    from tiger.tools import LOOP
+    node = guess(tmp_path)
+    bench = Workbench(node)
+    wrong = "cycle(X,Y) :- edge(X,Y), not p(Z).\n"
+    said = [bench.call("write", {"program": wrong}) for _ in range(LOOP + 2)]
+    assert "does not run" in said[0] and "does not run" in said[1]  # the second time it runs again
+    assert said[2].startswith("The same call as your last one") and bench.ended == "loop"
+
+
+def test_arguments_a_tool_does_not_have_are_said_by_its_schema(tmp_path):
+    # in centered_door, a subproblem's fields were given to decompose itself, and Python's TypeError came back twice
+    bench = Workbench(guess(tmp_path))
+    said = bench.call("decompose", {"name": "x", "description": "d", "input": ["node/1"]})
+    assert said.startswith("Not done: decompose has no argument description, input, name.")
+    assert "fields of each item of subproblems: decompose(subproblems=[{description, input, name, ...}]" in said
+    assert bench.call("run", {"inputs": "x"}).startswith("Not done: run has no argument inputs. Its arguments: input")
+
+
+def test_an_edit_of_comments_alone_made_again_and_again_is_a_loop(tmp_path):
+    # in centered_door, the same failing rule kept, with a comment changed under it, 6 times
+    from tiger.tools import uncommented
+    assert uncommented('a("50%"). % x\n%* b. *%\n\nc :- a( 1 ).') == 'a("50%").\nc :- a( 1 ).'
+    bench = Workbench(guess(tmp_path))
+    bench.call("write", {"program": "p(X) :- q(X), S = 1 + #sum { Y : r(Y) }.\n% a\n"})
+    said = [bench.call("edit", {"old_text": f"% {c}", "new_text": f"% {c}{c}"}) for c in "a"]
+    said += [bench.call("edit", {"old_text": "% aa", "new_text": "% try"})]
+    assert said[-1].startswith("The same call as your last one")
+    assert "`T = #sum { ... }, S = T+1`" in said[0]
+
+
+def test_the_same_error_after_changes_is_pointed_at_and_ends_the_round(tmp_path):
+    # in nono, 20 changes of the aggregates of a rule whose error was a bare `K` before them, `:- row(R), K, ...`
+    from tiger.tools import SAME_ERRORS
+    bench = Workbench(guess(tmp_path))
+    said = [bench.call("write", {"program": f":- p(X), K, #count {{ Y : q(Y) }} > {n}.\n"})
+            for n in range(2 * SAME_ERRORS)]
+    assert "at column 11: `:- p(X), K` <- here" in said[0] and "`K` alone is no literal" in said[0]
+    assert "<system-reminder>" not in said[SAME_ERRORS - 2]
+    assert f"The same error, {SAME_ERRORS} changes in a row" in said[SAME_ERRORS - 1]
+    assert "The round ends: the same error after 6 changes in a row" in said[-1] and bench.ended == "round"

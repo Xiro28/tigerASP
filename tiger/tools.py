@@ -52,6 +52,7 @@ from pydantic_ai.toolsets import AbstractToolset, FunctionToolset
 from tiger import (arguments, asp, attempts, checks, context, lint, memory, mutants, skills, spec, splits, state,
                    templates, tree)
 from tiger import compare as comparing  # "compare" is a tool
+from tiger import delegate as delegating  # "delegate" is a tool
 from tiger import review
 from tiger import examples as ex  # "examples" is the argument of add_examples
 from tiger.checks import clean_code
@@ -76,7 +77,10 @@ TESTS_A_CONSTRAINT = (
     "rejects of an output that other rules reject too tests nothing. When no input of the text tells them apart, "
     "the other rules imply the constraint: leave it, no example is needed.")
 FLAT = 5  # changes of the draft in a row with no improvement, before decompose is suggested
-ASYNC_TOOLS = ("decompose", "subproblem")  # they may run a session on a subproblem
+ASYNC_TOOLS = ("decompose", "subproblem", "delegate")  # they may run a session on a subproblem
+ROUND = 8  # changes of the draft in a row with no improvement, before the session (a round) ends: the next one
+# starts from the best attempt, with a fresh context (TIGER_ROUND)
+SAME_ERRORS = 3  # changes in a row that come back with the same errors, before a reminder (twice: the round ends)
 LOOP = 3  # a call made again at once this many times in a row ends the session
 READING = ("run", "check", "read", "template", "find_templates", "skill")  # tools that change nothing: the same call
 # with nothing changed in between gives the same answer (in latin_diagonal, one run made 12 times in a row)
@@ -90,6 +94,12 @@ SUBAGENTS = 3  # sessions on sibling subproblems at once, at most (TIGER_SUBAGEN
 def subagents_from_env() -> int:
     value = os.environ.get("TIGER_SUBAGENTS", "").strip()
     return max(int(value), 1) if value.isdigit() else SUBAGENTS
+
+
+def round_from_env() -> int:
+    """Changes of the draft in a row that did no better, before a round ends: TIGER_ROUND (0: never), else ROUND."""
+    value = os.environ.get("TIGER_ROUND", "").strip()
+    return int(value) if value.isdigit() else ROUND
 
 
 def split_levels_from_env() -> int:
@@ -180,10 +190,12 @@ answer sets (["a(1). b(2)."] is one, ["a(1).", "b(2)."] two). Atoms alone: cauti
 - Include one that a program accepting too much would fail (sat false, rejects, models, all or never)."""
 
 
-def definitions(node: Node, only: tuple[str, ...] | None = None, split: bool = True) -> list[dict]:
+def definitions(node: Node, only: tuple[str, ...] | None = None, split: bool = True,
+                delegate: bool = True) -> list[dict]:
     """The tools offered on node (subproblem only when it has some; specify at the root); no decompose without
-    split (decomposition off, or too deep); with only, just those."""
+    split (decomposition off, or too deep), no delegate without delegate; with only, just those."""
     found = [d for d in _definitions(node) if (split or d["function"]["name"] != "decompose")
+             and (delegate or d["function"]["name"] != "delegate")
              and (node.parent is None or d["function"]["name"] != "specify")]
     return [d for d in found if d["function"]["name"] in only] if only else found
 
@@ -333,6 +345,26 @@ def _definitions(node: Node) -> list[dict]:
                "reason": _string("why this split"),
                "split_program": {"type": "boolean", "description": "true: the parts are the current program's "
                                  "rules, split as they are"}}, ["subproblems", "reason"]),
+        _tool("delegate", f"""Hand one block of the draft to a subagent, and go on: a subproblem (sub/NAME) starts
+              from the block's rules and is solved in a session of its own, beside this one. When it ends, tiger
+              puts its call, `__apply_template__("{prefix}/NAME").`, in place of the block if the draft then passes
+              at least as many examples, and says so; else the block stays.
+              - For a block where the failures point (the constraint that rejects, the rules that force what is
+              wrong) after changes of it did not fix them: a session with only that block, its own examples and
+              the parent's failures has a better chance than more changes here.
+              - The block is rules of the draft, copied as they are (whole lines, one commented section is a good
+              block). Its interface is inferred: what it defines and the rest reads is its output, what it reads
+              and does not define is its input, the rest stays private. A block that shares many predicates with the
+              rest is tangled: choose another.
+              - Its examples: on each example the draft passes, the block's input and output there (they must
+              keep passing); the session writes those that tell what the block gets wrong.
+              - Meanwhile, leave the block as it is in the draft (its call replaces it only while it is there);
+              work on the other parts.""",
+              {"block": _string("the block's rules, copied from the draft exactly"),
+               "name": _string("the subproblem's name: lowercase, digits and _"),
+               "description": _string("what the block must compute or reject, in the problem's terms, as the "
+                                      "subproblem's text"),
+               "why": _string("what fails, and why you think the block is where")}, ["block", "name", "description"]),
         _tool("ask", """Ask a human, when only a human can decide. When one is at the terminal, the answer is this
               call's result and the session goes on; otherwise the session ends and the node waits for the answer.
               - For an example you believe is wrong (by the text), a text that is ambiguous, contradicts an example
@@ -375,7 +407,7 @@ def _definitions(node: Node) -> list[dict]:
 
 
 TOOL_NAMES = ("write", "edit", "read", "check", "compare", "run", "template", "find_templates", "skill", "specify", "todo", "remember",
-              "add_examples", "decompose", "subproblem", "interface", "ask", "done")
+              "add_examples", "decompose", "delegate", "subproblem", "interface", "ask", "done")
 
 
 def _tool_function(name: str):
@@ -436,6 +468,7 @@ class Workbench:
     solved_seen: dict = field(default_factory=dict)  # subproblem name -> its files when a session on it ended solved
     tried: list = field(default_factory=list)  # the attempts recorded
     created: list = field(default_factory=list)  # the subproblems written
+    delegated: dict = field(default_factory=dict)  # name: (Block, task) of a block whose subagent runs beside
     skills_given: set = field(default_factory=set)  # the skills the session has had (asked or pushed): pushed once
     task: str = "solve"  # or "examples": a session that writes examples, ended by done whatever the solution does
     written: list = field(default_factory=list)  # the names of the examples written
@@ -447,6 +480,8 @@ class Workbench:
     last_call: tuple = ()  # (name, arguments) of the last call, when it only reads: made again at once, a loop
     repeats: int = 0  # the last call made again at once, in a row: LOOP of them end the session
     flat: int = 0  # changes of the draft in a row that ran and did no better than the best attempt
+    errors_seen: tuple = ()  # the errors of the last change that did not run (line numbers left out)
+    same_errors: int = 0  # changes in a row that came back with those same errors
     can_split: bool = True  # decompose is offered (off: --decompose never, or too deep)
     only: tuple[str, ...] | None = None  # the tools of the session, when not all (EXAMPLE_TOOLS)
 
@@ -471,7 +506,8 @@ class Workbench:
 
     def offered(self, only: tuple[str, ...] | None = None) -> list[dict]:
         """The tools offered now: decompose when the node may be split now."""
-        return definitions(self.node, only, split=self.may_split)
+        return definitions(self.node, only, split=self.may_split,
+                           delegate=self.can_split and self.task == "solve" and self.run_child is not None)
 
     def _split_first(self) -> str:
         """Why write and edit are refused: a session asked to decompose writes nothing before the split."""
@@ -479,6 +515,40 @@ class Workbench:
             return ("Not written: this session decomposes the node: call decompose first (the subproblems' names, "
                     "texts and interfaces). Write this node's program, applying them, once they are split.")
         return ""
+
+    def _wrong_arguments(self, name: str, arguments: dict, error: TypeError) -> str:
+        """What is wrong with the arguments of a call, by the tool's schema (in centered_door, a subproblem's fields
+        given to decompose itself, twice, answered with Python's message)."""
+        schema = next((d["function"]["parameters"] for d in _definitions(self.node) if d["function"]["name"] == name),
+                      None)
+        if schema is None:
+            return f"{name}: {error}"
+        properties = schema.get("properties", {})
+        unknown = sorted(set(arguments) - set(properties))
+        if not unknown:
+            return f"{name}: {error}"
+        nested = [p for p, d in properties.items() if d.get("type") == "array" and isinstance(d.get("items"), dict)
+                  and set(unknown) <= set(d["items"].get("properties", {}))]
+        return (f"Not done: {name} has no argument {', '.join(unknown)}. Its arguments: "
+                + ", ".join(f"{p}{' (required)' if p in schema.get('required', []) else ''}" for p in properties) + "."
+                + (f" {', '.join(unknown)} {'is a field' if len(unknown) == 1 else 'are fields'} of each item of "
+                   f"{nested[0]}: {name}({nested[0]}=[{{{', '.join(unknown)}, ...}}], ...)." if nested else ""))
+
+    def _unchanged(self, name: str, arguments: dict) -> bool:
+        """A write or edit that leaves the draft as it is (in ball_sort, the same program written 9 times in a row,
+        each time with the same errors): made again at once, it is a loop, as a reading call made again is."""
+        if not self.draft.strip():
+            return False
+        if name == "write":
+            after = clean_code(str(arguments.get("program", "")))
+        elif name == "edit":
+            old, new = str(arguments.get("old_text", "")), str(arguments.get("new_text", ""))
+            if not old or self.draft.count(old) != 1:
+                return False
+            after = self.draft.replace(old, new)
+        else:
+            return False
+        return uncommented(after) == uncommented(self.draft)  # in centered_door, edits of comments alone
 
     def _set_draft(self, code: str) -> None:
         self.draft = code
@@ -499,7 +569,8 @@ class Workbench:
         arguments = {k: v for k, v in (arguments or {}).items() if not k.startswith("_")}
         if self.on_call:
             self.on_call(name, arguments)
-        key = (name, yaml.safe_dump(arguments, sort_keys=True)) if name in READING else ()
+        key = ((name, yaml.safe_dump(arguments, sort_keys=True)) if name in READING
+               else ("unchanged", uncommented(self.draft)) if self._unchanged(name, arguments) else ())
         if key and key == self.last_call:
             self.repeats += 1
             text = ("The same call as your last one, and nothing changed since: its answer is the one above. Making "
@@ -521,9 +592,11 @@ class Workbench:
                 if inspect.isawaitable(text):
                     text = await text
             except TypeError as e:
-                text = f"{name}: {e}"
+                text = self._wrong_arguments(name, arguments, e)
         text = text if len(text) <= TOOL_CHARS else text[:TOOL_CHARS] + "\n... (cut)"
-        if self.ended:
+        if landed := [self._landed(n) for n, (_, task) in list(self.delegated.items()) if task.done()]:
+            text += "\n" + reminder("\n\n".join(landed))
+        if self.ended and not self.ending:  # done, ask: what the model gave; a round's end says its own
             self.ending = str(arguments.get("reason") or arguments.get("question") or "")
         if self.on_result:
             self.on_result(name, text)
@@ -574,13 +647,22 @@ class Workbench:
         outcomes = checks.check_all(self.node, code=self.draft)
         errors = run_errors(self.node, self.draft, outcomes)
         if errors:  # a mistake to fix, not a sign that the approach is wrong: the count of flat changes waits
-            return "It does not run:\n" + "\n".join(f"- {e}" for e in errors)
+            text = "It does not run:\n" + "\n".join(f"- {e}" for e in errors)
+            return text + (self._same_errors(errors) if record else "")
+        if record:
+            self.errors_seen, self.same_errors = (), 0
         passed = sum(o.ok for o in outcomes)
         head = (f"All {passed} examples pass." if passed == len(outcomes)
                 else f"{passed} of {len(outcomes)} examples pass.")
         recorded = self._record(outcomes) if record else None
         if record:
             self.flat = 0 if recorded is not None or passed == len(outcomes) else self.flat + 1
+            if self.task == "solve" and (limit := round_from_env()) and self.flat >= limit and not self.ended:
+                self.ended, self.ending = "round", (f"{self.flat} changes of the draft in a row did no better than "
+                                                    f"the best attempt")
+                return (head + "\n" + context.outcome_lines(outcomes) + "\n" + reminder(
+                    f"The round ends: {self.ending}. The next round starts from the best attempt, with a fresh "
+                    f"look at the failures."))
         if empty := empty_template_inputs(self.node, self.draft) + endless(self.draft):
             head += "\n" + reminder("\n".join(empty))
         if recorded is None:
@@ -588,6 +670,23 @@ class Workbench:
         head += f" Recorded as attempt {recorded.number}: the solution now."
         notes = self.notes(outcomes)
         return "\n".join([head, context.outcome_lines(outcomes)] + ([reminder("\n\n".join(notes))] if notes else []))
+
+    def _same_errors(self, errors: list[str]) -> str:
+        """The same errors after another change (in nono, 20 changes of the aggregates around a bare `K`, the error
+        before it): a reminder at SAME_ERRORS, and the end of the round at twice that."""
+        seen = tuple(re.sub(r"at column \d+", "", line.strip()) for e in errors for line in e.splitlines()
+                     if line.strip().startswith("error"))  # the messages, not the line: it changes with each edit
+        self.same_errors = self.same_errors + 1 if seen and seen == self.errors_seen else 0
+        self.errors_seen = seen
+        if self.same_errors + 1 >= 2 * SAME_ERRORS and self.task == "solve" and round_from_env() and not self.ended:
+            self.ended, self.ending = "round", f"the same error after {self.same_errors + 1} changes in a row"
+            return "\n" + reminder(f"The round ends: {self.ending}. The next round starts from the best attempt.")
+        if self.same_errors + 1 >= SAME_ERRORS:
+            return "\n" + reminder(
+                f"The same error, {self.same_errors + 1} changes in a row: they do not touch its cause. Read only "
+                "the place it points at (the line, the column, what stands just before it) and fix that; or remove "
+                "the rule and write it again in another way.")
+        return ""
 
     def _record(self, outcomes: list[checks.Outcome], reason: str = "") -> "attempts.Attempt | None":
         """The draft as an attempt, when it is not the solution and does better than the best attempt, or passes
@@ -613,10 +712,48 @@ class Workbench:
         return "\n" + reminder(
             f"{self.flat} changes of the draft in a row ran and did no better than the best attempt"
             + (f" (failing now: {', '.join(failing)})" if failing else "") + ". Another change of the same program "
-            "is unlikely to find what is wrong. Decompose: split the node into parts that can each be stated and "
-            "tested alone (decompose: names, texts and interfaces are enough), or, when you cannot see which rules "
-            "are wrong, split the program as it is (decompose with split_program): the part that fails its own "
-            "examples is the wrong one.")
+            "is unlikely to find what is wrong. When the failures point at one block of the draft (the constraint "
+            "that rejects, the rules that force what is wrong), hand it to a subagent (delegate) and go on with the "
+            "rest; when the approach itself is wrong, split the node into parts that can each be stated and tested "
+            "alone (decompose)."
+            + (f" After {round_from_env()} such changes the round ends, and the next starts from the best attempt."
+               if round_from_env() else "") + self._suggested(outcomes))
+
+    @property
+    def can_delegate(self) -> bool:
+        return self.can_split and self.task == "solve" and self.run_child is not None
+
+    def _suggested(self, outcomes: list[checks.Outcome]) -> str:
+        """The block the failures point at, offered to delegate (in round 7, delegate was never called)."""
+        if not self.can_delegate or self.delegated:
+            return ""
+        found = delegating.pointed(self.node, self.draft, outcomes)
+        if found is None:
+            return ""
+        text, block, count = found
+        return (f"\n\nThe failures point at this block: its constraints reject the expected answer set of {count} "
+                f"failing example{'s' if count > 1 else ''}:\n```\n{text.strip()}\n```\nInput {', '.join(block.inputs)}"
+                f"; output {', '.join(block.outputs) or '- (a check)'}. Delegate it (delegate, with this block, the "
+                f"name {delegating.name_for(self.node, block)} and what it must do), and go on with the rest"
+                + ("; if you do not, tiger delegates it when the round ends." if round_from_env() else "."))
+
+    async def auto_delegate(self) -> str:
+        """At the end of a round that stalled: the block the failures of the best attempt point at, delegated by
+        tiger (the round then waits for it, and the next starts from what came of it)."""
+        if not self.can_delegate or self.delegated or self.ending.startswith("the same error"):
+            return ""
+        if self.unsubmitted and self.node.solution is not None:
+            self._set_draft(self.node.solution)  # the next round starts from it
+        outcomes = checks.check_all(self.node, code=self.draft)
+        found = delegating.pointed(self.node, self.draft, outcomes)
+        if found is None:
+            return ""
+        text, block, count = found
+        name = delegating.name_for(self.node, block)
+        said = await self.adelegate(text, name, delegating.description_of(block),
+                                    f"tiger delegated it when a round stalled: its constraints reject the expected "
+                                    f"answer set of {count} failing examples")
+        return said if said.startswith("Delegated") else ""
 
     def _pushed(self, outcomes: list[checks.Outcome]) -> str:
         """The skills that the results call for (a timeout: grounding), as a reminder, once a session."""
@@ -991,6 +1128,79 @@ class Workbench:
             lines.append("This node's own program says what no subproblem covers: " + "; ".join(
                 f"{r} ({wanted[r]})" for r in kept) + ". Tag its rules with them.")
         return "\n".join(lines + await self._solve_all(children) + [self._standing()])
+
+    async def adelegate(self, block: str = "", name: str = "", description: str = "", why: str = "") -> str:
+        node = self.node
+        if not self.can_split or self.run_child is None:
+            return "Not delegated: this node cannot have subproblems (too deep, or decomposition is off)."
+        name = str(name).strip()
+        if not delegating.NAME.match(name):
+            return f"Not delegated: {name!r} is no name: lowercase letters, digits and _, starting with a letter."
+        if (node.path / SUB / name).exists():
+            return f"Not delegated: a subproblem {name} exists already: choose another name."
+        if not str(description).strip():
+            return "Not delegated: say what the block must compute or reject (description): it is its text."
+        found, problems = delegating.interface(node, self.draft, str(block))
+        if found is None:
+            return "Not delegated: " + "; ".join(problems) + "."
+        outcomes = checks.check_all(node, code=self.draft)
+        if run_errors(node, self.draft, outcomes):
+            return "Not delegated: the draft does not run: fix it first (its results come with write and edit)."
+        failing = [o for o in outcomes if not o.ok]
+        child = init(node.path / SUB / name, name, found.inputs, found.outputs,
+                     delegating.text(str(description), found, node, failing, str(why)))
+        written = ex.write(child, delegating.regressions(node, self.draft, found, outcomes))
+        attempts.record(child, found.code, "extract", reason=f"the block delegated by {node.template_name}",
+                        model=self.model, conversation=f"../../{self.conversation}")
+        node.log(f"## Delegated a block to {child.template_name}\ninput {', '.join(found.inputs) or '-'}; output "
+                 f"{', '.join(found.outputs) or '-'}. {' '.join(str(why).split())[:300]}")
+        self.created.append(child)
+        note = ("Delegated by the parent: start from the rules you have (your first attempt). The parent_* examples "
+                "pass and must keep passing; write examples of what the rules get wrong (the text says where the "
+                "parent fails), then fix them.")
+        self.delegated[name] = (found, asyncio.ensure_future(self._solve(child, note, alone=False)))
+        return (f"Delegated to {child.template_name}: input {', '.join(found.inputs) or '-'}; output "
+                f"{', '.join(found.outputs) or '-'}"
+                + (f"; private {', '.join(found.private)}" if found.private else "")
+                + f"; {written} regression examples (from the examples the draft passes). Its session runs beside "
+                "this one: go on with the other parts, and leave the block as it is in the draft. When it ends, "
+                "tiger tries its call in place of the block and says so here.")
+
+    def _landed(self, name: str) -> str:
+        """What a delegated block's subagent came to, and its call in place of the block when the draft does as
+        well with it."""
+        block, task = self.delegated.pop(name)
+        child = Node(self.node.path / SUB / name)
+        try:
+            outcome = str(task.result())
+        except Exception as e:  # the subagent's session failed: the block stays
+            outcome = f"{child.template_name}: its session failed ({e})"
+        call = delegating.call(name, self.node)
+        if child.solution is None:
+            return f"{outcome}\nIt has no solution: the block stays in the draft."
+        new, before, after = delegating.swap(self.node, self.draft, block, name)
+        if before < 0:
+            return (f"{outcome}\nThe block is no longer in the draft as it was: to use the subproblem, put `{call}` "
+                    f"in place of its rules yourself.")
+        if new is None:
+            return (f"{outcome}\nWith `{call}` in place of the block, the draft passes {after} examples, {before} "
+                    f"with the block: the block stays.")
+        self._set_draft(new)
+        self.node.log(f"## {child.template_name} in place of its block\n{after} examples pass ({before} before)")
+        return (f"{outcome}\nIts call, `{call}`, is in the draft in place of the block: {after} examples pass "
+                f"({before} with the block).\n" + self.results(record=True))
+
+    async def settle(self) -> list[str]:
+        """The subagents of delegated blocks, waited for (the session is over), and what came of them."""
+        if not self.delegated:
+            return []
+        await asyncio.gather(*(task for _, task in self.delegated.values()), return_exceptions=True)
+        return [self._landed(name) for name in list(self.delegated)]
+
+    def cancel_delegated(self) -> None:
+        for _, task in self.delegated.values():
+            task.cancel()
+        self.delegated.clear()
 
     def _redefined(self, given: list[dict]) -> tuple[set, set]:
         """The subproblems given under the name of an existing one with another interface: those this node's program
@@ -1476,9 +1686,13 @@ def empty_template_inputs(node: Node, program: str) -> list[str]:
         def signature(p: str) -> str:
             return f"{p}/{role[p][1]}"
         if unknown := sorted({a for a, _ in pairs if a and a not in role}):
+            backwards = [(a, b) for a, b in pairs if a in unknown and b in role]  # in strawberry_vanilla, written
+            # backwards four times after the rule alone was said
             said.append(f"`{name}` has no predicate {', '.join(unknown)}: its predicates are "
                         + ", ".join(f"{signature(p)} ({role[p][0]})" for p in sorted(role))
-                        + ". In a mapping (A, B), A is the template's predicate and B the program's.")
+                        + ". In a mapping (A, B), A is the template's predicate and B the program's"
+                        + (": " + "; ".join(f"write ({b}, {a}), not ({a}, {b})" for a, b in backwards)
+                           if backwards else "") + ".")
         mapped = {a for a, _ in pairs if a}
         for a in sorted(p for p in role if role[p][0] == "input" and p not in mapped
                         and (p, role[p][1]) not in defined):
@@ -1503,24 +1717,46 @@ def empty_template_inputs(node: Node, program: str) -> list[str]:
     return said
 
 
+def uncommented(code: str) -> str:
+    """The code without its comments and blank lines (a `%` in a string is no comment)."""
+    code = re.sub(r"%\*.*?\*%", "", code, flags=re.S)
+    kept = []
+    for line in code.splitlines():
+        out, quoted = [], False
+        for ch in line:
+            if ch == '"':
+                quoted = not quoted
+            elif ch == "%" and not quoted:
+                break
+            out.append(ch)
+        if "".join(out).strip():
+            kept.append(" ".join("".join(out).split()))
+    return "\n".join(kept)
+
+
 def run_errors(node: Node, code: str, outcomes: list[checks.Outcome]) -> list[str]:
     """What keeps code from running: clingo's errors (once each), template errors, lint errors of a solution, with
     the lines they point at and advice for a known mistake."""
-    found = []
+    clingo = []
     for o in outcomes:
         if o.status == checks.ERROR:
             text = "\n".join([o.reason, *o.details])
-            if text not in found:
-                found.append(text)
-    found += [i.text for i in lint.solution_errors(node, code)]
-    if found:
-        messages = "\n".join(found)
+            if text not in clingo:
+                clingo.append(text)
+    found = [i.text for i in lint.solution_errors(node, code)]
+    if clingo or found:
         try:
             expanded = templates.expand(node, code)
         except Exception:
             expanded = None
+        messages = "\n".join(clingo + found)
         lines = checks.quoted(messages, code, expanded)
-        found += lines + checks.hints(messages, lines, code)
+        explained = checks.explain(messages, code, expanded)
+        if explained:  # one item per line, the error in plain words: not clingo's messages as they are
+            unlocated = [m for m in clingo if not checks.ERROR_LINE.search(m)]
+            return (unlocated + [f for f in found if not checks.ERROR_LINE.search(f)] + explained
+                    + [h for h in checks.hints(messages, lines, code) if not h.startswith("hint: safety")])
+        found = clingo + found + lines + checks.hints(messages, lines, code)
     return found
 
 
@@ -1573,8 +1809,9 @@ def run_program(node: Node, program: str, given: str, show: list[str] | None = N
     if result.status in ("ERROR", "TIMEOUT"):
         error = f"{result.status.lower()}: {result.error}"
         if result.status == "ERROR":
-            lines = checks.quoted(result.error, program, expanded)
-            error = "\n".join([error, *lines, *checks.hints(result.error, lines, program)])
+            explained = checks.error_lines(result.error, program, expanded + "\n" + facts)  # clingo ran both
+            error = ("error:\n" + "\n".join(f"- {e}" if e.startswith("line ") else e for e in explained)
+                     if explained[0] != result.error else "\n".join([error, *explained[1:]]))
         return error + note
     if result.status == "UNSAT":
         return f"No answer set (on {'example ' + example.name if example else 'the facts given'})." + note

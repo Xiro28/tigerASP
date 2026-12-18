@@ -6,6 +6,7 @@ out, not the whole call. The expectations of an example are checked by tiger/che
 types), so the Expect model is here for the schema only.
 """
 
+import json
 import re
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
@@ -126,9 +127,25 @@ def schema(model: type[BaseModel], **items: dict) -> dict:
     return found
 
 
+def _parsed(item):
+    """An item, an object given as JSON text read as the object."""
+    if isinstance(item, str) and item.strip().startswith("{"):
+        try:
+            return json.loads(item)
+        except ValueError:
+            pass
+    return item
+
+
 def validate(model: type[BaseModel], items: list, label: str = "") -> tuple[list[dict], list[str]]:
     """The items that are well formed, as dicts, and a problem for each one that is not ("NAME: field: message")."""
     good, problems = [], []
+    if isinstance(items, str):  # in fortress, a list of subproblems sent as JSON text
+        try:
+            items = json.loads(items)
+        except ValueError:
+            return [], [f"{label or 'items'}: a list of objects is expected, not text"]
+    items = [_parsed(item) for item in (items if isinstance(items, list) else [items])]
     for i, item in enumerate(items or []):
         name = str(item.get("name", "")) if isinstance(item, dict) else ""
         where = name or f"{label or 'item'} {i + 1}"

@@ -32,6 +32,9 @@ from tiger.tools import (DRAFT, EXAMPLE_TOOLS, TODO, Workbench, reminder, review
 
 TURNS = 40  # answers of the model in one session, at most
 DEPTH = 4  # sessions inside sessions (subproblems of subproblems), at most
+ROUNDS = 4  # sessions (rounds) on a node in one run, at most: a round that stalls (round) or loops is followed by
+# another, with a fresh context, from the best attempt (TIGER_ROUNDS)
+ROUNDS_AGAIN = ("round", "loop")
 TURNS_ENV = "TIGER_TURNS"
 DECOMPOSE_ENV = "TIGER_DECOMPOSE"
 DECOMPOSE = ("auto", "always", "never")  # the model decides whether to split a node; the root is split first;
@@ -41,6 +44,27 @@ DECOMPOSE = ("auto", "always", "never")  # the model decides whether to split a 
 def turns_from_env() -> int:
     value = os.environ.get(TURNS_ENV, "").strip()
     return int(value) if value.isdigit() and int(value) > 0 else TURNS
+
+
+def rounds_from_env() -> int:
+    value = os.environ.get("TIGER_ROUNDS", "").strip()
+    return max(int(value), 1) if value.isdigit() else ROUNDS
+
+
+def attempts_summary(node: Node, at_most: int = 6) -> str:
+    """The attempts on node, the latest at_most, one line each, and which is the best (the solution)."""
+    found = attempts.all_of(node)
+    if not found:
+        return ""
+    now = attempts.current(node)
+    lines = []
+    for a in found[-at_most:]:
+        reason = " ".join(a.reason.split())[:160]
+        lines.append(f"- attempt {a.number} ({a.info.get('action', '?')}): {a.passed} of {a.total} pass"
+                     + (" (the solution, the best so far)" if now is not None and a.number == now.number else "")
+                     + (f"; {reason}" if reason else ""))
+    return (f"Attempts so far ({len(found)}" + (f", the latest {at_most}" if len(found) > at_most else "") + "):\n"
+            + "\n".join(lines))
 
 
 def decompose_mode(value: str = "") -> str:
@@ -134,8 +158,11 @@ DECOMPOSITION = """- A subproblem's interface is its contract: its input is all 
   mappings: never two subproblems that say the same thing.
 - A transition reads the state at S (`at(S,...)`) and defines the next (`next(S+1,...)`); applied with
   `(at, at), (next, at)` it extends the state step by step.
-- When drafts keep failing and you cannot see where, `decompose` the program as it is (split_program): the part
-  that fails its own examples is the wrong one.
+- A session is one round: when changes stop doing better, the round ends and the next one starts from the best
+  attempt, with a fresh context. When the failures keep pointing at one block of the draft (a commented section),
+  hand it to a subagent (`delegate`): it starts from the block's rules, keeps what already passes, and its call
+  replaces the block when the draft does at least as well with it. Meanwhile, work on the rest. To find which
+  part is wrong when you cannot see it, `decompose` the program as it is (split_program).
 """  # in the system prompt, when the node may be split ($decomposition)
 STOPPED = ("This session was stopped, and goes on now where it was (the turns start again). The draft is as it "
            "was; its results now:")
@@ -283,6 +310,11 @@ class Session:
             report.ended, report.reason = "done", "already solved"
         else:
             await self.session(node, hint, report, level, by, task=task)
+            for round_ in range(2, rounds_from_env() + 1):  # a round that stalled: another, from the best attempt
+                if report.ended not in ROUNDS_AGAIN or self.late() or tree.settled(node):
+                    break
+                previous = f"The last round ended: {report.reason or report.ended}."
+                await self.session(node, hint, report, level, by, round_=round_, previous=previous)
         report.lines += tree.share(node)
         report.seconds = time.monotonic() - start
         return report
@@ -396,7 +428,8 @@ class Session:
         return bench
 
     async def session(self, node: Node, hint: str, report: Report, level: int, by: str, task: str = "solve",
-                      count: int = 0, listen: Callable[[], str | None] | None = None) -> None:
+                      count: int = 0, listen: Callable[[], str | None] | None = None, round_: int = 1,
+                      previous: str = "") -> None:
         folder = scratch(node)
         name, conversation, resumed = self._opened(node, folder, report)
         report.conversation = name
@@ -415,6 +448,17 @@ class Session:
             self.llm.tool_result(name, text)
 
         bench = self.workbench(node, level, task, name, resumed, run_child=child_session, on_result=told)
+        start = ""
+        if task == "solve" and not resumed and listen is None:  # a new round: from the best attempt
+            if bench.unsubmitted and node.solution is not None:
+                bench._set_draft(node.solution)
+                start = ("A new round, with a fresh context: the draft is the best attempt so far (the solution); "
+                         "the last round's draft did no better and is set aside.")
+            summary = attempts_summary(node)
+            if summary or round_ > 1:
+                start = "\n".join(x for x in (start, previous, summary) if x) + (
+                    "\nLook at the failures again with fresh eyes: what the text asks, the rules that break it. "
+                    "A block the failures keep pointing at can go to a subagent (delegate)." if round_ > 1 else "")
         conversation.system = context.prompt(
             "system", turns=str(self.turns),
             decomposition=DECOMPOSITION.replace("PREFIX", node.template_name) if bench.can_split else "",
@@ -426,7 +470,7 @@ class Session:
                                   memory=memory.section(node), hint=context.hint_text(hint, by),
                                   count=f"Write at most {count} new examples." if count else "")
         else:
-            text = self.opening(node, bench, hint, by, STOPPED if resumed else "")
+            text = self.opening(node, bench, hint, by, STOPPED if resumed else "", start=start)
         if listen is not None:
             text = text + "\n" + reminder(CHAT)
         over = listen is not None  # chat: the turn is the user's (first: their message joins the opening)
@@ -495,7 +539,7 @@ class Session:
                     report.ended, report.reason = bench.ended, bench.ending
                     if listen is None:
                         break
-                    bench.ended = ""  # in a chat, done and ask give the turn to the user
+                    bench.ended = bench.ending = ""  # in a chat, done and ask give the turn to the user
                     over = True
                     continue
                 if used == self.turns - 1 and listen is None:
@@ -504,6 +548,13 @@ class Session:
                 conversation.save(node.path / name)  # at each turn: a session killed can go on (--resume)
                 if self.full(conversation):  # before the window is reached, as Claude Code compacts
                     conversation, name = await self.compact(node, conversation, name, bench, report)
+            if bench.ended == "round" and (said := await bench.auto_delegate()):  # a round that stalled
+                self.note(" ".join(said.split())[:300])
+                report.lines.append(said.splitlines()[0])
+            for line in await bench.settle():  # the subagents of delegated blocks, waited for
+                said = " ".join(line.split("\n<system-reminder>")[0].split())[:300]
+                report.lines.append(said)
+                self.note(said)
         except TimeUp:
             report.ended = "minutes"
         except LLMError as e:
@@ -512,6 +563,7 @@ class Session:
             report.ended = "stopped"
             raise
         finally:
+            bench.cancel_delegated()
             scratch(node)
             conversation.save(node.path / name, report.ended)
             report.conversation = name
@@ -529,7 +581,8 @@ class Session:
                                                                                 else ""))
             attempts.sync(node)
 
-    def opening(self, node: Node, bench: Workbench, hint: str = "", by: str = "the user", went_on: str = "") -> str:
+    def opening(self, node: Node, bench: Workbench, hint: str = "", by: str = "the user", went_on: str = "",
+                start: str = "") -> str:
         """The first message of a session: the node, its templates, skills and memory, then what tiger finds now,
         the draft left and the to-do list. went_on: the session goes on from a conversation (stopped: only the
         reminder; compacted: the summary comes with the node)."""
@@ -541,6 +594,8 @@ class Session:
                          "or start again with write."))
         if went_on:
             notes.insert(0, went_on + "\n" + bench.results())
+        if start:
+            notes.insert(0, start)
         if (items := todo_items(node)) and any(i.get("status") != "done" for i in items):
             notes.append("Your to-do list, as it was left:\n" + todo_text(items))
         if bench.task == "decompose":

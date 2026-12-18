@@ -312,15 +312,17 @@ def test_the_fix_prompt_quotes_the_line_and_gives_a_hint(tmp_path):
     n = node(tmp_path, code)
     example(n, "one", sat=True)
     found = run_errors(n, code, checks.check_all(n))
-    assert f"line {len(code.splitlines())}: a(X) :- p(X), not (p(Y), Y > X)." in found
+    text = "\n".join(found)
+    assert f"line {len(code.splitlines())}: a(X) :- p(X), not (p(Y), Y > X).\n  error: syntax error" in text
     assert any(f.startswith("hint: `not` applies to one atom") for f in found)
+    assert not any(f.startswith("<string>:") for f in found)  # clingo's message once, explained
 
 
 def test_hints_for_the_usual_mistakes():
     def advice(*lines, messages=""):
         return [h.removeprefix("hint: ").split(" ")[0] for h in checks.hints(messages, list(lines))]
     assert advice("line 3: q(X) :- p(X), not (r(X), s(X)).") == ["`not`"]
-    assert advice("line 3: t(S) :- S = #sum { 1,X : p(X) } + #sum { 1,X : q(X) }.") == ["aggregates"]
+    assert advice("line 3: t(S) :- S = #sum { 1,X : p(X) } + #sum { 1,X : q(X) }.") == ["an"]
     assert advice("line 3: q(X,Y) :- p(X), p(Y), (X < Y ; X > Y).") == ["a"]
     assert advice("line 3: q(X) :- p(X).") == []
     assert advice(messages="error: unsafe variables in:") == ["safety:"]
@@ -338,3 +340,51 @@ def test_hints_for_a_reversed_comparison_and_an_aggregate_with_no_head():
     unsafe = checks.hints("unsafe variables", ["line 6: N = #count { X : item(X) }."])
     assert any("defines nothing" in h for h in unsafe)
     assert not any("defines nothing" in h for h in checks.hints("", ["line 2: n(N) :- N = #count { X : item(X) }."]))
+
+
+def test_clingo_errors_are_explained_line_by_line():
+    # in ball_sort, a blob of clingo messages, notes and infos was sent back 10 times, and the model never fixed it
+    code = ("step(1..2). box(1..2).\n"
+            "in(B,T) :- box(B), step(T), not move(T,B,F).\n"
+            "next(B,P) :- box(B), size(B,S), P = size(B)+1.\n"
+            "top(B) = #max { P : in(B,P,_) }.\n"
+            ":- box(B), in(B,P), #count { P : in(B,P) } = 4.\n")
+    from tiger import asp
+    said = "\n".join(checks.explain(asp.solve(code).error, code, code))
+    assert "line 2: in(B,T) :- box(B), step(T), not move(T,B,F).\n  error: unsafe variable F" in said
+    assert "F only under `not`: when any value will do, write `_` there" in said
+    assert "`top(B) = #...` defines nothing" in said
+    assert "`size(...)` is an atom, never a value" in said
+    assert "P is in the tuple of an aggregate element and also outside the aggregate" in said
+
+
+def test_an_aggregate_element_with_no_condition_and_a_backwards_mapping_are_explained(tmp_path):
+    # in slant, `#count { P,Q : e(P,R,Q) ; e(P,Q,R) }`; in slant and strawberry_vanilla, (edge, link) backwards
+    from tiger import asp
+    from tiger.node import init
+    from tiger.tools import empty_template_inputs
+    code = "island(1,1,2). e(1,1,2).\n:- island(R,C,B), #count { P,Q : e(P,R,Q) ; e(P,Q,R) } != B.\n"
+    said = "\n".join(checks.explain(asp.solve(code).error, code, code))
+    assert "`e(P,Q,R)` is a tuple with no condition" in said and "is in the tuple of an aggregate" not in said
+    n = init(tmp_path / "p", "p", ["e/2"], ["ok/0"], "x")
+    backwards, _unmapped = empty_template_inputs(n, '__apply_template__("@dumbo/acyclic graph", (e, link)).\nok.\n')
+    assert backwards.endswith("write (link, e), not (e, link).")
+    assert checks.hints("", ["line 3: :~ wall(R,C) [1@1]."])[0].startswith("hint: a weak constraint is")
+
+
+def test_what_the_judge_says_is_kept_short_and_whole():
+    said = checks.judge_said("inside: 4\n" + "POI attacked in (1, 2)\n" * 40 + "WRONG!\n")
+    assert said == "inside: 4 | POI attacked in (1, 2) (x40) | WRONG!"
+    long = checks.judge_said("\n".join(f"line number {i}" for i in range(200)))
+    assert long.startswith("line number 0") and long.endswith("line number 199") and " ... " in long
+
+
+def test_items_sent_as_json_text_are_read():
+    from pydantic import BaseModel
+    from tiger.arguments import validate
+
+    class Item(BaseModel):
+        name: str
+    assert validate(Item, '[{"name": "a"}, {"name": "b"}]')[0] == [{"name": "a"}, {"name": "b"}]
+    assert validate(Item, ['{"name": "a"}'])[0] == [{"name": "a"}]
+    assert validate(Item, "not json")[1] == ["items: a list of objects is expected, not text"]

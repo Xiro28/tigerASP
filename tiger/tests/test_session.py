@@ -91,7 +91,8 @@ def test_a_solved_node_gets_a_note_on_untested_constraints(guess):
 def test_tool_results(guess):
     node = guess
     assert "No answer set" in run_program(node, ":- node(1).", "forced")
-    assert "error" in run_program(node, "p(X).", "") and "hint: safety" in run_program(node, "p(X).", "")
+    assert run_program(node, "p(X).", "") == ("error:\n- line 1: p(X).\n  error: unsafe variable X: in no positive atom "
+                                              "of the body (outside aggregates)")
     assert "give an example's name as input" in run_program(node, "node(1). p(X) :- node(X).", "")
     assert "There is no example 'nosuch': the examples are forced" in run_program(node, "p.", "nosuch")
     assert "does not run" in Workbench(node).write("p(X).")
@@ -458,7 +459,16 @@ def test_done_accepts_a_solution_failing_only_examples_the_model_wrote_with_none
     assert state.load(disputed_root).disputed == ["unique"] and tree.accepted(disputed_root)
 
 
-def test_a_session_that_loops_on_one_call_ends_and_a_new_one_may_start(guess):
-    llm = Tools(*[[("read", {})]] * 5)
+def test_a_session_that_loops_on_one_call_ends_and_a_new_round_starts(guess, monkeypatch):
+    monkeypatch.setenv("TIGER_ROUNDS", "2")
+    llm = Tools(*[[("read", {})]] * 8)
     report = Session(llm, turns=8).run(guess)
-    assert report.ended == "loop" and "The session ends" in llm.results[-1] and len(llm.results) == 4
+    assert report.ended == "loop" and "The session ends" in llm.results[3] and len(llm.results) == 8
+    assert "The last round ended: the same read call 4 times in a row." in llm.questions[-1]  # a fresh context
+
+
+def test_an_error_in_the_facts_given_to_run_quotes_the_fact(tmp_path):
+    # in ball_sort, "line 30" with nothing after it: the line was one of the facts given, after the program
+    node = init(tmp_path / "guess", "Guess", ["p/1"], ["a/1"])
+    said = run_program(node, "a(X) :- p(X).", "p(1).\np([2]).")
+    assert "line 3: p([2])." in said or "line 4: p([2])." in said, said

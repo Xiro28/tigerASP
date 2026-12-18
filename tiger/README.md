@@ -144,6 +144,7 @@ its results, lint issues, the templates and skills, the memory, a waiting draft,
 | `specify` | optional, at the root: `spec.md` (vocabulary, requirements quoting the text, readings). Once written, `done` wants a rule tagged with each requirement (`% R2: ...`) |
 | `todo`, `remember` | the model's to-do list (as TodoWrite); a note in `memory.md` for later sessions |
 | `decompose` | subproblems by name, text and interface (examples, brief and code optional); each solved in a session of its own (siblings in parallel, `TIGER_SUBAGENTS`), its outcome returned. With `split_program`, the current program is split as it is, and the split must behave as the program on the examples |
+| `delegate` | one block of the draft (its rules, copied) to a subagent, while the session goes on: the interface is inferred (what the block defines and the rest reads is output, what it reads and does not define is input, the rest private); the subproblem starts from the block's rules, with regression examples (the block's input and output on each example the draft passes) and the parent's failures in its text. When it ends, its call replaces the block if the draft passes at least as many examples with it; else the block stays. Refused for a block tangled with the rest (more than 8 shared predicates), defined partly outside it, or doing nothing the rest reads |
 | `subproblem` | a session on a subproblem again (a blamed one gets its counterexample first) |
 | `interface` | in a subproblem: inputs it needs and was not given (the parent is told) |
 | `ask` | a question for the human: answered at once at a terminal; otherwise the node waits. In auto mode (`--auto`, `TIGER_AUTO=1`) the model answers as a reviewer that sees the whole problem, marked as such |
@@ -155,6 +156,13 @@ meaning of its shared predicates. It does not see the parent's conversation or t
 `__apply_template__`. A split is refused when two subproblems have the same interface and say the same thing (one
 subproblem, applied twice), or when one has the interface of a node already in the tree (apply that one). A node
 that is done **sets aside** subproblems it no longer applies (kept in `sub/`, recorded in `state.json`).
+
+**Rounds.** A session is a round. It ends when it stalls: 8 changes of the draft in a row that do no better than
+the best attempt (`TIGER_ROUND`), or the same call made 4 times in a row (a write that leaves the program as it was,
+or an edit of comments alone, counts). The next round, up to `TIGER_ROUNDS` on a node, starts with a fresh context
+from the best attempt (the last round's draft set aside), with how the last round ended and a summary of the
+attempts. A round waits at its end for the subagents of the blocks it delegated, and their calls go in when they
+help, so the next round starts from them.
 
 **Stopping, resuming, compaction.** The draft is saved at every change and the conversation at every turn.
 `tiger solve` after a stop starts a new session from the draft. `--resume` goes on with the conversation itself.
@@ -243,6 +251,7 @@ Environment or `.env`; `TIGER_*` first, then the names the rest of the repositor
 | `TIGER_TALK` | 1500: characters before the first tool call, then stopped (0: off) |
 | `TIGER_LLM_TIMEOUT` | 900 seconds |
 | `TIGER_TURNS` | 40: turns of a session |
+| `TIGER_ROUND`, `TIGER_ROUNDS` | 8: changes in a row that do no better before a round ends (0: never); 4: rounds on a node in one run |
 | `TIGER_DECOMPOSE` | `auto`, `always` or `never` |
 | `TIGER_SPLIT_LEVELS` | 2: the levels whose nodes may be split |
 | `TIGER_SUBAGENTS` | 3: sibling subproblems solved at once |

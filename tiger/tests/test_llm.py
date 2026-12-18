@@ -341,3 +341,21 @@ def test_a_short_word_then_a_call_is_not_talking_nor_is_reasoning_counted_whole(
     assert not turn(client).text_only and len(client.asked) == 1
     client = Streamed(ARGUING + [("call", "read", {"program": "a."})], talk_chars=0)  # off
     assert not turn(client).text_only and len(client.asked) == 1
+
+
+def test_an_answer_waited_for_past_the_deadline_is_stopped(monkeypatch):
+    # in a bench of 5, one answer came after 568s (the server's queue): the deadline is no check between tokens alone
+    import asyncio
+
+    class Queued(Streamed):
+        async def _stream(self, messages, info):
+            await asyncio.sleep(30)
+            yield "late"
+    client = Queued([])
+    client.deadline = time.monotonic() + 0.2
+    monkeypatch.setattr("tiger.llm.LEAST_WAIT", 0.1)
+    conversation = Conversation()
+    begun = time.monotonic()
+    with pytest.raises(TimeUp):
+        turn(client, conversation)
+    assert time.monotonic() - begun < 5 and conversation.stopped[0]["stopped"] == "time"

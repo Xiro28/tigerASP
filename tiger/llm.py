@@ -37,6 +37,7 @@ repository; TIGER_* first, then the names the rest of the repository uses):
                                                   repeating itself is stopped and asked again once with 1.5
 """
 
+import asyncio
 import copy
 import json
 import os
@@ -99,6 +100,7 @@ class Repeating(LLMError):
     """The answer was caught repeating the same line: a loop it would not leave before the token cap."""
 
 
+LEAST_WAIT = 1.0  # seconds an answer may take when the deadline is about to pass
 LIMIT_CHECK = 50  # stream events between two checks of the deadline and of the budget on reasoning
 LOOP_CHECK = 200  # stream events between two looks for a loop
 CUT_REMINDER = ("<system-reminder>\nYour last answer reasoned until it was cut, without calling a tool. Do not work out "
@@ -503,45 +505,51 @@ class Client:
                 node = run.next_node
                 while not Agent.is_model_request_node(node):
                     node = await run.next(node)
-                async with node.stream(run.ctx) as events:
-                    async for event in events:
-                        kind, piece = _piece(event)
-                        if kind == "tool":
-                            acting = True
-                        elif kind:
-                            (content if kind == "text" else thinking).append(piece)
-                        tokens += 1
-                        if progress and kind in ("text", "thinking"):
-                            progress(kind, piece, tokens, time.monotonic() - start)
-                        if time.monotonic() - start > s.timeout:
-                            raise LLMError(f"no answer within {s.timeout:g}s")
-                        if tokens % LIMIT_CHECK == 0:
-                            if self.deadline is not None and time.monotonic() > self.deadline:
-                                stop("time")
-                                raise TimeUp(f"the session's time ran out while the model answered ({tokens} tokens)")
-                            budget = s.think_tokens
-                            if budget and tokens >= budget and not acting and not "".join(content).strip():
-                                stop("reasoning")
-                                raise Cut(f"the answer reasoned {tokens} tokens without acting: it reached the budget "
-                                          f"on reasoning ({budget} tokens, TIGER_THINK_TOKENS)")
-                            if trace and not acting and (
-                                    weight := by_hand("".join(thinking) + "".join(content), known))[0] >= trace:
-                                atoms = weight[1]
-                                stop("tracing")
-                                raise Cut(f"the answer computed ground atoms by hand (weight {weight[0]:.0f}: "
-                                          f"{', '.join(atoms[:4])}, ... before any tool call, TIGER_TRACE_ATOMS)",
-                                          reminder=TRACE_REMINDER.format(sample=", ".join(atoms[:4])))
-                            said = "".join(content)
-                            if talk and not acting and len(said) + THINKING_WEIGHT * len("".join(thinking)) >= talk:
-                                stop("talking")
-                                start_ = " ".join((said or "".join(thinking)).split())[:200]
-                                raise Cut(f"the answer talked {len(said)} characters (and reasoned "
-                                          f"{len(''.join(thinking))}) before any tool call (TIGER_TALK, {talk})",
-                                          reminder=TALK_REMINDER.format(chars=len(said) + len("".join(thinking)),
-                                                                        start=start_ + "..."))
-                        if tokens % LOOP_CHECK == 0 and (line := repeating("".join(thinking) + "".join(content))):
-                            stop("repeating")
-                            raise Repeating(f"the model repeats itself after {tokens} tokens: {line[:120]}")
+                left = None if self.deadline is None else max(self.deadline - time.monotonic(), LEAST_WAIT)
+                try:  # the answer, waited for in the server's queue too (in a bench of 5, 568s), ends at the deadline
+                    async with asyncio.timeout(left):
+                        async with node.stream(run.ctx) as events:
+                            async for event in events:
+                                kind, piece = _piece(event)
+                                if kind == "tool":
+                                    acting = True
+                                elif kind:
+                                    (content if kind == "text" else thinking).append(piece)
+                                tokens += 1
+                                if progress and kind in ("text", "thinking"):
+                                    progress(kind, piece, tokens, time.monotonic() - start)
+                                if time.monotonic() - start > s.timeout:
+                                    raise LLMError(f"no answer within {s.timeout:g}s")
+                                if tokens % LIMIT_CHECK == 0:
+                                    if self.deadline is not None and time.monotonic() > self.deadline:
+                                        stop("time")
+                                        raise TimeUp(f"the session's time ran out while the model answered ({tokens} tokens)")
+                                    budget = s.think_tokens
+                                    if budget and tokens >= budget and not acting and not "".join(content).strip():
+                                        stop("reasoning")
+                                        raise Cut(f"the answer reasoned {tokens} tokens without acting: it reached the budget "
+                                                  f"on reasoning ({budget} tokens, TIGER_THINK_TOKENS)")
+                                    if trace and not acting and (
+                                            weight := by_hand("".join(thinking) + "".join(content), known))[0] >= trace:
+                                        atoms = weight[1]
+                                        stop("tracing")
+                                        raise Cut(f"the answer computed ground atoms by hand (weight {weight[0]:.0f}: "
+                                                  f"{', '.join(atoms[:4])}, ... before any tool call, TIGER_TRACE_ATOMS)",
+                                                  reminder=TRACE_REMINDER.format(sample=", ".join(atoms[:4])))
+                                    said = "".join(content)
+                                    if talk and not acting and len(said) + THINKING_WEIGHT * len("".join(thinking)) >= talk:
+                                        stop("talking")
+                                        start_ = " ".join((said or "".join(thinking)).split())[:200]
+                                        raise Cut(f"the answer talked {len(said)} characters (and reasoned "
+                                                  f"{len(''.join(thinking))}) before any tool call (TIGER_TALK, {talk})",
+                                                  reminder=TALK_REMINDER.format(chars=len(said) + len("".join(thinking)),
+                                                                                start=start_ + "..."))
+                                if tokens % LOOP_CHECK == 0 and (line := repeating("".join(thinking) + "".join(content))):
+                                    stop("repeating")
+                                    raise Repeating(f"the model repeats itself after {tokens} tokens: {line[:120]}")
+                except TimeoutError:
+                    stop("time")
+                    raise TimeUp(f"the session's time ran out while the model answered ({tokens} tokens)") from None
                 tools_node = await run.next(node)
                 response = tools_node.model_response
                 usage = response.usage

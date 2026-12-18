@@ -470,8 +470,8 @@ class _Run:
                 self.fail(f"the judge did not finish in {JUDGE_TIMEOUT}s")
                 return
             if done.returncode != 0:
-                said = " ".join((done.stdout + done.stderr).split())
-                self.fail(f"the judge rejects an answer set: {said[-400:] or f'exit code {done.returncode}'}",
+                said = judge_said(done.stdout + done.stderr)
+                self.fail(f"the judge rejects an answer set: {said or f'exit code {done.returncode}'}",
                           [f"the answer set: {_facts_text(output)[:1500]}"])
                 return
 
@@ -602,8 +602,9 @@ def quoted(messages: str, program: str, expanded: str | None = None) -> list[str
 HINTS = [
     (re.compile(r"\bnot\s*\("), "`not` applies to one atom, never to a parenthesized conjunction: to say that no "
      "case holds, write `#count { X : conditions } = 0` in the body; a negated comparison is the opposite comparison"),
-    (re.compile(r"}\s*[-+*]\s*#|}\s*[-+*]\s*\w|\w\s*[-+*]\s*#(sum|count)"), "aggregates are not terms: never add or "
-     "subtract them; write one aggregate with both element lists, separated by `;`"),
+    (re.compile(r"}\s*[-+*]\s*#|}\s*[-+*]\s*\w|\w\s*[-+*]\s*#(sum|count|min|max)"), "an aggregate is no term: no "
+     "arithmetic on it (`S = 1 + #sum {...}` is a syntax error). Bind it to a variable, then compute: "
+     "`T = #sum { ... }, S = T+1`; or write one aggregate with both element lists, separated by `;`"),
     (re.compile(r"\([^()]*[<>=][^()]*;[^()]*\)"), "a rule body is a conjunction: `(A ; B)` is not a disjunction there; "
      "write one rule per case"),
     (re.compile(r"=<|=>"), "clingo writes `<=` and `>=`: `=<` and `=>` are syntax errors"),
@@ -611,6 +612,9 @@ HINTS = [
      "the remainder is `\\`"),
     (re.compile(r"#(count|sum|min|max)\s*(\[|\{[^}]*\|)"), "an aggregate is `#count { T1,...,Tn : conditions }`, its "
      "elements separated by `;`: no `|`, no square brackets"),
+    (re.compile(r"^(?:- )?line \d+: :~(?![^.]*\.\s*\[)"), "a weak constraint is `:~ body. [Weight@Level,Terms]`: "
+     "the body ends with a period, then the weight and its level in brackets, then the terms that make each penalty "
+     "distinct: `:~ wall(R,C). [1@2,R,C]` (a higher level counts first)"),
     (re.compile(r"^line \d+: (?!.*:-)[A-Z]\w*\s*=\s*#(count|sum|min|max)\b"), "`N = #count { ... }.` defines nothing: "
      "with no head it is a constraint, with N unsafe. Give the value a predicate, "
      "`total(N) :- N = #count { X : item(X) }.`, and use `total(N)` where it is needed"),
@@ -630,6 +634,116 @@ def hints(messages: str, lines: list[str], code: str = "") -> list[str]:
         found.append("a template call is a statement and ends with a period: `__apply_template__(...).` (an error "
                      "is then reported on the next line); without one: " + ", ".join(f"line {n}" for n in unended))
     return [f"hint: {h}" for h in found]
+
+
+MESSAGE = re.compile(r"^<(block|string)>:(\d+):(\d+)[\d:-]*: (error|info|warning): (.*)$")
+BARE_VARIABLE = re.compile(r"(?:^|:-|,|;)\s*([A-Z]\w*)\s*$")  # a variable alone, as if it were a literal
+NOTE = re.compile(r"^<(?:block|string)>:\d+:[\d:-]+: note: '([^']+)' is unsafe")
+AGGREGATE_WITHOUT_HEAD = re.compile(r"^\s*([a-z]\w*)\s*\(([^()]*)\)\s*=\s*#(count|sum|min|max)\b")
+
+
+def judge_said(text: str, limit: int = 600) -> str:
+    """What a judge printed, short: a line printed again and again once, with its count; the beginning and the end
+    when it is still long (in fortress, the end alone was kept, and it started in the middle of a word)."""
+    lines, counts = [], {}
+    for line in (" ".join(raw.split()) for raw in text.splitlines()):
+        if line:
+            if line not in counts:
+                lines.append(line)
+            counts[line] = counts.get(line, 0) + 1
+    shown = " | ".join(f"{line} (x{counts[line]})" if counts[line] > 1 else line for line in lines)
+    if len(shown) <= limit:
+        return shown
+    return shown[:limit // 2].rsplit(" ", 1)[0] + " ... " + shown[-limit // 2:].split(" ", 1)[-1]
+
+
+def explain(messages: str, program: str, expanded: str | None = None) -> list[str]:
+    """clingo's messages as one item per line of the program: the line, what is wrong with it in plain words, and the
+    fix of a known mistake. The infos that change what a rule means (an undefined operation, a variable both inside
+    and outside an aggregate) are kept; the others are left out. Lines clingo's messages do not locate (a template
+    error, the parser of dumbo-asp) give [] (the caller keeps the messages as they are)."""
+    items: dict[str, list[str]] = {}
+    current = None
+    for raw in messages.splitlines():
+        line = raw.strip()
+        if m := MESSAGE.match(line):
+            where, n, column, kind, text = m.groups()
+            lines = (expanded if where == "block" and expanded is not None else program).splitlines()
+            whole = lines[int(n) - 1] if 0 < int(n) <= len(lines) else ""
+            code = whole.strip()
+            key = f"line {n}: {code}" if code else f"line {n}"
+            said = items.setdefault(key, [])
+            current = None
+            if kind == "error" and text.startswith("unsafe variables"):
+                current = ("unsafe", said, len(said))
+                said.append("")
+            elif kind == "error" and text.startswith("syntax error") and whole:
+                before = whole[:int(column) - 1]  # where the parser stopped: the mistake is there or just before
+                said.append(f"error: {text}, at column {column}: `{' '.join(before.split())[-40:]}` <- here")
+                if bare := BARE_VARIABLE.search(before):
+                    said.append(f"`{bare.group(1)}` alone is no literal: a variable goes in an atom, a comparison or "
+                                f"an aggregate. Remove it, or write the atom that binds it")
+            elif kind == "error":
+                said.append(f"error: {text}")
+            elif text.startswith("operation undefined"):
+                current = ("undefined", said, len(said))
+                said.append("")
+            elif text.startswith("global variable in tuple of aggregate element"):
+                current = ("global", said, len(said))
+                said.append("")
+        elif (n := NOTE.match(line)) and current and current[0] == "unsafe":
+            current[1].append(n.group(1))  # a variable, collected below
+        elif current and current[0] == "unsafe" and line and not line.startswith("<"):
+            if bare := re.search(r";([^;:{}]+):}", line):  # clingo shows an element with no condition as `...:}`
+                current[1].append(f"in `{{ ... ; {bare.group(1)} }}` of an aggregate, `;` starts a new element "
+                                  f"(Tuple : Condition): `{bare.group(1)}` is a tuple with no condition, whose "
+                                  f"variables nothing binds. Repeat the tuple: `{{ X,Y : a(X,Y) ; X,Y : b(X,Y) }}`")
+        elif current and current[0] in ("undefined", "global") and line and not line.startswith("<"):
+            kind, said, at = current
+            if kind == "undefined":
+                term = line
+                atom = re.search(r"\b([a-z]\w*)\(", term)
+                said[at] = (f"`{term}` is undefined (it is no number): the rule never applies"
+                            + (f". `{atom.group(1)}(...)` is an atom, never a value: bind its value with a variable "
+                               f"in the body (`{atom.group(1)}(...,M), P = M+1`)" if atom else ""))
+            else:
+                said[at] = (f"{line} is in the tuple of an aggregate element and also outside the aggregate: the "
+                            f"aggregate counts only that one value of {line}. Use another variable inside")
+            current = None
+    found = []
+    for key, said in items.items():
+        variables = sorted({v for v in said if re.fullmatch(r"#?\w+", v)})
+        texts = list(dict.fromkeys(t for t in said if t and not re.fullmatch(r"#?\w+", t)))
+        if any(t.startswith("in `{ ... ;") for t in texts):  # the tuple with no condition is the one mistake
+            texts = [t for t in texts if "is in the tuple of an aggregate element" not in t]
+        if "" in said:  # an unsafe rule
+            named = [v for v in variables if not v.startswith("#")]
+            code = key.split(": ", 1)[1] if ": " in key else ""
+            if AGGREGATE_WITHOUT_HEAD.match(code):
+                name, args = AGGREGATE_WITHOUT_HEAD.match(code).group(1, 2)
+                texts.insert(0, f"error: `{name}({args}) = #...` defines nothing (an aggregate is no value of an "
+                                f"atom): `{name}({args},M) :- <atoms binding {args}>, M = #... .`")
+            elif named:
+                under_not = [v for v in named if re.search(rf"\bnot\s+[a-z]\w*\([^)]*\b{v}\b", code)]
+                texts.insert(0, f"error: unsafe {'variable' if len(named) == 1 else 'variables'} "
+                                f"{', '.join(named)}: in no positive atom of the body (outside aggregates)"
+                                + (f"; {', '.join(under_not)} only under `not`: when any value will do, write `_` "
+                                   f"there (`not p(X,_)`), else bind it with a positive atom" if under_not else ""))
+            else:
+                texts.insert(0, "error: unsafe: a variable of an aggregate, or an arithmetic term, is bound by "
+                                "nothing outside it")
+        if texts:
+            found.append(f"{key}\n" + "\n".join(f"  {t}" for t in texts))
+    return found[:10]
+
+
+def error_lines(messages: str, program: str, expanded: str | None = None) -> list[str]:
+    """What is wrong, for the model: clingo's messages explained line by line (explain), with the advice for the
+    mistakes the lines show; when clingo locates nothing, the messages, the lines they point at, and the advice."""
+    lines = quoted(messages, program, expanded)
+    if explained := explain(messages, program, expanded):
+        return explained + [h for h in hints(messages, lines, program) if not h.startswith("hint: safety")]
+    return [messages] + lines + hints(messages, lines, program)
 
 
 def unended_calls(code: str) -> list[int]:
