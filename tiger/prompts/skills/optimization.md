@@ -4,6 +4,9 @@ push: optimum
 ---
 # Optimization
 
+Templates first (dumbo-asp, optimization): `@dumbo/minimize selected`, `@dumbo/maximize selected`,
+`@dumbo/minimize the maximum`. Write by hand what none does, as below.
+
 - What the text requires stays a constraint (`:- ...`); what it prefers is a weak constraint or a #minimize. They
   choose among the answer sets; they never make one exist.
 - `:~ late(J,D). [D@1,J]` costs D for every distinct tuple `D,J`: the terms after the level say what is counted

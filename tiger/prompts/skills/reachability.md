@@ -3,6 +3,10 @@ description: "Reachability, connectivity, paths and cycles written by hand: recu
 ---
 # Reachability and connectivity
 
+Templates first (dumbo-asp, graphs and closures): `@dumbo/reachable nodes`, `@dumbo/connected graph`,
+`@dumbo/transitive closure`, `@dumbo/cycle detection`; `find_templates` finds the others. Write by hand what none
+does, as below.
+
 - Reachability is a recursive definition from a start:
 
       reach(X) :- start(X).

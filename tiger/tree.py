@@ -51,7 +51,7 @@ def waiting(node: Node) -> bool:
     return True
 
 
-def answered(node: Node, how: str, answer: str = "") -> None:
+def answered(node: Node, how: str, answer: str = "", by: str = "the human") -> None:
     """The question of node is answered (how: by whom, for the log), and removed. A human's answer (answer) is kept
     with its question in answers.md, which every later session on the node reads."""
     q = node.path / QUESTION
@@ -60,9 +60,9 @@ def answered(node: Node, how: str, answer: str = "") -> None:
     q.unlink()
     if str(answer).strip():
         question = asked.split("## Evidence")[0].split("\n", 1)[-1].strip()
-        head = "" if (node.path / ANSWERS).exists() else "# The human's answers to this node's questions\n\n"
+        head = "" if (node.path / ANSWERS).exists() else "# The answers to this node's questions\n\n"
         with (node.path / ANSWERS).open("a") as f:
-            f.write(f"{head}## Asked\n\n{question}\n\n## Answer\n\n{str(answer).strip()}\n\n")
+            f.write(f"{head}## Asked\n\n{question}\n\n## Answer (by {by})\n\n{str(answer).strip()}\n\n")
 
 
 def all_waiting(node: Node) -> list[Node]:

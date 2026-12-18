@@ -45,3 +45,16 @@ def test_each_mistake_is_rejected_and_its_fix_grounds(line):
         assert grounds(code) == "", code
     for code in statements(CODE.findall(wrong)):
         assert grounds(code) != "", code
+
+
+def test_every_template_a_prompt_names_exists_and_is_not_hidden_by_default():
+    import re
+    from pathlib import Path
+    from dumbo_asp.primitives.templates import Template
+    from tiger import templates
+    known = {str(n) for n in Template.core_template_names()}
+    prompts = Path(__file__).parent.parent / "prompts"
+    named = {(f.name, m) for f in prompts.rglob("*.md") for m in re.findall(r"`(@dumbo/[^`]+)`", f.read_text())}
+    assert named, "the skills name templates"
+    assert [(f, n) for f, n in named if n not in known] == []
+    assert [(f, n) for f, n in named if n in templates.hidden_by_default()] == []

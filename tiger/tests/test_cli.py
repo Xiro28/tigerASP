@@ -131,7 +131,7 @@ class Answering(Tools):
 def scripted(monkeypatch):
     """The agent commands use this LLM, given its turns."""
     llm = Answering()
-    monkeypatch.setattr(cli, "session_for", lambda model, status, turns=None, resume=None, decompose="": Session(llm, turns=turns or 10,
+    monkeypatch.setattr(cli, "session_for", lambda model, status, turns=None, resume=None, decompose="", auto=False: Session(llm, turns=turns or 10,
                                                                                                     resume=resume))
     return llm
 

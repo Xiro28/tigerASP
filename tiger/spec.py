@@ -135,6 +135,22 @@ def quoted(node: Node, quote: str) -> bool:
     return bool(pieces) and all(p in source for p in pieces)
 
 
+NO_ANSWER = re.compile(r"\b(no|not an?)\s+(answer|answer set|solution|model)s?\b|\bthere is (none|no\b)|"
+                       r"\bunsatisfiable\b", re.I)
+OUTPUT_FORMAT = re.compile(r"^\s*(the\s+)?(output|answer|result|solution)s?\s+(is|are|consists?|contains?|:)", re.I)
+
+
+def not_a_requirement(text: str) -> str:
+    """Why a requirement is none ('' when it is one): what the program does anyway (no answer set when nothing fits
+    the constraints), or the output's format (the vocabulary says it: the output predicate and what it means)."""
+    if NO_ANSWER.search(text):
+        return ("that there is no answer when nothing fits is what every ASP program does: its constraints leave no "
+                "answer set")
+    if OUTPUT_FORMAT.search(text):
+        return "the output's format is the vocabulary's (the output predicate and what an atom of it means)"
+    return ""
+
+
 def write(node: Node, vocabulary: list[dict], requirements: list[dict], objective: str = "",
           readings: list[str] | None = None) -> tuple[str, list[str]]:
     """spec.md from the parts given, or the problems that keep it from being written (nothing is written then)."""
@@ -168,6 +184,8 @@ def write(node: Node, vocabulary: list[dict], requirements: list[dict], objectiv
             problems.append(f"R{i}: no quote: give the words of the text it comes from")
         elif not quoted(node, quote):
             problems.append(f"R{i}: the quote is not in the text, word for word: {quote!r}")
+        if why := not_a_requirement(str(r.get("text", ""))):
+            problems.append(f"R{i}: not a requirement: {why}. Leave it out.")
     if problems:
         return "", problems
     lines = ["# Specification", "", "Written by the agent from problem.md, which stays as it is.", "",

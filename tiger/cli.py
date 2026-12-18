@@ -4,6 +4,7 @@ is easy to encode. See tiger/node.py for the layout of a problem folder.
     tiger --help        (installed by poetry install; or: python -m tiger --help)
 """
 
+import os
 import subprocess
 import re
 import sys
@@ -435,12 +436,20 @@ TurnsOpt = Annotated[Optional[int], typer.Option(help="turns of a session on a n
 
 VerboseOpt = Annotated[bool, typer.Option("--verbose", "-v", help="the model's reasoning, the programs and the "
                                                                   "tools' results in full")]
+AutoOpt = Annotated[bool, typer.Option("--auto", help="auto mode on: the questions of the agent (ask) are answered "
+                                                     "by the model, as a reviewer that sees the whole problem, not by "
+                                                     "a human (also TIGER_AUTO=1)")]
 DecomposeOpt = Annotated[str, typer.Option(help="auto: a node with no program is planned first, and the model decides "
                                                 "whether to split it; always: the root is split; never (default "
                                                 "TIGER_DECOMPOSE, else auto)")]
 
 
-def session_for(model: str | None, shown, turns: int | None = None, resume=None, decompose: str = ""):
+def auto_from_env() -> bool:
+    return os.environ.get("TIGER_AUTO", "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def session_for(model: str | None, shown, turns: int | None = None, resume=None, decompose: str = "",
+                auto: bool = False):
     """A session with the model; shown: a tiger.display.Display, or a console.status spinner (one line)."""
     from tiger.display import Display, Status
     from tiger.llm import Settings, client
@@ -456,7 +465,8 @@ def session_for(model: str | None, shown, turns: int | None = None, resume=None,
         console.print(f"[red]{problem}[/red] (settings: tiger/llm.py)")
         raise typer.Exit(2)
     display = shown if isinstance(shown, Display) else Status(lambda text: shown.update(f"[cyan]{text}[/cyan]"))
-    return Session(llm, display=display, turns=turns or 0, resume=resume, decompose=mode)
+    return Session(llm, display=display, turns=turns or 0, resume=resume, decompose=mode,
+                   auto=auto or auto_from_env())
 
 
 def print_report(report, indent: str = "") -> None:
@@ -491,13 +501,13 @@ def print_report(report, indent: str = "") -> None:
 def solve(path: PathArg = Path("."), hint: HintOpt = "", model: ModelOpt = None, turns: TurnsOpt = None,
           resume: Annotated[bool, typer.Option("--resume", help="go on with the last conversation of the tree, if it "
                                                                 "did not end with done or ask")] = False,
-          verbose: VerboseOpt = False, decompose: DecomposeOpt = ""):
+          verbose: VerboseOpt = False, decompose: DecomposeOpt = "", auto: AutoOpt = False):
     """The agent works on the node in a session, with tools (plan, write, edit, run, template, skill, add_examples,
     decompose, ask, done), as Claude Code does: subproblems not solved come first, each in a session of its own. A
     node with no program is planned first: split into subproblems, or one program (--decompose). A hint answers the
     question a node waits on. A session stopped keeps its draft (the next one starts from it), and --resume goes on
     with its conversation."""
-    agent(path, hint, model, turns, resume, verbose, decompose, "solve")
+    agent(path, hint, model, turns, resume, verbose, decompose, "solve", auto=auto)
 
 
 @app.command("decompose")
@@ -505,18 +515,20 @@ def decompose_command(path: PathArg = Path("."), hint: HintOpt = "", model: Mode
                       split: Annotated[bool, typer.Option("--split", help="split the current program as it is (each "
                                                                            "part's rules), to find the part that is "
                                                                            "wrong")] = False,
-                      verbose: VerboseOpt = False):
+                      verbose: VerboseOpt = False, auto: AutoOpt = False):
     """The agent splits the node into subproblems (in sub/NAME), solved or not, each solved in a session of its own;
     then it writes the node's program applying them. --split: the current program is split as it is."""
     note = "Split the current program as it is: decompose with split_program true." if split else ""
-    agent(path, hint, model, turns, False, verbose, "auto", "decompose", note)
+    agent(path, hint, model, turns, False, verbose, "auto", "decompose", note, auto=auto)
 
 
 ASKING = threading.Lock()  # one question on the terminal at a time (subproblems run at once)
 
 
 def at_terminal() -> bool:
-    return sys.stdin.isatty() and sys.stdout.isatty()
+    """Whether a human is at a terminal (stdin and stdout). Ask it before a live display starts: Rich's Live
+    replaces sys.stdout with a proxy that is no terminal."""
+    return sys.__stdin__.isatty() and sys.__stdout__.isatty()
 
 
 def ask_human(display):
@@ -538,7 +550,7 @@ def ask_human(display):
 
 
 def agent(path: Path, hint: str, model: str | None, turns: int | None, resume: bool, verbose: bool, decompose: str,
-          task: str, note: str = "") -> None:
+          task: str, note: str = "", auto: bool = False) -> None:
     """A session of the agent on the node (solve, decompose), its report and the tree's status after it. note:
     tiger's own instruction for the session, given with the hint (which alone answers a question)."""
     from tiger.llm import LLMError
@@ -553,7 +565,7 @@ def agent(path: Path, hint: str, model: str | None, turns: int | None, resume: b
     if hint and (waiting := tree.waiting_in(node)):  # the answer to its question: it goes to that node
         tree.answered(waiting, f"hint: {hint}", hint)
         console.print(f"answered the question of {waiting.template_name} with the hint")
-    elif at_terminal():  # the questions waiting, to the human here, one by one: each answered is removed
+    elif at_terminal() and not (auto or auto_from_env()):  # the questions waiting, to the human here, one by one
         for waiting in tree.all_waiting(node):
             question = (waiting.path / tree.QUESTION).read_text().split("## To answer")[0].strip()
             console.print(Panel(Markdown(question), title=f"[yellow]{waiting.template_name} waits for you[/yellow]",
@@ -568,9 +580,18 @@ def agent(path: Path, hint: str, model: str | None, turns: int | None, resume: b
                 answers.append(f"The human answered the question of {waiting.template_name}: {said}")
         hint = "\n".join(answers)
     from tiger.display import Rich
+    here = at_terminal()  # before the live display: it replaces sys.stdout with a proxy that is no terminal
     with Rich(console, verbose) as display:
-        session = session_for(model, display, turns, found, decompose)
-        if at_terminal():  # a question of ask is put to the human now, and the session goes on with the answer
+        session = session_for(model, display, turns, found, decompose, auto)
+        if session.auto:  # the questions waiting, answered by the model first
+            said = []
+            for waiting in tree.all_waiting(node):
+                question = (waiting.path / tree.QUESTION).read_text().split("## To answer")[0].strip()
+                if answer := session.auto_answer(waiting, question):
+                    tree.answered(waiting, f"by the model (auto mode): {answer}", answer, by="the model (auto mode)")
+                    said.append(f"The model (auto mode) answered the question of {waiting.template_name}: {answer}")
+            hint = "\n".join(x for x in (hint, *said) if x)
+        elif here:  # a question of ask is put to the human now, and the session goes on with the answer
             session.human = ask_human(display)
         try:
             report = session.run(node, " ".join(x for x in (note, hint) if x), task=task)

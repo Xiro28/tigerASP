@@ -7,7 +7,7 @@ from pathlib import Path
 import yaml
 from dumbo_asp.primitives.templates import Template
 
-from tiger import attempts, blame, checks, library, lint, spec, state, templates
+from tiger import attempts, blame, checks, library, lint, semantic, spec, state, templates
 from tiger.node import ANSWERS, BRIEF, REPORT, Node
 
 PROMPTS = Path(__file__).parent / "prompts"
@@ -55,7 +55,7 @@ def describe(node: Node) -> str:
         parts.append("## The brief of the parent's session (what it knows and the text does not say)\n\n"
                      + cut((node.path / BRIEF).read_text(), 2500))
     if (node.path / ANSWERS).exists():
-        parts.append("## A human answered questions of this node (act on them: they decide over your reading "
+        parts.append("## Answers to questions of this node (act on them: they decide over your reading "
                      "and over an example)\n\n" + cut((node.path / ANSWERS).read_text().split("\n", 1)[1], 3000))
     if node.parent is not None:  # isolated, as a subagent: not the parent's text, nor its other parts
         parts.append("## Scope\n\nThis node is a part of a larger problem, which you are not shown and do not "
@@ -227,8 +227,9 @@ def _solution(node: Node, current: list | None) -> str:
 
 INDEX_LEFT_OUT = ("debugging", "utilities")  # dumbo-asp's topics not in the index: never a part of a solution
 LIBRARY_LISTED = 5  # the shared library is listed whole up to this many templates; beyond, find_templates searches it
-INDEX_CHARS = 180  # a template's first sentence in the index: whole (the longest is 174)
-FOUND = 6  # templates find_templates gives, at most, from each source
+INDEX_CHARS = 180  # a template's first sentence in the index: whole but for a few (it names the predicates)
+FOUND = 6  # templates find_templates gives, at most (by words: from each source)
+WORDS_TOO = 2  # the best by words that the semantic search ranked lower, added by find_templates
 
 
 def _line(name: str, summary: str) -> str:
@@ -260,21 +261,60 @@ def catalogue(node: Node) -> str:
     return text
 
 
-def find_templates(node: Node, query: str) -> str:
-    """The templates that best match query (find_templates): dumbo-asp's, the shared library's, the tree's."""
-    words = library.words(query)
-    if not words:
-        return "Give some words: what the part computes or checks (e.g. nodes reachable from a start)."
-    found = [_line(e.name, e.short_summary(200)) for e in Template.search_entries(query, limit=30)
-             if e.topic not in INDEX_LEFT_OUT
-             and not all(templates.is_hidden(node, n) for n in e.templates or (e.name,))][:FOUND]
-    found += [_line(f'"{e.template_name}"', e.summary()) for e in library.search(query, FOUND)
+def _candidates(node: Node) -> list[tuple[str, str, str]]:
+    """The templates a search may find, as (name, summary, text embedded): dumbo-asp's catalogue (but the topics
+    left out of the index and the hidden ones), the shared library, the solved subproblems of the tree."""
+    found = [(e.name, e.short_summary(200),
+              f"{e.name.removeprefix('@dumbo/')} ({e.topic}): {e.description} "
+              + "; ".join(f"{p.name}: {p.description}" for p in e.interface))
+             for e in Template.catalogue_entries() if e.topic not in INDEX_LEFT_OUT
+             and not all(templates.is_hidden(node, n) for n in e.templates or (e.name,))]
+    found += [(f'"{e.template_name}"', e.summary(), f"{e.template_name}: {e.summary()}") for e in library.entries()
               if not templates.is_hidden(node, e.template_name)]
-    found += [_line(f'"{name}"', doc) for name, doc in templates.available(node, shared=False)
-              if not name.startswith("@dumbo/") and words & library.words(f"{name} {doc}")][:FOUND]
+    found += [(f'"{name}"', doc, f"{name}: {doc}") for name, doc in templates.available(node, shared=False)
+              if not name.startswith("@dumbo/")]
+    return found
+
+
+def _by_words(node: Node, query: str, limit: int) -> list[tuple[str, str]]:
+    """dumbo-asp's search (words in name, topic, description), the shared library's, the tree's (shared words)."""
+    words = library.words(query)
+    found = [(e.name, e.short_summary(200)) for e in Template.search_entries(query, limit=30)
+             if e.topic not in INDEX_LEFT_OUT
+             and not all(templates.is_hidden(node, n) for n in e.templates or (e.name,))][:limit]
+    found += [(f'"{e.template_name}"', e.summary()) for e in library.search(query, limit)
+              if not templates.is_hidden(node, e.template_name)]
+    found += [(f'"{name}"', doc) for name, doc in templates.available(node, shared=False)
+              if not name.startswith("@dumbo/") and words & library.words(f"{name} {doc}")][:limit]
+    return found
+
+
+def matching(node: Node, query: str, limit: int = FOUND, similar: float | None = None) -> list[tuple[str, str]]:
+    """The templates that best match query, as (name, summary), best first: by meaning (tiger/semantic.py: at most
+    limit, those at least similar when it is given), else, with no semantic search, by words (at most limit from
+    each source)."""
+    if not library.words(query):
+        return []
+    found = _candidates(node)
+    scores = semantic.rank(query, [text for _, _, text in found])
+    if scores is None:
+        return _by_words(node, query, limit)
+    ranked = sorted(zip(scores, range(len(found))), reverse=True)
+    return [found[i][:2] for score, i in ranked if similar is None or score >= similar][:limit]
+
+
+def find_templates(node: Node, query: str) -> str:
+    """The templates that best match query (find_templates): by meaning, and the best by words that meaning
+    missed; by words alone without semantic search."""
+    if not library.words(query):
+        return "Give some words: what the part computes or checks (e.g. nodes reachable from a start)."
+    found = matching(node, query)
+    names = {name for name, _ in found}
+    if semantic.model_from_env():  # a template named by the words of the query, which meaning ranked low
+        found += [(n, summary) for n, summary in _by_words(node, query, WORDS_TOO) if n not in names][:WORDS_TOO]
     if not found:
         return "No template matches these words: try others (what the part computes or checks), or write the rules."
-    return "The best matches, first:\n" + "\n".join(found)
+    return "The best matches, first:\n" + "\n".join(_line(name, summary) for name, summary in found)
 
 
 def hint_text(hint: str, by: str = "the user") -> str:

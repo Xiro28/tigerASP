@@ -366,7 +366,13 @@ class _Run:
             missing = sorted(set(output) - set(self.sample or []))
             extra = sorted(set(self.sample or []) - set(output))
             diff = f"; missing: {_facts_text(missing)}; not expected: {_facts_text(extra)}" if self.sample is not None else ""
-            self.fail(f"not an answer set: {_facts_text(output)}  [{self.sample_text()}{diff}]", self.why_not(output))
+            hint = ""
+            if self.sample is not None and output and not missing and extra:  # a part of an answer set, not a whole
+                hint = (". An output is a whole answer set (all its output atoms in one string, \"a(1). b(2).\"), "
+                        "not some atoms of it: put them all in one item, or use cautious (atoms in every answer set) "
+                        "or brave (in some)")
+            self.fail(f"not an answer set: {_facts_text(output)}  [{self.sample_text()}{diff}]{hint}",
+                      self.why_not(output))
         elif self.optimizing:
             cost = result.optimal[0].cost
             if cost != self.optimum:
@@ -500,6 +506,16 @@ def check(node: Node, example: Example, program: str | None = None, timeout: flo
     return Outcome(example.name, PASS)
 
 
+def expansion_error(code: str) -> str:
+    """What a failed expansion is: the program's own syntax (it does not parse, templates aside) or the templates."""
+    from tiger import templates  # templates imports this module
+    try:
+        templates.statements(code)
+    except ValueError:
+        return "syntax error in the program itself (not in a template)"
+    return "template expansion"
+
+
 def check_all(node: Node, timeout: float | None = None, code: str | None = None, holdout: bool = False) -> list[Outcome]:
     """Every example (with holdout: every holdout instance), on node's solution (or on code, as if it were it)."""
     examples = node.holdout if holdout else node.examples
@@ -509,7 +525,7 @@ def check_all(node: Node, timeout: float | None = None, code: str | None = None,
     try:
         program = expand(node, code)
     except Exception as e:
-        return [Outcome(e_.name, ERROR, f"template expansion: {e}") for e_ in examples]
+        return [Outcome(e_.name, ERROR, f"{expansion_error(code)}: {e}") for e_ in examples]
     from tiger import lint  # lint imports this module
     if lint.unbounded_recursion(code):  # its grounding cannot end: no need to wait the whole timeout
         timeout = min(timeout or ENDLESS_TIMEOUT, ENDLESS_TIMEOUT)

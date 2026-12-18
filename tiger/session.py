@@ -25,7 +25,7 @@ from tiger import attempts, checks, context, memory, skills, spec, tree
 from tiger.display import Display, fork
 from tiger.llm import CONVERSATION_SUFFIXES, Client, Conversation, Cut, LLMError, TimeUp, as_message, load_conversation
 from tiger.node import REPORT, Node
-from tiger.tools import (DRAFT, EXAMPLE_TOOLS, TODO, Workbench, reminder, saved_draft, scratch, subagents_from_env,
+from tiger.tools import (DRAFT, EXAMPLE_TOOLS, TODO, Workbench, reminder, saved_draft, scratch, sub_max_rules_from_env, subagents_from_env,
                          todo_items, todo_text, toolset)
 
 TURNS = 40  # answers of the model in one session, at most
@@ -101,32 +101,30 @@ DECOMPOSING = ("Decompose this node: split it into subproblems first (decompose)
 SPLIT_FIRST = ("This session decomposes the node: call decompose before anything else (the subproblems' names, texts "
                "and interfaces; their examples and code are optional). write and edit are refused until the node is "
                "split. A hint of the user that names the parts is the split to make.")
-SPLIT_RULE = """2. **Divide and conquer, and reuse.** Never write one big encoding. Split a node as you would split a Python
-   program into functions, by concern and whatever the length: a structure computed from the input (distances,
-   reachable cells, the cells of a region), the guess of a solution, the effect of an action on a state (from step S
-   to S+1), a check (the goal, a rule of the puzzle), an objective, the same logic applied twice (rows and columns).
-   Each concern becomes a subproblem (`plan` with split true, or `decompose`), solved and tested alone on small
-   examples of its own, in a session of its own; once solved it is a template, which this node's program applies
-   and connects with a few rules, and which other problems reuse. A part that a template already does is applied,
-   not written again.{cap}
+SPLIT_RULE = """2. **Top down, and reuse.** Never write one big encoding. Refine the node as a programmer refines a broad
+   requirement: into parts (concerns: a structure computed from the input, the guess of a solution, the effect of
+   an action on a state, a check, an objective, the same logic applied twice), and each part into steps until each
+   step is elementary: one ASP pattern, or a template applied. A part of more than 3 steps is a subproblem, solved
+   and tested alone on small examples of its own, in a session of its own; once solved it is a template, which this
+   node's program applies and connects with a few rules, and which other problems reuse. A step that a template
+   already does is applied, not written again.{cap}
 """  # in the system prompt, when the node may be split (${split_rule}); {cap}: the cap on the node's own rules
 SUB_RULE = """2. **One concern, small, and reused.** This node is a subproblem: one concern of its parent, solved and tested
    alone, then applied by the parent as a template (maybe more than once, with different mappings). Write it as
-   one short program, in its own predicates. Split it further only when tiger refuses a draft as too long
-   (more than {n} rules of its own): then `decompose` is offered. A part that a template already does is applied,
+   one program, in its own predicates. Refine it further only when tiger refuses a draft as too long (more than
+   {n} rules of its own): then `plan` (its parts refined into steps) and `decompose` are offered. A part that a template already does is applied,
    not written again.
 """  # in the system prompt of a subproblem that may be split
 ONE_RULE = """2. **Small steps.** Write a few rules at a time and check them before adding more. A part that a template
    already does is applied, not written again.
 """  # in the system prompt of a node that cannot be split
-CAP = ("\n   tiger refuses a draft with more than {n} rules of its own (template calls do not count): a longer one is"
-       " several concerns.")
+CAP = ("\n   tiger refuses a draft with more rules of its own than the plan's steps take (3 a step; template calls do"
+       " not count): a step that takes more was not elementary.")
 PLANNING = """- A node with no program is first specified (`specify`), then planned (`plan`). The specification says the
   problem again, cleaned up, in spec.md: the vocabulary (each predicate and what its atoms mean) and the
   requirements R1, R2, ..., one plain sentence each, quoting the text they come from. It is free of ASP: it says
-  what, not how. The plan groups the requirements into concerns (each part `covers` some): split when there are
-  two or more. Write one program only when the node says one thing, or when each concern is a template applied as
-  it is.
+  what, not how. The plan groups the requirements into parts (each part `covers` some) and refines each part into
+  elementary steps; a part of more than 3 steps becomes a subproblem, the others are this node's own rules.
 """  # in the system prompt, at the root ($decomposition)
 DECOMPOSITION = """- A subproblem's interface is its contract: its input is all the data it needs (a bound such as `size/1`
   included, when it speaks of 1..N), its output what it produces or checks; every other predicate is its own.
@@ -157,12 +155,64 @@ def last_conversation(root: Node) -> Path | None:
     return last if last is not None and (load_conversation(last).get("ended") or "") in RESUMABLE else None
 
 
+AUTO_REVIEWER = """You answer, in place of the human who wrote a problem, a question that an agent asks while it writes
+an answer set program (ASP, clingo) for one part of that problem. You see the whole problem; the agent sees only its
+part. Answer as the author would:
+- Decide by the problem's text (quote the words that decide). When the question is whether an example is right,
+  check it against the text: what the text requires of that input.
+- The decision first, in one sentence (yes / no / which reading), then why, in at most three more sentences.
+- When the text does not decide, choose the most plausible reading, and say that it is a choice.
+- No code, no plan: only the answer to the question."""
+AUTO_QUESTION = """# The whole problem (the root's text)
+
+{problem}
+
+# Its specification
+
+{spec}
+
+# The part that asks: {node}
+
+Interface: {interface}
+
+{description}
+
+## Its examples
+
+{examples}
+
+## Its program now
+
+{program}
+
+# The question
+
+{question}"""
+
+
+def cut_text(text: str, chars: int) -> str:
+    text = str(text or "").strip()
+    return text if len(text) <= chars else text[:chars] + "\n... (cut)"
+
+
+def _examples_text(node: Node, at_most: int = 8) -> str:
+    lines = []
+    for e in node.examples[:at_most]:
+        facts = cut_text(e.input.read_text(), 400)
+        expect = e.expect.read_text().strip() if e.expect is not None and e.expect.exists() else "(none)"
+        lines.append(f"- {e.name}: input `{' '.join(facts.split())}`; expects: {' '.join(cut_text(expect, 300).split())}")
+    return "\n".join(lines) or "(none)"
+
+
 class Session:
     def __init__(self, llm: Client | None, display: Display | None = None, turns: int = 0, depth: int = DEPTH,
                  deadline: float | None = None, resume: Path | None = None, decompose: str = "",
-                 human: Callable[[Node, str], str | None] | None = None):
+                 human: Callable[[Node, str], str | None] | None = None, auto: bool = False):
         self.llm = llm
         self.human = human  # asks a human at the terminal (a question of ask): the answer, or None (it waits)
+        self.auto = False
+        if auto:
+            self.auto_mode()
         self.decompose = decompose_mode(decompose)  # auto, always or never (DECOMPOSE)
         self.resume = resume  # a conversation to go on with, in the session on its node (last_conversation)
         self.deadline = deadline  # time.monotonic() after which no turn starts (the session ends: minutes)
@@ -262,6 +312,43 @@ class Session:
         report.seconds = time.monotonic() - start
         return report
 
+    def auto_mode(self) -> None:
+        """Auto mode on: the questions of ask are answered by the model (auto_answer), not by a human."""
+        self.auto, self.human = True, self.auto_answer
+
+    def auto_answer(self, node: Node, question: str) -> str | None:
+        """Auto mode: the question a session asks (ask) answered by the model instead of a human, as a reviewer who
+        sees the whole problem (the root's text and specification) and the node (its text, interface, examples,
+        program). Called from within the ask tool, so on a thread of its own with its own event loop."""
+        text = AUTO_QUESTION.format(problem=cut_text(node.root.description, 6000),
+                                    spec=cut_text(spec.text(node.root), 4000) if spec.exists(node.root) else "(none)",
+                                    node=node.template_name, interface=context.interface(node),
+                                    description=cut_text(node.description, 3000), examples=_examples_text(node),
+                                    program=cut_text(node.solution or saved_draft(node) or "(none yet)", 3000),
+                                    question=question)
+        self.note(f"auto mode: the model answers the question of {node.template_name}")
+        found: dict = {}
+
+        def answer() -> None:
+            async def ask() -> str:
+                brief = Conversation(system=AUTO_REVIEWER)
+                await self.llm.turn(self.agent(AUTO_REVIEWER, tools=False), brief, text, None)
+                last = as_message(brief.messages[-1]) if brief.messages else {}
+                return (last.get("content") or "").strip()
+            try:
+                found["answer"] = asyncio.run(ask())
+            except Exception as e:  # no answer: the node waits, as without a human
+                found["error"] = str(e)
+        worker = threading.Thread(target=answer)
+        worker.start()
+        worker.join()
+        if found.get("error"):
+            self.note(f"auto mode: no answer ({found['error'][:200]}): the node waits for a human")
+        said = found.get("answer") or None
+        if said:
+            self.display.result("auto answer", said)
+        return said
+
     def agent(self, system: str, tools: bool = True) -> Agent:
         """The Pydantic AI agent of a session: the model, the instructions, and the tools on its Workbench."""
         return Agent(self.llm.model, deps_type=Workbench, instructions=system, output_type=str, retries=RETRIES,
@@ -305,6 +392,9 @@ class Session:
         bench = Workbench(node, model=self.llm.settings.model if self.llm else "", conversation=name,
                           run_child=child_session, task=task, only=only, on_call=self.display.call, on_result=told)
         bench.human = self.human
+        if node.parent is not None:  # a subproblem is one concern already: only a really long one is split again
+            bench.max_rules = sub_max_rules_from_env()
+        bench.answerer = "the model (auto mode)" if self.auto else "the human"
         bench.can_split = ((self.decompose != "never" or task == "decompose") and level < self.depth
                            and task != "examples")  # a session asked to decompose splits whatever the mode
         bench.must_split = bench.can_split and (task == "decompose" or (self.decompose == "always" and level == 0
@@ -448,13 +538,14 @@ class Session:
         elif bench.spec_first and not spec.exists(node):
             notes.insert(0, "Before planning this node, say the problem again, cleaned up (specify): the "
                             "vocabulary, and each condition of the text as one plain requirement quoting it. Then "
-                            "plan: group the requirements into parts (covers)."
+                            "plan: group the requirements into parts (covers), each refined into steps."
                             + (" This run decomposes the problem: split it." if bench.must_split else ""))
         elif bench.plan_first and not bench.planned:
-            notes.insert(0, ("This run decomposes the problem: plan it first (plan), with split true: name its "
-                             "concerns, each a subproblem." if bench.must_split else
-                             "This node has no program yet: plan it first (plan): name its concerns, and split it "
-                             "into subproblems when there are two or more."))
+            notes.insert(0, ("This run decomposes the problem: plan it first (plan): name its concerns, each a "
+                             "subproblem, and refine each into steps." if bench.must_split else
+                             "This node has no program yet: plan it first (plan): name its parts, and refine each "
+                             "into elementary steps (one ASP pattern or one template each); a part of more than 3 "
+                             "steps becomes a subproblem."))
         if went_on == STOPPED:
             return reminder("\n\n".join(notes) + (context.hint_text(hint, by) if hint else ""))
         notes = skills.pushed(skills.symptoms(node), bench.skills_given) + notes

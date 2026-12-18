@@ -37,7 +37,7 @@ def test_an_examples_session_writes_examples_and_nothing_else(tmp_path):
 def test_the_examples_command(tmp_path, monkeypatch):
     node = guess(tmp_path)
     llm = Tools([("add_examples", {"examples": [PAIR, LOOP], "reason": "r"})], [("done", {"reason": "ok"})])
-    monkeypatch.setattr(cli, "session_for", lambda model, status, turns=None, resume=None, decompose="": Session(llm, turns=5))
+    monkeypatch.setattr(cli, "session_for", lambda model, status, turns=None, resume=None, decompose="", auto=False: Session(llm, turns=5))
     out = run("examples", node.path)
     assert "written: pair, self_loop" in out and "pair" in out and "self_loop" in out  # then the check table
     llm.turns = [[("done", {"reason": "nothing to add"})]]

@@ -1,0 +1,61 @@
+"""The semantic search of templates (tiger/semantic.py), with a fake embedding model: no server."""
+
+import httpx
+import pytest
+
+from tiger import context, semantic
+from tiger.tests.test_session import guess  # noqa: F401 (fixture)
+
+TOPICS = ("grid", "line", "cycle", "reach", "group", "colo")
+
+
+def fake(texts: list[str]) -> list[list[float]]:
+    """A vector per text: how often it says each topic word (and 0.1, so none is zero)."""
+    return [[text.lower().count(t) for t in TOPICS] + [0.1] for text in texts]
+
+
+@pytest.fixture
+def embedding(monkeypatch, tmp_path):
+    monkeypatch.setenv("TIGER_EMBED_MODEL", "fake-embed")
+    monkeypatch.setenv("TIGER_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setattr(semantic, "_vectors", {})
+    monkeypatch.setattr(semantic, "_failed", {})
+    calls = []
+
+    def embed(model, texts):
+        calls.append(list(texts))
+        return fake(texts)
+    monkeypatch.setattr(semantic, "_embed", embed)
+    return calls
+
+
+def test_texts_are_ranked_by_meaning_and_embedded_once(embedding, tmp_path):
+    texts = ["the rows and columns of a grid as lines", "a hamiltonian cycle", "nodes reached from a start"]
+    scores = semantic.rank("every line of the grid", texts)
+    assert scores[0] == max(scores) and len(embedding) == 1
+    assert semantic.cache_file("fake-embed").exists() and semantic.cache_file("fake-embed").is_relative_to(tmp_path)
+    semantic._vectors.clear()  # a new process: the cache on disk
+    assert semantic.rank("a cycle through every node", texts)[1] == max(semantic.rank("a cycle", texts))
+    assert all(t not in texts for call in embedding[1:] for t in call)  # only the queries were embedded again
+
+
+def test_no_model_or_a_failing_server_is_no_semantic_search(embedding, monkeypatch):
+    monkeypatch.setenv("TIGER_EMBED_MODEL", "off")
+    assert semantic.rank("a cycle", ["a cycle"]) is None and not embedding
+
+    def down(model, texts):
+        embedding.append(texts)
+        raise httpx.ConnectError("down")
+    monkeypatch.setenv("TIGER_EMBED_MODEL", "fake-embed")
+    monkeypatch.setattr(semantic, "_embed", down)
+    assert semantic.rank("a cycle", ["a cycle"]) is None and len(embedding) == 1
+    assert semantic.rank("a cycle", ["a cycle"]) is None and len(embedding) == 1  # not asked again for a while
+
+
+def test_templates_are_matched_by_meaning_with_a_threshold_and_by_words_without(embedding, guess, monkeypatch):
+    found = [name for name, _ in context.matching(guess, "every line of the grid", 3)]
+    assert len(found) == 3 and all("grid" in n or "line" in n for n in found)
+    close = [name for name, _ in context.matching(guess, "a colouring of the graph", 10, similar=0.9)]
+    assert "@dumbo/graph coloring" in close and len(close) < 10  # the rest is less similar
+    monkeypatch.setenv("TIGER_EMBED_MODEL", "off")  # by words: dumbo-asp's search
+    assert context.matching(guess, "hamiltonian cycle", 3)[0][0] == "@dumbo/hamiltonian cycle"

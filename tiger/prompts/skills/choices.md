@@ -3,6 +3,10 @@ description: "Guess and check: choice rules and their bounds, counts over items,
 ---
 # Choices and counts
 
+Templates first (dumbo-asp, sets and counting, ordering): `@dumbo/guess subset`, `@dumbo/guess partition`,
+`@dumbo/guess permutation`, `@dumbo/exactly one per group`, `@dumbo/exactly k per group`,
+`@dumbo/all different per group`; `find_templates` finds the others. Write by hand what none does, as below.
+
 Most programs guess a relation and check it: a choice rule says what may be chosen, constraints reject what is
 wrong, and everything else is derived.
 

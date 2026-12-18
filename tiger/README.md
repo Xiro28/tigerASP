@@ -98,6 +98,12 @@ the word "diagonal", and left out `cycle detection`).
 
 Searching is the model's: `find_templates` takes its own words for one part ("no cycle among the chosen edges")
 and gives the best matches of dumbo-asp, the shared library (the only way to it once it is large) and the tree.
+The search is by meaning (`tiger/semantic.py`): every template (name, topic, description, predicates) is embedded
+by an embedding model of the server (`TIGER_EMBED_MODEL`, default `qwen3-embedding:8b`, through Ollama's
+`/api/embed`), cached on disk (`~/.cache/tiger/embeddings`, once: some 15 s for the catalogue), and the query is
+compared with them; the best two by words that meaning ranked lower are added. dumbo-asp's own search counts words
+only ("rows and columns as lines" put `line of sight in grid` before `lines of grid`; "no two queens share a row"
+found no template of groups). With no embedding model, or the server down, the search is by words.
 `template` gives the documentation of one (what it does, the shape of each predicate, an example call; never its
 rules), and `run` shows what it does with a mapping. The system prompt says when to apply one: when it does exactly
 a part of the node, as the text means it; otherwise the model writes the rules. The skill `templates` shows how
@@ -418,10 +424,13 @@ from what the folder says, so a new session (or a human) goes on where the last 
     bound `L`: its grounding never ends, so its examples are checked with a 3 s timeout); with no examples yet, that
     nothing tests the draft; `read` gives it with line
     numbers; `check` gives the draft's results again, as `tiger check` does (after `add_examples`);
-  - **a node keeps a short program of its own** while it may be split: `write` and `edit` refuse a draft with more
-    than `TIGER_MAX_RULES` rules (default 8; template calls do not count), unless the change makes it no longer, and
-    the refusal asks for `decompose` (each concern a subproblem, solved alone and applied as a template) or a
-    template; at the depth limit, or with `--decompose never`, any length;
+  - **a node keeps the program its plan budgets** while it may be split: `write` and `edit` refuse a draft with more
+    rules of its own (template calls do not count) than its plan's own steps take (3 a step, 2 for applying each
+    subproblem, and 2), unless the change makes it no longer: a step that takes more was no elementary step, and the
+    refusal asks to refine it (`plan` again: a part of more than 3 steps becomes a subproblem) or to apply a
+    template. A node with no plan (a subproblem, written as one program first) has a cap instead:
+    `TIGER_MAX_RULES` at the root (8), `TIGER_SUB_MAX_RULES` in a subproblem (20); past it, `plan` and `decompose`
+    are offered. At the depth limit, or with `--decompose never`, any length;
   - `run`: the draft on one example (by name) or on facts, with rules added for that run only (or the rules alone):
     the first answer sets, restricted to the predicates in `show` (without it, all but those named `__x`); no answer
     set comes with the question whether the input has one at all, by the text; six runs in a row with no change to
@@ -448,14 +457,23 @@ from what the folder says, so a new session (or a human) goes on where the last 
     is not there is refused), the objective and the readings chosen where the text is ambiguous (for a human to
     review). Contest texts are often tangled on purpose. A fresh root must be specified before it is planned. The
     requirements then drive the rest: each part of a `plan` `covers` some (every requirement in some part, no part
-    without one: a domain or a grid is a rule of the part that needs it); a subproblem's `problem.md` lists the
+    without one: a domain or a grid is a step of the part that needs it). Two kinds of sentence are refused as
+    requirements: that there is no answer when nothing fits (every ASP program does that), and the output's
+    format (the vocabulary's); a subproblem's `problem.md` lists the
     requirements it covers, word for word; and `done` is refused while a requirement has no rule tagged with it in a
     comment (`% R3: ...`), in the node or in a subproblem that covers it;
-  - `plan` (**planning**): before the first draft of a node with no program, the model names its concerns (name,
-    text, interface) and decides: `split`, and each becomes a subproblem, as `decompose` makes them; or one program,
-    and the parts become its to-do list. The prompt asks to split by concern, as a Python program into functions,
-    whatever the length (a structure computed from the input, a guess, a transition from step S to S+1, a check, an
-    objective): one program only when the node says one thing. `write` and `edit` are refused until then. The decomposition mode decides
+  - `plan` (**planning, top down**): before the first draft of a node with no program, the model names its parts
+    (concerns: a structure computed from the input, a guess, a transition from step S to S+1, a check, an
+    objective) and refines each into steps, one sentence each and elementary: one ASP pattern (a choice, a rule
+    deriving one predicate, a count, a constraint) or a template applied. The refinement decides the split, not a
+    count of rules after the fact: a part of more than 3 steps is a subproblem (it needs an interface, and is
+    written as `decompose` writes them, its steps in its `problem.md` as the parent sees them); the others are this
+    node's own rules, one to-do item a step, and its budget of rules. Putting the parts together (the guess, the
+    output, the rules across parts) is a part of the node, never a subproblem. The first `plan` or `decompose` of a
+    session names, once, the templates that match each step (by meaning, two a step, only those with a similarity
+    of 0.62 or more: a fitting one scores 0.65 and more, the rest of the catalogue below 0.6; by words without an
+    embedding model) and that the session has not looked at (`template`, `find_templates`): a step a template does is applied, not written
+    (`TIGER_TEMPLATE_CHECK=0`: not). `write` and `edit` are refused until the node is planned. The decomposition mode decides
     when (`--decompose`, `TIGER_DECOMPOSE`): `auto` (the default) plans every fresh node that may still be split
     (up to 4 levels), and the model decides; `always` plans the root, even with a program or a draft, and refuses one
     program there (unless it is split already); `never` offers neither `plan` nor `decompose`, and the system prompt
@@ -497,7 +515,12 @@ from what the folder says, so a new session (or a human) goes on where the last 
     `tiger status` shows it; `tiger solve` at a terminal asks every waiting question first, or changing the text or
     the examples answers it, or `tiger solve --hint "..."` (the hint goes to the node that asked), or deleting the
     file. An answered question is removed; a human's answer is kept with its question in the node's `answers.md`,
-    which every later session on the node reads. A node does not ask what a subproblem of it asks already;
+    which every later session on the node reads. A node does not ask what a subproblem of it asks already.
+    **Auto mode** (`tiger solve --auto`, or `TIGER_AUTO=1` for every command, `tiger bench` included): the model
+    answers in place of the human, as a reviewer that sees the whole problem (the root's text and specification)
+    and the node (text, interface, examples, program), with no tools: the decision by the text first, a reading
+    chosen when the text does not decide. Its answers are marked "by the model (auto mode)" in `answers.md` and
+    the log, to be reviewed; with no answer (an error), the node waits as without auto mode;
   - `done`: ends the session, refused unless the node passes its examples, or fails only examples the model wrote
     and kept against a solution that passes every example of the human (the attempt is then **accepted**); in a
     session of `tiger decompose`, also until it has split the node. That session opens with "Decompose this
@@ -568,8 +591,13 @@ Settings (environment or `.env`; `TIGER_*` first, then the names the rest of the
 | `TIGER_THINK_TOKENS` / `THINK_TOKENS` | 8000: an answer that reasons this long with no text and no tool call is cut and asked again without reasoning, with a reminder to act (0: no budget). An answer still going when a bench run's time is up is stopped there |
 | `TIGER_TRACE_ATOMS` | 12: the weight of ground atoms (new ones 1, those the conversation showed 1/3) in an answer before its first tool call at which it computes by hand: stopped, asked again once without reasoning, told to run the draft or a scratch encoding (0: off) |
 | `TIGER_TALK` | 1500: the characters an answer writes before its first tool call (its reasoning, with thinking on, counts a quarter): past them it is stopped and asked again once without reasoning, told to work as at a terminal (a sentence, then the call; a run decides, not an argument) (0: off) |
+| `TIGER_AUTO` | off: on (1), the questions of `ask` are answered by the model as a reviewer of the whole problem, not by a human (as `tiger solve --auto`) |
 | `TIGER_SUBAGENTS` | 3: sessions on sibling subproblems at once (1: one after the other); the Ollama server serves them at once with `OLLAMA_NUM_PARALLEL` |
-| `TIGER_MAX_RULES` | 8: the rules of a node's own draft (template calls not counted) while it may be split; a longer one is refused, with a request to decompose (0: no cap) |
+| `TIGER_MAX_RULES` | 8: the rules of the root's own draft (template calls not counted) while it is not planned; a planned node's budget is its plan's (3 rules a step of its own); a longer draft is refused, with a request to refine it (0: no cap, no budget) |
+| `TIGER_TEMPLATE_CHECK` | on: the first `plan` or `decompose` of a session names the templates matching each step that the session has not looked at, once (0: not) |
+| `TIGER_EMBED_MODEL` | `qwen3-embedding:8b`: the embedding model of the server for the template search by meaning (off: by words) |
+| `TIGER_CACHE` | `~/.cache/tiger`: where the embeddings are kept |
+| `TIGER_SUB_MAX_RULES` | 20: the same cap for a subproblem, which is one concern already: split again only when really long (with the root's 8, every level split again, down to parts of one rule) (0: no cap) |
 | `TIGER_LLM_TIMEOUT` / `LLM_TIMEOUT` | 900 seconds |
 | `TIGER_SEED` / `SEED` | none |
 | `TIGER_TURNS` | 40: turns of a session |

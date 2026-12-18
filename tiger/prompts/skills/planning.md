@@ -3,6 +3,9 @@ description: "Planning over time steps: states, one action per step, preconditio
 ---
 # Planning
 
+Templates first (dumbo-asp, planning): `@dumbo/one action per step`, `@dumbo/action preconditions`,
+`@dumbo/inertia`, `@dumbo/goal at horizon`. Write by hand what none does, as below.
+
 - Steps from a bound: `step(1..H) :- horizon(H).` The state at step 0 comes from the input; the state at T from
   the state at T-1 and the action at T.
 - One action per step: `{ do(T,A) : action(A) } = 1 :- step(T).`

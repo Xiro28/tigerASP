@@ -1,7 +1,7 @@
 ---
 input: [node/1, edge/2]
 output: [cycle/2]
-hide_templates: ["@dumbo/connected graph", "@dumbo/connected undirected graph", "@dumbo/strongly connected components", "@dumbo/condensation graph", "@dumbo/all simple directed paths*"]
+hide_templates: ["@dumbo/connected graph", "@dumbo/connected undirected graph", "@dumbo/strongly connected components", "@dumbo/condensation graph", "@dumbo/all simple directed paths*", "@dumbo/hamiltonian*"]
 ---
 # Hamiltonian cycle
 

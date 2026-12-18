@@ -76,7 +76,7 @@ def test_turns_count_from_each_message(tmp_path):
 def test_the_chat_command(tmp_path, monkeypatch):
     node = guess(tmp_path)
     model = Tools("Hello: what should I do?", [("write", {"program": GOOD})], "Written; it passes.")
-    monkeypatch.setattr(cli, "session_for", lambda model_, shown, turns=None, resume=None, decompose="": Session(model, shown, 5))
+    monkeypatch.setattr(cli, "session_for", lambda model_, shown, turns=None, resume=None, decompose="", auto=False: Session(model, shown, 5))
     out = run("chat", node.path, input="/help\n/nothing\nhi\nwrite it\n/draft\n/exit\n")
     assert "/compact summarize" in out and "unknown command /nothing" in out
     assert "Hello: what should I do?" in out and "● write" in out and "Written; it passes." in out
@@ -89,7 +89,7 @@ def test_the_chat_command(tmp_path, monkeypatch):
 def test_decompose_in_the_chat_asks_the_model_to_split(tmp_path, monkeypatch):
     node = guess(tmp_path)
     model = Tools("Splitting it.")
-    monkeypatch.setattr(cli, "session_for", lambda model_, shown, turns=None, resume=None, decompose="": Session(model, shown, 5))
+    monkeypatch.setattr(cli, "session_for", lambda model_, shown, turns=None, resume=None, decompose="", auto=False: Session(model, shown, 5))
     out = run("chat", node.path, input="/help\n/decompose by rows and columns\n/exit\n")
     assert "/decompose [TEXT]" in out
     assert model.questions[0].endswith(cli.CHAT_DECOMPOSE + " by rows and columns")

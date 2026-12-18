@@ -111,7 +111,7 @@ def test_compact_a_stopped_conversation_then_resume(guess, monkeypatch):
     llm = Counted([("write", {"program": LOOSE})])
     Session(llm, turns=1).run(guess)  # ends with its turns
     llm.turns = ["Wrote a loose choice; next: the counts."]
-    monkeypatch.setattr(cli, "session_for", lambda model, status, turns=None, resume=None, decompose="": Session(llm, resume=resume))
+    monkeypatch.setattr(cli, "session_for", lambda model, status, turns=None, resume=None, decompose="", auto=False: Session(llm, resume=resume))
     out = runner.invoke(cli.app, ["compact", str(guess.path)]).output
     assert "compacted conversations/001-session.yaml into conversations/002-session.yaml" in out
     found = last_conversation(guess)

@@ -3,7 +3,7 @@ it into subproblems given by name, text and interface only, and the node then co
 
 import pytest
 
-from tiger import arguments, checks, tree
+from tiger import arguments, checks, context, tree
 from tiger.session import Session, decompose_mode
 from tiger.tests.test_session import APPLY_DEG, GOOD, SUB, Tools, guess, root_with_examples  # noqa: F401 (fixture)
 from tiger.tools import FLAT, Workbench
@@ -25,14 +25,16 @@ GUESS_SPEC = {"vocabulary": [{"predicate": "node/1", "role": "input", "meaning":
 def test_a_fresh_node_is_planned_before_its_first_draft(guess):
     tagged = "% R1, R2: one edge out and one in\n" + GOOD
     llm = Tools([("write", {"program": GOOD})],
-                [("plan", {"parts": [{"name": "guess", "description": "x"}], "split": False, "reason": "r"})],
+                [("plan", {"parts": [{"name": "guess", "description": "x"}], "reason": "r"})],
                 [("specify", GUESS_SPEC)],
                 [("plan", {"parts": [{"name": "guess", "description": "an edge out of each node", "covers": ["R1"]},
                                      {"name": "count", "description": "one edge into each node"}],
-                           "split": False, "reason": "two rules"})],
-                [("plan", {"parts": [{"name": "guess", "description": "an edge out of each node", "covers": ["R1"]},
-                                     {"name": "count", "description": "one edge into each node", "covers": ["R2"]}],
-                           "split": False, "reason": "two rules"})],
+                           "reason": "two rules"})],
+                [("plan", {"parts": [{"name": "guess", "description": "an edge out of each node", "covers": ["R1"],
+                                      "steps": ["choose one edge out of each node"]},
+                                     {"name": "count", "description": "one edge into each node", "covers": ["R2"],
+                                      "steps": ["no node with a count of chosen edges in other than 1"]}],
+                           "reason": "two rules"})],
                 [("write", {"program": GOOD})], [("done", {"reason": "it passes"})],
                 [("edit", {"old_text": GOOD, "new_text": tagged})], [("done", {"reason": "it passes"})])
     report = Session(llm, turns=9, decompose="auto").run(guess)
@@ -40,8 +42,9 @@ def test_a_fresh_node_is_planned_before_its_first_draft(guess):
     assert llm.results[0].startswith("Not written: specify first") and "(specify)" in llm.questions[0]
     assert llm.results[1].startswith("Not planned: specify first")
     assert llm.results[2].startswith("Written to spec.md") and "R2. Every node has one chosen edge in." in llm.results[2]
-    assert "count: it covers no requirement" in llm.results[3] and "in no part: R2" in llm.results[3]
-    assert llm.results[4] == "Planned: one program for this node, its parts in the to-do list. Write the draft now."
+    assert llm.results[3].startswith("Not planned: refine each part into its steps") and "guess, count" in llm.results[3]
+    assert llm.results[4] == ("Planned: one program for this node, 2 steps (about 8 rules of its own at most), its "
+                              "parts in the to-do list. Write the draft now.")
     assert llm.results[6].startswith("Not done: no rule says R1 (Every node has one chosen edge out.); R2")
     assert "plan" in llm.offered[0] and "decompose" in llm.offered[0] and "plan" not in llm.offered[-1]
     assert "## Plan: one program (guess, count)" in guess.attempts
@@ -254,3 +257,77 @@ def test_a_subproblem_that_puts_the_other_parts_together_is_refused(guess):
     assert len(found) == 1 and found[0].startswith("main: it uses line_check, another part of this split")
     alone = dict(main, description="Guesses the cycle; tiger/line_check_rows is not a part.")
     assert Workbench(guess)._composing([line, alone]) == []
+
+
+def test_a_split_leaves_to_this_node_what_no_subproblem_covers(guess):
+    from tiger import spec
+    root = guess
+    assert Workbench(root).specify(**GUESS_SPEC).startswith("Written to spec.md")
+    parts = [dict(TWO_PARTS[0], covers=["R1"]), dict(TWO_PARTS[1], covers=["R1"])]
+    said = Workbench(root).plan(parts, split=True, reason="r")  # R2 in no part: the node's own program says it
+    assert "Not planned" not in said and [c.path.name for c in root.children] == ["choose", "degree"]
+    assert "This node's own program says what no subproblem covers: R2" in said
+    assert "in no part: R2" in Workbench(root)._coverage([dict(TWO_PARTS[0], covers=["R1"])], complete=True)[0]
+    assert spec.untagged(root, "% R1\na.") == ["R2"]  # and done still wants a rule that says it
+
+
+def test_what_every_program_does_and_the_output_format_are_no_requirements(guess):
+    from tiger import spec
+    root = guess
+    (root.path / "problem.md").write_text(root.path.joinpath("problem.md").read_text()
+                                          + "\nIf no cycle fits, there is no answer. The answer is cycle(X,Y).\n")
+    bad = dict(GUESS_SPEC, requirements=GUESS_SPEC["requirements"] + [
+        {"text": "If no cycle fits, there is no answer set.", "quote": "If no cycle fits, there is no answer"},
+        {"text": "The output is cycle(X,Y) for the chosen edges.", "quote": "The answer is cycle(X,Y)"}])
+    said = Workbench(root).specify(**bad)
+    assert said.startswith("Not written") and "R3: not a requirement: that there is no answer" in said
+    assert "R4: not a requirement: the output's format is the vocabulary's" in said and not spec.exists(root)
+
+
+LINE_STEPS = ["the start of each run of filled cells", "the index of each run, counted from the start",
+              "the length of each run", "no run whose length is not its clue's"]
+
+
+def test_a_part_refined_into_more_than_three_steps_is_a_subproblem_the_others_rules_of_this_node(guess):
+    bench = Workbench(guess)
+    parts = [{"name": "line", "description": "The runs of a line match its clue.", "input": ["cell/2", "clue/2"],
+              "output": [], "steps": LINE_STEPS},
+             {"name": "grid", "description": "Guess the filled cells, and apply line to rows and columns.",
+              "steps": ["guess filled(R,C) for each cell", "apply line to each row and to each column"]}]
+    said = bench.plan(parts, reason="one line check, applied twice")
+    assert [c.path.name for c in guess.children] == ["line"] and bench.planned
+    assert "This node's own parts: grid (2 steps: about 10 rules of its own at most)" in said
+    text = (guess.path / "sub" / "line" / "problem.md").read_text()
+    assert "## Its steps, as the parent sees them" in text and "- the length of each run" in text
+    assert "guess filled(R,C) for each cell" in (guess.path / "conversations" / "todo.yaml").read_text().replace("\n   ", "")
+    eleven = "\n".join(f"p{i}(X) :- node(X)." for i in range(11))
+    refused = bench.write(eleven)
+    assert refused.startswith("Not written: the draft would have 11 rules of its own, more than the plan gives")
+    assert "refine it. Call plan again" in refused and bench.write(eleven[:-len("p10(X) :- node(X).")]).startswith(
+        "The draft")
+
+
+def test_a_plan_without_steps_or_with_a_subproblem_without_interface_is_refused(guess):
+    bench = Workbench(guess)
+    said = bench.plan([{"name": "line", "description": "x"}], reason="r")
+    assert said.startswith("Not planned: refine each part into its steps") and not bench.planned
+    said = bench.plan([{"name": "line", "description": "x", "steps": LINE_STEPS}], reason="r")
+    assert said.startswith("Not planned: line has more than 3 steps, so it is a subproblem: give its interface")
+    assert not guess.children
+
+
+def test_the_first_plan_names_the_templates_that_match_its_parts_once(guess, monkeypatch):
+    monkeypatch.setenv("TIGER_TEMPLATE_CHECK", "1")
+    parts = [{"name": "cycle", "description": "A hamiltonian cycle of the graph: every node visited once.",
+              "steps": ["guess a cycle", "every node reached"]}]
+    bench = Workbench(guess)
+    said = bench.plan(parts, reason="r")
+    assert said.startswith("Not planned yet: these templates match steps of the parts") and "- cycle: @dumbo/" in said
+    assert not bench.planned and bench.plan(parts, reason="r").startswith("Planned: one program")
+    looked = Workbench(guess)  # a session that looked at them is not told
+    for step in parts[0]["steps"]:
+        looked.find_templates(step)
+    assert looked.plan(parts, reason="r").startswith("Planned: one program")
+    split = Workbench(guess)  # decompose too, once
+    assert split.decompose([dict(TWO_PARTS[0], description="A hamiltonian cycle: every node visited once.")],
+                           reason="r").startswith("Not split yet: these templates match steps")

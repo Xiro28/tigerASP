@@ -13,9 +13,13 @@ class Expect(BaseModel):
     """What the answer sets of the program must be on the example's input."""
     sat: bool | None = Field(None, description="false: no answer set")
     models: int | None = Field(None, description="how many answer sets, on the output predicates")
-    contains: list[str] | None = Field(None, description="outputs that must be answer sets")
-    rejects: list[str] | None = Field(None, description="outputs that must not be answer sets")
-    all: list[str] | None = Field(None, description="exactly these outputs")
+    contains: list[str] | None = Field(None, description=(
+        "outputs that must be answer sets; each item is one whole answer set, all its output atoms in one string "
+        "(\"run(1,1,2). run(1,4,2).\"): two items are two different answer sets. For single atoms: cautious, brave"))
+    rejects: list[str] | None = Field(None, description="outputs that must not be answer sets (each item one whole "
+                                                        "answer set, all its output atoms in one string)")
+    all: list[str] | None = Field(None, description="exactly these outputs (each item one whole answer set, all its "
+                                                    "output atoms in one string)")
     optimum: list[int] | None = Field(None, description="the optimal cost per level, highest first")
     brave: str | None = Field(None, description="atoms true in some answer set")
     cautious: str | None = Field(None, description="atoms true in every answer set")
@@ -40,6 +44,10 @@ class Part(BaseModel):
                                                                 "for a check")
     covers: list[str] = Field(default_factory=list, description="the requirements of the specification it says "
                                                                 "(R1, R2, ...): every requirement is in some part")
+    steps: list[str] = Field(default_factory=list, description=(
+        "plan: the part refined top down into elementary steps, one sentence each: one ASP pattern (a choice, a "
+        "rule deriving one predicate, a count, a constraint) or a template applied (its name). More than 3 steps: "
+        "the part is a subproblem"))
 
 
 class Term(BaseModel):

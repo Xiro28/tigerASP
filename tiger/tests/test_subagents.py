@@ -9,7 +9,7 @@ from rich.console import Console
 
 from tiger import checks
 from tiger.display import Buffered, Rich
-from tiger.node import BRIEF, REPORT
+from tiger.node import BRIEF, REPORT, Node, init
 from tiger.session import Session
 from tiger.tests.scripted import Tools
 from tiger.tests.test_decompose import TWO_PARTS
@@ -313,7 +313,105 @@ def test_the_humans_answer_is_kept_for_the_later_sessions_of_the_node(tmp_path):
     tree.answered(choose, "hint: it is unsat", "it is unsat")
     assert not (choose.path / tree.QUESTION).exists()
     shown = context.describe(choose)
-    assert "## A human answered questions of this node" in shown
+    assert "## Answers to questions of this node" in shown and "(by the human)" in shown
     assert "Is tri right, or should it be sat false?" in shown and "it is unsat" in shown
     assert "three nodes" not in shown  # the question, not its evidence
-    assert "A human answered" not in context.describe(root)
+    assert "Answers to questions" not in context.describe(root)
+
+
+def test_twins_on_renamed_data_and_only_applicable_templates_are_pointed_to(tmp_path):
+    from tiger import checks
+    root = init(tmp_path / "g", "G", ["height/1", "width/1", "row_clue/3", "col_clue/3"], ["filled/2"])
+    rows = {"name": "check_rows", "description": "For each row, the runs of filled cells match the row_clue facts.",
+            "input": ["filled/2", "row_clue/3", "height/1", "width/1"], "output": []}
+    cols = {"name": "check_cols", "description": "For each column, the runs of filled cells match the col_clue facts.",
+            "input": ["filled/2", "col_clue/3", "height/1", "width/1"], "output": []}
+    found = Workbench(root)._same_interfaces([rows, cols])
+    assert len(found) == 1 and found[0].startswith("check_cols: it says what check_rows says, on data of the same "
+                                                   "shape (only col_clue/3, row_clue/3 differ)")
+    # a cousin's subproblem cannot be applied here: never pointed to
+    init(root.path / "sub" / "a", "A", ["filled/2"], [])
+    cousin = init(root.path / "sub" / "a" / "sub" / "runs", "Runs", ["filled/2"], ["run/3"],
+                  "The runs of filled cells.")
+    cousin.write_solution("run(1,1,1) :- filled(1,1).\n")
+    b = init(root.path / "sub" / "b", "B", ["filled/2"], [])
+    mine = {"name": "runs", "description": "The runs of filled cells.", "input": ["filled/2"], "output": ["run/3"]}
+    assert Workbench(b)._same_interfaces([mine]) == []
+    said = Workbench(Node(root.path / "sub" / "a"))._same_interfaces([dict(mine, name="runs_again")])
+    assert len(said) == 1 and "tiger/a/runs" in said[0] and "call subproblem with its name" in said[0]
+    # the program's own syntax error is not the templates'
+    assert checks.expansion_error('p :- q, not (r, s).\n__apply_template__("tiger/x").') .startswith("syntax error")
+    assert checks.expansion_error('p.\n__apply_template__("tiger/x").') == "template expansion"
+
+
+def test_a_terminal_is_seen_also_while_the_live_display_replaces_stdout(monkeypatch):
+    import sys
+    from tiger import cli
+
+    class Tty(io.StringIO):
+        def isatty(self):
+            return True
+    monkeypatch.setattr(sys, "__stdin__", Tty())
+    monkeypatch.setattr(sys, "__stdout__", Tty())
+    monkeypatch.setattr(sys, "stdout", io.StringIO())  # Rich's Live proxy: no terminal
+    assert cli.at_terminal()
+
+
+def test_auto_mode_answers_a_question_with_the_model_as_a_reviewer_of_the_whole_problem(tmp_path):
+    from pydantic_ai.messages import ModelResponse, TextPart
+    from tiger import context, tree
+    from tiger.session import Session
+    root = root_with_examples(tmp_path)
+    Workbench(root).decompose(TWO_PARTS, reason="r")
+    choose = next(c for c in root.children if c.path.name == "choose")
+    asked = []
+
+    class Model:
+        settings = None
+
+        async def turn(self, agent, conversation, text, deps, progress=None, answered=None):
+            asked.append(text)
+            conversation.messages.append(ModelResponse(parts=[TextPart("No: the text says every node has one edge.")]))
+    session = Session(None, auto=True)
+    session.llm = Model()
+    session.agent = lambda system, tools=True: None
+    assert session.auto and session.human == session.auto_answer
+    bench = Workbench(choose)
+    bench.human, bench.answerer = session.human, "the model (auto mode)"
+    said = bench.ask("example", "May a node choose no edge?", "tri")
+    assert said.startswith("The model (auto mode) answers: No: the text says") and not bench.ended
+    assert "# The whole problem" in asked[0] and root.description.strip()[:20] in asked[0]  # not isolated
+    assert "May a node choose no edge?" in asked[0] and "The part that asks: tiger/choose" in asked[0]
+    assert not tree.waiting(choose)
+    assert "## Answer (by the model (auto mode))" in (choose.path / "answers.md").read_text()
+    assert "No: the text says" in context.describe(choose)
+
+
+def test_a_contains_item_that_is_part_of_an_answer_set_says_an_output_is_a_whole_one(tmp_path):
+    from tiger import checks
+    node = init(tmp_path / "c", "C", ["filled/2"], ["run/3"])
+    (node.path / "examples" / "two.in.lp").write_text("filled(1,1). filled(1,4).\n")
+    (node.path / "examples" / "two.expect.yaml").write_text("contains:\n- run(1,1,2).\n- run(1,4,2).\n")
+    node.write_solution("run(1,1,2) :- filled(1,1). run(1,4,2) :- filled(1,4).\n")
+    [outcome] = checks.check_all(node)
+    assert not outcome.ok and "An output is a whole answer set" in str(outcome.details)
+    (node.path / "examples" / "two.expect.yaml").write_text("contains:\n- run(1,1,2). run(1,4,2).\n")
+    assert checks.check_all(node)[0].ok
+
+
+def test_a_subproblem_has_a_larger_cap_on_its_own_rules_than_the_root(tmp_path, monkeypatch):
+    from tiger import tools
+    from tiger.session import Session
+    root = root_with_examples(tmp_path)
+    Workbench(root).decompose(TWO_PARTS, reason="r")
+    caps = {}
+    original = tools.Workbench.write
+
+    def spy(self, program="", reason=""):
+        caps[self.node.path.name] = self.max_rules
+        return original(self, program, reason)
+    monkeypatch.setattr(tools.Workbench, "write", spy)
+    llm = Tools([("write", {"program": "a."})], [("write", {"program": "a."})], "stop", "stop", "stop")
+    Session(llm, turns=1).run(Node(root.path / "sub" / "choose"))
+    assert caps.get("choose") == tools.SUB_MAX_RULES == 20
+    assert Workbench(root).max_rules == tools.MAX_RULES == 8

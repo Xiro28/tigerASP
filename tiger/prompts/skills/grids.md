@@ -3,6 +3,10 @@ description: "Grids: cells, neighbours, rows, columns and diagonals as lines, ce
 ---
 # Grids
 
+Templates first (dumbo-asp, grids): `@dumbo/generate grid`, `@dumbo/adjacent grid cells`, `@dumbo/lines of grid`,
+`@dumbo/transpose grid`, `@dumbo/connected grid cells`, `@dumbo/cells between in line`; `find_templates` finds the
+others. Write by hand what none does, or what fitting one costs more rules than it saves.
+
 - Cells from the input (`cell(R,C) :- size(N), R = 1..N, C = 1..N.`) or from its facts. A cell is one term when a
   relation needs it: `(R,C)`.
 - Neighbours, computed once and reused:
