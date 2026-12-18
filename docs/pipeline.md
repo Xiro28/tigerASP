@@ -910,6 +910,7 @@ Why: the run v3l (qwen3.8:27b, 2026-12-09) was stopped for its cost (ball_sort 2
 | `--workers` | the LLM of the settings | servers and strategy |
 | `DIRECT_ATTEMPTS` | 3 | attempts of the direct encoding, then the decomposition |
 | `MAX_ATTEMPTS` | 5 | attempts of a subtask and of the final encoding |
+| `HIDE_TEMPLATES` | (none) | templates the agent neither sees (search, PLAN) nor applies (a run or a clingo call that applies one does not run): names or glob patterns, comma-separated; a folder adds its own in `.hide_templates` |
 | `DECOMPOSER_RETRIES` | 3 | decompositions asked again when one cannot be read or its wiring has issues |
 | `ERROR_FIXES` | 3 | clingo-error fixes in a row |
 | `DECOMPOSER_REVIEWS` | 3 | checker rounds (0: no checker) |

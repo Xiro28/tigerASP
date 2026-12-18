@@ -15,6 +15,7 @@ from clingo import ast
 
 from core.asp import EXAMPLE_GROUND, GROUND_COUNT, SOLVE_EXAMPLE, analyze, ground_counts, rename, run_limited, variables
 from core.folder import Folder
+from core.library import hidden_error, hidden_patterns
 from core.templater import CALL, OWN, expand, located, unwrapped
 from core.validate import example_errors
 
@@ -26,6 +27,7 @@ def run_encoding(folder: Folder, k: int) -> dict:
     """Run encoding k on the instances of the folder; the result, also saved in runs/encoding_k.json."""
     folder.event("run", f"encoding {k}: running on {len(folder.instances())} instances", encoding=k)
     program, error, origins = expand(folder.encoding(k), folder.templates())
+    error = hidden_error(folder.encoding(k), hidden_patterns(folder.path)) or error  # a hidden template does not run
     if error:
         result = {"encoding": k, "status": "error", "error": error, "instances": {}, "by_origin": {}}
     else:

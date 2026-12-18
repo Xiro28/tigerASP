@@ -5,6 +5,7 @@ decomposer finds them with search_templates and names those that implement a sub
 (core/library/supplementary_tests.yaml for the supplementary ones); a subtask applying one template alone runs them,
 renamed."""
 
+import fnmatch
 import re
 from dataclasses import dataclass, field
 from functools import cache, cached_property
@@ -14,6 +15,7 @@ import yaml
 
 from core.asp import analyze, atoms_of, names, predicate_of, rename_atom, run
 from core.dumbo import SymbolicProgram, Template as DumboTemplate
+from core.llm import env
 from core.templater import applied_templates
 from core.validate import PAIR, read_test
 
@@ -76,6 +78,30 @@ def load_library(path: Path, prefix: str = "@dumbo/", tests: str = "tests.yaml")
 def load_libraries(path: Path, supplementary: bool = True) -> list[Template]:
     """dumbo-asp's templates (path), and the supplementary ones ("@lib/") when supplementary."""
     return load_library(path) + (load_library(SUPPLEMENTARY, "@lib/", "supplementary_tests.yaml") if supplementary else [])
+
+
+HIDE_FILE = ".hide_templates"  # the same for one problem folder, one per line (bench: hide_templates in its meta.yaml)
+
+
+def hidden_patterns(folder: Path | None = None) -> list[str]:
+    """The hidden templates: HIDE_TEMPLATES, then the .hide_templates of the folder (lines starting with # are notes)."""
+    hidden = env("HIDE_TEMPLATES", "")  # templates the agent neither sees nor applies: names or glob patterns, comma-separated
+    found = [p.strip() for p in hidden.split(",") if p.strip()]
+    file = Path(folder) / HIDE_FILE if folder else None
+    if file and file.is_file():
+        found += [line.strip() for line in file.read_text(encoding="utf-8").splitlines() if line.strip() and not line.startswith("#")]
+    return found
+
+
+def is_hidden(call: str, patterns: list[str]) -> bool:
+    """Whether a template, by its name as applied (@dumbo/..., @lib/...), is hidden."""
+    return any(fnmatch.fnmatchcase(call, p) for p in patterns)
+
+
+def hidden_error(code: str, patterns: list[str]) -> str:
+    """Why code cannot run when it applies a hidden template ("" when it applies none)."""
+    found = [n for n in applied_templates(code) if is_hidden(n, patterns)]
+    return f'the template "{found[0]}" is hidden in this problem: write what it does instead' if found else ""
 
 
 @cache

@@ -1,7 +1,7 @@
 """The web page of tigerASP (debugger.html) and its server: each folder of the agent as a graph of what it did. It
-only shows: commands are given from the console (chat.py).
+only shows: commands are given from the console (tiger chat).
 
-    python debugger.py [--host 0.0.0.0] [--port 8502]   login with WEB_TOKEN (.env), else a random one printed at start
+    tiger debugger [--host 0.0.0.0] [--port 8502]   login with WEB_TOKEN (.env), else a random one printed at start
 
 What the page asks: collections (single runs, benchmarks), folders, live, graph (problem -> encodings and votes ->
 decomposition -> subtasks -> final encodings, with everything saved and the heat of each encoding), history, file,
@@ -23,11 +23,11 @@ from dotenv import load_dotenv
 from core.folder import Folder
 from core.templater import applied_templates
 from support.heat import folder_heats
-from run import env_file, parser_with
+from run import env_file
 
 ROOT = Path(__file__).parent
 RESULTS = ROOT / "results"
-SINGLE = RESULTS / "agent"  # the folders made from the console (chat.py: new) and by hand
+SINGLE = RESULTS / "agent"  # the folders made from the console (tiger chat: new) and by hand
 BENCH = RESULTS / "bench"
 PROMPTS = ROOT / "core" / "prompts"
 HOW = ROOT / "docs" / "come_funziona.md"
@@ -378,16 +378,10 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
-def main() -> None:
-    """Entry point: serve the page."""
+def serve(host: str = "0.0.0.0", port: int = 8502) -> None:
+    """Serve the page."""
     global TOKEN
-    args = parser_with(__doc__, [(("--host",), {"default": "0.0.0.0", "help": "bind address (default: 0.0.0.0)"}),
-                                 (("--port",), {"type": int, "default": 8502, "help": "port (default: 8502)"})]).parse_args()
     load_dotenv(env_file())
     TOKEN = os.getenv("WEB_TOKEN") or secrets.token_urlsafe(24)
-    print(f"tigerASP: http://{args.host}:{args.port}\nLogin token: {TOKEN}", flush=True)
-    ThreadingHTTPServer((args.host, args.port), Handler).serve_forever()
-
-
-if __name__ == "__main__":
-    main()
+    print(f"tigerASP: http://{host}:{port}\nLogin token: {TOKEN}", flush=True)
+    ThreadingHTTPServer((host, port), Handler).serve_forever()

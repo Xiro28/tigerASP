@@ -1,4 +1,4 @@
-"""python chat.py [FOLDER] [--workers FILE] [--votes N] [--model NAME] [--env FILE] [--no-stream]
+"""tiger chat [FOLDER] [--workers FILE] [--votes N] [--model NAME] [--env FILE] [--no-stream]
 
 The console of tigerASP v4 in the terminal (curses). Left: cd, ls, pwd through the folders; solve, decompose, code
 and run on the folder you are in, in the background; cmd for the shell; set, load, unset, env for the environment
@@ -24,7 +24,7 @@ from dotenv import dotenv_values
 from core.folder import Folder
 from core.llm import ENV
 from debugger import right_of, running_of
-from run import COMMON_OPTIONS, env_file, missing, parser_with
+from run import Options, env_file, missing
 
 ROOT = Path(__file__).resolve().parent
 SINGLE = ROOT / "results" / "agent"  # where new makes its folders
@@ -40,8 +40,6 @@ KEPT = 3000  # lines kept by a pane
 LEFT = 0.45  # share of the columns for the console
 WORDS = ["cd", "ls", "pwd", "status", "new", "problem_list", "cmd", "solve", "decompose", "code", "run", "stop", "history",
          "env", "set", "load", "unset", "clear", "help", "quit"]
-OPTIONS = [(("folder",), {"type": Path, "nargs": "?", "help": "the folder to start in (default: where it is launched)"})] \
-    + COMMON_OPTIONS
 
 HELP = """l'agente lavora sulla cartella in cui sei (con problem.md);
 a destra quello che fa (sul comando in corso, o qui)
@@ -66,7 +64,7 @@ l'agente, qui, in background
                   l'encoding finale (use= : nessuno)
   run [K]         istanze sull'encoding K (senza: l'ultimo)
   stop            ferma il comando, anche lanciato altrove
-                  (un'altra console, run.py); Ctrl-C quello di qui
+                  (un'altra console, tiger); Ctrl-C quello di qui
   history [N]     a destra le ultime N azioni (default 40)
 
 variabili d'ambiente (per i comandi di questa sessione)
@@ -125,7 +123,7 @@ class Environment:
         return default, "default"
 
     def for_command(self) -> dict[str, str]:
-        """The environment of a command (run.py loads the .env without overriding it)."""
+        """The environment of a command (a command loads the .env without overriding it)."""
         return dict(os.environ) | {name: value for name, (value, _) in self.chosen.items()}
 
 
@@ -227,7 +225,7 @@ def llm_line(e: dict) -> str:
 
 
 def is_result(line: str) -> bool:
-    """Whether a line of a log is the JSON run.py prints at its end."""
+    """Whether a line of a log is the JSON a command (tiger solve, ...) prints at its end."""
     try:
         found = json.loads(line)
     except json.JSONDecodeError:
@@ -328,7 +326,7 @@ class Console:
 
     def __init__(self, options: list[str] | None = None, env_path: Path | None = None):
         self.left, self.right = Pane(), Pane()
-        self.options = options or []  # given to every run.py
+        self.options = options or []  # given to every command it starts
         self.env = Environment(env_path)
         self.before = Path.cwd()  # for cd -
         self.job: Job | None = None
@@ -528,7 +526,7 @@ class Console:
     # ------------------------------------------------------------ a command of the agent (the job)
 
     def command(self, command: str, k: int | None, use: str | None = None) -> None:
-        """Start a command of run.py on the folder the console is in, in the background (use: its --use)."""
+        """Start a command (tiger COMMAND) on the folder the console is in, in the background (use: its --use)."""
         folder = self.folder
         if self.job:
             return self.say(f"è già in corso {self.job.line} su {short(self.job.folder.path)} (stop per fermarlo)", "yellow")
@@ -541,7 +539,8 @@ class Console:
         with log_file.open("a", encoding="utf-8") as log:
             log.write(f"\n$ {line}\n")
             log.flush()
-            args = [sys.executable, str(ROOT / "run.py"), str(folder.path), *line.split(), *self.options]
+            name, *rest = line.split()
+            args = [sys.executable, str(ROOT / "cli.py"), name, str(folder.path), *rest, *self.options]
             process = subprocess.Popen(args, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                                        env=self.env.for_command(), start_new_session=True)
         self.job = Job(folder, line, process, size_of(log_file))
@@ -549,8 +548,8 @@ class Console:
         self.say(f"{line} avviato su {short(folder.path)}" + (f" con {chosen}" if chosen else ""), "green")
 
     def stop(self) -> None:
-        """Stop the job (the whole process group of run.py); without one, the command running on the folder the
-        console is in, started elsewhere (another console, run.py in a shell), but never a benchmark."""
+        """Stop the job (the whole process group of its command); without one, the command running on the folder the
+        console is in, started elsewhere (another console, tiger in a shell), but never a benchmark."""
         job = self.job
         if not job:
             return self.stop_other()
@@ -560,12 +559,12 @@ class Console:
         job.folder.event("end", f"{job.line} stopped from the console")
 
     def stop_other(self) -> None:
-        """Stop the run.py that running.json of this folder names (TERM to its group when it leads one)."""
+        """Stop the command that running.json of this folder names (TERM to its group when it leads one)."""
         running = running_of(self.folder) if self.folder else None
         if not running:
             return self.say("nessun comando in corso qui", "yellow")
         pid = running["pid"]
-        if "bench.py" in Path(f"/proc/{pid}/cmdline").read_bytes().decode(errors="replace"):
+        if is_bench(Path(f"/proc/{pid}/cmdline").read_bytes()):
             return self.say(f"è un benchmark (pid {pid}): fermarlo ferma tutti i suoi problemi; se vuoi, cmd kill {pid}", "yellow")
         try:
             os.killpg(pid, signal.SIGTERM) if os.getpgid(pid) == pid else os.kill(pid, signal.SIGTERM)
@@ -601,7 +600,7 @@ class Console:
             self.right.add(*event_line(e))
 
     def ended(self, job: Job) -> None:
-        """The job ended: its result (run.py's last JSON line, then the report, in the log) or the end of its output."""
+        """The job ended: its result (the last JSON line of the command, then the report, in the log) or the end of its output."""
         self.job = None
         self.follow()
         if self.watch:
@@ -879,7 +878,13 @@ def scroll(pane: Pane, lines: int) -> None:
     pane.back = max(pane.back + lines, 0)
 
 
-def not_ready(console: Console, args) -> list[str]:
+def is_bench(cmdline: bytes) -> bool:
+    """Whether a process's command line (/proc/PID/cmdline, its words split by NUL) is a benchmark (tiger bench)."""
+    words = cmdline.decode(errors="replace").split("\0")
+    return "bench" in words[1:4] or any(w.endswith("bench.py") for w in words)
+
+
+def not_ready(console: Console, options: Options) -> list[str]:
     """What the servers lack for the commands of the console, with the variables they will get (the .env, the
     environment, --model, --workers): [] when every LLM server answers with its model and the embedder is there."""
     from core.llm import LLM
@@ -888,29 +893,26 @@ def not_ready(console: Console, args) -> list[str]:
     os.environ.update({k: v for k, v in console.env.dotenv.items() if k not in os.environ})
     try:
         llm = LLM.from_env()
-        llm.model = args.model or llm.model
-        return missing(workers_of.load(args.workers, llm))
+        llm.model = options.model or llm.model
+        return missing(workers_of.load(options.workers, llm))
     finally:
         os.environ.clear()
         os.environ.update(saved)
 
 
-def main() -> None:
-    args = parser_with(__doc__, OPTIONS).parse_args()
+def start(folder: Path | None, options: Options) -> None:
+    """The console in the terminal, from folder (default: where it is launched)."""
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
-        raise SystemExit("chat.py needs a terminal")
-    options = [f"--votes={args.votes}"] + [f"--{name}={value}" for name, value in
-                                           (("workers", args.workers), ("model", args.model), ("env", args.env)) if value]
-    options += ["--no-stream"] if args.no_stream else []
-    if args.folder:
-        os.chdir(args.folder.expanduser())
+        raise SystemExit("tiger chat needs a terminal")
+    if folder:
+        os.chdir(folder.expanduser())
     try:
         locale.setlocale(locale.LC_ALL, "")
     except locale.Error:  # the terminal's locale is not installed here (e.g. it_IT.UTF-8 over ssh)
         locale.setlocale(locale.LC_ALL, "C.UTF-8")
     os.environ.setdefault("ESCDELAY", "25")  # Esc without delay
-    console = Console(options, args.env or env_file())
-    if problems := not_ready(console, args):
+    console = Console(options.flags(), options.env or env_file())
+    if problems := not_ready(console, options):
         raise SystemExit("tigerASP non parte:\n" + "\n".join(f"- {p}" for p in problems) +
                          f"\nImpostali in {short(console.env.path) if console.env.path else 'tigerASP/.env'} (vedi .env.example), "
                          "o avvia l'Ollama locale (ollama serve) e scarica i modelli.")
@@ -922,6 +924,3 @@ def main() -> None:
         console.say("★ " + one_line(console.folder), "dim")
     curses.wrapper(lambda scr: Screen(scr, console).run())
 
-
-if __name__ == "__main__":
-    main()

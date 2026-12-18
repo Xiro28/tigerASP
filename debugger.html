@@ -330,7 +330,7 @@ img.arch { width: 100%; height: auto; display: block; background: #f4f5f2; borde
     <label>Run</label><select id="selFolder"></select>
     <button id="btnBench" hidden title="il riepilogo del benchmark scelto">Riepilogo benchmark</button>
     <span class="grow"></span>
-    <span class="small muted">i comandi si danno dalla console nel terminale: <span class="mono">python chat.py</span></span>
+    <span class="small muted">i comandi si danno dalla console nel terminale: <span class="mono">tiger chat</span></span>
   </div>
   <div style="flex:1;min-height:0;display:flex">
     <aside class="side">
@@ -547,7 +547,7 @@ function renderHistory() {
   keepView(box, S.hist.map(e => {
     const body = e.kind === "tool" ? `<details><summary class="x">${esc(trunc(e.text, 160))}</summary><pre>${esc(e.result || "")}</pre></details>` : `<span class="x">${esc(e.text)}</span>`;
     return `<div class="ev ${esc(e.kind)}" data-k="${e.time}|${esc(trunc(e.text, 80))}"><span class="t">${clock(e.time)}</span><div><span class="k">${esc(KIND_IT[e.kind] || e.kind)}</span>${body}</div></div>`;
-  }).join("") || '<p class="muted small" style="padding:10px">Ancora nessuna azione: i comandi si danno dalla console (python chat.py).</p>');
+  }).join("") || '<p class="muted small" style="padding:10px">Ancora nessuna azione: i comandi si danno dalla console (tiger chat).</p>');
   const r = S.running, l = S.llm;
   $("nowBox").hidden = !r;
   if (r) $("nowBox").innerHTML = `<b>In esecuzione:</b> <span class="mono">${esc(r.command)}</span> da ${since(r.start)}` +

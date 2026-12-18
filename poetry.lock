@@ -1265,4 +1265,4 @@ six = "*"
 [metadata]
 lock-version = "2.0"
 python-versions = "^3.12"
-content-hash = "ba76a9d9c6c2799a6db22b1cfe20ee08bd91f6122f64fbf4e67545e87b4b17d4"
+content-hash = "20a16a687e80e849742b2c656983973166450504d39b6bb05b057aa51d0284b7"

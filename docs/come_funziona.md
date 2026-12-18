@@ -105,17 +105,30 @@ Il subtask colpevole viene reimplementato partendo dal suo ultimo codice. Il com
 
 ## I comandi
 
-Si danno dalla console nel terminale (`python chat.py`, sotto), oppure con `python run.py CARTELLA <comando>`:
+Si danno dalla console nel terminale (`tiger chat`, sotto), oppure dalla riga di comando con `tiger <comando> CARTELLA` (il comando `tiger`, installato da `poetry install`; senza installarlo `python cli.py`):
 
 | comando | cosa fa |
 |---|---|
 | `solve` | un giro completo, fino a un encoding finale (anche sbagliato) |
 | `decompose` | solo la decomposizione |
 | `code` | l'encoding finale: dalla decomposizione, se c'è (implementa solo i subtask scelti che non hanno ancora un template), altrimenti un encoding diretto |
-| `run --encoding-n=K` | gira l'encoding K sulle istanze (senza `--encoding-n`, l'ultimo) |
-| `solve use=1,4,5`, `code use=1,4,5` | dopo `decompose`: i subtask dati (numeri da 1 nell'ordine della decomposizione, o id) diventano template senza la scelta dell'agente e sono gli unici nel wiring; gli altri li scrive l'encoding finale (`use=`: nessuno). `solve` salta l'encoding diretto e fa i tentativi sull'encoding finale; `code` lo scrive una volta. Con run.py: `--use=1,4,5` |
+| `run --encoding-n K` | gira l'encoding K sulle istanze (senza `--encoding-n`, l'ultimo) |
+| `solve use=1,4,5`, `code use=1,4,5` | dopo `decompose`: i subtask dati (numeri da 1 nell'ordine della decomposizione, o id) diventano template senza la scelta dell'agente e sono gli unici nel wiring; gli altri li scrive l'encoding finale (`use=`: nessuno). `solve` salta l'encoding diretto e fa i tentativi sull'encoding finale; `code` lo scrive una volta. Da riga di comando: `--use 1,4,5` |
 
 I tentativi si contano dai file, quindi si sommano tra comandi diversi sulla stessa cartella.
+
+Altri comandi guardano e controllano, senza l'agente e senza cambiare niente (dal 18 dicembre, come la riga di comando `tiger` della proposta v5 di Alviano, typer e rich):
+
+| comando | cosa dà |
+|---|---|
+| `tiger ping` | per ogni server LLM: il modello, le impostazioni (think, ADAPTIVE, campionamento, contesto, limite della risposta), il contesto con cui il modello è caricato adesso, se sa ragionare; poi se ci sono tutti i server, i modelli e l'embedder (esce con 2 se no) |
+| `tiger templates [--search PAROLE] [--folder CARTELLA]` | i template che l'agente può applicare, o i più vicini alle parole chiave come li dà `search_templates`; quelli nascosti a parte |
+| `tiger template NOME` | un template: descrizione, predicati letti e definiti, fonte, test, codice |
+| `tiger expand CARTELLA [-k K] [-o FILE]` | un encoding (default quello tenuto) con i template espansi: ASP che clingo legge |
+| `tiger status CARTELLA` | il comando in corso, ogni encoding (fase, passo, esito, istanze giuste, template, strategia), la decomposizione |
+| `tiger show CARTELLA [-k K]` | problem.md, le istanze con cosa devono dare, un encoding e il report della sua run |
+
+**Template nascosti.** `HIDE_TEMPLATES` (nomi o pattern glob separati da virgole: `@dumbo/*Latin*,@lib/reachability`) e il file `.hide_templates` della cartella (uno per riga; il bench lo scrive da `hide_templates` nel `meta.yaml` di un problema) nominano template che l'agente non trova (ricerca, PLAN) e non può applicare: un encoding o un `clingo` che ne applica uno non gira ("the template ... is hidden in this problem: write what it does instead"). Di default nessuno, quindi i risultati non cambiano. Serve a provare un problema che un template risolve da solo (per esempio graeco_latin con `@dumbo/Graeco-Latin squares`) senza quel template, come i demo di Alviano.
 
 ## I tool dell'agente
 
@@ -244,14 +257,14 @@ On example, its constraints removed one at a time (3 of 3): without one of these
 
 ## La console
 
-`python chat.py [CARTELLA]` apre nel terminale una schermata in due parti (curses), che parte da CARTELLA o dalla cartella in cui la si lancia. Ogni riga sta su una riga sola: quello che non ci entra si taglia.
+`tiger chat [CARTELLA]` apre nel terminale una schermata in due parti (curses), che parte da CARTELLA o dalla cartella in cui la si lancia. Ogni riga sta su una riga sola: quello che non ci entra si taglia.
 
 - **A sinistra la console.**
   - `cd`, `ls` e `pwd` si muovono tra le cartelle come in una shell; `ls` segna con ★ la cartella di un problema, con il suo stato.
-  - `solve`, `decompose`, `code` e `run [K]` lanciano `run.py` sulla cartella in cui si è, in background, e si può continuare a scrivere. `stop` o Ctrl-C lo fermano.
+  - `solve`, `decompose`, `code` e `run [K]` lanciano `tiger solve` (e gli altri) sulla cartella in cui si è, in background, e si può continuare a scrivere. `stop` o Ctrl-C lo fermano.
   - `cmd COMANDO` esegue un comando della shell lì, con l'output nella console.
   - `problem_list` elenca i problemi del benchmark e `new PROBLEMA` crea la cartella di uno di loro e ci va; per un problema non nella lista si va (`cd`) nella sua cartella, con problem.md. La console lo ricorda all'avvio.
-  - La console (come run.py e bench.py) non parte se un server LLM non risponde o non ha il modello (`MODEL_NAME`), o se il server della ricerca dei template (`EMBED_URL`, di default quello del LLM) non ha l'embedder (`EMBED_MODEL`): dice cosa manca e quali variabili impostare. Senza `PROVIDER_BASE_URL` il server è l'Ollama locale (`http://localhost:11434`).
+  - La console (come i comandi dell'agente e il bench) non parte se un server LLM non risponde o non ha il modello (`MODEL_NAME`), o se il server della ricerca dei template (`EMBED_URL`, di default quello del LLM) non ha l'embedder (`EMBED_MODEL`): dice cosa manca e quali variabili impostare. Senza `PROVIDER_BASE_URL` il server è l'Ollama locale (`http://localhost:11434`).
   - `set NOME=VALORE`, `load FILE` (le variabili di un file .env) e `unset NOME` impostano le variabili d'ambiente dei comandi della sessione. `env [TESTO]` elenca tutte quelle che l'agente legge (prese dal codice), con il valore di adesso e da dove viene (set, il file caricato, ambiente, `.env`, default); i segreti non si mostrano.
   - `help` si apre a schermo intero dall'inizio, come `man` (↑ ↓ PgUp PgDn spazio per scorrere, q per uscire): elenca comandi e tasti, e poi tutte le variabili d'ambiente che cambiano il framework, prese dal codice: `NOME=default  significato`, una per riga (per esempio `DIRECT_ATTEMPTS=3`, `PLANS=3`, `MAX_TOKENS=8192`, `THINK=`).
 - **A destra il log**: passi, tool, voti, encoding e run della cartella del comando in corso, se no di quella in cui si è (anche la run di un benchmark che gira). L'intestazione dice lo stato della macchina a stati (`direct: WRITE`); sotto, se il pannello è abbastanza largo e alto, la macchina a stati disegnata: lo stato attuale evidenziato, in verde quelli per cui è passato il pezzo di codice (direct, final, un subtask). In fondo, cosa sta facendo il LLM. A fine comando, il suo report.
@@ -264,7 +277,7 @@ I server LLM e la strategia si danno con un file JSON (`--workers`, come `worker
 - `multi-problem`: ogni worker lavora su un problema alla volta (bench);
 - `subtasks`: i problemi uno alla volta, e i subtask di un problema distribuiti sui worker.
 
-Il bench (`bench.py`) prepara per ogni problema una cartella con il testo, l'esempio e le 2 istanze viste (la più piccola e la più grande), lancia `solve` e dà il punteggio all'encoding con cui il giro finisce (quello giusto, altrimenti il migliore tenuto, com'è girato con i template di allora) su tutte le istanze, con le stesse regole della v1 (riferimento, soluzione ufficiale, checker del contest). Le altre istanze restano **nascoste**. I testi dei problemi contengono solo la definizione.
+Il bench (`tiger bench`) prepara per ogni problema una cartella con il testo, l'esempio e le 2 istanze viste (la più piccola e la più grande), lancia `solve` e dà il punteggio all'encoding con cui il giro finisce (quello giusto, altrimenti il migliore tenuto, com'è girato con i template di allora) su tutte le istanze, con le stesse regole della v1 (riferimento, soluzione ufficiale, checker del contest). Le altre istanze restano **nascoste**. I testi dei problemi contengono solo la definizione.
 
 **Statistiche.** Ogni chiamata che arriva al server LLM aggiunge un record all'uso della run. Il record dice:
 - per quale pezzo di codice era (`direct`, `final`, un subtask, `decompose`, `choose`, `blame`) e in quale passo (`ANALYZE`, `PLAN`, `VOTE`, `WRITE`, `FIX`, `DEBUG`, `GROUND`, `DECOMPOSE`, `TESTS`, `DECIDE`);

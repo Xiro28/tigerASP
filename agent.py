@@ -1,4 +1,4 @@
-"""python agent.py FOLDER: tigerASP v4, the agent on the folder of a problem, up to a final encoding.
+"""tigerASP v4: the agent on the folder of a problem, up to a final encoding (tiger solve FOLDER).
 
 Every message of the LLM is one JSON object (the classes below): a tool call or the answer, each with next_step,
 the step the model wants next. The steps of a piece of code (direct, a subtask, final):
@@ -20,25 +20,23 @@ core/fsm.py goes after the plan and after a run). Settings are environment varia
 import json
 from collections import Counter
 import re
-import sys
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from functools import cached_property
+from functools import cached_property, partial
 from pathlib import Path
 from typing import Literal, get_args
 
 import httpx
 from pydantic import BaseModel, Field, ValidationError
 
-from functools import partial
 
 from core import clingo_rules, decomposition
 from core.fsm import FSM, State
 from support import progress, runner
 from core.asp import run_limited, shorten, strip_think
 from core.folder import FRAMEWORK, INPUTS, Folder
-from core.library import load_libraries
+from core.library import hidden_error, hidden_patterns, is_hidden, load_libraries
 from core.llm import LLM, ROOT, env, prompt
 from core.template_search import DESCRIPTION as SEARCH, PROBLEM, Search, catalogue
 from core.templater import applied_templates, expand, located, unwrapped
@@ -301,9 +299,14 @@ class Agent:
     use: list[str] | None = None  # the subtasks given by the command (--use): implemented and wired, no choice
 
     @cached_property
+    def hidden(self) -> list[str]:
+        """The hidden templates (HIDE_TEMPLATES, the folder's .hide_templates): none by default."""
+        return hidden_patterns(self.folder.path)
+
+    @cached_property
     def library(self) -> list:
-        """The templates of the library."""
-        return load_libraries(LIBRARY, SUPPLEMENTARY)
+        """The templates of the library, without the hidden ones."""
+        return [t for t in load_libraries(LIBRARY, SUPPLEMENTARY) if not is_hidden(t.call, self.hidden)]
 
     @cached_property
     def search(self) -> Search:
@@ -822,7 +825,10 @@ class Agent:
         return "\n".join(lines)
 
     def clingo_run(self, code: str, instance: str) -> dict | str:
-        """clingo on code, its templates expanded, with an instance's facts; a text when it cannot run."""
+        """clingo on code, its templates expanded, with an instance's facts; a text when it cannot run (also when it
+        applies a hidden template)."""
+        if hidden := hidden_error(code, self.hidden):
+            return hidden
         program, error, _ = expand(code, self.folder.templates())
         if error:
             return error
@@ -917,20 +923,3 @@ def error_procedures(result: dict) -> list[str]:
     if re.search(r"dumbo-asp cannot expand|__apply_template__ calls are not ended|there is no template", error):
         return ["templates"]
     return ["fix"] + (["templates"] if result.get("templates") else [])
-
-
-# ---------------------------------------------------------------- main
-
-
-def main() -> None:
-    """python agent.py FOLDER: a whole round on the folder."""
-    from run import execute, setup, setup_logging, parser_with, COMMON_OPTIONS
-    args = parser_with(__doc__, [(("folder",), {"type": Path, "help": "the folder of the problem"})] + COMMON_OPTIONS).parse_args()
-    setup_logging(threads=False)
-    llm, workers = setup(args)
-    found = execute(Folder(args.folder), "solve", llm, workers, args.votes)
-    print(json.dumps({k: v for k, v in found.items() if k != "report"}), found.get("report", ""), sep="\n", flush=True)
-
-
-if __name__ == "__main__":
-    sys.exit(main())

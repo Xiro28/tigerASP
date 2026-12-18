@@ -1,9 +1,9 @@
-"""python bench.py: tigerASP v4 (the agent) on the benchmark problems.
+"""The benchmark: tigerASP v4 (the agent) on the benchmark problems (tiger bench).
 
-    python bench.py                                    all problems, all configurations, once
-    python bench.py -p sudoku -c agent -n 3            some problems and configurations, 3 runs each
-    python bench.py --workers workers.json             the LLM servers and the strategy
-    python bench.py --list                             problems and configurations
+    tiger bench                                        all problems, all configurations, once
+    tiger bench -p sudoku -c agent -n 3                some problems and configurations, 3 runs each
+    tiger bench --workers workers.json                 the LLM servers and the strategy
+    tiger bench --list                                 problems and configurations
 
 Configurations: agent (solve on the folder of the problem).
 
@@ -15,7 +15,6 @@ sets of its reference encoding, the official solution, derby(), or the contest's
 Results in results/bench/<time>/: summary.md (with the statistics of support/stats.py), runs.jsonl, bench.log,
 progress.jsonl and the folder of every run."""
 
-import argparse
 import faulthandler
 import importlib.util
 import json
@@ -28,7 +27,7 @@ import sys
 import tempfile
 import threading
 import time
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import yaml
@@ -36,10 +35,11 @@ import yaml
 from support import progress, stats
 from core.asp import names, run_limited
 from core.folder import Folder
+from core.library import HIDE_FILE
 from core.llm import LLM, ROOT
 from core.templater import expand
 from support.workers import Workers
-from run import COMMON_OPTIONS, execute, parser_with, setup, setup_logging
+from run import Options, execute, setup, setup_logging
 
 BENCH = ROOT / "benchmarks"
 VERSION = 400  # tigerASP v4 (v3: 300, v2: 100, v1: up to 53)
@@ -53,21 +53,28 @@ CRITERIA = {  # how the instances of a problem are scored: different properties,
     "derby": "every answer set is an order whose entertainment is the optimal one of the official solution"}
 SEEN = 2  # instances of a problem the agent sees, with its example: the smallest and the largest; the others are hidden
 CONFIGS = ("agent",)
-OPTIONS = [
-    (("-p", "--problems"), {"help": "comma-separated problems (default: all)"}),
-    (("-c", "--configs"), {"help": "comma-separated configurations (default: all)"}),
-    (("-n", "--runs"), {"type": int, "default": 1, "help": "runs of each problem (default: 1)"}),
-    (("--list",), {"action": "store_true", "help": "list problems and configurations and exit"}),
-    (("--label",), {"default": "", "help": "a name for this benchmark, added to its folder and to each run"}),
-] + COMMON_OPTIONS
 LOCK = threading.Lock()
 log = logging.getLogger("tigerasp")
 
 
-def chosen(args: argparse.Namespace, problems: dict) -> tuple[list[str], list[str]]:
+@dataclass
+class Choice:
+    """What a benchmark runs (tiger bench --help)."""
+    problems: str = ""  # comma-separated problems (default: all)
+    configs: str = ""  # comma-separated configurations (default: all)
+    runs: int = 1  # runs of each problem
+    label: str = ""  # a name for this benchmark, added to its folder and to each run
+    options: Options = field(default_factory=Options)  # the settings every command shares
+
+    @property
+    def votes(self) -> int:
+        return self.options.votes
+
+
+def chosen(choice: Choice, problems: dict) -> tuple[list[str], list[str]]:
     """The problems and configurations asked on the command line (default: all)."""
-    chosen_problems = args.problems.split(",") if args.problems else list(problems)
-    chosen_configs = args.configs.split(",") if args.configs else list(CONFIGS)
+    chosen_problems = choice.problems.split(",") if choice.problems else list(problems)
+    chosen_configs = choice.configs.split(",") if choice.configs else list(CONFIGS)
     if unknown := [n for n in chosen_problems + chosen_configs if n not in problems and n not in CONFIGS]:
         raise SystemExit(f"unknown problem or configuration: {unknown[0]} (see --list)")
     return chosen_problems, chosen_configs
@@ -88,14 +95,14 @@ def new_output(label: str = "") -> Path:
     return out
 
 
-def run_all(problems: dict, chosen_problems: list[str], chosen_configs: list[str], args: argparse.Namespace,
+def run_all(problems: dict, chosen_problems: list[str], chosen_configs: list[str], choice: Choice,
             workers: Workers, out: Path) -> str:
     """Run every configuration of every problem; the summary. multi-problem: one run per worker at a time; subtasks:
     one run at a time, its subtasks on every worker."""
-    items = [(p, k, c) for p in chosen_problems for k in range(1, args.runs + 1) for c in chosen_configs]
+    items = [(p, k, c) for p in chosen_problems for k in range(1, choice.runs + 1) for c in chosen_configs]
     log.info("%d runs on %d workers (%s), output in %s", len(items), len(workers.llms), workers.strategy, out)
     records, report = [], lambda rs: summary(rs, chosen_configs, chosen_problems)
-    job = lambda item, llm: keep(out, records, run_job(item, problems, llm, workers, args, out), report)
+    job = lambda item, llm: keep(out, records, run_job(item, problems, llm, workers, choice, out), report)
     if workers.strategy == "multi-problem":
         workers.map(items, job)
     else:
@@ -113,7 +120,7 @@ def keep(out: Path, records: list[dict], record: dict, report) -> None:
         (out / "summary.md").write_text(report(records), encoding="utf-8")
 
 
-def run_job(item: tuple[str, int, str], problems: dict, llm: LLM, workers: Workers, args: argparse.Namespace, out: Path) -> dict:
+def run_job(item: tuple[str, int, str], problems: dict, llm: LLM, workers: Workers, choice: Choice, out: Path) -> dict:
     """One configuration of one problem and run, on the LLM of a worker (its seed + the run number)."""
     name, k, config = item
     threading.current_thread().name = f"{name}#{k}/{config}"
@@ -123,13 +130,13 @@ def run_job(item: tuple[str, int, str], problems: dict, llm: LLM, workers: Worke
     others = [replace(w, usage=llm.usage, tag={}) for w in workers.llms if w.base_url != llm.base_url]  # their usage is the run's
     mine = Workers([llm] + others, "subtasks") if workers.strategy == "subtasks" else Workers([llm], workers.strategy)
     try:
-        execute(folder, "solve", llm, mine, args.votes)
+        execute(folder, "solve", llm, mine, choice.votes)
         fields, scores = agent_fields(folder), score(final_program(folder), problems[name])
     except Exception as e:  # noqa: BLE001 - a crashed run is a result of the benchmark
         log.exception("run failed")
         fields, scores = crashed(problems[name], e)
     fields |= {"stats": run_stats(folder, llm)}
-    record = base_record(name, config, k, llm, args) | {"criterion": criterion_of(problems[name]), "seen": problems[name]["seen"],
+    record = base_record(name, config, k, llm, choice) | {"criterion": criterion_of(problems[name]), "seen": problems[name]["seen"],
                                                          "folder": str(folder.path.relative_to(out))}
     return finished(record | fields, scores, llm, start)
 
@@ -154,6 +161,8 @@ def prepare_folder(problem: dict, path: Path) -> Folder:
     """The folder of a run of the agent: problem.md, and in instances/ the example and the seen instances, with what each must give."""
     path.mkdir(parents=True, exist_ok=True)
     (path / "problem.md").write_text(problem["text"], encoding="utf-8")
+    if problem.get("hide_templates"):  # templates the agent must do without (meta.yaml hide_templates)
+        (path / HIDE_FILE).write_text("\n".join(problem["hide_templates"]) + "\n", encoding="utf-8")
     seen = [problem["folder"] / "instances" / "example.lp"] + [problem["folder"] / "instances" / f"{n}.lp" for n in problem["seen"]]
     for file in (f for f in seen if f.exists()):
         (path / "instances").mkdir(exist_ok=True)
@@ -187,11 +196,11 @@ def agent_fields(folder: Folder) -> dict:
             "templates": len(folder.templates()), "votes": len(list((folder.path / "votes").glob("vote_*.json")))}
 
 
-def base_record(name: str, config: str, k: int, llm: LLM, args: argparse.Namespace) -> dict:
+def base_record(name: str, config: str, k: int, llm: LLM, choice: Choice) -> dict:
     """What identifies a run: problem, configuration, run number and LLM settings."""
     return {"problem": name, "config": config, "run": k, "model": llm.model, "temperature": llm.temperature, "seed": llm.seed,
             "think": getattr(llm, "think", ""), "num_ctx": getattr(llm, "num_ctx", 0), "version": VERSION, "server": llm.base_url,
-            "votes": args.votes, "label": getattr(args, "label", "")}
+            "votes": choice.votes, "label": choice.label}
 
 
 def crashed(problem: dict, error: Exception) -> tuple[dict, dict]:
@@ -227,7 +236,8 @@ def load_problem(folder: Path) -> dict:
             "example": (folder / "instances" / "example.lp").read_text(), "output": meta["output"],
             "instances": {f.stem: f.read_text() for f in instances}, "score": meta.get("score", ""), "folder": folder,
             "expected": {f.stem: f.with_suffix(".expected").read_text() for f in instances if f.with_suffix(".expected").exists()},
-            "test_examples": test_examples(folder), "seen": [f.stem for f in seen_instances(folder)]}
+            "test_examples": test_examples(folder), "seen": [f.stem for f in seen_instances(folder)],
+            "hide_templates": list(meta.get("hide_templates") or [])}
 
 
 def test_examples(folder: Path) -> list[tuple[str, str]]:
@@ -475,18 +485,13 @@ def runs_table(records: list[dict], configs: list[str]) -> list[str]:
     return lines
 
 
-def main() -> None:
-    """Entry point."""
+def start(choice: Choice, listed: bool = False) -> None:
+    """Run the benchmark the choice says (listed: only list the problems and configurations)."""
     faulthandler.register(signal.SIGUSR1, all_threads=True)  # kill -USR1 <pid>: the stack of every thread, on stderr
-    args = parser_with(__doc__, OPTIONS).parse_args()
-    llm, workers = setup(args)
     problems = load_problems()
-    if args.list:
+    if listed:
         return print(listing(problems))
-    chosen_problems, chosen_configs = chosen(args, problems)
-    text = run_all(problems, chosen_problems, chosen_configs, args, workers, out := new_output(args.label))
+    _, workers = setup(choice.options)
+    chosen_problems, chosen_configs = chosen(choice, problems)
+    text = run_all(problems, chosen_problems, chosen_configs, choice, workers, out := new_output(choice.label))
     print(f"{text}\nOutput in {out}")
-
-
-if __name__ == "__main__":
-    main()

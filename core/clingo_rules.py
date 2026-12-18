@@ -64,7 +64,7 @@ def code_of(line: str) -> str:
 def grouped(line: str) -> bool:
     """A group of literals in parentheses: a ( outside any atom, after :-, a comma, a semicolon, not or the start of the
     line, holding a comma, a semicolon, a comparison or not ((N+1)/2 and the tuples inside an atom are no group)."""
-    depth, start, before = 0, None, ""
+    depth, start = 0, None
     for i, char in enumerate(line):
         if char == "(":
             if depth == 0 and re.search(r"(?:^|:-|[,;]|\bnot)\s*$", line[:i]):

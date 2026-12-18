@@ -48,11 +48,12 @@ A subtask never defines what it reads (a state: `state/3` in, `next/3` out). A t
 
 | file | role |
 |---|---|
-| `run.py` | `python run.py FOLDER {solve,decompose,code,run} [--encoding-n K] [--use 1,4,5] [--votes N] [--workers FILE]` |
+| `cli.py` | the command line, `tiger COMMAND` (typer and rich): the agent's commands, bench, chat, debugger, and ping, templates, template, expand, status, show (below) |
+| `run.py` | the agent's commands on a folder (solve, decompose, code, run), the settings they share, the check of the servers |
 | `bench.py` | the benchmark: a folder per problem (problem text, example, 2 seen instances), `solve`, scoring on every instance |
 | `chat.py` | the console in the terminal (curses), in two panes: commands on the left (`cd`/`ls` through the folders, the agent's commands on the folder you are in, `cmd` for the shell, `set`/`load`/`env` for the environment variables), on the right what the agent does |
 | `debugger.py`, `debugger.html` | the web page (it only shows): run graph, history, live view, "Come funziona" |
-| `agent.py` | the loop: the classes of the tool calls (with `next_step`), decide (the task of a step), the execution of a call (`cat`, `grep`, `echo`, `clingo`, `search_templates`, `think`), the loop of a step, the tables of the moves and the state machine of the code (direct and final), the correction by the runs, the best encoding kept, main (`python agent.py FOLDER`) |
+| `agent.py` | the loop: the classes of the tool calls (with `next_step`), decide (the task of a step), the execution of a call (`cat`, `grep`, `echo`, `clingo`, `search_templates`, `think`), the loop of a step, the tables of the moves and the state machine of the code (direct and final), the correction by the runs, the best encoding kept, the hidden templates left out |
 | `core/decomposition.py` | DECOMPOSE: decomposer and checker, the choice of the subtasks, their tests and implementation, the final encoding, the blame |
 | `core/folder.py` | the problem folder: its layout, encodings, runs, failures, votes, subtasks, templates, conversations, history |
 | `support/runner.py` | runs an encoding on the instances, checks the answers, counts the ground rules by origin and by rule of the encoding (AST, with lines); when it is UNSAT but must have answer sets, the constraints without which it has one, and what each lacks (the atoms it needs never derived, what their rules read) |
@@ -67,7 +68,7 @@ A subtask never defines what it reads (a state: `state/3` in, `next/3` out). A t
 | `core/template_test_generator.py` | the tests of a subtask (the template designer of v1) |
 | `core/validate.py`, `core/asp.py` | clingo checks and runs with limits |
 | `core/llm.py`, `core/conversation.py` | LLM calls (Ollama or OpenAI-compatible, structured output); the native tool turns of the decomposer and the test generator |
-| `core/template_search.py`, `core/library/` | the library of templates (dumbo-asp's, `@dumbo/`; the supplementary ones from ASP textbooks, `@lib/`: modules, and composite patterns made of them) and its search by embeddings |
+| `core/template_search.py`, `core/library/` | the library of templates (dumbo-asp's, `@dumbo/`; the supplementary ones from ASP textbooks, `@lib/`: modules, and composite patterns made of them), its search by embeddings, the hidden templates (`HIDE_TEMPLATES`, `.hide_templates`) |
 | `core/prompts/<role>/` | the prompts: `agent/`, `decomposer/`, `decomposer_checker/`, `template_test_generator/`, `clingo.md` |
 
 ## The problem folder
@@ -85,22 +86,42 @@ subtasks/                                   decomposition.json, S1.json, ..., ch
 templates/                                  S1.lp (the template), S1.tests.yaml, S1.json (test results, measurements)
 conversations/NNN_step.json                 every conversation (not shown to the agent)
 history.jsonl, live.jsonl, running.json     commands and actions, LLM progress, the running command (for the page)
+.hide_templates                             templates the agent neither sees nor applies, one per line (not shown to the agent)
 ```
 
 ## Install
 
 ```bash
-poetry install --with bench,dev   # the dependencies (pyproject.toml); bench: the contest checkers, dev: the tests
+poetry install --with bench,dev   # the dependencies and the command tiger; bench: the contest checkers, dev: the tests
 poetry shell                      # or prefix each command with: poetry run
+tiger --help                      # without installing: python cli.py --help
 ```
 
 ## Run
 
 ```bash
 cp .env.example .env      # or reuse agentic-asp-solver/.env (used when tigerASP/.env is missing)
-python run.py results/agent/<folder> solve
-python run.py results/agent/<folder> run --encoding-n=2
+tiger ping                                   # the LLM servers: model, context loaded, thinking, the embedder
+tiger solve results/agent/<folder>
+tiger run results/agent/<folder> --encoding-n 2
+tiger status results/agent/<folder>          # every encoding and how it ran, the decomposition
 ```
+
+The commands that look and check, without the agent:
+
+| command | what it gives |
+|---|---|
+| `tiger ping [--model M] [--workers FILE]` | each LLM server: its model, its settings (think, ADAPTIVE, sampling, context, answer limit), the context the model is loaded with now, whether it can think; then whether every server and the embedder are there (exit 2 when not) |
+| `tiger templates [--search WORDS] [--folder F]` | the templates the agent may apply, or the closest to the keywords as `search_templates` gives them; the hidden ones named apart |
+| `tiger template NAME` | one template: description, predicates read and defined, source, tests, code |
+| `tiger expand FOLDER [-k K] [-o FILE]` | an encoding (default: the one kept) with its templates expanded: plain ASP for clingo |
+| `tiger status FOLDER` | the command running, every encoding (phase, step, outcome, instances right, templates, strategy), the decomposition |
+| `tiger show FOLDER [-k K]` | problem.md, the instances with what they must give, an encoding and the report of its run |
+
+Hidden templates: `HIDE_TEMPLATES` (names or glob patterns, comma-separated: `@dumbo/*Latin*,@lib/reachability`) and
+the folder's `.hide_templates` (one per line; the benchmark writes it from `hide_templates` in a problem's
+`meta.yaml`) name templates the agent neither finds (search, PLAN) nor applies (an encoding or a clingo call that
+applies one does not run: "the template ... is hidden in this problem: write what it does instead"). None by default.
 
 The LLM server: with `PROVIDER_BASE_URL` not set, the local Ollama (`http://localhost:11434`), when it answers; when it does not, the command stops and says so. An external Ollama server is `PROVIDER_BASE_URL` (its URL, without `/v1`) and `PROVIDER_API_KEY` (sent as a Bearer key); an OpenAI-compatible endpoint is `PROVIDER=openai` with its `/v1` URL. `.env.example` shows the three, and every other variable with its default. Before it starts, the console and every command check the servers: each LLM server must answer and have its model (`MODEL_NAME`), and the server of the template search (`EMBED_URL`, default the LLM's) its embedder (`EMBED_MODEL`); when one lacks, tigerASP does not start and says what is missing.
 
@@ -109,14 +130,14 @@ A folder needs `problem.md` and the instances in `instances/` (`*.lp`, with `.ex
 ## Console
 
 ```bash
-python chat.py [FOLDER] [--workers FILE] [--votes N] [--model NAME]   # starts in FOLDER, else where it is launched
+tiger chat [FOLDER] [--workers FILE] [--votes N] [--model NAME]   # starts in FOLDER, else where it is launched
 ```
 
 The screen has two panes. Every line stays on one row; what does not fit is cut.
 
 - **Left: the console.**
   - `cd`, `ls`, `pwd` move through the folders as in a shell. `ls` marks a problem's folder with ★ and its status.
-  - `solve`, `decompose`, `code` and `run [K]` run `run.py` on the folder you are in, in the background, so you can keep typing. `stop` or Ctrl-C stops the command.
+  - `solve`, `decompose`, `code` and `run [K]` run `tiger solve` (and so on) on the folder you are in, in the background, so you can keep typing. `stop` or Ctrl-C stops the command.
   - `cmd COMMAND` runs a shell command there, with its output in the console.
   - `problem_list` lists the benchmark problems, and `new PROBLEM` makes a folder from one of them and goes there; for a problem not in the list, `cd` into its folder (one with problem.md). The console says so when it starts.
   - `set NAME=VALUE`, `load FILE` (the variables of an env file) and `unset NAME` choose the environment variables of the commands of the session. `env [TEXT]` lists every variable the agent reads, with its value now and where it comes from (set, the file loaded, environment, `.env`, default); secrets are hidden.
@@ -127,15 +148,15 @@ The screen has two panes. Every line stays on one row; what does not fit is cut.
 ## Benchmark
 
 ```bash
-python bench.py -p hashi -c agent --label smoke        # one problem, the agent
-python bench.py -n 3 --workers workers.json
-python bench.py --list
+tiger bench -p hashi -c agent --label smoke        # one problem, the agent
+tiger bench -n 3 --workers workers.json
+tiger bench --list
 ```
 
 The current benchmarks: gpt-oss:120b on laia-1 with its advised sampling (the code defaults are Qwen's), and qwen3.5:122b with `THINK=low` on laia-3's own Ollama (`PROVIDER_BASE_URL=http://127.0.0.1:11430`):
 
 ```bash
-MODEL_NAME=gpt-oss:120b TEMPERATURE=1.0 TOP_P=1.0 TOP_K=0 python bench.py -c agent --label v2-gptoss120 \
+MODEL_NAME=gpt-oss:120b TEMPERATURE=1.0 TOP_P=1.0 TOP_K=0 tiger bench -c agent --label v2-gptoss120 \
   -p ball_sort,buttons_and_scissors,centered_door,crazy_frog,slant,strawberry_vanilla,hot_pots,minizinc_derby,water_sort
 ```
 
@@ -144,10 +165,10 @@ MODEL_NAME=gpt-oss:120b TEMPERATURE=1.0 TOP_P=1.0 TOP_K=0 python bench.py -c age
 ## Web page
 
 ```bash
-python debugger.py            # http://0.0.0.0:8502, token WEB_TOKEN
+tiger debugger               # http://0.0.0.0:8502, token WEB_TOKEN
 ```
 
-- The page only shows: commands are given from the console (`chat.py`).
+- The page only shows: commands are given from the console (`tiger chat`).
 - The option bar chooses the collection (single runs or a benchmark) and the run, and shows the benchmark's summary.
 - The graph shows what the agent did in order: problem, analysis, encodings, votes, decomposition, and the subtasks under it, with dashed lines to the encodings that apply their template. A click opens a node: code, its heatmap (how many times each part changed in the encodings of its phase before it, through the AST), per-instance run with ground rules by origin, attempts, conversations.
 - The left column is the live history of commands and actions, with what the LLM is doing now.
@@ -157,7 +178,7 @@ python debugger.py            # http://0.0.0.0:8502, token WEB_TOKEN
 | what | variables |
 |---|---|
 | LLM | `PROVIDER`, `MODEL_NAME`, `PROVIDER_BASE_URL` (not set: the local Ollama, when it answers), `PROVIDER_API_KEY`, `TEMPERATURE` (0.6), `TOP_P` (0.95), `TOP_K` (20), `SEED`, `THINK` (the agent reasons only with its `think` tool), `VOTE_THINK` (low: the votes reason briefly; false: not at all), `NUM_CTX` (131072), `LLM_TIMEOUT`, `MAX_TOKENS` (tokens of an answer, reasoning included, 8192; 0: no limit) |
-| agent | `TOOL_CALLS` (tool turns per step, 12), `PLAN_TEMPLATES` (templates closest to the problem shown in PLAN, 8), `PLANS` (plans from one analysis, 3), `DIRECT_ATTEMPTS` (direct attempts before decomposing, 3), `DECOMPOSE_FROM` (difficulty of the plan that decomposes at once, 4; 6: never), `DECOMPOSE` (off: never decomposes, STOP after the direct attempts), `ADAPTIVE` (on: every turn reasons at `THINK`, without `MAX_TOKENS`, no `think` tool; ANALYZE and PLAN read only, in plain words, no ASP in the system prompt), `CLINGO_RULES` (on: a clingo error comes with the rules of the clingo reminder it breaks; off: the reminder of the system prompt only), `CLINGO_RULES_CLOSE` (the least cosine of a rule given by the embedder, 0.65), `MAX_ATTEMPTS` (attempts of a subtask and of the final encoding, 5), `DECOMPOSER_REVIEWS` (checker rounds, 3), `DECOMPOSER_RETRIES` (3) |
+| agent | `TOOL_CALLS` (tool turns per step, 12), `PLAN_TEMPLATES` (templates closest to the problem shown in PLAN, 8), `PLANS` (plans from one analysis, 3), `DIRECT_ATTEMPTS` (direct attempts before decomposing, 3), `DECOMPOSE_FROM` (difficulty of the plan that decomposes at once, 4; 6: never), `DECOMPOSE` (off: never decomposes, STOP after the direct attempts), `ADAPTIVE` (on: every turn reasons at `THINK`, without `MAX_TOKENS`, no `think` tool; ANALYZE and PLAN read only, in plain words, no ASP in the system prompt), `CLINGO_RULES` (on: a clingo error comes with the rules of the clingo reminder it breaks; off: the reminder of the system prompt only), `CLINGO_RULES_CLOSE` (the least cosine of a rule given by the embedder, 0.65), `MAX_ATTEMPTS` (attempts of a subtask and of the final encoding, 5), `HIDE_TEMPLATES` (templates the agent neither sees nor applies; none), `DECOMPOSER_REVIEWS` (checker rounds, 3), `DECOMPOSER_RETRIES` (3) |
 | template search | `EMBED_MODEL` (default `qwen3-embedding:8b`), `EMBED_URL` (default: the LLM's server) |
 | more | `ERROR_FIXES`, `TOOL_GROUND`, `TOOL_SOLVE`, `RESULT_CHARS`, `CAT_CHARS`, `CONVERSATION`, `LLM_STREAM`: the console's `help` lists them all, with default and meaning |
 | page | `WEB_TOKEN` |

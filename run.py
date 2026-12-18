@@ -1,26 +1,14 @@
-"""python run.py FOLDER COMMAND: a command of the agent of tigerASP v4 on the folder of a problem (core/folder.py).
+"""The commands of the agent on the folder of a problem (core/folder.py): solve, decompose, code, run. The command line
+(cli.py: tiger solve FOLDER, ...) and the console (tiger chat) call execute(); the console runs them in the background,
+as tiger COMMAND FOLDER."""
 
-    python run.py FOLDER solve                 a whole round, up to a final encoding (also wrong)
-    python run.py FOLDER decompose             only the decomposition
-    python run.py FOLDER code                  the final encoding: from the decomposition if any, else direct
-    python run.py FOLDER run [--encoding-n=K]  the instances on encoding K (default the last one)
-
-    --use 1,4,5        solve, code: from the decomposition, with these subtasks (numbers from 1 or ids) as templates,
-                       no choice; the others are written in the final encoding (solve: no direct encoding first)
-
-    --votes N          the votes on the plans (default 3)
-    --workers FILE     the LLM servers and the strategy (workers.example.json); default: the LLM of the .env
-
-The console (chat.py) runs these commands in the background."""
-
-import argparse
-import json
 import logging
 import os
 import sys
 import threading
 import time
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 
 import httpx
@@ -35,32 +23,27 @@ from core.vote import VOTES
 from support import workers as workers_of
 
 COMMANDS = ("solve", "decompose", "code", "run")
-COMMON_OPTIONS = [  # shared with bench.py
-    (("--model",), {"help": "model name, overrides MODEL_NAME"}),
-    (("--env",), {"type": Path, "help": "settings file (default: tigerASP/.env, else agentic-asp-solver/.env)"}),
-    (("--no-stream",), {"action": "store_true", "help": "Ollama answers in one piece (no progress events while it comes; LLM_STREAM=0)"}),
-    (("--votes",), {"type": int, "default": VOTES, "help": f"how many times a decision by vote is asked (default {VOTES})"}),
-    (("--workers",), {"type": Path, "help": "JSON file of the workers (LLM servers) and of the strategy (workers.example.json)"}),
-]
-OPTIONS = [
-    (("folder",), {"type": Path, "help": "the folder of the problem (problem.md and the instances, instances/*.lp)"}),
-    (("command",), {"choices": COMMANDS, "help": "what to do"}),
-    (("--encoding-n",), {"type": int, "help": "run: the number of the encoding (default: the last one)"}),
-    (("--use",), {"help": "solve, code: the subtasks of the decomposition to use, numbers from 1 or ids (1,4,5)"}),
-] + COMMON_OPTIONS
+
+
+@dataclass
+class Options:
+    """The settings every command shares (tiger COMMAND --help)."""
+    model: str | None = None  # overrides MODEL_NAME
+    env: Path | None = None  # the settings file (default: env_file())
+    no_stream: bool = False  # Ollama answers in one piece (LLM_STREAM=0)
+    votes: int = VOTES  # how many times a decision by vote is asked
+    workers: Path | None = None  # JSON file of the workers (LLM servers) and the strategy (workers.example.json)
+
+    def flags(self) -> list[str]:
+        """The options as the command line takes them (the console gives them to the commands it starts)."""
+        found = [f"--votes={self.votes}"] + [f"--{n}={v}" for n, v in (("workers", self.workers), ("model", self.model),
+                                                                      ("env", self.env)) if v]
+        return found + (["--no-stream"] if self.no_stream else [])
 
 
 def env_file() -> Path | None:
     """tigerASP/.env, else the .env of agentic-asp-solver (same LLM settings)."""
     return next((p for p in (ROOT / ".env", ROOT.parent / "agentic-asp-solver" / ".env") if p.exists()), None)
-
-
-def parser_with(doc: str, options: list[tuple]) -> argparse.ArgumentParser:
-    """A command-line parser with the script's docstring and options [(flags, settings)]."""
-    parser = argparse.ArgumentParser(description=doc, formatter_class=argparse.RawDescriptionHelpFormatter)
-    for flags, kwargs in options:
-        parser.add_argument(*flags, **kwargs)
-    return parser
 
 
 def setup_logging(file: Path | None = None, threads: bool = True) -> None:
@@ -71,14 +54,14 @@ def setup_logging(file: Path | None = None, threads: bool = True) -> None:
     logging.getLogger("httpx").setLevel(logging.WARNING)
 
 
-def setup(args: argparse.Namespace) -> tuple[LLM, workers_of.Workers]:
+def setup(options: Options) -> tuple[LLM, workers_of.Workers]:
     """The settings of the command line: the .env, the LLM and the workers (the agent uses the first one)."""
-    load_dotenv(args.env or env_file())
-    if args.no_stream:
+    load_dotenv(options.env or env_file())
+    if options.no_stream:
         os.environ["LLM_STREAM"] = "0"
     llm = LLM.from_env()
-    llm.model = args.model or llm.model
-    found = workers_of.load(args.workers, llm)
+    llm.model = options.model or llm.model
+    found = workers_of.load(options.workers, llm)
     ready(found)
     return found.llms[0], found
 
@@ -180,20 +163,3 @@ def used(folder: Folder, command: str, use: str | None) -> list[str] | None:
         return decomposition.used(found, use)
     except ValueError as e:
         raise SystemExit(str(e)) from None
-
-
-def main() -> None:
-    """Entry point."""
-    args = parser_with(__doc__, OPTIONS).parse_args()
-    setup_logging(threads=False)
-    llm, workers = setup(args)
-    folder = Folder(args.folder)
-    if not (folder.path / "problem.md").exists():
-        raise SystemExit(f"{folder.path} has no problem.md")
-    logging.info("%s on %s: model %s, %d workers (%s), %d votes", args.command, folder.path, llm.model, len(workers.llms), workers.strategy, args.votes)
-    found = execute(folder, args.command, llm, workers, args.votes, args.encoding_n, args.use)
-    print(json.dumps({k: v for k, v in found.items() if k != "report"}), found.get("report", ""), sep="\n", flush=True)
-
-
-if __name__ == "__main__":
-    main()
