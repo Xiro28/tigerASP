@@ -66,7 +66,7 @@ def test_the_memory_of_the_tree_is_in_every_session(tmp_path):
     root = Node(tmp_path / "h")
     guess = Node(root.path / "sub" / "guess")
     said = Workbench(guess).remember("Edges are directed: edge(1,2) does not allow 2 to 1.")
-    assert said.startswith("Written to memory.md: - Edges are directed") and "(session on tiger/guess, " in said
+    assert said.startswith("Written to memory.md: - Edges are directed") and "(session on @tiger/guess, " in said
     assert 'No note given' in Workbench(guess).remember("  ")
     out = runner.invoke(cli.app, ["memory", str(root.path), "--add", "Count per node."]).output
     assert "by the user" in out and (root.path / "memory.md").read_text().startswith("# Memory")

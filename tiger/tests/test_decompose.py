@@ -61,7 +61,7 @@ def test_a_node_with_a_program_or_a_resumed_draft_is_not_planned_again(guess):
 
 def test_a_plan_that_splits_writes_the_subproblems_and_the_node_composes_them(tmp_path):
     root = root_with_examples(tmp_path)
-    composed = '__apply_template__("tiger/choose").\n__apply_template__("tiger/degree").\n'
+    composed = '__apply_template__("@tiger/choose").\n__apply_template__("@tiger/degree").\n'
     (root.path / "problem.md").write_text("---\ninput: [node/1, edge/2]\noutput: [cycle/2]\n---\n# R\n\nChoose "
                                           "edges as a cycle. Each node has one in and one out.\n")
     vocabulary = [dict(v) for v in GUESS_SPEC["vocabulary"]]
@@ -87,8 +87,8 @@ def test_a_plan_that_splits_writes_the_subproblems_and_the_node_composes_them(tm
     report = Session(llm, turns=6, depth=1, decompose="auto").run(root)
     assert "R2. One in, one out." in (root.path / "sub" / "degree" / "problem.md").read_text()
     planned = next(r for r in llm.results if "written, with" in r)  # plan's, after the sessions on the parts
-    assert "tiger/choose: written, with 0 examples (its session writes them first)" in planned
-    assert "tiger/degree: solved" in planned and 'write it (write), applying its subproblems' in planned
+    assert "@tiger/choose: written, with 0 examples (its session writes them first)" in planned
+    assert "@tiger/degree: solved" in planned and 'write it (write), applying its subproblems' in planned
     assert report.ended == "done" and root.solution == composed and checks.status(root) == "solved"
     assert [c.path.name for c in root.children] == ["choose", "degree"]
     assert all(tree.solved(c) for c in root.children) and "## Decomposition into choose, degree" in root.attempts
@@ -116,7 +116,7 @@ def test_decompose_writes_the_good_subproblems_and_reports_the_others(tmp_path):
     text = Workbench(root).decompose([bare, dict(bare, name="Bad"), {"name": "nodesc"}, "junk"], APPLY_DEG, "r")
     assert "Not written: Bad: the name must be lowercase" in text
     assert "Not written: nodesc: description: Field required" in text and "Not written: subproblem 4: an object" in text
-    assert "tiger/deg: written, with 0 examples" in text and "This node's code was not recorded" in text
+    assert "@tiger/deg: written, with 0 examples" in text and "This node's code was not recorded" in text
     assert [c.path.name for c in root.children] == ["deg"] and root.solution is None
     again = Workbench(root).decompose([dict(SUB, name="Bad")], "", "r")
     assert again.startswith("Nothing written") and "lowercase" in again
@@ -125,8 +125,8 @@ def test_decompose_writes_the_good_subproblems_and_reports_the_others(tmp_path):
 def test_a_decomposition_without_code_leaves_the_program_to_write(tmp_path):
     root = root_with_examples(tmp_path)
     text = Workbench(root).decompose([SUB], "", "degrees")
-    assert "tiger/deg: written, with 3 examples" in text and root.solution is None
-    assert 'write it (write), applying its subproblems (__apply_template__("tiger/deg", ...)' in text
+    assert "@tiger/deg: written, with 3 examples" in text and root.solution is None
+    assert 'write it (write), applying its subproblems (__apply_template__("@tiger/deg", ...)' in text
 
 
 def test_a_draft_that_does_not_run_is_no_reason_to_decompose(guess):
@@ -187,10 +187,10 @@ def test_a_split_saying_the_same_thing_twice_is_refused(tmp_path):
     assert "Not written: cols: it says what rows says, on the same interface" in said and "apply it twice" in said
     assert [c.path.name for c in node.children] == ["rows"]
     said = bench.decompose([dict(twice[1], name="again")], reason="r")
-    assert "again: it has the interface of tiger/rows, a subproblem already: if it says the same thing, apply" in said
-    one = '__apply_template__("tiger/third", (cycle, cycle)).\n'
+    assert "again: it has the interface of @tiger/rows, a subproblem already: if it says the same thing, apply" in said
+    one = '__apply_template__("@tiger/third", (cycle, cycle)).\n'
     said = bench.decompose([dict(TWO_PARTS[0], name="third")], code=one, reason="r")
-    assert "Not written: the program would be one call of tiger/third" in said.replace("code: ", "Not written: ")
+    assert "Not written: the program would be one call of @tiger/third" in said.replace("code: ", "Not written: ")
 
 
 def test_a_subproblem_is_one_program_until_a_draft_of_it_is_too_long(tmp_path):
@@ -209,8 +209,8 @@ def test_a_program_that_is_one_call_of_its_subproblem_is_refused(tmp_path):
     Workbench(root).decompose(TWO_PARTS, reason="r")
     (root.path / "sub" / "choose" / "solution.lp").write_text("{ cycle(X,Y) : edge(X,Y) }.\n")
     bench = Workbench(root)
-    one = '__apply_template__("tiger/choose", (cycle, cycle)).\n'
-    assert bench.write(one).startswith("Not written: the program would be one call of tiger/choose")
+    one = '__apply_template__("@tiger/choose", (cycle, cycle)).\n'
+    assert bench.write(one).startswith("Not written: the program would be one call of @tiger/choose")
     assert not bench.write(one + ":- node(X), not cycle(X,_).\n").startswith("Not written")
 
 
@@ -255,7 +255,7 @@ def test_a_subproblem_that_puts_the_other_parts_together_is_refused(guess):
             "input": ["node/1", "edge/2"], "output": ["cycle/2"]}
     found = Workbench(guess)._composing([line, main])
     assert len(found) == 1 and found[0].startswith("main: it uses line_check, another part of this split")
-    alone = dict(main, description="Guesses the cycle; tiger/line_check_rows is not a part.")
+    alone = dict(main, description="Guesses the cycle; @tiger/line_check_rows is not a part.")
     assert Workbench(guess)._composing([line, alone]) == []
 
 

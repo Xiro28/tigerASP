@@ -3,13 +3,13 @@ becomes a plain program.
 
 The template of a node is its solution.lp, wrapped:
 
-    __template__("tiger/<path>").
+    __template__("@tiger/<path>").
     __doc__("<title>").
     <its rules, the helper predicates made local (__name), #show removed>
     __end__.
 
 Its interface is the input and output predicates of its problem.md; the parent applies it with
-    __apply_template__("tiger/<path>", (template_predicate, parent_predicate), ...).
+    __apply_template__("@tiger/<path>", (template_predicate, parent_predicate), ...).
 The templates available to a node: dumbo-asp's ("@dumbo/..."), those of the shared library ("lib/<name>",
 tiger/library.py)
 and those of its descendants. Only the ones applied are defined, each after the templates it applies.
@@ -26,7 +26,7 @@ from dumbo_asp.primitives.programs import SymbolicProgram
 from dumbo_asp.primitives.templates import Template
 
 from tiger.asp import signature
-from tiger.node import Node
+from tiger.node import Node, current_names
 
 APPLY = "__apply_template__"
 
@@ -238,7 +238,7 @@ def definitions(node: Node, code: str) -> str:
 
 def expand(node: Node, code: str | None = None) -> str:
     """The plain program of node's solution (or of code): its template calls expanded."""
-    code = node.solution if code is None else code
+    code = node.solution if code is None else current_names(code)
     if code is None:
         raise ValueError(f"{node.path} has no solution")
     if APPLY not in code:
@@ -248,14 +248,28 @@ def expand(node: Node, code: str | None = None) -> str:
     try:
         program = Template.expand_program(SymbolicProgram.parse(defined + "\n" + code), prefix=prefix(node))
     except Exception as e:  # dumbo-asp: an unknown template, a wrong renaming, ...
-        raise ValueError(f"expanding the templates of {node.template_name}: {_short(e)}") from None
+        raise ValueError(f"expanding the templates of {node.template_name}: {_short(e)}{_meant(node, e)}") from None
     return "\n".join(str(r) for r in program) + "\n"
 
 
 def prefix(node: Node) -> str:
     """The prefix of the local names of node's expansion (tiger_line_runs for tiger/line/runs): the same program
     expands to the same text, and the expansions of different nodes have different local names."""
-    return re.sub(r"[^A-Za-z0-9_]", "_", node.template_name)
+    return re.sub(r"[^A-Za-z0-9_]", "_", node.template_name.lstrip("@"))
+
+
+UNKNOWN = re.compile(r"Unknown template: ([^.\n]+?)\. Error validating")
+
+
+def _meant(node: Node, error: Exception) -> str:
+    """For an unknown template whose name with @ is a template ("dumbo/x" for "@dumbo/x"): the name meant."""
+    found = UNKNOWN.search(str(error))
+    if not found or found.group(1).startswith("@"):
+        return ""
+    meant = "@" + found.group(1).strip()
+    if meant in set(all_names(node)):
+        return f'. Did you mean "{meant}"? Every template name starts with @'
+    return ""
 
 
 def _short(error: Exception) -> str:

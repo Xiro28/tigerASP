@@ -46,7 +46,7 @@ def outcome_lines(outcomes: list[checks.Outcome]) -> str:
 def describe(node: Node) -> str:
     """The node: problem, interface, parent, examples, subproblems, solution and its results, issues. tiger's
     findings (blame, stuck, untested constraints) come apart, as reminders (Workbench.notes)."""
-    name = node.template_name if node.template_name != "tiger" else f"{node.path.name} (the root of the tree)"
+    name = node.template_name if node.parent is not None else f"{node.path.name} (the root of the tree)"
     parts = [f"# Node {name}\n\nStatus now: {status_line(node)}\n\nInterface: {interface(node)}\n\n"
              f"{node.description.strip()}"]
     if spec.exists(node):

@@ -53,7 +53,7 @@ def test_siblings_are_solved_at_once_up_to_the_limit(tmp_path):
         active[0] -= 1
         return f"{node.template_name}: ok"
     said = Workbench(root, run_child=child, subagents=3).decompose(TWO_PARTS, reason="r")
-    assert peak[0] == 2 and said.index("tiger/choose: ok") < said.index("tiger/degree: ok")
+    assert peak[0] == 2 and said.index("@tiger/choose: ok") < said.index("@tiger/degree: ok")
 
 
 def test_a_buffered_display_shows_its_session_whole_when_it_ends(tmp_path):
@@ -81,7 +81,7 @@ class ByNode(Tools):
     def next_turn(self, messages, info):
         first = next(str(p.content) for m in messages if isinstance(m, ModelRequest) for p in m.parts
                      if isinstance(p, UserPromptPart))
-        name = next(k for k in self.by_node if f"# Node tiger/{k}" in first or (k == "root" and "the root" in first))
+        name = next(k for k in self.by_node if f"# Node @tiger/{k}" in first or (k == "root" and "the root" in first))
         self.offered.append([t.name for t in info.function_tools])
         self.who = getattr(self, "who", []) + [name]
         if not self.by_node[name]:
@@ -92,7 +92,7 @@ class ByNode(Tools):
 def test_a_session_solves_its_subproblems_at_once(tmp_path, monkeypatch):
     monkeypatch.setenv("TIGER_SUBAGENTS", "3")
     root = root_with_examples(tmp_path)
-    composed = ('__apply_template__("tiger/choose").\n__apply_template__("tiger/degree").\n'
+    composed = ('__apply_template__("@tiger/choose").\n__apply_template__("@tiger/degree").\n'
                 ':- cycle(X,X).\n')
     spec = {"vocabulary": [{"predicate": "node/1", "role": "input", "meaning": "node(N): a node"},
                            {"predicate": "edge/2", "role": "input", "meaning": "edge(X,Y): an edge"},
@@ -116,10 +116,10 @@ def test_a_session_solves_its_subproblems_at_once(tmp_path, monkeypatch):
     assert llm.results[0].startswith("Not split: specify first")
     assert report.ended == "done" and checks.status(root) == "solved"
     assert {c.node.path.name for c in report.children} == {"choose", "degree"}
-    outcome = next(r for r in llm.results if "tiger/choose: solved" in r)
-    assert "its report: cycle/2: any subset of the edges" in outcome and 'apply it: __apply_template__("tiger/choose"' in outcome
+    outcome = next(r for r in llm.results if "@tiger/choose: solved" in r)
+    assert "its report: cycle/2: any subset of the edges" in outcome and 'apply it: __apply_template__("@tiger/choose"' in outcome
     text = out.getvalue()
-    choose, degree = text.index("session on tiger/choose"), text.index("session on tiger/degree")
+    choose, degree = text.index("session on @tiger/choose"), text.index("session on @tiger/degree")
     first, second = sorted([choose, degree])
     assert text.index("╰ done", first) < second  # each session's block whole, not interleaved
 
@@ -209,7 +209,7 @@ def test_a_subproblem_saying_what_another_node_says_is_not_written(tmp_path):
     said = Workbench(root).decompose([{"name": "grid", "description": "Verify that a grid is a Latin square: each "
                                        "row and each column contains each value once.", "input": ["g/3"],
                                        "output": []}], reason="r")
-    assert "grid: it says what tiger/latin says already" in said and "apply that one" in said
+    assert "grid: it says what @tiger/latin says already" in said and "apply that one" in said
 
 
 def test_covers_are_read_leniently_and_a_requirement_of_another_node_is_pointed_at(tmp_path):
@@ -227,7 +227,7 @@ def test_covers_are_read_leniently_and_a_requirement_of_another_node_is_pointed_
     choose = next(c for c in root.children if c.path.name == "choose")
     said = Workbench(choose)._coverage([{"name": "again", "covers": ["R2: one in"]}], complete=False)
     assert "again: covers R2, which is no requirement of this node" in said[0]
-    assert "tiger/degree says R2 already" in said[0]
+    assert "@tiger/degree says R2 already" in said[0]
 
 
 def test_the_status_line_goes_back_to_the_parent_and_shows_sessions_beside_each_other(tmp_path):
@@ -241,7 +241,7 @@ def test_the_status_line_goes_back_to_the_parent_and_shows_sessions_beside_each_
     main.session(root, 0, "c")
     main.session(choose, 1, "c")
     main.turn(3, 10)
-    assert shown[-1] == "tiger/choose: turn 3"
+    assert shown[-1] == "@tiger/choose: turn 3"
     main.end(ended)
     main.turn(2, 10)
     assert shown[-1] == "r: turn 2"  # back on the parent
@@ -249,7 +249,7 @@ def test_the_status_line_goes_back_to_the_parent_and_shows_sessions_beside_each_
     a.session(choose, 1, "c")
     b.session(degree, 1, "c")
     a.turn(1, 10)
-    assert "r: turn 2" in shown[-1] and "tiger/choose: turn 1" in shown[-1] and "tiger/degree: session" in shown[-1]
+    assert "r: turn 2" in shown[-1] and "@tiger/choose: turn 1" in shown[-1] and "@tiger/degree: session" in shown[-1]
     a.end(ended)
     b.end(ended)
     assert shown[-1] == "r: turn 2"
@@ -300,8 +300,8 @@ def test_a_node_does_not_ask_again_what_a_subproblem_asks_already(tmp_path):
     choose = next(c for c in root.children if c.path.name == "choose")
     assert Workbench(choose).ask("example", "Is tri right?") == "Asked: the node waits for a human."
     said = Workbench(root).ask("part", "Can you confirm what choose asks?")
-    assert said.startswith("Not asked: tiger/choose asks a human already") and not tree.waiting(root)
-    assert [n.template_name for n in tree.all_waiting(root)] == ["tiger/choose"]
+    assert said.startswith("Not asked: @tiger/choose asks a human already") and not tree.waiting(root)
+    assert [n.template_name for n in tree.all_waiting(root)] == ["@tiger/choose"]
 
 
 def test_the_humans_answer_is_kept_for_the_later_sessions_of_the_node(tmp_path):
@@ -338,10 +338,10 @@ def test_twins_on_renamed_data_and_only_applicable_templates_are_pointed_to(tmp_
     mine = {"name": "runs", "description": "The runs of filled cells.", "input": ["filled/2"], "output": ["run/3"]}
     assert Workbench(b)._same_interfaces([mine]) == []
     said = Workbench(Node(root.path / "sub" / "a"))._same_interfaces([dict(mine, name="runs_again")])
-    assert len(said) == 1 and "tiger/a/runs" in said[0] and "call subproblem with its name" in said[0]
+    assert len(said) == 1 and "@tiger/a/runs" in said[0] and "call subproblem with its name" in said[0]
     # the program's own syntax error is not the templates'
-    assert checks.expansion_error('p :- q, not (r, s).\n__apply_template__("tiger/x").') .startswith("syntax error")
-    assert checks.expansion_error('p.\n__apply_template__("tiger/x").') == "template expansion"
+    assert checks.expansion_error('p :- q, not (r, s).\n__apply_template__("@tiger/x").') .startswith("syntax error")
+    assert checks.expansion_error('p.\n__apply_template__("@tiger/x").') == "template expansion"
 
 
 def test_a_terminal_is_seen_also_while_the_live_display_replaces_stdout(monkeypatch):
@@ -381,7 +381,7 @@ def test_auto_mode_answers_a_question_with_the_model_as_a_reviewer_of_the_whole_
     said = bench.ask("example", "May a node choose no edge?", "tri")
     assert said.startswith("The model (auto mode) answers: No: the text says") and not bench.ended
     assert "# The whole problem" in asked[0] and root.description.strip()[:20] in asked[0]  # not isolated
-    assert "May a node choose no edge?" in asked[0] and "The part that asks: tiger/choose" in asked[0]
+    assert "May a node choose no edge?" in asked[0] and "The part that asks: @tiger/choose" in asked[0]
     assert not tree.waiting(choose)
     assert "## Answer (by the model (auto mode))" in (choose.path / "answers.md").read_text()
     assert "No: the text says" in context.describe(choose)

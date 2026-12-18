@@ -146,7 +146,7 @@ SUB = {"name": "deg", "title": "Degrees", "description": "One in, one out.", "in
             "expect": {"contains": ["cycle(1,2). cycle(2,3). cycle(3,1)."], "models": 1}},
            {"name": "stuck", "input": "node(1..2). edge(1,2).", "expect": {"sat": False}},
            {"name": "pair", "input": "node(1..2). edge(1,2). edge(2,1).", "expect": {"models": 1}}]}
-APPLY_DEG = '__apply_template__("tiger/deg").\n:- cycle(X,X).\n'  # a node's program adds to its parts
+APPLY_DEG = '__apply_template__("@tiger/deg").\n:- cycle(X,X).\n'  # a node's program adds to its parts
 
 
 def root_with_examples(tmp_path) -> Node:
@@ -170,10 +170,10 @@ def test_decompose_writes_subproblems_and_solves_each_in_a_session_of_its_own(tm
     report = Session(llm, turns=5, decompose="auto").run(root)
     assert llm.results[0].startswith("Nothing written") and "lowercase" in llm.results[0]
     assert llm.results[1].startswith("The draft has 2 lines.") and "plan" not in llm.offered[2]
-    assert "tiger/deg: written, with 3 examples" in llm.results[3]
-    assert "tiger/deg: solved, after 2 turns (done): passes" in llm.results[3]
+    assert "@tiger/deg: written, with 3 examples" in llm.results[3]
+    assert "@tiger/deg: solved, after 2 turns (done): passes" in llm.results[3]
     assert "This node's program now passes 1 of 1 examples" in llm.results[3]
-    assert report.ended == "done" and [c.node.template_name for c in report.children] == ["tiger/deg"]
+    assert report.ended == "done" and [c.node.template_name for c in report.children] == ["@tiger/deg"]
     assert "subproblem" in llm.offered[-1] and "subproblem" not in llm.offered[0]
     deg = Node(root.path / "sub" / "deg")
     assert (deg.path / "examples" / "stuck.expect.yaml").read_text() == "sat: false\n"
@@ -184,7 +184,7 @@ def test_decompose_writes_subproblems_and_solves_each_in_a_session_of_its_own(tm
 def test_a_subproblem_proposed_with_its_code_starts_with_it_as_an_attempt(tmp_path):
     root = root_with_examples(tmp_path)
     text = Workbench(root).decompose([dict(SUB, code=GOOD)], APPLY_DEG, "r")
-    assert "tiger/deg: written, with 3 examples; its code passes 3 of 3 of them" in text
+    assert "@tiger/deg: written, with 3 examples; its code passes 3 of 3 of them" in text
     assert "now passes 1 of 1" in text and Node(root.path / "sub" / "deg").solution == GOOD
     assert "no program to split" in Workbench(root_with_examples(tmp_path / "x")).decompose([SUB], APPLY_DEG, "r",
                                                                                           split_program=True)
@@ -193,10 +193,10 @@ def test_a_subproblem_proposed_with_its_code_starts_with_it_as_an_attempt(tmp_pa
 def test_without_a_session_for_them_subproblems_wait(tmp_path):
     root = root_with_examples(tmp_path)
     text = Workbench(root).decompose([SUB], APPLY_DEG, "r")
-    assert "tiger/deg: to be solved in a session of its own." in text
+    assert "@tiger/deg: to be solved in a session of its own." in text
     assert "waits for subproblems that are not solved" in text
     assert context.status_line(root).startswith(
-        "the solution (attempt 1) applies subproblems not solved yet (tiger/deg): it cannot run until they are")
+        "the solution (attempt 1) applies subproblems not solved yet (@tiger/deg): it cannot run until they are")
 
 
 def test_a_session_solves_the_subproblems_not_solved_first(tmp_path):
@@ -224,7 +224,7 @@ def test_a_wrong_example_of_a_subproblem_is_left_out(tmp_path):
 
 def test_malformed_decompositions_are_reported():
     subs = [dict(SUB, name="x", input=["bad"]), dict(SUB, name="x", output=["Q/1"])]
-    assert splits.problems(None, {"subproblems": subs, "code": '__apply_template__("tiger/x").'}) == [
+    assert splits.problems(None, {"subproblems": subs, "code": '__apply_template__("@tiger/x").'}) == [
         "x: input: not a predicate signature (name/arity): 'bad'", "x: two subproblems with this name",
         "x: output: not a predicate signature (name/arity): 'Q/1'"]
 
@@ -235,17 +235,17 @@ def test_the_code_of_a_decomposition_is_checked(tmp_path):
 
     def problems(code):
         return splits.code_problems(root, {"subproblems": [latin], "code": code})
-    good = ('__apply_template__("tiger/latin", (given, first_clue), (value, first)).\n'
-            '__apply_template__("tiger/latin", (given, second_clue), (value, second)).\n'
+    good = ('__apply_template__("@tiger/latin", (given, first_clue), (value, first)).\n'
+            '__apply_template__("@tiger/latin", (given, second_clue), (value, second)).\n'
             'first_clue(R,C,A) :- clue(R,C,A,_).\nsecond_clue(R,C,B) :- clue(R,C,_,B).\n'
             'cell(R,C,A,B) :- first(R,C,A), second(R,C,B).\n')
     assert problems(good) == []
     assert problems("") == ["code: missing: the program of this node, applying the templates of the subproblems"]
-    assert problems('__apply_template__("tiger/latin", (cell, first)).') == [
-        'code: in "tiger/latin", (cell, first): cell is not an input or output of latin (given, size, value)']
-    assert problems('__apply_template__("tiger/square").') == [
-        'code: "tiger/square" is not a subproblem of this node (they are: "tiger/latin")',
-        'code: the subproblem latin is never applied (__apply_template__("tiger/latin", ...))']
+    assert problems('__apply_template__("@tiger/latin", (cell, first)).') == [
+        'code: in "@tiger/latin", (cell, first): cell is not an input or output of latin (given, size, value)']
+    assert problems('__apply_template__("@tiger/square").') == [
+        'code: "@tiger/square" is not a subproblem of this node (they are: "@tiger/latin")',
+        'code: the subproblem latin is never applied (__apply_template__("@tiger/latin", ...))']
 
 
 def test_a_decomposition_may_not_apply_a_hidden_template(tmp_path):
@@ -267,7 +267,7 @@ def test_a_subproblem_reads_the_parents_predicates_in_the_parents_format(tmp_pat
            "output": ["far/1"], "examples": [
                {"name": "list", "input": "size(1). size(2). edge(1,2).", "expect": {"all": ["far(2)."]}},
                {"name": "count", "input": "size(3). edge(1,2). edge(2,3).", "expect": {"all": ["far(3)."]}}]}
-    Workbench(root).decompose([sub], '__apply_template__("tiger/ecc").\n', "r")
+    Workbench(root).decompose([sub], '__apply_template__("@tiger/ecc").\n', "r")
     child = Node(root.path / "sub" / "ecc")
     assert "- `size(N)`: the nodes are `1..N`." in child.description and "- `edge(A,B)`: an edge." in child.description
 
@@ -276,7 +276,7 @@ def test_a_renamed_predicate_is_said_so_in_the_subproblems_text(tmp_path):
     root = init(tmp_path / "r", "R", ["link/2"], ["far/1"], "- `link(A,B)`: a link.\n")
     sub = {"name": "ecc", "title": "E", "description": "Farthest.", "input": ["edge/2"], "output": ["far/1"],
            "examples": [{"name": "one", "input": "edge(1,2).", "expect": {"all": ["far(2)."]}}]}
-    Workbench(root).decompose([sub], '__apply_template__("tiger/ecc", (edge, link)).\n', "r")
+    Workbench(root).decompose([sub], '__apply_template__("@tiger/ecc", (edge, link)).\n', "r")
     assert "- `link(A,B)`: a link. (here `edge`, the parent's `link`)" in Node(root.path / "sub" / "ecc").description
 
 
@@ -286,7 +286,7 @@ def test_a_subproblem_may_take_another_shape_through_a_derived_predicate_and_a_r
         (root.path / "examples" / f"{name}.in.lp").write_text(facts + "\n")
     sub = {"name": "last", "title": "L", "description": "The largest node.", "input": ["node/1"], "output": ["far/1"],
            "examples": [{"name": "two", "input": "node(0). node(1).", "expect": {"all": ["far(1)."]}}]}
-    code = 'item(I) :- size(N), I = 0..N-1.\n__apply_template__("tiger/last", (node, item)).\n'
+    code = 'item(I) :- size(N), I = 0..N-1.\n__apply_template__("@tiger/last", (node, item)).\n'
     assert splits.problems(root, {"subproblems": [sub], "code": code}) == []
     Workbench(root).decompose([sub], code, "r")
     child = Node(root.path / "sub" / "last")
@@ -306,7 +306,7 @@ def test_a_subproblem_may_come_with_a_few_examples_by_schema(guess):
 # extract: the Hamiltonian cycle written directly, with a connectivity check that looks only two steps ahead
 REACH = ("first(X) :- X = #min { Y : node(Y) }.\nreached(X) :- first(X).\nreached(Y) :- first(X), cycle(X,Y).\n"
          "reached(Z) :- first(X), cycle(X,Y), cycle(Y,Z).\n:- node(X), not reached(X).\n")
-SPLIT_CODE = '__apply_template__("tiger/degree").\n__apply_template__("tiger/reach").\n'
+SPLIT_CODE = '__apply_template__("@tiger/degree").\n__apply_template__("@tiger/reach").\n'
 
 
 def part(name, inputs, outputs, code, examples):
@@ -334,7 +334,7 @@ def test_a_stuck_node_gets_a_note_and_its_program_is_split_into_its_parts(stuck_
     bench.write(GOOD + REACH + "% again\n")
     assert "<system-reminder>\nThe last" in bench.submit("again")
     text = bench.decompose([DEGREE_PART, REACH_PART], SPLIT_CODE, "guess and check", split_program=True)
-    assert "tiger/reach: written, with 2 examples; its code passes 1 of 2 of them" in text and "wrong" in text
+    assert "@tiger/reach: written, with 2 examples; its code passes 1 of 2 of them" in text and "wrong" in text
     degree, reach = (Node(stuck_root.path / "sub" / n) for n in ("degree", "reach"))
     assert degree.solution == GOOD and attempts.current(degree).info["action"] == "extract"
     assert checks.status(degree) == "solved" and checks.status(reach) == "failing"  # the wrong part shows
@@ -432,9 +432,9 @@ def test_a_blamed_subproblem_gets_its_counterexample_through_the_subproblem_tool
     Workbench(root).decompose([SUB], APPLY_DEG, "r")
     seen = []
     bench = Workbench(root, run_child=lambda child, note: seen.append((child.path.name, note)) or "solved")
-    monkeypatch.setattr(examples, "write_counterexamples", lambda node: ["tiger/deg: example ce (tri of this node)"])
+    monkeypatch.setattr(examples, "write_counterexamples", lambda node: ["@tiger/deg: example ce (tri of this node)"])
     text = bench.call("subproblem", {"name": "deg", "note": "look at ce"})
-    assert text.startswith("Written into it: tiger/deg: example ce") and seen == [("deg", "look at ce")]
+    assert text.startswith("Written into it: @tiger/deg: example ce") and seen == [("deg", "look at ce")]
     assert "There is no subproblem 'x'" in bench.call("subproblem", {"name": "x"})
 
 

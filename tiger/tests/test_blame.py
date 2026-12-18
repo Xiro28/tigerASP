@@ -36,8 +36,8 @@ def test_a_subproblem_that_cannot_give_what_the_node_needs_is_blamed(tree):
 
 
 def test_a_node_whose_own_rules_are_wrong_is_blamed(tree):
-    tree.write_solution('__apply_template__("tiger/guess", (cycle, chosen)).\n'
-                        '__apply_template__("tiger/connected", (cycle, chosen)).\n')  # cycle/2 is never defined
+    tree.write_solution('__apply_template__("@tiger/guess", (cycle, chosen)).\n'
+                        '__apply_template__("@tiger/connected", (cycle, chosen)).\n')  # cycle/2 is never defined
     found = blame.blame(tree)
     assert found and all(f.verdict == "parent" for f in found) and all(f.counterexample is None for f in found)
 
@@ -55,10 +55,10 @@ def test_the_counterexample_step_writes_it_into_the_subproblem(tree):
     assert "Where the failure is" in context.blame_text(tree)
     assert "The tool `subproblem` writes what the node needs" in context.blame_text(tree)
     lines = examples.write_counterexamples(tree)
-    assert lines == ["tiger/connected: example from_parent_square (square of this node)"]
+    assert lines == ["@tiger/connected: example from_parent_square (square of this node)"]
     assert checks.status(connected) == "failing" and not tree_.settled(connected)
     assert examples.write_counterexamples(tree) == []  # written once
-    assert "## Counterexample from tiger" in connected.attempts
+    assert "## Counterexample from @tiger" in connected.attempts
 
 
 def test_blame_is_kept_with_the_attempt(tree):

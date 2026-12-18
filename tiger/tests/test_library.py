@@ -71,11 +71,11 @@ def test_step_shares_solved_and_reviewed_subproblems_once_per_attempt(shared, tr
     for child in tree.children:
         state.update(child, lambda s: s.reviewed.extend(range(1, 5)))  # their constraints were looked at
     lines = tree_.share(tree)
-    assert lines == ["shared tiger/connected as lib/connected", "shared tiger/guess as lib/guess"]
+    assert lines == ["shared @tiger/connected as lib/connected", "shared @tiger/guess as lib/guess"]
     assert tree_.share(tree) == []
     guess = Node(tree.path / "sub" / "guess")
     guess.write_solution(guess.solution + "% a new attempt\n:- cycle(X,X).\n")
     state.update(guess, lambda s: s.reviewed.extend(range(1, 5)))
-    assert tree_.share(tree) == ["shared tiger/guess as lib/guess"]  # replaced: the same node
+    assert tree_.share(tree) == ["shared @tiger/guess as lib/guess"]  # replaced: the same node
     assert ":- cycle(X,X)" in (shared / "guess" / "template.lp").read_text().replace("#false", "")
     assert sorted(p.name for p in shared.iterdir()) == ["connected", "guess"]

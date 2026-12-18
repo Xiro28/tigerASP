@@ -11,7 +11,7 @@
     holdout/                the same, never shown to the agent: checked by `tiger check` and `tiger test`, to see
                             whether a solution generalizes beyond the examples it was written for
     solution.lp         the current candidate encoding (optional); it may apply the templates of its subproblems,
-                        __apply_template__("tiger/<name>", ...), the ones of dumbo-asp ("@dumbo/...") and of the library
+                        __apply_template__("@tiger/<name>", ...), the ones of dumbo-asp ("@dumbo/...") and of the library
     attempts/NNN/       every code tried, with its results (tiger/attempts.py); solution.lp is the best one
     attempts.md         the log: one entry per attempt, decomposition, new examples (written by tiger)
     state.json          what tiger remembers about the node (tiger/state.py)
@@ -21,9 +21,10 @@
     sub/<name>/         a subproblem, with the same layout (its own sub/ for its subproblems)
 
 The root of a tree is the node that is not inside the sub/ folder of another node. A node's template is named after
-the names of the subproblems from the root: tiger/<name>/<name>.
+the names of the subproblems from the root: @tiger/<name>/<name>.
 """
 
+import re
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
@@ -99,7 +100,7 @@ class Node:
     @property
     def solution(self) -> str | None:
         file = self.path / SOLUTION
-        return file.read_text() if file.exists() else None
+        return current_names(file.read_text()) if file.exists() else None
 
     def write_solution(self, code: str) -> None:
         (self.path / SOLUTION).write_text(code if code.endswith("\n") else code + "\n")
@@ -162,13 +163,24 @@ class Node:
 
     @property
     def template_name(self) -> str:
-        """tiger/<name>/<name>/...: the names of the subproblems from the root (sub/ left out); the root is tiger."""
+        """@tiger/<name>/<name>/...: the names of the subproblems from the root (sub/ left out); the root is @tiger.
+        Every template name starts with @ (@dumbo/..., @tiger/...), so that none is written without it."""
         names = []
         node = self
         while (up := node.parent) is not None:
             names.append(node.path.name)
             node = up
-        return "/".join(["tiger", *reversed(names)])
+        return "/".join([ROOT_TEMPLATE, *reversed(names)])
+
+
+ROOT_TEMPLATE = "@tiger"  # the template name of a root; a subproblem's is @tiger/<name>/...
+OLD_NAMES = re.compile(r'(__(?:apply_)?template__\(\s*")tiger(?=[/"])')  # "tiger/...": the names before @tiger
+
+
+def current_names(code: str) -> str:
+    """code with the template names of a tree written before they started with @ ("tiger/x") as they are now
+    ("@tiger/x")."""
+    return OLD_NAMES.sub(r"\1@tiger", code)
 
 
 def init(path: Path, title: str, inputs: list[str], outputs: list[str], text: str = "") -> Node:

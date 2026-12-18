@@ -214,7 +214,7 @@ class Rich(Display):
 
     @staticmethod
     def name(node) -> str:
-        return node.template_name if node.template_name != "tiger" else node.path.name
+        return node.template_name if node.parent is not None else node.path.name
 
     @property
     def pad(self) -> str:
@@ -229,7 +229,7 @@ class Rich(Display):
         self.levels.append((node, time.monotonic()))
         how = {"": "session", "stopped": "session resumed", "chat ": "chat", "chat stopped": "chat resumed"}.get(
             went_on, "session")
-        where = self.name(node) + (" (the root)" if node.template_name == "tiger" else "")
+        where = self.name(node) + (" (the root)" if node.parent is None else "")
         self.print(Text(f"{self.pad}╭ {how} on {where}", style="bold")
                    + Text(f"  {conversation}", style="dim"))
         self._status(f"{self.name(node)}: the first turn")

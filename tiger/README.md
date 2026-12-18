@@ -23,7 +23,7 @@ examples/NAME.in.lp     input facts
 examples/NAME.expect.yaml   what the solution must do on them (below)
 holdout/                the same layout, never shown to the agent (below)
 solution.lp             current candidate; may apply templates:
-                            __apply_template__("tiger/<name>", (template_pred, my_pred), ...)
+                            __apply_template__("@tiger/<name>", (template_pred, my_pred), ...)
                             __apply_template__("@dumbo/<name>", ...)    dumbo-asp's
                             __apply_template__("lib/<name>", ...)       the shared library (TIGER_LIBRARY)
 attempts/NNN/           every code tried: solution.lp, result.json (each example), info.md (action, from, hint,
@@ -40,7 +40,8 @@ sub/<name>/             a subproblem, same layout (its own sub/ for its subprobl
 ```
 
 A subproblem's template is named after the subproblem names from the root, without `sub/`: `sub/a/sub/b` is
-`tiger/a/b`. The template of a node is its `solution.lp`, with every predicate outside its input/output made local (`__name`).
+`@tiger/a/b` (the root's is `@tiger`: every template name starts with `@`, as dumbo-asp's do, so that a name
+is not written without it; a tree written before, with `tiger/...`, is read as `@tiger/...`). The template of a node is its `solution.lp`, with every predicate outside its input/output made local (`__name`).
 Inside a template, map every predicate of an applied template explicitly, e.g.
 `(reach, reached)`. Otherwise the predicate it defines keeps its global name.
 
@@ -68,7 +69,7 @@ passed, and the four examples it added were right): rows and columns each get th
 side by side, and at that size the copies read as easily as the split. Splitting pays off only past what one
 encoding gets right; neither demo reaches that.
 
-`demo/hamiltonian` shows the mechanics on a small tree: the root applies `tiger/guess` and `tiger/connected` (in
+`demo/hamiltonian` shows the mechanics on a small tree: the root applies `@tiger/guess` and `@tiger/connected` (in
 `sub/guess`, `sub/connected`); the latter applies `@dumbo/reachable nodes`. The demo hides the templates that
 would be the whole connectivity check (`@dumbo/connected graph`, strongly connected components, simple paths), not
 reachability, a building block. As a decomposition it does not pay
@@ -80,8 +81,8 @@ problem, and the agent solved it with that one call (and the mappings), so the d
 squares and Sudoku. The agent must write the program: a guess of a pair per cell, the clues, the two Latin squares
 and the pairs used once (8 rules by hand).
 
-`demo/exams` optimizes: `tiger/schedule` (in `sub/schedule`) gives every exam a slot under the hard constraints, and
-`tiger/spread` (in `sub/spread`) has only a weak constraint, so its examples test a cost (`optimum`) and nothing
+`demo/exams` optimizes: `@tiger/schedule` (in `sub/schedule`) gives every exam a slot under the hard constraints, and
+`@tiger/spread` (in `sub/spread`) has only a weak constraint, so its examples test a cost (`optimum`) and nothing
 else. The examples of the root expect the optimal timetables (`optimum`, `all`, `models`, `cautious`, `rejects`
 with a timetable that is valid but not optimal), and `holdout/week` is a larger instance. Try
 `tiger status demo/exams`, `tiger check -r demo/exams`, `tiger expand demo/exams --show`.
@@ -213,6 +214,13 @@ solution in turn, and runs the examples again. A constraint whose removal no exa
 is not needed, or the examples are too weak to catch a solution without it. Only the solution's own statements are
 removed, not the rules of the templates it applies. The result is kept in `attempts/NNN/mutants.json`, and computed
 again only when the solution, the examples or the applied templates change.
+
+The two cases are told apart only by the text, so the warning names both ("the other rules imply it, or no example
+tests it"). In nono, of six such warnings, two were real gaps (a row or column with no clue: wrong answer sets
+without it on 3×3 inputs) and four were implied by the counting of runs (no input of 668 told them apart). The
+agent is told this in the reminder, with what a testing example looks like (sat false, all or models: a `rejects`
+of an output that other rules reject too tests nothing), and after `add_examples` whether the examples it wrote
+test the constraints it was told of: those tested now, and those that its new examples still pass without.
 
 ## Where the failure is (blame)
 

@@ -116,7 +116,7 @@ Traps:
 A template is a tested piece of ASP, applied with
     __apply_template__("NAME", (template_predicate, your_predicate), ...).
 The call copies its rules into the program, each template predicate renamed as mapped. NAME is "@dumbo/<name>"
-(dumbo-asp), "lib/<name>" (the shared library: solved in other problems) or "tiger/<path>" (a solved subproblem of
+(dumbo-asp), "lib/<name>" (the shared library: solved in other problems) or "@tiger/<path>" (a solved subproblem of
 this tree). The session prompt lists them; `find_templates` searches them with your words; `template` gives one's
 interface and an example call (you never need its rules); the skill `templates` shows how to map and reshape.
 - Apply a template when it does exactly a part of the node, as the text means it. When fitting it takes more

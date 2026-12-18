@@ -79,7 +79,7 @@ def init(path: PathArg, inputs: InputOpt = "", outputs: OutputOpt = "", title: T
 @app.command()
 def sub(path: PathArg, name: Annotated[str, typer.Argument(help="the name of the subproblem")],
         inputs: InputOpt = "", outputs: OutputOpt = "", title: TitleOpt = None):
-    """Create a subproblem of PATH, in PATH/sub/NAME (applied by PATH as the template tiger/.../NAME)."""
+    """Create a subproblem of PATH, in PATH/sub/NAME (applied by PATH as the template @tiger/.../NAME)."""
     node_at(path)
     create(path / SUB / name, inputs, outputs, title)
 
@@ -170,8 +170,8 @@ def check(path: PathArg = Path("."),
                 console.print(f"[{colour}]blame ({f.verdict})[/] {n.template_name}: {f.line()}", soft_wrap=True)
         if mutations and outcomes and all(o.ok or o.status == "skip" for o in outcomes):
             for c in mutants.untested_cached(n):
-                console.print(f"[yellow]warning[/] {n.template_name}: no example tests the constraint `{c}` "
-                              "(the examples pass also without it)", soft_wrap=True)
+                console.print(f"[yellow]warning[/] {n.template_name}: the examples pass also without the "
+                              f"constraint `{c}` (the other rules imply it, or no example tests it)", soft_wrap=True)
     raise typer.Exit(1 if failed else 0)
 
 
@@ -330,7 +330,7 @@ def list_templates(path: PathArg = Path("."),
 
 
 @app.command()
-def template(path: PathArg, name: Annotated[str, typer.Argument(help='"@dumbo/...", "lib/..." or "tiger/..."')]):
+def template(path: PathArg, name: Annotated[str, typer.Argument(help='"@dumbo/...", "lib/..." or "@tiger/..."')]):
     """The documentation of a template, as the agent's template tool gives it: what it does, the shape of each
     predicate, an example call."""
     from tiger import context

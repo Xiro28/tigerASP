@@ -134,3 +134,19 @@ def test_check_gives_the_results_of_the_draft(tmp_path):
     assert bench.check() == "The draft is empty: write it first."
     bench.write(GOOD)
     assert bench.check().startswith("All ")
+
+
+def test_examples_written_for_an_untested_constraint_are_told_whether_they_test_it(tmp_path):
+    from tiger.node import init
+    node = init(tmp_path / "pick", "Pick", ["node/1"], ["pick/1"])
+    (node.path / "examples" / "one.in.lp").write_text("node(1..2).\n")
+    (node.path / "examples" / "one.expect.yaml").write_text("contains:\n- pick(1).\n")
+    node.write_solution("{ pick(X) } :- node(X).\n:- pick(X), pick(Y), X < Y.\n:- pick(3).\n")
+    bench = Workbench(node)
+    told = "\n".join(bench.notes())
+    assert "#false :- pick(3)." in told and "the other rules imply it" in told and len(bench.untested_told) == 2
+    said = bench.add_examples([{"name": "three", "input": "node(3).", "expect": {"rejects": ["pick(3)."]}}], "r")
+    assert "Tested now (the solution without it fails an example): `#false :- pick(3).`" in said
+    assert "three passes also without it, so no example tests it yet" in said and "A rejects of an output" in said
+    said = bench.add_examples([{"name": "two", "input": "node(1..2).", "expect": {"models": 3}}], "r")
+    assert "Tested now" in said and "pass also without" not in said and bench.untested_told == []

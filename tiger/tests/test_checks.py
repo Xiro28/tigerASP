@@ -164,7 +164,7 @@ def test_costs_of_two_templates_add_up(tmp_path):
     for name in ("x", "y"):  # both penalize the tuple (1)
         sub = init(root.path / "sub" / name, name, ["a/1"], [])
         sub.write_solution(":~ a(X). [1@1,X]\n")
-    root.write_solution('a(1).\n__apply_template__("tiger/x").\n__apply_template__("tiger/y").\n')
+    root.write_solution('a(1).\n__apply_template__("@tiger/x").\n__apply_template__("@tiger/y").\n')
     example(root, optimum=2)
     assert outcome(root).ok, outcome(root).text()
 
@@ -180,25 +180,25 @@ def test_helpers_are_renamed_by_arity(tmp_path):
 def test_errors_name_the_subproblem(tmp_path):
     root = init(tmp_path / "r", "R", [], ["a/1"])
     init(root.path / "sub" / "broken", "B", [], ["a/1"]).write_solution("a(1) :-\n")
-    root.write_solution('__apply_template__("tiger/broken").\n')
+    root.write_solution('__apply_template__("@tiger/broken").\n')
     example(root, sat=True)
     o = outcome(root)
-    assert o.status == checks.ERROR and "tiger/broken" in o.reason
-    root.write_solution('__apply_template__("tiger/missing").\n')  # the broken one is not applied: not looked at
+    assert o.status == checks.ERROR and "@tiger/broken" in o.reason
+    root.write_solution('__apply_template__("@tiger/missing").\n')  # the broken one is not applied: not looked at
     o = outcome(root)
-    assert o.status == checks.ERROR and "expanding the templates of tiger" in o.reason
+    assert o.status == checks.ERROR and "expanding the templates of @tiger" in o.reason
     init(root.path / "sub" / "todo", "T", [], ["a/1"])
-    root.write_solution('__apply_template__("tiger/todo").\n')
-    assert "tiger/todo is applied, but it has no solution.lp yet" in outcome(root).reason
+    root.write_solution('__apply_template__("@tiger/todo").\n')
+    assert "@tiger/todo is applied, but it has no solution.lp yet" in outcome(root).reason
 
 
 def test_costs_of_each_application_add_up(tmp_path):
     root = init(tmp_path / "r", "R", ["p/1"], ["a/1"])
     init(root.path / "sub" / "x", "x", ["a/1"], []).write_solution(":~ a(X). [1@1,X]\n")
     pair = init(root.path / "sub" / "pair", "pair", ["a/1"], [])  # applies x twice
-    pair.write_solution('__apply_template__("tiger/x").\n__apply_template__("tiger/x").\n')
+    pair.write_solution('__apply_template__("@tiger/x").\n__apply_template__("@tiger/x").\n')
     root.write_solution('a(1).\n:~ a(X). [1@1,X]\n'  # its own, same tuple: once more
-                        '__apply_template__("tiger/x").\n__apply_template__("tiger/pair").\n')
+                        '__apply_template__("@tiger/x").\n__apply_template__("@tiger/pair").\n')
     example(root, optimum=4)
     assert outcome(root).ok, outcome(root).text()
 

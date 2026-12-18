@@ -76,6 +76,11 @@ SUB_MAX_RULES = 20  # the same for a subproblem (TIGER_SUB_MAX_RULES): it is one
 ELEMENTARY_STEPS = 3  # a part refined into more steps than this is a subproblem; into this many or fewer, rules here
 RULES_PER_STEP = 3  # the rules an elementary step takes, at most: the plan's budget of this node's own rules
 SUGGESTED = 2  # templates named for each part, at the first plan or decompose of a session
+TESTS_A_CONSTRAINT = (
+    "an example tests a constraint when the solution without it fails the example: usually sat false (the input "
+    "breaks only this rule of the text), or all / models (without it, the solution gives answer sets more). A "
+    "rejects of an output that other rules reject too tests nothing. When no input of the text tells them apart, "
+    "the other rules imply the constraint: leave it, no example is needed.")
 FLAT = 5  # changes of the draft in a row with no improvement, before decompose is suggested
 ASYNC_TOOLS = ("plan", "decompose", "subproblem")  # they may run a session on a subproblem
 NOT_TOOLS = ("call", "acall", "notes", "results", "offered", "toolset")
@@ -232,7 +237,7 @@ def _definitions(node: Node) -> list[dict]:
               defines, an example call.
               - Its rules are never needed: run it (draft false, with the call and a few facts) to see what it
               does with your mapping.""",
-              {"name": _string('"@dumbo/...", "lib/..." or "tiger/..."')}, ["name"]),
+              {"name": _string('"@dumbo/...", "lib/..." or "@tiger/..."')}, ["name"]),
         _tool("find_templates", """Search the templates (dumbo-asp's, the shared library's, this tree's) with your own
               words: the best matches, with what each does.
               - One part at a time, in words of what it computes or checks: "no cycle among the chosen edges",
@@ -427,6 +432,7 @@ class Workbench:
     ending: str = ""  # the reason given with it (done), or the question (ask)
     used: dict = field(default_factory=dict)
     suggested: bool = False  # the templates matching the parts were named (once a session)
+    untested_told: list = field(default_factory=list)  # the constraints no example tests, as the session was told
     tried: list = field(default_factory=list)  # the attempts recorded
     created: list = field(default_factory=list)  # the subproblems written
     skills_given: set = field(default_factory=set)  # the skills the session has had (asked or pushed): pushed once
@@ -748,10 +754,11 @@ class Workbench:
         if tree.solved(self.node):
             if untested := mutants.untested_cached(self.node):
                 seen.add(skills.UNTESTED)
+                self.untested_told = list(untested)
                 found.append("The solution passes all the examples also without any one of these constraints: "
-                             "either it is not needed, or no example tests it (one that only it rejects would). Add "
-                             "such an example only if the text requires the constraint:\n"
-                             + "\n".join(f"- `{c}`" for c in untested))
+                             "either the other rules imply it, or no example tests it. Add an example only if the "
+                             "text requires the constraint, on an input where only it decides: " + TESTS_A_CONSTRAINT
+                             + "\n" + "\n".join(f"- `{c}`" for c in untested))
             if missing := spec.untagged(self.node):
                 found.append("No rule is tagged with " + ", ".join(missing) + " of the requirements: tag the rules "
                              "that say each (`% R2: ...`), or write the ones missing; done is refused until then.")
@@ -795,7 +802,30 @@ class Workbench:
         elif self.node.solution is not None:
             outcomes = checks.check_all(self.node)
             lines.append(f"The solution passes {sum(o.ok for o in outcomes)} of {len(outcomes)} examples now.")
+        if written and (said := self._tests_now([n for n in names if n in self.written])):
+            lines.append(said)
         return "\n".join(lines)
+
+    def _tests_now(self, names: list[str]) -> str:
+        """Whether the examples just written test the constraints the session was told no example tests: those
+        still untested are named, with what an example that tests one looks like."""
+        told = self.untested_told
+        if not told or not names or not tree.solved(self.node):
+            return ""
+        now = mutants.untested_cached(self.node)
+        still = [c for c in told if c in now]
+        tested = [c for c in told if c not in now]
+        self.untested_told = still
+        said = []
+        if tested:
+            said.append("Tested now (the solution without it fails an example): "
+                        + ", ".join(f"`{c}`" for c in tested) + ".")
+        if still:
+            said.append(f"{', '.join(names)} pass{'es' if len(names) == 1 else ''} also without "
+                        + ("it" if len(still) == 1 else "each of these") + ", so no example tests "
+                        + ("it" if len(still) == 1 else "them") + " yet: " + TESTS_A_CONSTRAINT
+                        + "\n" + "\n".join(f"- `{c}`" for c in still))
+        return "\n".join(said)
 
     def specify(self, vocabulary: list | None = None, requirements: list | None = None, objective: str = "",
                 readings: list | None = None) -> str:

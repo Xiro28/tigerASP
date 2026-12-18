@@ -54,9 +54,9 @@ def test_check(demo):
     assert "3/3" in out and "holdout 1/1" in out and "connected" in out
     (demo / "solution.lp").write_text("#show cycle/2.\n")  # nothing applied: everything fails
     assert "fail" in run("check", demo, "--no-mutations", code=1)
-    (demo / "solution.lp").write_text('__apply_template__("tiger/guess").\n__apply_template__("tiger/connected").\n'
+    (demo / "solution.lp").write_text('__apply_template__("@tiger/guess").\n__apply_template__("@tiger/connected").\n'
                                       ":- cycle(X,Y).\n#show cycle/2.\n")  # subproblems applied, and a failure: blame
-    assert "blame (parent) tiger: square" in run("check", demo, "--no-mutations", code=1)
+    assert "blame (parent) @tiger: square" in run("check", demo, "--no-mutations", code=1)
 
 
 def test_attempts_restore(demo):
@@ -78,24 +78,24 @@ def test_expand_is_plain_asp_for_clingo(demo, tmp_path):
     control.ground([("base", [])])
     with control.solve(yield_=True) as models:
         assert len(list(models)) == 2
-    (demo / "solution.lp").write_text('__apply_template__("tiger/nothing").\n')
+    (demo / "solution.lp").write_text('__apply_template__("@tiger/nothing").\n')
     run("expand", demo, code=1)
 
 
 def test_solution_comes_after_the_templates_it_applies(demo):
     code = run("solution", demo)
     assert code.rstrip().endswith((demo / "solution.lp").read_text().rstrip())
-    assert '__template__("tiger/guess")' in code and code.index("__template__") < code.index("__apply_template__")
+    assert '__template__("@tiger/guess")' in code and code.index("__template__") < code.index("__apply_template__")
     assert run("solution", demo, "--template").rstrip().endswith("__end__.")
-    (demo / "solution.lp").write_text('__apply_template__("tiger/nothing").\n')
-    assert run("solution", demo) == '__apply_template__("tiger/nothing").\n'
+    (demo / "solution.lp").write_text('__apply_template__("@tiger/nothing").\n')
+    assert run("solution", demo) == '__apply_template__("@tiger/nothing").\n'
     (demo / "sub" / "guess" / "solution.lp").unlink()
-    (demo / "solution.lp").write_text('__apply_template__("tiger/guess").\n')
+    (demo / "solution.lp").write_text('__apply_template__("@tiger/guess").\n')
     run("solution", demo, code=1)
 
 
 def test_templates(demo):
-    assert "tiger/guess" in run("templates", demo, "--search", "guess")
+    assert "@tiger/guess" in run("templates", demo, "--search", "guess")
 
 
 def test_test_runs_pytest_with_the_plugin(demo, monkeypatch):
@@ -141,13 +141,13 @@ def test_solve(demo, scripted):
     (guess / "solution.lp").unlink()
     scripted.turns = [[("write", {"program": "cycle(X,Y) :- edge(X,Y)."})], [("read", {})]]
     out = run("solve", guess, "--turns", "2")
-    assert "tiger/guess turns" in out and "write 1, read 1" in out
+    assert "@tiger/guess turns" in out and "write 1, read 1" in out
     scripted.turns = [[("write", {"program": GOOD})], [("done", {"reason": "passes"})]]
     out = run("solve", guess, "--hint", "keep it short")
-    assert "tiger/guess done" in out and "2/2 passed" in out
+    assert "@tiger/guess done" in out and "2/2 passed" in out
     assert "solve: " not in out and "keep it short" in scripted.questions[-1]
     scripted.turns = []  # an answer that does not come: the session ends with the error
-    assert "tiger/guess error" in run("solve", guess, "--hint", "again")
+    assert "@tiger/guess error" in run("solve", guess, "--hint", "again")
 
 
 def test_solve_resume(demo, scripted):
@@ -159,7 +159,7 @@ def test_solve_resume(demo, scripted):
     run("solve", guess, "--turns", "1")  # ends with its turns: it may go on
     scripted.turns = [[("edit", {"old_text": "cycle(X,Y) :- edge(X,Y).", "new_text": GOOD.strip()})], [("done", {"reason": "passes"})]]
     out = run("solve", guess, "--resume")
-    assert "resuming conversations/002-session.yaml" in out and "tiger/guess done" in out
+    assert "resuming conversations/002-session.yaml" in out and "@tiger/guess done" in out
     assert "This session was stopped, and goes on now" in scripted.questions[-1]
     assert "nothing to resume" in run("solve", guess, "--resume")
 
@@ -183,7 +183,7 @@ def test_status_of_a_node_with_no_attempts(tmp_path):
 def test_check_warns_about_untested_constraints(demo):
     guess = demo / "sub" / "guess"
     (guess / "solution.lp").write_text((guess / "solution.lp").read_text() + ":- cycle(X,X).\n")
-    assert "no example tests the constraint `#false :- cycle(X,X).`" in run("check", guess)
+    assert "the examples pass also without the constraint `#false :- cycle(X,X).`" in run("check", guess)
 
 
 def test_expand_is_highlighted_on_a_terminal(demo, monkeypatch):
@@ -240,7 +240,7 @@ def test_solve_stops_at_a_question_and_a_hint_answers_it(demo, scripted):
     assert "waiting for a human" in out and "Which edges?" in out and "waits for a human (question.md)" in out
     scripted.turns = [[("write", {"program": "#show cycle/2."})]]
     out = run("solve", demo, "--hint", "every edge is given", "--turns", "1")
-    assert "answered the question of tiger/guess with the hint" in out and not (guess / "question.md").exists()
+    assert "answered the question of @tiger/guess with the hint" in out and not (guess / "question.md").exists()
     assert "## Question answered: hint: every edge is given" in (guess / "attempts.md").read_text()
 
 

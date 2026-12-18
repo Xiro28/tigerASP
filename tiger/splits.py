@@ -10,7 +10,7 @@ from pathlib import Path
 from tiger import asp, checks, examples, spec, templates
 from tiger.examples import NAME
 from tiger.checks import clean_code
-from tiger.node import SUB, Node, init
+from tiger.node import ROOT_TEMPLATE, SUB, Node, init
 
 
 def problems(node: Node, answer: dict, extract: bool = False) -> list[str]:
@@ -168,7 +168,7 @@ def code_problems(node: Node, answer: dict) -> list[str]:
             except ValueError:
                 pass  # reported with the subproblem
         interfaces.setdefault(str(sub.get("name", "")), names)
-    prefix = f"{node.template_name}/" if node is not None else "tiger/"
+    prefix = f"{node.template_name}/" if node is not None else f"{ROOT_TEMPLATE}/"
     problems, applied = [], set()
     for name, pairs in found:
         if name is None:
@@ -177,7 +177,7 @@ def code_problems(node: Node, answer: dict) -> list[str]:
         if node is not None and templates.is_hidden(node, name):
             problems.append(f"code: {templates.hidden_error(name)}")
             continue
-        if name.startswith("@") or name.startswith("lib/"):
+        if (name.startswith("@") and not name.startswith(f"{ROOT_TEMPLATE}/")) or name.startswith("lib/"):
             continue  # a template of dumbo-asp or of the library
         sub = name[len(prefix):] if name.startswith(prefix) else None
         if sub not in interfaces:

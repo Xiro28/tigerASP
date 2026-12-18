@@ -40,7 +40,7 @@ def test_solution(tmp_path):
     assert "defines p/1, an input" in errors
     assert "q/1 is used but never defined" in warnings and "the output b/1 is never defined" in warnings
     init(n.path / "sub" / "s", "S", ["p/1"], ["a/1"])
-    assert "the subproblem tiger/s is not applied" in texts(n, WARNING)
+    assert "the subproblem @tiger/s is not applied" in texts(n, WARNING)
     n.write_solution("a(X) :- p(X)\n")
     assert "syntax error" in texts(n, ERROR)
 
@@ -53,7 +53,7 @@ def test_choice_conditions_are_not_definitions(tmp_path):
 
 def test_unmapped_output_of_an_applied_template(tmp_path):
     root = init(tmp_path / "r", "R", ["node/1", "cycle/2"], [])
-    root.write_solution('__apply_template__("tiger/c").\n')
+    root.write_solution('__apply_template__("@tiger/c").\n')
     c = init(root.path / "sub" / "c", "C", ["node/1", "cycle/2"], [])
     c.write_solution('first(X) :- X = #min { Y : node(Y) }.\n'
                      '__apply_template__("@dumbo/reachable nodes", (start, first), (link, cycle)).\n'
@@ -92,7 +92,7 @@ def test_a_predicate_never_defined_breaks_the_template(tmp_path):
 
 def test_size_and_long_programs(tmp_path):
     from tiger import lint as linting
-    code = '% a comment\n__apply_template__("tiger/x", (a, b)).\nb(X) :- p(X).\n:- b(1).\n:~ b(X). [1,X]\n#show b/1.\n'
+    code = '% a comment\n__apply_template__("@tiger/x", (a, b)).\nb(X) :- p(X).\n:- b(1).\n:~ b(X). [1,X]\n#show b/1.\n'
     assert linting.size(code) == (3, 1, 2)  # b, p; not the comment, #show, nor the call
     n = init(tmp_path / "n", "N", ["p/1"], ["a/1"])
     n.write_solution("".join(f"a({i}) :- p({i}).\n" for i in range(linting.LONG + 1)))
