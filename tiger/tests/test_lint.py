@@ -99,3 +99,35 @@ def test_size_and_long_programs(tmp_path):
     assert f"{linting.LONG + 1} rules: long to read at once" in texts(n, WARNING)
     n.write_solution("a(X) :- p(X).\n")
     assert "long to read" not in texts(n, WARNING)
+
+
+
+def test_rules_commented_out_are_found_and_those_left_out_for_now_told_apart():
+    code = """% R3: each run matches its clue
+:- clue(L,N,K), run(L,N,S,E), E-S+1 != K.
+% Every clue should correspond to a run - TEMPORARILY REMOVED TO DEBUG
+% :- clue(L, N, _), not run_num(L, N, _, _).
+
+% an old way
+% p(X) :-
+%     q(X).
+% A run starts where a filled cell follows an empty one.
+% Write the guess as {filled(R,C)} :- row(R), col(C). in the parent
+"""
+    from tiger.lint import commented_rules
+    assert commented_rules(code) == [(":- clue(L, N, _), not run_num(L, N, _, _).", True), ("p(X) :- q(X).", False)]
+
+
+def test_a_subproblem_whose_outputs_the_program_never_reads_is_an_error(tmp_path):
+    # in nono, a check of runs output line_ok/1 and the root never read it: every grid was an answer
+    from tiger import lint
+    from tiger.node import Node, init
+    root = init(tmp_path / "p", "p", ["item/1"], ["pick/1"], "Pick the good items.")
+    child = init(root.path / "sub" / "check", "check", ["thing/1"], ["ok/1"], "The good things.")
+    child.write_solution("ok(X) :- thing(X), X > 1.\n")
+    root.write_solution('{ pick(X) } :- item(X).\n__apply_template__("@tiger/check", (thing, pick), (ok, good)).\n')
+    said = [i for i in lint.lint(Node(root.path)) if "never reads" in i.text]
+    assert len(said) == 1 and said[0].level == lint.ERROR and "@tiger/check computes ok/1 (here good/1)" in said[0].text
+    root.write_solution('{ pick(X) } :- item(X).\n__apply_template__("@tiger/check", (thing, pick), (ok, good)).\n'
+                        ':- pick(X), not good(X).\n')
+    assert not [i for i in lint.lint(Node(root.path)) if "never reads" in i.text]

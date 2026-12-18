@@ -1,0 +1,2 @@
+output: [assign/3]
+hide_templates: ["@dumbo/*Latin*", "@dumbo/Sudoku"]  # latin_diagonal, written without the templates that are the whole problem

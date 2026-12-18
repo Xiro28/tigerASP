@@ -16,8 +16,9 @@ PIGEONS = ("{ in(P,H) : hole(H) } = 1 :- pigeon(P).\n:- hole(H), #count { P : in
 
 def test_the_skills_are_listed_with_their_descriptions():
     found = skills.available()
-    assert set(found) == {"choices", "debugging", "examples", "grids", "grounding", "optimization", "planning",
-                          "reachability", "templates"}
+    assert set(found) == {"choices", "debugging", "decomposition", "examples", "grids", "grounding", "optimization",
+                          "planning", "reachability", "templates"}
+    assert "- decomposition:" in skills.listing() and "- decomposition:" not in skills.listing(without=("decomposition",))
     assert all(s.description and s.text and not s.text.startswith("---") for s in found.values())
     assert {s.push for s in found.values()} == {"", *skills.WHY}  # every symptom has a skill
     listing = skills.listing()
@@ -49,7 +50,9 @@ def test_a_timeout_gives_the_grounding_skill_once(tmp_path):
     first = bench.write(PIGEONS)
     assert "many: timeout" in first and "An example timed out: the skill `grounding` applies." in first
     assert "# Grounding and search" in first and "<system-reminder>" in first
-    assert "grounding" not in bench.edit("out(P)", "out(P)")  # once a session
+    again = bench.edit("out(P)", "out(P)")
+    assert "the skill `grounding`" not in again and "# Grounding and search" not in again  # once a session
+    assert "grounding ended in" in again  # what timed out: the search
     other = Workbench(Node(node.path))
     other.skill("grounding")  # asked for: not given again
     assert "the skill `grounding`" not in other.write(PIGEONS)

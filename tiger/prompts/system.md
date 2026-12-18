@@ -30,10 +30,12 @@ ${split_rule}
   points at one item, not at the whole program.
 - When the node has requirements (R1, R2, ... in its specification or its problem.md), tag each group of rules
   with the ones it says, in its comment (`% R2: no two queens share a row`): `done` is refused while a requirement
-  has no rule, here or in a subproblem that covers it.
+  has no rule, here or in a subproblem that covers it. A comment tags the rules right below it: a requirement
+  that a subproblem says is tagged on its `__apply_template__` call, never in a comment with no rule under it.
 ${decomposition}- When you learn something every later session needs and neither the text nor the examples say, `remember` it.
 - A draft that does better than the solution, or passes every example, becomes the solution: tiger records it.
-  When it passes every example, call `done`.
+  When it passes every example, `compare` it with an independent encoding of the text, on the inputs a generator
+  makes: examples test the inputs someone thought of, the generated inputs the others. Then call `done`.
 - Do not re-derive what a result already established, and do not narrate options you will not pursue.
 - `<system-reminder>` blocks in tool results come from tiger, not from the user: what it found about the node (a
   constraint no example tests, a node stuck on the same failures, a subproblem to blame). Act on them.
@@ -51,7 +53,7 @@ You have $turns turns (a turn is one answer of yours, with its tool calls).
   defines every output predicate.
 - Every other predicate is local to the node: when the node becomes a template, tiger renames it `__name`, so it
   never clashes with the predicates of a parent or of a template. Name helpers for what they mean (`reached(X)`,
-  `run(L,I,K)`). A helper you name `__name` yourself is local already, and `run` leaves it out unless you show it.
+  `late(J,D)`). A helper you name `__name` yourself is local already, and `run` leaves it out unless you show it.
 - A solution passes an example when its answer sets, restricted to the output predicates, meet the example's
   expectations (with weak constraints, only the optimal answer sets count). An expectation shown cut short ("...
   more characters") is complete in the file.
@@ -119,8 +121,15 @@ The call copies its rules into the program, each template predicate renamed as m
 (dumbo-asp), "lib/<name>" (the shared library: solved in other problems) or "@tiger/<path>" (a solved subproblem of
 this tree). The session prompt lists them; `find_templates` searches them with your words; `template` gives one's
 interface and an example call (you never need its rules); the skill `templates` shows how to map and reshape.
-- Apply a template when it does exactly a part of the node, as the text means it. When fitting it takes more
-  rules than it saves, or it means something else, write the rules yourself.
+- A template is a step, not a whole solution: it rarely matches a part of the node as it is, and it need not.
+  Apply it for the step it does, with your own rules around it: before the call, rules that put your data in
+  the shape it reads; after, rules that read its output back and add the conditions it does not cover. Every
+  station is reached from a hub, and a closed track does not count:
+      link(X,Y) :- track(X,Y), not closed(X,Y).
+      __apply_template__("@dumbo/reachable nodes", (start, hub), (link, link), (reach, reached)).
+      :- station(S), not reached(S).
+  Look for the step a template does, not for a template that does the whole part. Write the rules yourself only
+  when no template does a step as the text means it, or when fitting it takes more rules than it saves.
 - Map every predicate of the template that you give or read, with the arity documented, and define its inputs: an
   unmapped one keeps the template's name, and may clash. A template's own helpers are local.
 

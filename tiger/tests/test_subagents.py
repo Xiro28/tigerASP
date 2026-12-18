@@ -19,7 +19,7 @@ from tiger.tools import Workbench
 CHOOSE = "% the guess\n{ cycle(X,Y) : edge(X,Y) }.\n"
 DEGREE = ":- node(Y), #count { X : cycle(X,Y) } != 1.\n:- node(X), #count { Y : cycle(X,Y) } != 1.\n"
 EXAMPLES = {"choose": [{"name": "tri", "input": "node(1..3). edge(1,2). edge(2,3). edge(3,1).",
-                        "expect": {"contains": ["cycle(1,2). cycle(2,3). cycle(3,1)."]}}],
+                        "expect": {"contains": ["cycle(1,2). cycle(2,3). cycle(3,1)."], "never": "cycle(1,3)."}}],
             "degree": [{"name": "ok", "input": "node(1..2). cycle(1,2). cycle(2,1).", "expect": {"sat": True}},
                        {"name": "bad", "input": "node(1..2). cycle(1,2).", "expect": {"sat": False}}]}
 
@@ -102,7 +102,7 @@ def test_a_session_solves_its_subproblems_at_once(tmp_path, monkeypatch):
     parts = [dict(TWO_PARTS[0], covers=["R1"]), dict(TWO_PARTS[1], covers=["R2"])]
     composed = "% R1, R2: the guess and its check\n" + composed
     llm = ByNode(
-        root=[[("decompose", {"subproblems": parts, "reason": "r"})], [("specify", spec)],
+        root=[[("specify", spec)],
               [("decompose", {"subproblems": parts, "reason": "a guess and a check"})],
               [("write", {"program": composed})], [("done", {"reason": "it applies both"})]],
         choose=[[("add_examples", {"examples": EXAMPLES["choose"], "reason": "r"}), ("write", {"program": CHOOSE})],
@@ -113,7 +113,7 @@ def test_a_session_solves_its_subproblems_at_once(tmp_path, monkeypatch):
                 [("done", {"reason": "the counts"})]])
     out = io.StringIO()
     report = Session(llm, Rich(Console(file=out, width=120)), turns=6, depth=1, decompose="auto").run(root)
-    assert llm.results[0].startswith("Not split: specify first")
+    assert llm.results[0].startswith("Written to spec.md")
     assert report.ended == "done" and checks.status(root) == "solved"
     assert {c.node.path.name for c in report.children} == {"choose", "degree"}
     outcome = next(r for r in llm.results if "@tiger/choose: solved" in r)
@@ -372,9 +372,12 @@ def test_auto_mode_answers_a_question_with_the_model_as_a_reviewer_of_the_whole_
         async def turn(self, agent, conversation, text, deps, progress=None, answered=None):
             asked.append(text)
             conversation.messages.append(ModelResponse(parts=[TextPart("No: the text says every node has one edge.")]))
+
+        def fresh(self):
+            return self
     session = Session(None, auto=True)
     session.llm = Model()
-    session.agent = lambda system, tools=True: None
+    session.agent = lambda system, tools=True, llm=None: None
     assert session.auto and session.human == session.auto_answer
     bench = Workbench(choose)
     bench.human, bench.answerer = session.human, "the model (auto mode)"
@@ -385,6 +388,32 @@ def test_auto_mode_answers_a_question_with_the_model_as_a_reviewer_of_the_whole_
     assert not tree.waiting(choose)
     assert "## Answer (by the model (auto mode))" in (choose.path / "answers.md").read_text()
     assert "No: the text says" in context.describe(choose)
+
+
+def test_auto_mode_answers_from_within_a_session_whose_loop_holds_the_connections(tmp_path):
+    """The ask tool runs while the session's event loop runs: the reviewer answers on a thread with a loop of its
+    own, and a model's HTTP connections belong to the loop that used it first ("bound to a different event loop")."""
+    from functools import cached_property
+    from tiger.llm import Conversation
+
+    class Bound(Tools):
+        @cached_property
+        def model(self):
+            self.loop = asyncio.get_running_loop()
+            return super().model
+
+        async def _stream(self, messages, info):
+            assert asyncio.get_running_loop() is self.loop, "bound to a different event loop"
+            async for piece in super()._stream(messages, info):
+                yield piece
+    root = root_with_examples(tmp_path)
+    llm = Bound("hi", "Yes: the text says so.")
+    session = Session(llm, auto=True)
+
+    async def in_a_session():
+        await llm.turn(session.agent("s", tools=False), Conversation(system="s"), "hi", None)  # the session's loop
+        return session.auto_answer(root, "Is it so?")
+    assert asyncio.run(in_a_session()) == "Yes: the text says so."
 
 
 def test_a_contains_item_that_is_part_of_an_answer_set_says_an_output_is_a_whole_one(tmp_path):
@@ -399,19 +428,85 @@ def test_a_contains_item_that_is_part_of_an_answer_set_says_an_output_is_a_whole
     assert checks.check_all(node)[0].ok
 
 
-def test_a_subproblem_has_a_larger_cap_on_its_own_rules_than_the_root(tmp_path, monkeypatch):
-    from tiger import tools
-    from tiger.session import Session
+def test_a_subproblem_no_program_applies_is_set_aside_at_done_and_taken_back_when_applied(tmp_path):
+    from tiger import context, lint, state, templates, tree
     root = root_with_examples(tmp_path)
     Workbench(root).decompose(TWO_PARTS, reason="r")
-    caps = {}
-    original = tools.Workbench.write
+    choose, degree = (next(c for c in root.children if c.path.name == n) for n in ("choose", "degree"))
+    choose.write_solution(CHOOSE)
+    degree.write_solution(DEGREE)
+    root.write_solution('__apply_template__("@tiger/choose", (node, node), (edge, edge), (cycle, cycle)).\n' + DEGREE)
+    said = Workbench(root)._set_aside()
+    assert "Set aside, as no program applies it: degree" in said and state.unused(degree) and not state.unused(choose)
+    assert tree.in_use(root) == [choose] and "Set aside (not applied): degree" in root.attempts
+    assert "@tiger/degree" not in dict(templates.available(root)) and "@tiger/choose" in dict(templates.available(root))
+    assert not [i for i in lint.lint(root) if "not applied" in i.text]
+    assert "(1 set aside, not applied)" in context.status_line(root)
+    assert "### degree (set aside" in context.describe(root)
+    assert Workbench(root)._set_aside() == ""  # said once
+    root.write_solution(root.solution + '__apply_template__("@tiger/degree", (node, node), (cycle, cycle)).\n')
+    assert not state.unused(degree) and tree.in_use(root) == [choose, degree]  # applied again (restore): back
 
-    def spy(self, program="", reason=""):
-        caps[self.node.path.name] = self.max_rules
-        return original(self, program, reason)
-    monkeypatch.setattr(tools.Workbench, "write", spy)
-    llm = Tools([("write", {"program": "a."})], [("write", {"program": "a."})], "stop", "stop", "stop")
-    Session(llm, turns=1).run(Node(root.path / "sub" / "choose"))
-    assert caps.get("choose") == tools.SUB_MAX_RULES == 20
-    assert Workbench(root).max_rules == tools.MAX_RULES == 8
+
+def test_a_split_kept_aside_keeps_its_subproblems(tmp_path):
+    from tiger import attempts, state, tree
+    root = root_with_examples(tmp_path)
+    Workbench(root).decompose(TWO_PARTS, reason="r")
+    split = ('__apply_template__("@tiger/choose", (node, node), (edge, edge), (cycle, cycle)).\n'
+             '__apply_template__("@tiger/degree", (node, node), (cycle, cycle)).\n')
+    attempts.record(root, split, "decompose")
+    attempts.record(root, "{ cycle(X,Y) : edge(X,Y) } = 1 :- node(X).\n:- node(Y), #count { X : cycle(X,Y) } != 1.\n",
+                    "draft")
+    assert tree.split_aside(root) is not None
+    assert tree.set_aside(root) == [] and not any(state.unused(c) for c in root.children)
+
+
+def test_done_writes_what_tiger_checked_after_the_models_report(tmp_path):
+    root = root_with_examples(tmp_path)
+    Workbench(root).decompose([dict(p, examples=EXAMPLES[p["name"]]) for p in TWO_PARTS], reason="r")
+    degree = next(c for c in root.children if c.path.name == "degree")
+    degree.write_solution(DEGREE + ":- cycle(X,X).\n")  # implied: no example tells it
+    said = Workbench(degree).done("passes", report="Every node: one edge in, one out. Every constraint is needed.")
+    assert said.startswith("Done.")
+    report = (degree.path / REPORT).read_text()
+    assert report.startswith("Every node: one edge in, one out.")  # the model's, then tiger's
+    assert "## What tiger checked" in report and "`#false :- cycle(X,X).`" in report
+    assert "## What tiger checked" in degree.attempts
+    Workbench(degree).done("again", report="Shorter.")  # said again: replaced, not added twice
+    assert (degree.path / REPORT).read_text().count("## What tiger checked") == 1
+
+
+def test_a_solved_subproblem_that_nothing_changed_is_not_run_again(tmp_path):
+    # in nono, the root called compute_domains 7 times to "show the solution": 7 sessions of 1 turn, done
+    import asyncio
+    from tiger.node import Node, init
+    from tiger.tools import Workbench
+    root = init(tmp_path / "p", "p", ["a/1"], ["b/1"], "Copy a to b.")
+    child = init(root.path / "sub" / "copy", "copy", ["x/1"], ["y/1"], "Copy x to y.")
+    child.write_solution("y(X) :- x(X).\n")
+    (child.path / "examples").mkdir(exist_ok=True)
+    (child.path / "examples" / "one.in.lp").write_text("x(1).\n")
+    (child.path / "examples" / "one.expect.yaml").write_text("all:\n- y(1).\n")
+    (child.path / "examples" / "none.in.lp").write_text("x(1).\n")
+    (child.path / "examples" / "none.expect.yaml").write_text("rejects:\n- y(2).\n")
+    runs = []
+
+    def run_child(node, note, alone=True):
+        runs.append(note)
+        return f"{node.template_name}: solved, after 1 turns (done)"
+    bench = Workbench(Node(root.path), run_child=run_child)
+    call = lambda note="": asyncio.run(bench.asubproblem("copy", note))
+    from tiger import tree
+    assert tree.solved(Node(child.path))
+    call()
+    assert call().startswith("Not run: @tiger/copy is solved and nothing changed") and len(runs) == 1
+    said = call("x(3) gives y(3)")  # a note is always run
+    assert not said.startswith("Not run") and len(runs) == 2
+    said = call("show me the program")  # nothing changed: the program is shown after the session
+    assert len(runs) == 3 and "@tiger/copy is as it was" in said and "y(X) :- x(X)." in said and "x/1 -> y/1" in said
+    said = call()
+    assert said.startswith("Not run") and "y(X) :- x(X)." in said and len(runs) == 3
+    (child.path / "examples" / "two.in.lp").write_text("x(2).\n")  # something changed: run
+    (child.path / "examples" / "two.expect.yaml").write_text("all:\n- y(2).\n")
+    call()
+    assert len(runs) == 4

@@ -37,6 +37,7 @@ repository; TIGER_* first, then the names the rest of the repository uses):
                                                   repeating itself is stopped and asked again once with 1.5
 """
 
+import copy
 import json
 import os
 import re
@@ -329,6 +330,14 @@ class Client:
     def __init__(self, settings: Settings):
         self.settings = settings
         self.deadline: float | None = None  # time.monotonic() after which an answer is stopped (TimeUp)
+
+    def fresh(self) -> "Client":
+        """The same client with a model of its own: its HTTP connections belong to the event loop that uses it
+        first. A call on another loop (auto mode's reviewer, on a thread of its own while the session's loop runs)
+        needs one: the session's are bound to the session's loop."""
+        other = copy.copy(self)
+        other.__dict__.pop("model", None)  # the cached_property: made again on first use
+        return other
 
     @property
     def headers(self) -> dict:

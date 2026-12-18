@@ -3,6 +3,9 @@ description: "Applying templates: mapping predicates, putting data in the shape 
 ---
 # Templates
 
+- A template does one step; your rules do the rest around it (the data shaped before the call, the output read
+  back and constrained after it). It need not match a whole part: a guess, a closure, a count, a domain are each
+  a template applied with a few rules of yours.
 - Read the documentation first (`template`): the predicates it reads (defined by you), those it defines (mapped to
   your names), and what each argument means.
 - Map every predicate you give or read: `(its_name, your_name)`. An unmapped predicate keeps the template's name:

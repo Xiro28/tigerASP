@@ -51,8 +51,8 @@ def test_the_todo_list_is_kept_with_the_node(guess):
     llm = Tools([("done", {"reason": "x"})], "stop", "stop")
     Session(llm, turns=2).run(guess)
     assert "Your to-do list, as it was left:\n[>] a\n[>] b" in llm.questions[0]
-    out = runner.invoke(cli.app, ["todo", str(guess.path)]).output
-    assert "[>] a" in out
+    out = runner.invoke(cli.app, ["show", str(guess.path)]).output
+    assert "[>] a" in out and "to-do" in out
 
 
 def test_done_removes_the_todo_list(guess):
@@ -112,7 +112,11 @@ def test_compact_a_stopped_conversation_then_resume(guess, monkeypatch):
     Session(llm, turns=1).run(guess)  # ends with its turns
     llm.turns = ["Wrote a loose choice; next: the counts."]
     monkeypatch.setattr(cli, "session_for", lambda model, status, turns=None, resume=None, decompose="", auto=False: Session(llm, resume=resume))
-    out = runner.invoke(cli.app, ["compact", str(guess.path)]).output
+    resumed = []
+    monkeypatch.setattr(cli, "agent", lambda path, hint, model, turns, resume, *rest, **named: resumed.append(resume))
+    assert runner.invoke(cli.app, ["solve", str(guess.path), "--compact"]).exit_code == 2  # only with --resume
+    out = runner.invoke(cli.app, ["solve", str(guess.path), "--resume", "--compact"]).output
+    assert resumed == [True]
     assert "compacted conversations/001-session.yaml into conversations/002-session.yaml" in out
     found = last_conversation(guess)
     assert found.name == "002-session.yaml"

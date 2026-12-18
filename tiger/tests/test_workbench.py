@@ -46,7 +46,7 @@ def test_a_draft_with_no_examples_is_untested_and_examples_record_it(tmp_path):
 def test_a_template_input_mapped_to_nothing_is_said(tmp_path):
     from tiger.tools import empty_template_inputs
     node = guess(tmp_path)  # inputs node/1, edge/2
-    wrong = ('start(1). __apply_template__("@dumbo/reachable nodes", (reached, seen), (start, __start)).\n'
+    wrong = ('start(1). __apply_template__("@dumbo/reachable nodes", (reach, seen), (link, edge), (start, __start)).\n'
              'cycle(X,Y) :- edge(X,Y), seen(X).\n')
     [said] = empty_template_inputs(node, wrong)
     assert "reads its start from __start, which nothing defines" in said and "map (start, start)" in said
@@ -110,25 +110,6 @@ def test_changes_that_never_improve_suggest_decompose(tmp_path):
     assert flat == [FLAT] and "decompose with split_program" in said[FLAT]  # the first draft is recorded
 
 
-def test_a_long_draft_is_refused_while_the_node_may_be_split(tmp_path):
-    node = guess(tmp_path)
-    long = GOOD + "".join(f"aux{i}(X) :- node(X).\n" for i in range(5))  # 7 rules
-    bench = Workbench(node, max_rules=4)
-    said = bench.write(long)
-    assert said.startswith("Not written: the draft would have 7 rules of its own, more than the 4")
-    assert "decompose" in said and bench.draft == ""
-    assert bench.write(GOOD).startswith("The draft has 2 lines.")
-    assert bench.edit(GOOD.strip(), long.strip()).startswith("Not written")
-    calls = GOOD + "".join(f'__apply_template__("@dumbo/reachable nodes", (start, s{i}), (reached, r{i})).\n'
-                           for i in range(5))
-    assert not bench.write(calls).startswith("Not written")  # template calls do not count
-    bench.can_split = False  # too deep, or decomposition off: any length
-    assert not bench.write(long).startswith("Not written")
-    bench.can_split = True
-    shorter = long.replace("aux4(X) :- node(X).\n", "")
-    assert bench.write(shorter).startswith("The draft has")  # a long draft may shrink
-
-
 def test_check_gives_the_results_of_the_draft(tmp_path):
     bench = Workbench(guess(tmp_path))
     assert bench.check() == "The draft is empty: write it first."
@@ -150,3 +131,98 @@ def test_examples_written_for_an_untested_constraint_are_told_whether_they_test_
     assert "three passes also without it, so no example tests it yet" in said and "A rejects of an output" in said
     said = bench.add_examples([{"name": "two", "input": "node(1..2).", "expect": {"models": 3}}], "r")
     assert "Tested now" in said and "pass also without" not in said and bench.untested_told == []
+
+
+def test_a_question_on_an_example_the_model_wrote_is_not_asked_and_the_human_s_is(tmp_path):
+    from tiger import state
+    from tiger.node import init
+    node = init(tmp_path / "line", "Line", ["cell/2", "clue/3"], [])
+    for name in ("mine", "theirs"):
+        (node.path / "examples" / f"{name}.in.lp").write_text("cell(1,1).\n")
+        (node.path / "examples" / f"{name}.expect.yaml").write_text("sat: true\n")
+    state.update(node, lambda s: setattr(s, "model_written", ["mine"]))
+    said = Workbench(node).ask("example", "Is the example mine right?", "line 1 has one cell")
+    assert said.startswith("Not asked: mine is an example that this node's sessions wrote") and "draft false" in said
+    assert not (node.path / "question.md").exists()
+    assert Workbench(node).ask("example", "Is theirs right?", "x") == "Asked: the node waits for a human."
+
+
+def test_a_run_of_rules_with_the_draft_that_has_no_answer_set_names_the_draft_s_constraints(tmp_path):
+    from tiger.node import init
+    node = init(tmp_path / "line", "Line", ["cell/2", "clue/3"], [])
+    bench = Workbench(node, draft=":- cell(L,_), not clue(L,_,_).\nstart(L,P) :- cell(L,P).\n")
+    said = bench.run("cell(1,1).", ["start"], "first(1) :- cell(1,1).")
+    assert said.startswith("No answer set") and "The draft ran too (draft true)" in said
+    assert "`#false :- cell(L,_); not clue(L,_,_).`" in said
+    assert "draft ran too" not in bench.run("cell(1,1).", ["first"], "first(1) :- cell(1,1).", draft=False)
+
+
+def test_an_input_the_session_ran_that_tells_an_untested_constraint_apart_is_asked_for_as_an_example(tmp_path):
+    # in nono, verify_line_runs put back "every clue has a run" after running a line with a clue and nothing filled,
+    # and kept no example of it: the constraint stayed untested
+    from tiger.node import init
+    node = init(tmp_path / "check", "check", ["line/1", "clue/2", "run/2"], [], "Each clue of a line has a run.")
+    node.write_solution(":- run(L,N), not clue(L,N).\n:- clue(L,N), not run(L,N).\n")
+    (node.path / "examples").mkdir(exist_ok=True)
+    for name, facts, sat in [("ok", "line(1). clue(1,1). run(1,1).", "true"), ("extra", "line(1). run(1,1).", "false"),
+                             ("ok2", "line(1). clue(1,2). run(1,2).", "true")]:
+        (node.path / "examples" / f"{name}.in.lp").write_text(facts + "\n")
+        (node.path / "examples" / f"{name}.expect.yaml").write_text(f"sat: {sat}\n")
+    bench = Workbench(Node(node.path))
+    assert bench.done(reason="r") == "Done."  # nothing ran: nothing to say
+    bench = Workbench(Node(node.path))
+    bench.run("line(1). clue(1,1).")  # a clue and no run: rejected by the second constraint only
+    said = bench.done(reason="r")
+    assert said.startswith("Not done: no example tests these constraints, and an input you ran tells each apart")
+    assert "`#false :- clue(L,N); not run(L,N).`: the input you ran `line(1). clue(1,1).`" in said
+    assert bench.done(reason="r").startswith("Done.")  # once: the model may know better
+
+
+def test_a_mapping_of_a_predicate_the_template_lacks_and_an_input_left_unmapped_are_said(tmp_path):
+    # in graeco_latin, (size, height) for @dumbo/generate grid (rows/1, cols/1): 30 runs of an empty grid
+    from tiger.tools import empty_template_inputs
+    node = guess(tmp_path)
+    wrong = ('size(2). __apply_template__("@dumbo/generate grid", (size, height), (size, width), (grid, cell)).\n'
+             'cycle(X,Y) :- edge(X,Y), cell(X,Y).\n')
+    said = empty_template_inputs(node, wrong)
+    assert "`@dumbo/generate grid` has no predicate size: its predicates are col/1 (output), cols/1 (input)" in said[0]
+    assert [s.split(",")[0] for s in said[1:]] == ["`@dumbo/generate grid` reads cols/1",
+                                                   "`@dumbo/generate grid` reads rows/1"]
+    right = wrong.replace("(size, height), (size, width)", "(rows, size), (cols, size)")
+    assert empty_template_inputs(node, right) == []
+
+
+def test_the_same_reading_call_made_again_at_once_is_not_run_again(tmp_path):
+    # in latin_diagonal, one run made 12 times in a row, the same answer each time
+    node = guess(tmp_path)
+    bench = Workbench(node)
+    bench.call("write", {"program": GOOD})
+    first = bench.call("run", {"input": "forced", "show": ["cycle"]})
+    assert "answer set" in first
+    assert bench.call("run", {"input": "forced", "show": ["cycle"]}).startswith("The same call as your last one")
+    assert "answer set" in bench.call("run", {"input": "forced", "show": ["node"]})  # another call: run
+    bench.call("edit", {"old_text": GOOD.splitlines()[0], "new_text": GOOD.splitlines()[0]})
+    again = bench.call("run", {"input": "forced", "show": ["node"]})  # another call in between: run again
+    assert "answer set" in again and not again.startswith("The same call")
+
+
+def test_run_says_whether_it_shows_every_answer_set(tmp_path):
+    # in graeco_latin, "3 answer sets (the first ones)" was read as exactly 3 for two sessions
+    from tiger.tools import RUN_MODELS, run_program
+    node = guess(tmp_path)
+    many = run_program(node, "{ cycle(X,Y) : edge(X,Y) }.", "node(1..2). edge(1,2). edge(2,1).", ["cycle"])
+    assert many.startswith(f"{RUN_MODELS + 1}+ answer sets (more than {RUN_MODELS}: the first {RUN_MODELS} shown")
+    two = run_program(node, "{ cycle(1,2) }.", "node(1..2).", ["cycle"])
+    assert two.startswith("2 answer sets (all of them):")
+    alike = run_program(node, "{ h(1..2) } = 1. cycle(1,2).", "node(1..2).", ["cycle"])
+    assert "answer set 2: the same as answer set 1 on the predicates shown" in alike
+
+
+def test_the_same_call_again_and_again_ends_the_session(tmp_path):
+    from tiger.tools import LOOP
+    node = guess(tmp_path)
+    bench = Workbench(node)
+    bench.call("write", {"program": GOOD})
+    said = [bench.call("read", {}) for _ in range(LOOP + 1)]
+    assert said[1].startswith("The same call as your last one") and bench.ended == "loop"
+    assert said[-1].startswith(f"The session ends: the same read call {LOOP + 1} times in a row")

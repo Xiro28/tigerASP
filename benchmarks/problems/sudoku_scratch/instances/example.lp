@@ -1,0 +1,9 @@
+subgrid(2).
+clue(1,4,1).
+clue(2,1,3).
+clue(2,2,1).
+clue(3,1,1).
+clue(3,2,3).
+clue(3,4,4).
+clue(4,2,2).
+clue(4,3,1).

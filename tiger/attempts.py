@@ -8,7 +8,7 @@
 
 Every action that writes code records an attempt; so does a solution.lp edited by hand (action "manual"), the next
 time a command looks at the node. solution.lp is the best attempt: a new attempt replaces it when it passes at least as
-many examples as every earlier one (a solution written by hand stays, even when worse). `restore` puts any attempt back as the
+many examples as every earlier one (a solution written by hand stays, even when worse). `tiger attempts --restore` puts any attempt back as the
 solution.
 """
 

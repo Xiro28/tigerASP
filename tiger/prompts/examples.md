@@ -11,6 +11,7 @@ $hint
   directly as you can (brute force is fine), and `run` it alone (`draft: false`, the rules in `rules`) on that
   small input. Its answer sets, checked against the text, are the expectation (`all`, `models`, `rejects`, ...).
 - Include examples that a program accepting too much would fail: `sat: false`, `rejects`, `all`, `models`, `never`.
+- Include the edge cases: for each input predicate, an input where it has no facts while the others have some.
   `contains` alone never fails such a program.
 - When the text is ambiguous, `ask` instead of choosing a reading.
 - Call `done` when every requirement has an example.

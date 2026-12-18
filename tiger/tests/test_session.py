@@ -42,7 +42,7 @@ def test_a_session_writes_edits_and_ends_with_done_its_drafts_recorded_by_tiger(
     assert (guess.path / "conversations" / ".gitignore").read_text() == "*\n"
     assert "Examples" in llm.questions[0] and "@dumbo/" in llm.questions[0]
     assert "## Session (done, 3 turns)" in guess.attempts
-    assert llm.offered[0] == ["write", "edit", "read", "check", "run", "template", "find_templates", "skill", "specify", "todo",
+    assert llm.offered[0] == ["write", "edit", "read", "check", "compare", "run", "template", "find_templates", "skill", "specify", "todo",
                               "remember", "add_examples", "ask", "done"]  # --decompose never: no plan, no decompose
 
 
@@ -445,3 +445,20 @@ def test_a_subproblem_example_name_is_made_valid(tmp_path):
     assert "Left out" not in text and "written, with 3 examples" in text
     assert {e.name for e in Node(root.path / "sub" / "deg").examples} == {e["name"] for e in SUB["examples"]}
 
+
+
+def test_done_accepts_a_solution_failing_only_examples_the_model_wrote_with_none_disputed_before(disputed_root):
+    # in graeco_latin, done was refused 16 times: a node was accepted only with its examples disputed already, and
+    # only done disputes them
+    state.update(disputed_root, lambda s: setattr(s, "disputed", []))
+    assert not context.only_disputed_fail(disputed_root) and context.failing_only_own(disputed_root) == {"unique"}
+    bench = Workbench(disputed_root)
+    assert "It fails only examples you wrote" in "\n".join(bench.notes())
+    assert bench.done("unique is wrong by the text").startswith("Done: attempt")
+    assert state.load(disputed_root).disputed == ["unique"] and tree.accepted(disputed_root)
+
+
+def test_a_session_that_loops_on_one_call_ends_and_a_new_one_may_start(guess):
+    llm = Tools(*[[("read", {})]] * 5)
+    report = Session(llm, turns=8).run(guess)
+    assert report.ended == "loop" and "The session ends" in llm.results[-1] and len(llm.results) == 4

@@ -191,3 +191,10 @@ def init(path: Path, title: str, inputs: list[str], outputs: list[str], text: st
     body = text or "Describe the problem here: what is given (input facts) and what must be computed (output atoms)."
     (path / PROBLEM).write_text(f"---\n{front}---\n# {title}\n\n{body.strip()}\n")
     return Node(path)
+
+
+def set_interface(node: Node, inputs: list[str], outputs: list[str]) -> None:
+    """node's problem.md with this interface: its front matter rewritten (its other keys kept), its text as it is."""
+    meta = dict(node.meta, input=list(inputs), output=list(outputs))
+    front = yaml.safe_dump(meta, default_flow_style=None, sort_keys=False)
+    (node.path / PROBLEM).write_text(f"---\n{front}---\n{node.description}")

@@ -66,9 +66,13 @@ def available() -> dict[str, Skill]:
     return {name: skill for name, skill in found.items() if skill}
 
 
-def listing() -> str:
-    """The skills, one line each, for the session prompt ('' when there are none)."""
-    skills = available()
+DECOMPOSITION = "decomposition"  # the skill on splitting: not listed to a session that may not split
+
+
+def listing(without: tuple[str, ...] = ()) -> str:
+    """The skills, one line each, for the session prompt ('' when there are none), those named in without left
+    out."""
+    skills = {name: s for name, s in available().items() if name not in without}
     if not skills:
         return ""
     return ("## Skills\n\nNotes on ASP for kinds of problems: call `skill` with a name for the whole note, when the "

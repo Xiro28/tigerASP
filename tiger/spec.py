@@ -1,4 +1,4 @@
-"""The specification the agent writes before it plans: `spec.md` next to `problem.md`, which stays the human's.
+"""The specification the agent may write at the root (the tool specify, optional): `spec.md` next to `problem.md`, which stays the human's.
 
 Contest problems are often written to be hard to read. The agent first says the problem again, cleaned up: the
 vocabulary (each predicate and what it means), the requirements one sentence each, numbered R1, R2, ..., each with
@@ -8,7 +8,7 @@ readings it chose where the text is ambiguous (for a human to review).
 The input and output formats are requirements too, of the interface: the vocabulary says them, and the root
 meets them through its mappings (a subproblem has predicates of its own, remapped by __apply_template__), so no
 part covers them. The requirements then drive the rest:
-- plan groups them into parts (`covers`): every requirement in some part;
+- decompose says which ones each subproblem covers (`covers`);
 - a subproblem's problem.md lists the requirements it covers, word for word;
 - each requirement has a rule tagged with it in a comment (`% R3: ...`), here or in a subproblem that covers it:
   `done` is refused until then.
@@ -103,18 +103,48 @@ def carriers(node: Node, variable: str) -> list[str]:
 
 
 def tagged(code: str) -> set[str]:
-    """The requirement ids named in the comments of code."""
-    return {t for c in COMMENT.findall(code or "") for t in TAG.findall(c)}
+    """The requirement ids named in the comments of code that are about rules: a comment on the line of a rule, or a
+    block of comment lines right above one (no blank line between). A comment followed by no rule tags nothing (in
+    nono: "% R2: Verify row runs match row_clue", then only comments saying that a subproblem does it)."""
+    lines = (code or "").splitlines()
+    found: set[str] = set()
+    for i, line in enumerate(lines):
+        before, sign, comment = line.partition("%")
+        if not sign:
+            continue
+        if before.strip():  # a comment after a rule, on its line
+            found |= set(TAG.findall(comment))
+            continue
+        below = next((rest for rest in lines[i + 1:] if not rest.strip().startswith("%")), "")
+        if below.strip():  # the comment block ends with a rule, not with a blank line or the end
+            found |= set(TAG.findall(comment))
+    return found
+
+
+def applied(node: Node, code: str | None = None) -> list[Node]:
+    """The subproblems below node that its program (code, else its solution) applies, also through each other."""
+    from tiger.templates import CALLED
+    by_name = {d.template_name: d for d in node.descendants()}
+    found: list[Node] = []
+    todo = list(CALLED.findall(node.solution or "" if code is None else code))
+    while todo:
+        child = by_name.get(todo.pop())
+        if child is not None and child not in found:
+            found.append(child)
+            todo += CALLED.findall(child.solution or "")
+    return found
 
 
 def untagged(node: Node, draft: str | None = None) -> list[str]:
     """The requirements of node that no rule says: not tagged in its program (draft, else its solution), nor
-    listed by a subproblem (which then says it), nor tagged in a subproblem's program."""
+    listed by a subproblem it applies (which then says it), nor tagged in that subproblem's program. A subproblem
+    the program does not apply says nothing of it."""
     wanted = requirements(node)
     if not wanted:
         return []
-    said = tagged(node.solution or "" if draft is None else draft)
-    for child in node.descendants():
+    code = node.solution or "" if draft is None else draft
+    said = tagged(code)
+    for child in applied(node, code):
         said |= set(REQUIREMENT_IDS(child.description)) | tagged(child.solution or "")
     return sorted((r for r in wanted if r not in said), key=lambda r: int(r[1:]))
 
@@ -135,9 +165,29 @@ def quoted(node: Node, quote: str) -> bool:
     return bool(pieces) and all(p in source for p in pieces)
 
 
+def closest(node: Node, quote: str) -> str:
+    """The words of the problem's text closest to the first piece of quote not in it (spacing, case and punctuation
+    aside): what to copy. In nono, the model quoted "every row and column reads as its clue" 10 times, for "every
+    row and every column reads as its clue"."""
+    import difflib
+    source = _words(node.description).split()
+    missing = next((p for p in (_words(p) for p in re.split(r"\.\.\.|…", quote)) if p and p not in " ".join(source)), "")
+    words = missing.split()
+    if not words or not source:
+        return ""
+    best, at = 0.0, 0
+    for size in (len(words) - 1, len(words), len(words) + 1, len(words) + 2):
+        for i in range(max(1, len(source) - max(size, 1) + 1)):
+            ratio = difflib.SequenceMatcher(None, source[i:i + size], words).ratio()
+            if ratio > best:
+                best, at, length = ratio, i, size
+    return " ".join(source[at:at + length]) if best >= 0.5 else ""
+
+
 NO_ANSWER = re.compile(r"\b(no|not an?)\s+(answer|answer set|solution|model)s?\b|\bthere is (none|no\b)|"
                        r"\bunsatisfiable\b", re.I)
-OUTPUT_FORMAT = re.compile(r"^\s*(the\s+)?(output|answer|result|solution)s?\s+(is|are|consists?|contains?|:)", re.I)
+OUTPUT_FORMAT = re.compile(r"^\s*((the\s+)?(output|answer|result|solution)s?\s+(is|are|consists?|contains?|:)|"
+                           r"(output|print|show|return|report)\b)", re.I)
 
 
 def not_a_requirement(text: str) -> str:
@@ -183,7 +233,9 @@ def write(node: Node, vocabulary: list[dict], requirements: list[dict], objectiv
         if not quote:
             problems.append(f"R{i}: no quote: give the words of the text it comes from")
         elif not quoted(node, quote):
-            problems.append(f"R{i}: the quote is not in the text, word for word: {quote!r}")
+            near = closest(node, quote)
+            problems.append(f"R{i}: the quote is not in the text, word for word: {quote!r}"
+                            + (f"; the closest words of the text: {near!r} (copy them)" if near else ""))
         if why := not_a_requirement(str(r.get("text", ""))):
             problems.append(f"R{i}: not a requirement: {why}. Leave it out.")
     if problems:
@@ -215,4 +267,7 @@ def section(node: Node, ids: list[str]) -> str:
     wanted = requirements(node)
     found = [f"{r}. {wanted[r]}" for r in ids if r in wanted]
     return ("\n\n## Requirements (from the parent's specification; tag the rules that say each: `% R1: ...`)\n\n"
+            "In the words of the whole problem: here they hold of this node's own predicates, onto which the parent "
+            "maps its data (what the whole problem says of each of its days, say, this node says of its items). "
+            "Their predicates are never this node's input.\n\n"
             + "\n".join(found)) if found else ""

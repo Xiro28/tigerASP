@@ -2,8 +2,9 @@
 
 import contextlib
 import multiprocessing
-import threading
 import sys
+import threading
+import time
 from dataclasses import dataclass, field
 
 import clingo
@@ -38,12 +39,17 @@ class Result:
         return [m for m in self.models if m.proven] if self.optimizing else self.models
 
 
+GROUNDED = "grounded"  # what the child sends once grounding ends, before it solves
+
+
 def _child(program: str, options: list[str], conn) -> None:
     messages: list[str] = []
     try:
         ctl = clingo.Control(options, logger=lambda code, text: messages.append(text.strip()))
         ctl.add("base", [], program)
+        start = time.monotonic()
         ctl.ground([("base", [])])
+        conn.send((GROUNDED, time.monotonic() - start))  # a timeout then says which of the two did not end
         found: list[Model] = []
 
         def on_model(m: clingo.Model) -> None:
@@ -95,10 +101,17 @@ def solve(program: str, models: int = 1, timeout: float = TIMEOUT, options: tupl
     with _STARTING, _no_main():
         child.start()
     send.close()
+    deadline, grounded = time.monotonic() + timeout, None
     try:
-        if receive.poll(timeout):
-            return receive.recv()
-        return Result("TIMEOUT", [], [f"no answer within {timeout:g}s"])
+        while receive.poll(max(deadline - time.monotonic(), 0)):
+            message = receive.recv()
+            if isinstance(message, tuple) and message[:1] == (GROUNDED,):
+                grounded = message[1]
+                continue
+            return message
+        return Result("TIMEOUT", [], [f"no answer within {timeout:g}s: " + (
+            "grounding did not end (too many ground rules, or a recursion whose numbers grow without bound)"
+            if grounded is None else f"grounding ended in {grounded:.1f}s, the search did not")])
     except EOFError:
         return Result("ERROR", [], ["clingo crashed"])
     finally:
@@ -143,3 +156,9 @@ def project(atoms: list[str], signatures: list[str]) -> list[str]:
     """The atoms (as text) whose predicate is in signatures."""
     wanted = {signature(s) for s in signatures}
     return sorted(a for a in atoms if predicate(a) in wanted)
+
+
+def signature_of_atom(atom: str) -> tuple[str, int]:
+    """'p(1,(2,3))' -> ('p', 2): the predicate of a ground atom, as parse_atoms gives it."""
+    symbol = clingo.parse_term(atom)
+    return symbol.name, len(symbol.arguments)

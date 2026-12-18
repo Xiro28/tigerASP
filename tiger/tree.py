@@ -1,7 +1,7 @@
 """Where a tree stands, for the agent and the user: solved, accepted, waiting for a human, what comes first; and
 what tiger does by itself between sessions (sharing solved subproblems, reconsidering a split)."""
 
-from tiger import attempts, checks, context, library, lint, mutants, state, templates
+from tiger import attempts, checks, context, library, lint, mutants, spec, state, templates
 from tiger.node import ANSWERS, EXAMPLES, Node
 
 QUESTION = "question.md"  # in a node's folder: what the agent asks a human; the node waits until it is answered
@@ -66,13 +66,14 @@ def answered(node: Node, how: str, answer: str = "", by: str = "the human") -> N
 
 
 def all_waiting(node: Node) -> list[Node]:
-    """The nodes of the tree under node (node included) that wait for a human, subproblems first."""
-    return [n for c in node.children for n in all_waiting(c)] + ([node] if waiting(node) else [])
+    """The nodes of the tree under node (node included) that wait for a human, subproblems first (those set aside
+    left out: their questions matter to nothing applied)."""
+    return [n for c in in_use(node) for n in all_waiting(c)] + ([node] if waiting(node) else [])
 
 
 def waiting_in(node: Node) -> Node | None:
-    """The node of the tree that waits for a human, if any (subproblems first)."""
-    for child in node.children:
+    """The node of the tree that waits for a human, if any (subproblems first, those set aside left out)."""
+    for child in in_use(node):
         if found := waiting_in(child):
             return found
     return node if waiting(node) else None
@@ -95,6 +96,39 @@ def share(node: Node) -> list[str]:
         child.log(f"## Shared as {entry.template_name} (attempt {now.number})")
         lines.append(f"shared {child.template_name} as {entry.template_name}")
     return lines
+
+
+def in_use(node: Node) -> list[Node]:
+    """The subproblems of node that are not set aside."""
+    return [c for c in node.children if not state.unused(c)]
+
+
+def split_aside(node: Node) -> attempts.Attempt | None:
+    """The latest split that did not replace the solution, while it may still (reconsider): None when the latest
+    split is the solution, or there is none."""
+    now = attempts.current(node)
+    for a in reversed(attempts.all_of(node)):
+        if a.info.get("action") in ("decompose", "extract"):
+            return None if now is not None and a.number == now.number else a
+    return None
+
+
+def set_aside(node: Node) -> list[str]:
+    """When node is done: its subproblems that neither its solution nor a split kept aside applies are set aside
+    (state.json's unused, and the log), and those applied again are taken back. A subproblem set aside stays in
+    its folder (an attempt restored may apply it again), is not solved, is not offered as a template, and goes to
+    the shared library only as any solved subproblem does (solved and reviewed). Returns the names newly set aside."""
+    used = {c.template_name for c in spec.applied(node)}
+    if (kept := split_aside(node)) is not None:
+        used |= {c.template_name for c in spec.applied(node, kept.code)}
+    unused = [c.path.name for c in node.children if c.template_name not in used]
+    before = state.load(node).unused
+    state.update(node, lambda s: setattr(s, "unused", unused))
+    new = [n for n in unused if n not in before]
+    if new:
+        node.log(f"## Set aside (not applied): {', '.join(new)}\nThey stay in sub/, are not solved and not offered "
+                 f"as templates; an attempt restored that applies one takes it back.")
+    return new
 
 
 def reconsider(node: Node) -> list[str]:

@@ -152,6 +152,9 @@ def test_what_the_child_process_sends(program, status, costs):
     receive, send = multiprocessing.Pipe(duplex=False)
     asp._child(program, ["0", "--opt-mode=optN"], send)
     result = receive.recv()
+    if status != "ERROR":  # first, that grounding ended (and how long it took)
+        assert result[0] == asp.GROUNDED and result[1] >= 0
+        result = receive.recv()
     assert result.status == status
     assert [m.cost for m in result.models if m.proven] == costs
     if status == "ERROR":
@@ -390,3 +393,11 @@ def test_template_names_start_with_at_and_old_trees_are_read_as_they_are_now(tmp
     assert "out(X)" in templates.expand(root, None).replace(" ", "")
     with pytest.raises(ValueError, match='Did you mean "@dumbo/reachable nodes"'):
         templates.expand(root, '__apply_template__("dumbo/reachable nodes", (link, node)).\n')
+
+
+def test_a_timeout_says_whether_grounding_or_the_search_did_not_end():
+    endless = asp.solve("p(0). p(X+1) :- p(X).", timeout=1)
+    assert endless.status == "TIMEOUT" and "grounding did not end" in endless.error
+    search = asp.solve("v(1..40). {in(X)} :- v(X). :- #count{X:in(X)} = K, K\\2=1. :- #sum{X:in(X)} != 401.", 0,
+                       timeout=1)
+    assert search.status == "TIMEOUT" and "grounding ended in" in search.error and "the search did not" in search.error

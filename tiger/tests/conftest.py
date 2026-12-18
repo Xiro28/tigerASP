@@ -29,3 +29,17 @@ def templates_by_words(monkeypatch):
     """Templates searched by words (TIGER_EMBED_MODEL=off): no server in the tests. The tests of the semantic search
     give it a model of their own."""
     monkeypatch.setenv("TIGER_EMBED_MODEL", "off")
+
+
+@pytest.fixture(autouse=True)
+def no_comparison(monkeypatch):
+    """done asks for no comparison with an independent encoding (TIGER_COMPARE=0): scripted sessions end at done. The
+    tests of the comparison set it themselves."""
+    monkeypatch.setenv("TIGER_COMPARE", "0")
+
+
+@pytest.fixture(autouse=True)
+def no_review(monkeypatch):
+    """done at the root asks no reviewer (TIGER_REVIEW=0): scripted sessions have no turns for it. The tests of the
+    review give a reviewer of their own."""
+    monkeypatch.setenv("TIGER_REVIEW", "0")

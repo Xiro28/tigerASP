@@ -2,4 +2,4 @@
 
 import os
 
-os.environ.setdefault("PYDANTIC_AI_NO_BANNER", "1")  # its banner on stdout would break `tiger expand | clingo`
+os.environ.setdefault("PYDANTIC_AI_NO_BANNER", "1")  # its banner on stdout would break `tiger solution --expand | clingo`

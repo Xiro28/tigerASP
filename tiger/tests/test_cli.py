@@ -44,9 +44,9 @@ def test_status_show_lint(demo):
     out = run("status", demo)
     assert "hamiltonian" in out and "solved" in out and "holdout 1/1" in out and "guess" in out
     assert "Hamiltonian" in run("show", demo, "--last", "2")
-    assert "no errors in 3 nodes" in run("lint", demo, "-r")
+    assert "no errors in 3 nodes" in run("check", demo, "--lint", "-r")
     (demo / "examples" / "bad.in.lp").write_text("node(1.\n")
-    assert "error" in run("lint", demo, code=1)
+    assert "error" in run("check", demo, "--lint", code=1)
 
 
 def test_check(demo):
@@ -63,23 +63,25 @@ def test_attempts_restore(demo):
     assert "← solution" in run("attempts", demo)
     (demo / "solution.lp").write_text((demo / "solution.lp").read_text() + "% a comment\n")
     run("check", demo, "--no-mutations")  # records the hand-written change as attempt 2
-    assert "attempt 1" in run("restore", demo, "1")
+    assert "attempt 1" in run("attempts", demo, "--restore", "1")
     assert "% a comment" not in (demo / "solution.lp").read_text()
-    run("restore", demo, "9", code=1)
+    run("attempts", demo, "--restore", "9", code=1)
 
 
 def test_expand_is_plain_asp_for_clingo(demo, tmp_path):
-    code = run("expand", demo, "--show")
+    code = run("solution", demo, "--expand", "--show")
     assert "__apply_template__" not in code and code.rstrip().endswith("#show cycle/2.")
-    run("expand", demo, "--show", "-o", tmp_path / "out.lp")
+    run("solution", demo, "--expand", "--show", "-o", tmp_path / "out.lp")
     control = clingo.Control(["0"])
     control.load(str(tmp_path / "out.lp"))
     control.load(str(demo / "examples" / "square.in.lp"))
     control.ground([("base", [])])
     with control.solve(yield_=True) as models:
         assert len(list(models)) == 2
+    run("solution", demo, "--show", code=2)  # --show goes with --expand
+    run("solution", demo, "--expand", "--template", code=2)
     (demo / "solution.lp").write_text('__apply_template__("@tiger/nothing").\n')
-    run("expand", demo, code=1)
+    run("solution", demo, "--expand", code=1)
 
 
 def test_solution_comes_after_the_templates_it_applies(demo):
@@ -191,7 +193,7 @@ def test_expand_is_highlighted_on_a_terminal(demo, monkeypatch):
     from types import SimpleNamespace
     monkeypatch.setattr(cli, "sys", SimpleNamespace(stdout=SimpleNamespace(isatty=lambda: True),
                                                     executable=sys.executable))
-    assert "#show cycle/2." in run("expand", demo)
+    assert "#show cycle/2." in run("solution", demo, "--expand")
 
 
 def test_session_for_checks_the_server(monkeypatch):
@@ -262,9 +264,9 @@ def test_library_commands(demo, tmp_path, monkeypatch):
     assert "2/2" in run("library", "check")
 
 
-def test_decompose_command_and_mode(demo, scripted):
+def test_solve_split_decomposes_and_mode(demo, scripted):
     scripted.turns = [[("done", {"reason": "r"})], [("ask", {"blocker": "part", "question": "how?", "evidence": "e"})]]
-    out = run("decompose", demo, "--split", "--turns", "2")  # the root is solved: a session anyway
+    out = run("solve", demo, "--split", "--turns", "2")  # the root is solved: a session anyway
     assert "tiger ask" in out and "Not done: this session decomposes the node" in scripted.results[0]
     assert "Split the current program as it is" in scripted.questions[0]
     assert "This session decomposes the node" in scripted.questions[0]
@@ -277,3 +279,12 @@ def test_an_unknown_decompose_mode_is_refused_before_the_server_is_called():
     before = set(bench.RESULTS.iterdir()) if bench.RESULTS.exists() else set()
     run("bench", "-p", "sudoku", "--decompose", "sometimes", code=2)
     assert (set(bench.RESULTS.iterdir()) if bench.RESULTS.exists() else set()) == before  # no results folder
+
+
+def test_solve_decompose_always_on_a_node_with_a_program_is_a_session_that_splits_it(demo, scripted):
+    scripted.turns = [[("ask", {"blocker": "part", "question": "how?", "evidence": "e"})]]
+    run("solve", demo, "--decompose", "always", "--turns", "1")  # the root is solved: a session anyway
+    assert "This session decomposes the node" in scripted.questions[0]
+    assert "Split the current program as it is" not in scripted.questions[0]
+    (demo / "solution.lp").unlink()
+    run("solve", demo, "--split", code=1)  # no program to split

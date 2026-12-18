@@ -15,5 +15,8 @@ push: untested
 - Counting is where expectations go wrong: give `models` or `all` from the scratch encoding's run, on an input
   small enough that its answer sets can be read one by one. On a larger input say what you are sure of: `sat`, a
   whole output that `contains` or `rejects`, an atom the text forces (`cautious`) or forbids (`never`).
+- The edge cases: for each input predicate, an input where it has no facts while the others have some (orders
+  and no trucks, trucks and no orders). A rule written for the usual case often accepts these, because nothing
+  is derived there for a constraint to reject.
 - An output is facts, `"a(1). b(2)."`, on the output predicates only.
 - A constraint that no input can break follows from the others: no example is needed; say so and call done.

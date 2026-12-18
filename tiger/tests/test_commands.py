@@ -46,8 +46,8 @@ def test_the_examples_command(tmp_path, monkeypatch):
 
 def test_template_skills_and_search_commands(tmp_path):
     node = guess(tmp_path)
-    assert "@dumbo/reachable nodes" in run("template", node.path, "@dumbo/reachable nodes")
-    assert "__apply_template__" in run("template", node.path, "@dumbo/reachable nodes")
+    assert "@dumbo/reachable nodes" in run("templates", node.path, "@dumbo/reachable nodes")
+    assert "__apply_template__" in run("templates", node.path, "@dumbo/reachable nodes")
     out = run("skills")
     assert "grounding (pushed: timeout)" in out and "planning:" in out
     assert run("skills", "planning").startswith("# Planning")

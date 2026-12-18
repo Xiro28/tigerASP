@@ -13,9 +13,8 @@ example, is recorded as an attempt by tiger, and becomes the solution: the model
     run        the draft (or some rules alone), plus rules of the moment, on one input: its answer sets
     template   the documentation of a template (never its rules)
     find_templates   the templates that best match the model's words (dumbo-asp's, the shared library's, the tree's)
-    specify    at the root, before plan: the problem said again, cleaned up (spec.md: vocabulary, requirements R1,
-               R2, ... each quoting the text, objective, readings chosen); plan then groups the requirements
-    plan       before the first draft of a node: its parts, and whether to split it (then as decompose) or not
+    specify    at the root, optional: the problem said again, cleaned up (spec.md: vocabulary, requirements R1,
+               R2, ... each quoting the text, objective, readings chosen)
     skill      a note on ASP for a kind of problem (tiger/skills.py); tiger also gives one when a result shows its issue
     todo       the model's plan for the node, as Claude Code's TodoWrite: the whole list each time, kept with the node
     remember   a note in the memory of the tree (memory.md), read by every later session
@@ -26,17 +25,12 @@ example, is recorded as an attempt by tiger, and becomes the solution: the model
     ask        a question for a human: the session ends, and the node waits for the answer
     done       end the session: refused unless the node passes its examples (or fails only those it disputes)
 
-Decomposition is top down, by refinement: plan names the node's parts, each refined into elementary steps (one
-ASP pattern each, or a template applied). A part of more than ELEMENTARY_STEPS steps is a subproblem; the others are
-this node's own rules, which the plan budgets (RULES_PER_STEP rules a step): write and edit refuse a draft longer
-than that, as a step that was not elementary (refine it: plan again). Unplanned, the cap is max_rules
-(TIGER_MAX_RULES at the root, TIGER_SUB_MAX_RULES in a subproblem). The root is planned first; a subproblem is
-written as one program, and is planned (refined) once a draft of it was refused as too long (or keeps failing).
-The first plan or decompose of a session names the templates that match each part, once, when the session has not
-looked at them (TIGER_TEMPLATE_CHECK). A split is refused when two of its subproblems have the same
-interface (one subproblem, applied twice, says it), or one has the interface of a node of the tree (apply that one,
-or it is the whole node again); a program that is a single call of one of its own subproblems is refused (the split
-added nothing).
+The model decides how to work; tiger checks what can be checked (clingo on the examples, an independent encoding
+on generated inputs, constraints no example tests, which subproblem a failure comes from) and says it with the
+results. Decomposition is a tool, not a procedure: decompose splits a node into subproblems, each solved in a session
+of its own and then applied as a template. It is offered at the root, and in a subproblem once changes of it keep
+failing (FLAT); nodes below SPLIT_LEVELS are not split. A split is refused when two of its subproblems have the
+same interface (one subproblem, applied twice, says it), or one has the interface of a node of the tree.
 
 tiger's findings come with the results, as reminders: constraints no example tests, a node stuck on the same
 failures, a subproblem that cannot give what the node needs (blame).
@@ -46,6 +40,7 @@ import asyncio
 import inspect
 import os
 import re
+import shutil
 from dataclasses import dataclass, field
 from typing import Awaitable, Callable
 
@@ -54,11 +49,13 @@ from pydantic_ai import RunContext, Tool
 from pydantic_ai.tools import ToolDefinition
 from pydantic_ai.toolsets import AbstractToolset, FunctionToolset
 
-from tiger import (arguments, asp, attempts, checks, context, lint, memory, mutants, semantic, skills, spec, splits, state,
+from tiger import (arguments, asp, attempts, checks, context, lint, memory, mutants, skills, spec, splits, state,
                    templates, tree)
+from tiger import compare as comparing  # "compare" is a tool
+from tiger import review
 from tiger import examples as ex  # "examples" is the argument of add_examples
 from tiger.checks import clean_code
-from tiger.node import BRIEF, EXAMPLES, REPORT, SUB, Node, init
+from tiger.node import BRIEF, EXAMPLES, REPORT, SUB, Node, init, set_interface
 
 RUN_MODELS = 3  # answer sets shown by run
 RUN_CHARS = 1500  # of each one
@@ -70,19 +67,19 @@ TODO = f"{SCRATCH}/todo.yaml"  # the to-do list, kept as the draft is (a later s
 TODO_STATES = ("pending", "in_progress", "done")
 BLOCKERS = ["example", "text", "interface", "part", "other"]  # what an ask is about
 RUNS = 6  # run calls in a row (no change to the draft or the examples) after which tiger says so, again every RUNS
-MAX_RULES = 8  # rules of a node's own program (template calls not counted) while it may be split (TIGER_MAX_RULES)
-SUB_MAX_RULES = 20  # the same for a subproblem (TIGER_SUB_MAX_RULES): it is one concern already, split only when
-# it is really long (with 8, every level split again, down to parts of one rule: nono)
-ELEMENTARY_STEPS = 3  # a part refined into more steps than this is a subproblem; into this many or fewer, rules here
-RULES_PER_STEP = 3  # the rules an elementary step takes, at most: the plan's budget of this node's own rules
-SUGGESTED = 2  # templates named for each part, at the first plan or decompose of a session
+SPLIT_LEVELS = 2  # the root and its subproblems may be split; a subproblem of a subproblem never is (TIGER_SPLIT_LEVELS)
+HAS_ANSWER = re.compile(r"\d+\+? answer sets?\b")  # what run_program says when there is one
+RAN_KEPT = 8  # the inputs of run kept, to find one that tells an untested constraint apart
 TESTS_A_CONSTRAINT = (
     "an example tests a constraint when the solution without it fails the example: usually sat false (the input "
     "breaks only this rule of the text), or all / models (without it, the solution gives answer sets more). A "
     "rejects of an output that other rules reject too tests nothing. When no input of the text tells them apart, "
     "the other rules imply the constraint: leave it, no example is needed.")
 FLAT = 5  # changes of the draft in a row with no improvement, before decompose is suggested
-ASYNC_TOOLS = ("plan", "decompose", "subproblem")  # they may run a session on a subproblem
+ASYNC_TOOLS = ("decompose", "subproblem")  # they may run a session on a subproblem
+LOOP = 3  # a call made again at once this many times in a row ends the session
+READING = ("run", "check", "read", "template", "find_templates", "skill")  # tools that change nothing: the same call
+# with nothing changed in between gives the same answer (in latin_diagonal, one run made 12 times in a row)
 NOT_TOOLS = ("call", "acall", "notes", "results", "offered", "toolset")
 EXAMPLE_TOOLS = ("run", "skill", "todo", "add_examples", "ask", "done")  # a session that writes examples (tiger examples)
 
@@ -95,22 +92,22 @@ def subagents_from_env() -> int:
     return max(int(value), 1) if value.isdigit() else SUBAGENTS
 
 
-def sub_max_rules_from_env() -> int:
-    """The cap on a subproblem's own rules: TIGER_SUB_MAX_RULES (0: none), else SUB_MAX_RULES."""
-    value = os.environ.get("TIGER_SUB_MAX_RULES", "").strip()
-    return int(value) if value.isdigit() else SUB_MAX_RULES
+def split_levels_from_env() -> int:
+    """The levels of the tree whose nodes may be split: TIGER_SPLIT_LEVELS, else SPLIT_LEVELS."""
+    value = os.environ.get("TIGER_SPLIT_LEVELS", "").strip()
+    return int(value) if value.isdigit() else SPLIT_LEVELS
 
 
-def template_check_from_env() -> bool:
-    """The templates matching each part are named at the first plan or decompose of a session: TIGER_TEMPLATE_CHECK
-    (0, false, no, off: not)."""
-    return os.environ.get("TIGER_TEMPLATE_CHECK", "").strip().lower() not in ("0", "false", "no", "off")
+def review_from_env() -> bool:
+    """done at the root asks a reviewer who sees the whole tree (tiger/review.py): TIGER_REVIEW (0, false, no, off:
+    not)."""
+    return os.environ.get("TIGER_REVIEW", "").strip().lower() not in ("0", "false", "no", "off")
 
 
-def max_rules_from_env() -> int:
-    """The cap on a node's own rules: TIGER_MAX_RULES (0: none), else MAX_RULES."""
-    value = os.environ.get("TIGER_MAX_RULES", "").strip()
-    return int(value) if value.isdigit() else MAX_RULES
+def compare_from_env() -> bool:
+    """done asks for a comparison with an independent encoding (tiger/compare.py): TIGER_COMPARE (0, false, no, off:
+    not)."""
+    return os.environ.get("TIGER_COMPARE", "").strip().lower() not in ("0", "false", "no", "off")
 
 
 def own_rules(code: str) -> int | None:
@@ -168,8 +165,6 @@ def _tool(name: str, description: str, properties: dict, required: list[str]) ->
 
 
 SUBPROBLEM = arguments.schema(arguments.Subproblem, examples=arguments.EXAMPLE)
-PART = arguments.schema(arguments.Part)
-PART["required"] = [*PART.get("required", []), "steps"]  # plan refines each part; decompose may not
 TERM = arguments.schema(arguments.Term)
 REQUIREMENT = arguments.schema(arguments.Requirement)
 EXPECTATIONS = """- The expectation comes from the text: never from what the draft gives, never from atoms worked out in your
@@ -185,12 +180,10 @@ answer sets (["a(1). b(2)."] is one, ["a(1).", "b(2)."] two). Atoms alone: cauti
 - Include one that a program accepting too much would fail (sat false, rejects, models, all or never)."""
 
 
-def definitions(node: Node, only: tuple[str, ...] | None = None, plan: bool = False,
-                split: bool = True) -> list[dict]:
-    """The tools offered on node (subproblem only when it has some; specify at the root); plan, while the node must
-    be planned first; no decompose without split (decomposition off, or too deep); with only, just those."""
-    found = [d for d in _definitions(node) if (plan or d["function"]["name"] != "plan")
-             and (split or d["function"]["name"] != "decompose")
+def definitions(node: Node, only: tuple[str, ...] | None = None, split: bool = True) -> list[dict]:
+    """The tools offered on node (subproblem only when it has some; specify at the root); no decompose without
+    split (decomposition off, or too deep); with only, just those."""
+    found = [d for d in _definitions(node) if (split or d["function"]["name"] != "decompose")
              and (node.parent is None or d["function"]["name"] != "specify")]
     return [d for d in found if d["function"]["name"] in only] if only else found
 
@@ -218,6 +211,18 @@ def _definitions(node: Node) -> list[dict]:
               for each, and for a failure what is wrong. write and edit do it after each change: call check after
               add_examples, or to see the results again.
               - This is how you know what the program does: never work it out by hand.""", {}, []),
+        _tool("compare", """Compare the draft with an independent encoding of the text, on many small inputs
+              that a generator makes: how to find the inputs no example has, where the draft is wrong.
+              - encoding: the text said as directly as you can, written apart from the draft (not a copy of it):
+              brute force is fine, the inputs are small. Same inputs and outputs as this node.
+              - generator: a program whose answer sets are inputs of this node: choice rules over the input
+              predicates within small bounds (2 to 4 items), constraints that keep only inputs the text allows. The
+              smallest come first: an input predicate with no facts, a single fact.
+              - Both are kept (oracle/): call it again with only the one you change.
+              - Each input where they differ: decide it by the text. The draft wrong: fix it, and add the input as
+              an example. The encoding wrong: fix the encoding.""",
+              {"encoding": _string("the independent encoding (ASP); omit to keep the saved one"),
+               "generator": _string("the program that makes the inputs (ASP); omit to keep the saved one")}, []),
         _tool("run", """Run the draft on one input, with rules of the moment added, and see its first answer sets:
               what a rule, a part or a template derives, instead of working it out in your head.
               - input: the name of an example (its facts are used), or a few facts of your own: a small case shows
@@ -262,36 +267,13 @@ def _definitions(node: Node) -> list[dict]:
               tiger checks them.
               - The vocabulary has the node's inputs and outputs with their roles; add the helpers the requirements
               speak of (a cell, a step, a distance).
-              - Call it again to correct it: it replaces spec.md. Then plan groups the requirements into parts.""",
+              - Optional: worth it for a long or tangled text. Call it again to correct it: it replaces spec.md.""",
               {"vocabulary": {"type": "array", "items": TERM},
                "requirements": {"type": "array", "items": REQUIREMENT},
                "objective": _string("what to minimize or maximize, with priorities; empty when none"),
                "readings": {"type": "array", "items": {"type": "string"},
                             "description": "where the text is ambiguous: the reading chosen, and why"}},
               ["vocabulary", "requirements"]),
-        _tool("plan", f"""Before the first draft of this node: refine it top down, as a programmer refines a
-              broad requirement until each piece is easy to write. Name its parts (concerns), and refine each into
-              steps, one sentence each, elementary: one ASP pattern (a choice, a rule deriving one predicate, a
-              count, a constraint) or a template applied.
-              - A part of more than {ELEMENTARY_STEPS} steps is a subproblem (sub/NAME): give its interface (input,
-              output, in its own terms); it is solved and tested in a session of its own, and this node applies
-              its template (`__apply_template__("{prefix}/NAME", (P, Q), ...)`). The other parts are rules of this
-              node: its to-do list, about {RULES_PER_STEP} rules a step at most (a longer draft is refused: a step
-              that takes more is no elementary step).
-              - A concern can be stated alone and checked on small inputs of its own: a structure computed from the
-              input (distances, reachable cells), a guess, the effect of an action on a state (a transition from
-              step S to S+1), a check (the goal, a rule), an objective, a general problem inside this one
-              (reachability, a proper colouring, a path). The same logic twice (rows and columns) is one part,
-              applied twice.
-              - Templates first: a step that a template does is that template applied (name it in the step); a
-              part that a template does exactly is one step.
-              - With a specification, each part lists the requirements it says (covers): every requirement in some
-              part, and no part without one (computing a domain or a grid is a step of the part that needs it, not
-              a part). Putting the parts together (the guess, the output, the rules across parts) is a part of this
-              node, never a subproblem.""",
-              {"parts": {"type": "array", "items": PART, "description": "the parts, usually 2 to 4, each with its "
-                                                                        "steps"},
-               "reason": _string("why these parts")}, ["parts", "reason"]),
         _tool("todo", """Your plan for this node, as a list: the requirements of the text and the steps to take, each
               pending, in_progress or done. Give the whole list each time: it replaces the last one.
               - Use it when the node has several requirements or takes several steps: write it before the first
@@ -311,6 +293,8 @@ def _definitions(node: Node) -> list[dict]:
         _tool("add_examples", """Write examples into this node.
               - Only for a requirement of the text that no example tests, or to correct an example you wrote
               (same name). More examples are not better.
+              - Among the first ones, the edge cases: an input predicate with no facts while the others have some
+              (a rule written for the usual case often accepts them: nothing is derived there to reject).
               - The human's examples are never replaced.
               """ + EXPECTATIONS,
               {"examples": {"type": "array", "items": arguments.EXAMPLE},
@@ -334,12 +318,15 @@ def _definitions(node: Node) -> list[dict]:
               - Examples and code are optional: a subproblem without examples writes its own in its session, and
               this node's program can be written (write) once the subproblems are solved.
               - Each subproblem is written on its own: one with a mistake is reported and left out, the others are
-              written.
+              written. A name that exists with the same interface keeps that subproblem; with another interface,
+              it is redefined (its folder written anew), unless this node's program applies it.
+              - A check has no output: its constraints reject. An output that only marks what passes is lost
+              unless this node reads it.
               - Worth it also when the program keeps failing and you cannot see where: with split_program, the
               current program is split as it is (each part's "code" is its rules, "code" is this node's program
               applying them, and the split must behave as the program on the examples): the part that fails its
               own examples is the wrong one.
-              - Not for a part that a template does exactly: apply the template.""",
+              - Not for a step that a template does: apply the template, with rules of this node around it.""",
               {"subproblems": {"type": "array", "items": SUBPROBLEM, "description": "usually 2 or 3"},
                "code": _string("optional (required with split_program): the whole program of this node, applying "
                                "the subproblems' templates and adding the rules that connect them"),
@@ -367,6 +354,17 @@ def _definitions(node: Node) -> list[dict]:
                "report": _string("for whoever applies this node (a subproblem): its interface as solved, readings "
                                  "chosen, limits; a few lines")}, ["reason"]),
     ]
+    if node.parent is not None:
+        found.insert(-2, _tool("interface", """Add inputs to this subproblem's interface (problem.md), when it needs
+                     data that its input does not give: a predicate its text or steps read (a count over facts that
+                     it was not given, with only their size as its input).
+                     - Never define such a predicate here (empty rules, a range 1..0): what comes from outside is an
+                     input. With it, examples may give its facts.
+                     - The parent that applies this node maps the new input (or passes its own predicate of that
+                     name): it is told.""",
+                     {"input": {"type": "array", "items": {"type": "string"},
+                                "description": "the predicates to add, name/arity (edge/2)"},
+                      "reason": _string("what the node reads them for, in a sentence")}, ["input", "reason"]))
     if node.children:
         found.insert(-2, _tool("subproblem", """Work on a subproblem again, in a session of its own; you get its
                      outcome back.
@@ -376,8 +374,8 @@ def _definitions(node: Node) -> list[dict]:
     return found
 
 
-TOOL_NAMES = ("write", "edit", "read", "check", "run", "template", "find_templates", "skill", "specify", "plan", "todo", "remember",
-              "add_examples", "decompose", "subproblem", "ask", "done")
+TOOL_NAMES = ("write", "edit", "read", "check", "compare", "run", "template", "find_templates", "skill", "specify", "todo", "remember",
+              "add_examples", "decompose", "subproblem", "interface", "ask", "done")
 
 
 def _tool_function(name: str):
@@ -388,8 +386,8 @@ def _tool_function(name: str):
 
 
 async def _prepare(ctx: RunContext["Workbench"], defs: list[ToolDefinition]) -> list[ToolDefinition]:
-    """The tools offered at this request, as the workbench says now (plan until planned, subproblem once split,
-    decompose when the node may be split), each with its schema."""
+    """The tools offered at this request, as the workbench says now (subproblem once split, decompose when the
+    node may be split), each with its schema."""
     return [ToolDefinition(name=d["function"]["name"], description=d["function"]["description"],
                            parameters_json_schema=d["function"]["parameters"], sequential=True)
             for d in ctx.deps.offered(ctx.deps.only) if d["function"]["name"] in TOOL_NAMES]
@@ -426,32 +424,31 @@ class Workbench:
     on_call: Callable[[str, dict], None] | None = None  # told of each call, and of its result (the display)
     on_result: Callable[[str, str], None] | None = None
     draft: str | None = None  # the program the model works on: the one left by a session, else the solution
-    ended: str = ""  # "done" or "ask": the session is over
+    ended: str = ""  # "done", "ask", or "loop" (the same call again and again): the session is over
     human: Callable[[Node, str], str | None] | None = None  # a human at the terminal, asked at once (None: none)
+    reviewer: Callable[[Node], str | None] | None = None  # at the root: a review of the whole tree (None: none)
+    reviewed: bool = False  # done asked the reviewer (once a session)
     answerer: str = "the human"  # who answers through human: the human, or the model (auto mode)
     ending: str = ""  # the reason given with it (done), or the question (ask)
     used: dict = field(default_factory=dict)
-    suggested: bool = False  # the templates matching the parts were named (once a session)
     untested_told: list = field(default_factory=list)  # the constraints no example tests, as the session was told
+    redefining: set = field(default_factory=set)  # the subproblems decompose is redefining now
+    solved_seen: dict = field(default_factory=dict)  # subproblem name -> its files when a session on it ended solved
     tried: list = field(default_factory=list)  # the attempts recorded
     created: list = field(default_factory=list)  # the subproblems written
     skills_given: set = field(default_factory=set)  # the skills the session has had (asked or pushed): pushed once
     task: str = "solve"  # or "examples": a session that writes examples, ended by done whatever the solution does
     written: list = field(default_factory=list)  # the names of the examples written
+    ran: list = field(default_factory=list)  # the inputs (facts) the session ran, the latest last
+    apart_refused: bool = False  # done refused once for an input that tells an untested constraint apart
+    compared: set = field(default_factory=set)  # (program, encoding, generator) done was refused for: once each
+    compare_asked: bool = False  # done asked once for a comparison, with none kept
     runs: int = 0  # run calls since the draft or the examples last changed: a loop when they pile up
+    last_call: tuple = ()  # (name, arguments) of the last call, when it only reads: made again at once, a loop
+    repeats: int = 0  # the last call made again at once, in a row: LOOP of them end the session
     flat: int = 0  # changes of the draft in a row that ran and did no better than the best attempt
-    plan_first: bool = False  # the node must be planned (plan) before its first draft
-    planned: bool = False  # plan was called: one program, or a split made
-    can_split: bool = True  # decompose and plan with split are offered (off: --decompose never, or too deep)
-    must_split: bool = False  # plan must split (--decompose always, at the root)
+    can_split: bool = True  # decompose is offered (off: --decompose never, or too deep)
     only: tuple[str, ...] | None = None  # the tools of the session, when not all (EXAMPLE_TOOLS)
-    max_rules: int = field(default_factory=max_rules_from_env)  # the node's own rules while it may be split (0: any)
-    too_long: bool = False  # a draft was refused as too long: a subproblem may be split now
-    spec_first: bool = False  # the node must be specified (specify) before it is planned
-    own_steps: int | None = None  # the steps of this node's own parts, as planned: its rules' budget (None: no plan)
-    planned_subs: int = 0  # the subproblems the plan made, each applied by a few rules of this node
-    looked: set = field(default_factory=set)  # the templates the session looked at (template, find_templates)
-    check_templates: bool = field(default_factory=template_check_from_env)  # at the first plan or decompose
 
     def __post_init__(self):
         if self.draft is None:
@@ -468,74 +465,20 @@ class Workbench:
         refused as too long, or changes of it keep failing, or the session was asked to decompose."""
         if not self.can_split:
             return False
-        if self.node.parent is None or self.task == "decompose" or self.must_split:
+        if self.node.parent is None or self.task == "decompose":
             return True
-        return self.too_long or self.flat >= FLAT
+        return self.flat >= FLAT
 
     def offered(self, only: tuple[str, ...] | None = None) -> list[dict]:
-        """The tools offered now: plan while the node must be planned first."""
-        return definitions(self.node, only, plan=(self.plan_first and not self.planned) or self.too_long,
-                           split=self.may_split)
+        """The tools offered now: decompose when the node may be split now."""
+        return definitions(self.node, only, split=self.may_split)
 
-    def _unplanned(self) -> str:
-        if self.spec_first and not spec.exists(self.node):
-            return ("Not written: specify first (specify: the vocabulary and the requirements of the text), then "
-                    "plan (the requirements grouped into parts), then write the draft.")
+    def _split_first(self) -> str:
+        """Why write and edit are refused: a session asked to decompose writes nothing before the split."""
         if self.task == "decompose" and not self.created:
             return ("Not written: this session decomposes the node: call decompose first (the subproblems' names, "
                     "texts and interfaces). Write this node's program, applying them, once they are split.")
-        if self.plan_first and not self.planned:
-            return ("Not written: plan first. Call plan with the parts of this node and whether to split it into "
-                    "subproblems; then write the draft.")
         return ""
-
-    @property
-    def budget(self) -> int:
-        """The rules of its own a draft may have: as the plan says (RULES_PER_STEP for each step of this node's own
-        parts, a few for applying each subproblem), else max_rules (0: any)."""
-        if not self.max_rules:
-            return 0
-        if self.own_steps is None:
-            return self.max_rules
-        return max(RULES_PER_STEP * self.own_steps + 2 * self.planned_subs + 2, 4)
-
-    def _too_long(self, code: str) -> str:
-        """Why code is refused as the draft: more rules of its own than the budget, while the node may be split, and
-        more than the draft has now (an edit that shortens a long draft, or keeps its length, is made)."""
-        if not self.budget or not self.can_split or self.task == "examples":
-            return ""
-        new = own_rules(code)
-        if new is None or new <= self.budget or new <= (own_rules(self.draft) or 0):
-            return ""
-        self.too_long = True
-        if self.own_steps is not None:
-            return (f"Not written: the draft would have {new} rules of its own, more than the plan gives this node "
-                    f"({self.own_steps} steps of its own, {RULES_PER_STEP} rules a step at most, and a few for "
-                    f"applying {self.planned_subs} subproblems: {self.budget}; template calls do not count). A step "
-                    f"that takes more rules is no elementary step: refine it. Call plan again, with that part's "
-                    f"steps: a part of more than {ELEMENTARY_STEPS} steps becomes a subproblem; or apply a template "
-                    f"for it (find_templates).")
-        return (f"Not written: the draft would have {new} rules of its own, more than the {self.budget} a node that "
-                f"can still be split may have before it is planned (template calls do not count). Refine it top "
-                f"down: call plan with its parts, each refined into elementary steps (one ASP pattern each, or a "
-                f"template applied); a part of more than {ELEMENTARY_STEPS} steps becomes a subproblem, the others "
-                f"are rules of this node (or decompose, with the subproblems' names, texts and interfaces). Or apply a "
-                f"template for a part of it (find_templates).")
-
-    def _wrapper(self, code: str, new: set[str] = frozenset()) -> str:
-        """Why code is refused as the draft: it is one call of a subproblem of this node (or of one of new, the
-        names of a split being made), and nothing else."""
-        try:
-            found = templates.calls(code)
-        except ValueError:
-            return ""
-        mine = {c.template_name for c in self.node.children} | {f"{self.node.template_name}/{n}" for n in new}
-        if len(found) != 1 or found[0][0] not in mine or own_rules(code) != 0:
-            return ""
-        return (f"Not written: the program would be one call of {found[0][0]} and nothing else: then this node is "
-                f"that subproblem, and the split added nothing. A node's program connects its parts with rules of "
-                f"its own, or applies a part more than once (with different mappings). Write the rules that this "
-                f"node adds to {found[0][0]}, or, when it adds none, write the program itself here.")
 
     def _set_draft(self, code: str) -> None:
         self.draft = code
@@ -556,6 +499,19 @@ class Workbench:
         arguments = {k: v for k, v in (arguments or {}).items() if not k.startswith("_")}
         if self.on_call:
             self.on_call(name, arguments)
+        key = (name, yaml.safe_dump(arguments, sort_keys=True)) if name in READING else ()
+        if key and key == self.last_call:
+            self.repeats += 1
+            text = ("The same call as your last one, and nothing changed since: its answer is the one above. Making "
+                    "it again will not change it. Change something (the draft, the input, the rules you run) or do "
+                    "something else.")
+            if self.repeats >= LOOP:  # in hashi, 12 more after this answer: a fresh session starts from the folder
+                self.ended, self.ending = "loop", f"the same {name} call {self.repeats + 1} times in a row"
+                text = f"The session ends: {self.ending}. The draft and the to-do list are kept for the next one."
+            if self.on_result:
+                self.on_result(name, text)
+            return text
+        self.last_call, self.repeats = key, 0
         method = getattr(self, f"a{name}", None) if name in ASYNC_TOOLS else getattr(self, name, None)
         if name.startswith("_") or name in NOT_TOOLS or not callable(method):
             text = f"There is no tool {name!r}."
@@ -575,19 +531,17 @@ class Workbench:
 
     # ------------------------------------------------------------ the draft
     def write(self, program: str = "") -> str:
-        if refused := self._unplanned():
+        if refused := self._split_first():
             return refused
         program = clean_code(str(program))
         if not program.strip():
             return 'No program given: put it in "program".'
-        if refused := self._too_long(program) or self._wrapper(program):
-            return refused
         self._set_draft(program)
         self.runs = 0
         return f"The draft has {len(program.splitlines())} lines. " + self.results(record=True)
 
     def edit(self, old_text: str = "", new_text: str = "") -> str:
-        if refused := self._unplanned():
+        if refused := self._split_first():
             return refused
         old_text, new_text = str(old_text), str(new_text)
         if not old_text:
@@ -597,9 +551,6 @@ class Workbench:
             return "old_text is not in the draft: read the draft and copy the text exactly, spaces included."
         if count > 1:
             return f"old_text occurs {count} times in the draft: include more of the lines around it."
-        if refused := self._too_long(self.draft.replace(old_text, new_text)) or self._wrapper(
-                self.draft.replace(old_text, new_text)):
-            return refused
         self._set_draft(self.draft.replace(old_text, new_text))
         self.runs = 0
         return "Edited. " + self.results(record=True)
@@ -680,9 +631,13 @@ class Workbench:
         if isinstance(show, str):
             show = [s for s in re.split(r"[,\s]+", show) if s]
         said = run_program(self.node, program, str(input), show or None)
+        if "(" in str(input) and str(input).strip() not in self.ran:
+            self.ran = [*self.ran, str(input).strip()][-RAN_KEPT:]
         if empty := empty_template_inputs(self.node, program) + endless(program):
             said += "\n" + reminder("\n".join(empty))
         if said.startswith("No answer set"):
+            if not alone and self.draft.strip() and str(rules or "").strip():
+                said += "\n" + self._draft_rejects(str(input), clean_code(str(rules)))
             said += ("\nBefore changing rules: does this input have a solution at all, by the text? (Some inputs "
                      "have none.) Try the rules on an input you know has one.")
         self.runs += 1
@@ -693,8 +648,55 @@ class Workbench:
                 f"fitting a template, try an input that surely has a solution, or `ask`.")
         return said
 
+    def told_apart(self, untested: list[str]) -> list[tuple[str, str]]:
+        """The untested constraints that an input the session ran tells apart (the solution has no answer set on it,
+        without the constraint it has some), each with the latest such input. In nono, a session found that a
+        line with a clue and nothing filled was accepted, put back the constraint that rejects it, and kept no
+        example of it: the constraint stayed untested."""
+        code = self.node.solution
+        if not untested or not self.ran or code is None:
+            return []
+        try:
+            statements = templates.statements(code)
+        except ValueError:
+            return []
+        found = []
+        for constraint in untested:
+            rest = [str(s) for s in statements if str(s) != constraint]
+            if len(rest) == len(statements):
+                continue
+            for given in reversed(self.ran):
+                if (run_program(self.node, code, given, None).startswith("No answer set")
+                        and HAS_ANSWER.match(run_program(self.node, "\n".join(rest) + "\n", given, None))):
+                    found.append((constraint, given))
+                    break
+        return found
+
+    def _told_apart_text(self, pairs: list[tuple[str, str]]) -> str:
+        return "\n".join(f"- `{c}`: the input you ran `{' '.join(i.split())[:300]}` has no answer set with it, and "
+                         f"some without it" for c, i in pairs)
+
+    def _draft_rejects(self, input: str, rules: str) -> str:
+        """Why draft and rules together have no answer set, when the draft's constraints are the cause: those whose
+        removal gives one (up to a few), with how to run the rules alone."""
+        said = ("The draft ran too (draft true), with your rules: its constraints apply. To try your rules alone, "
+                "run with draft false.")
+        try:
+            statements = templates.statements(self.draft)
+        except ValueError:
+            return said
+        found = []
+        for i, s in enumerate(statements):
+            if not mutants.removable(s) or len(found) >= 3:
+                continue
+            rest = "\n".join(str(t) for j, t in enumerate(statements) if j != i)
+            if not run_program(self.node, rest + "\n" + rules, input, None).startswith("No answer set"):
+                found.append(f"`{s}`")
+        if found:
+            said += " Without any one of these constraints of the draft there is an answer set: " + "; ".join(found)
+        return said
+
     def template(self, name: str = "") -> str:
-        self.looked.add(str(name).strip().strip('"'))
         return context.template_doc(self.node, str(name).strip().strip('"'))
 
     def todo(self, items: list | None = None) -> str:
@@ -719,9 +721,7 @@ class Workbench:
         return f"Written to {memory.FILE}: {line}"
 
     def find_templates(self, query: str = "") -> str:
-        said = context.find_templates(self.node, str(query))
-        self.looked.update(line[2:].split(": ", 1)[0].strip('"') for line in said.splitlines() if line.startswith("- "))
-        return said
+        return context.find_templates(self.node, str(query))
 
     def skill(self, name: str = "") -> str:
         self.skills_given.add(str(name).strip())
@@ -759,6 +759,10 @@ class Workbench:
                              "either the other rules imply it, or no example tests it. Add an example only if the "
                              "text requires the constraint, on an input where only it decides: " + TESTS_A_CONSTRAINT
                              + "\n" + "\n".join(f"- `{c}`" for c in untested))
+                if pairs := self.told_apart(untested):
+                    found.append("An input you ran tells a constraint apart: if the text rejects it, it is an "
+                                 "example (sat: false), so that the constraint is tested:\n"
+                                 + self._told_apart_text(pairs))
             if missing := spec.untagged(self.node):
                 found.append("No rule is tagged with " + ", ".join(missing) + " of the requirements: tag the rules "
                              "that say each (`% R2: ...`), or write the ones missing; done is refused until then.")
@@ -769,7 +773,7 @@ class Workbench:
         if text := context.stuck_text(self.node):
             seen.add(skills.STUCK)
             found.append(text)
-        if context.only_disputed_fail(self.node):
+        if context.failing_only_own(self.node):
             found.append("It fails only examples you wrote, and passes every example of the human: if those "
                          "examples are wrong by the text, correct them (add_examples, same names), or call done to "
                          "keep them as disputed.")
@@ -841,8 +845,7 @@ class Workbench:
             return "Not written: fix these, and call specify again.\n" + "\n".join(f"- {p}" for p in problems)
         self.node.log(f"## Specification ({len(found)} requirements)")
         return (f"Written to {spec.FILE}:\n\n{text}\n"
-                + ("Now plan: group the requirements into parts (covers), each refined into elementary steps." if self.plan_first and not self.planned
-                   else "Tag the rules that say each requirement with its id, in a comment (`% R1: ...`)."))
+                + "Tag the rules that say each requirement with its id, in a comment (`% R1: ...`).")
 
     def _coverage(self, parts: list[dict], complete: bool) -> list[str]:
         """What is wrong with the requirements the parts cover, when the node has some: an unknown id, a part that
@@ -861,7 +864,8 @@ class Workbench:
                                  f"; {there.template_name} says {r} already: it is not this node's work, and when "
                                  f"this node needs it, it applies __apply_template__(\"{there.template_name}\", ...)"
                                  f" (reshaping its data first)" if there is not None else ""))
-            if not ids:
+            if not ids and not p.get("input"):  # a subproblem may be a helper of the part that applies it: in
+                # nono, the parts of a check of runs all claimed the root's requirements, and took them literally
                 found.append(f"{p['name']}: it covers no requirement: say which ones it says (covers), or make it a "
                              f"few rules of the part that needs it")
         if complete:
@@ -870,126 +874,18 @@ class Workbench:
                 found.append(f"in no part: {', '.join(f'{r} ({wanted[r]})' for r in missing)}")
         return found
 
-    def plan(self, parts: list | None = None, split: bool | None = None, reason: str = "") -> str:
-        return asyncio.run(self.aplan(parts, split, reason))
-
-    def _templates_first(self, parts: list[dict], verb: str) -> str:
-        """The templates that match each part and the session has not looked at, once a session (at its first plan
-        or decompose): a part a template does is applied, not written again. "" when none (or checked already)."""
-        if not self.check_templates or self.suggested:
-            return ""
-        self.suggested = True
-        lines = []
-        for p in parts:  # a search for each step (one long query blurs the words), else for the part
-            queries = [str(x) for x in p.get("steps") or []] or [" ".join([p.get("title") or "",
-                                                                          p.get("description") or ""])]
-            found = {}
-            for query in queries:
-                for n, summary in context.matching(self.node, query, SUGGESTED, similar=semantic.SIMILAR)[:SUGGESTED]:
-                    if n.strip('"') not in self.looked:
-                        found.setdefault(n, summary)
-            found = list(found.items())[:2 * SUGGESTED]
-            if found:
-                lines.append(f"- {p['name']}: " + "; ".join(f"{n} ({' '.join(summary.split())[:150]})"
-                                                          for n, summary in found))
-        if not lines:
-            return ""
-        return (f"Not {verb} yet: these templates match steps of the parts (a search: some may not fit), and this "
-                f"session has not looked at them. A part, "
-                f"or a step of it, that a template does is applied in this node's program (`__apply_template__`, the "
-                f"data reshaped first when its shape differs), not written again: read the ones that may fit "
-                f"(template NAME). Then call {'plan' if verb == 'planned' else 'decompose'} again, with a template as "
-                f"a step where one fits, or as it was when none does (this check is made once).\n" + "\n".join(lines))
-
-    async def aplan(self, parts: list | None = None, split: bool | None = None, reason: str = "") -> str:
-        """Top down: each part refined into elementary steps; a part of more than ELEMENTARY_STEPS steps becomes a
-        subproblem (all of them, with --decompose always), the others are this node's own rules, as its to-do list
-        and its budget of rules. split is no argument of the model's any more: true makes every part a subproblem
-        (as --decompose always), false none."""
-        given, wrong = arguments.validate(arguments.Part, parts or [], "part")
-        if wrong:
-            return "Not planned: fix these, and call plan again.\n" + "\n".join(f"- {p}" for p in wrong)
-        if not given:
-            return "Not planned: name the parts of this node (parts)."
-        if self.spec_first and not spec.exists(self.node):
-            return ("Not planned: specify first (specify): the vocabulary and the requirements of the text, each "
-                    "quoting it; then plan, each part covering some of the requirements.")
-        for p in given:
-            p["steps"] = [" ".join(str(s).split()) for s in p.get("steps") or [] if str(s).strip()]
-        forced = split is True or str(split).lower() == "true"
-        if split is None and (unrefined := [p["name"] for p in given if not p["steps"]]):
-            return (f"Not planned: refine each part into its steps (steps), one ASP pattern or one template each: "
-                    f"{', '.join(unrefined)} has none. A part of more than {ELEMENTARY_STEPS} steps becomes a "
-                    f"subproblem; the others are rules of this node.")
-        # every requirement in some part: this node's own parts are in the plan too (the guess, the output, the
-        # rules that connect the subproblems); with every part a subproblem (split true), the rest stays with this
-        # node's own program
-        if wrong := self._coverage(given, complete=not forced):
-            return "Not planned: fix these, and call plan again.\n" + "\n".join(f"- {p}" for p in wrong)
-        if refused := self._templates_first(given, "planned"):
-            return refused
-        if self.must_split and split is not None and not forced:
-            return ("Not planned: this run decomposes the problem (--decompose always): every part is a subproblem, "
-                    "in 2 or more parts.")
-        if not self.can_split:
-            composite = []
-        elif forced or self.must_split:
-            composite = given
-        elif split is None:
-            composite = [p for p in given if len(p["steps"]) > ELEMENTARY_STEPS]
-        else:
-            composite = []
-        own = [p for p in given if p not in composite]
-        if (forced or self.must_split) and len(composite) < 2:
-            return "Not planned: a split has at least 2 parts; with one, plan with split false."
-        if composite:
-            missing = [p["name"] for p in composite if not p["input"]]
-            if missing:
-                return ("Not planned: " + ", ".join(missing) + f" has more than {ELEMENTARY_STEPS} steps, so it is a "
-                        "subproblem: give its interface (input: the predicates it reads, name/arity, in its own "
-                        "terms; output: what it computes, none for a check), and call plan again. Or refine it into "
-                        "fewer, larger steps when it is one simple thing.")
-            said = await self.adecompose([dict(p, examples=[]) for p in composite], "", reason, planned=True)
-            if not {p["name"] for p in composite} <= {c.path.name for c in self.node.children}:
-                return said  # a subproblem was refused: the plan is not made
-        else:
-            said = ""
-        self.planned = True
-        self.own_steps = sum(len(p["steps"]) or 1 for p in own)
-        self.planned_subs = len(composite)
-        items = [{"text": f"{p['name']}" + (f" ({', '.join(p['covers'])})" if p.get("covers") else "")
-                          + f": {step}", "status": "pending"}
-                 for p in own for step in p["steps"] or [' '.join(p['description'].split())]]
-        items += [{"text": f"apply {p['name']} (the subproblem) in this node's program", "status": "pending"}
-                  for p in composite]
-        if len(items) > 1:
-            self.todo(items)
-        self.node.log(f"## Plan: {'one program' if not composite else 'subproblems ' + ', '.join(p['name'] for p in composite) + ' and this node'} "
-                      f"({', '.join(p['name'] for p in given)})\n{str(reason).strip()}")
-        mine = (f"This node's own parts: {', '.join(p['name'] for p in own)} ({self.own_steps} steps: about "
-                f"{self.budget} rules of its own at most)" if own else "This node's own program only applies them")
-        if not composite:
-            return (f"Planned: one program for this node, {self.own_steps} steps (about {self.budget} rules of its "
-                    f"own at most)" + (", its parts in the to-do list" if len(items) > 1 else "")
-                    + ". Write the draft now.")
-        return said + f"\n{mine}, in the to-do list. Write it now, applying the subproblems."
-
     def decompose(self, subproblems: list | None = None, code: str = "", reason: str = "",
                   split_program: bool = False) -> str:
         return asyncio.run(self.adecompose(subproblems, code, reason, split_program))
 
     async def adecompose(self, subproblems: list | None = None, code: str = "", reason: str = "",
-                         split_program: bool = False, planned: bool = False) -> str:
+                         split_program: bool = False) -> str:
         node = self.node
         if not self.can_split:
             return "This node cannot be split (too deep, or decomposition is off): write its program."
-        if self.spec_first and not spec.exists(node):
-            return ("Not split: specify first (specify: the vocabulary and the requirements of the text, each quoting "
-                    "it); then plan, or decompose with each subproblem covering some of the requirements.")
-        if not self.may_split and not planned:
-            return ("Not split: a subproblem is written as one program first. Write it; split it only when tiger "
-                    f"refuses a draft as too long (more than {self.max_rules} rules of its own), or when changes of "
-                    "it keep failing.")
+        if not self.may_split:
+            return ("Not split: a subproblem is written as one program first. Write it; split it only when changes "
+                    "of it keep failing.")
         extract = split_program is True or str(split_program).lower() == "true"
         if extract and node.solution is None:
             return "There is no program to split (split_program): write a draft first, or leave it out."
@@ -999,21 +895,21 @@ class Workbench:
                                for e in sub["examples"]]
         if not given and not wrong:
             return "No subproblems given."
-        if not extract and not planned and (refused := self._templates_first(given, "split")):
-            return refused
         answer = {"subproblems": given, "code": clean_code(str(code)), "reason": str(reason)}
         problems = splits.problems(node, answer, extract) if given else []
         existing = {c.path.name for c in node.children}
+        redefined, applied_now = self._redefined(given)
+        problems += [f"{name}: it exists, with another interface, and this node's program (its solution or "
+                     f"draft) applies it: remove those calls first (or give the new one another name)"
+                     for name in applied_now]
+        existing -= redefined | applied_now
+        self.redefining = redefined
         problems += [f"{sub['name']}: no input: say the predicates it reads (name/arity), in its own terms; this "
                      f"node maps its own onto them" for sub in given if not sub["input"]]
         sound = [sub for sub in given if not any(p.startswith(f"{sub['name']}:") and ": example " not in p
                                                  for p in problems)]
         problems += self._same_interfaces(sound)
-        problems += self._missing_data(sound)
-        problems += self._composing(sound)
         problems += [p for p in self._coverage(given, complete=False) if ": it covers no requirement" not in p]
-        if answer["code"].strip() and (wrapper := self._wrapper(answer["code"], {s["name"] for s in given})):
-            problems.append("code: " + wrapper.removeprefix("Not written: "))
 
         def own(name: str) -> list[str]:  # the problems of a subproblem itself, not of one of its examples
             return [p for p in problems if p.startswith(f"{name}:") and not p.startswith(f"{name}: example ")]
@@ -1028,6 +924,15 @@ class Workbench:
             return "Nothing written: fix these, and call decompose again.\n" + "\n".join(
                 f"- {p}" for p in rejected + code_wrong)
         lines = [f"Not written: {p}" for p in rejected] + [f"Left out: {p}" for p in problems if ": example " in p]
+        for name in sorted(redefined & {sub["name"] for sub in writable}):
+            # in nono, compute_runs had a wrong interface and its parent could not change it
+            old = Node(node.path / SUB / name)
+            node.log(f"## Redefined {old.template_name}\nIt was: input {', '.join(old.inputs) or '-'}; output "
+                     f"{', '.join(old.outputs) or '-'}. {' '.join(old.description.split())[:300]}")
+            shutil.rmtree(old.path)
+            state.update(node, lambda s: (s.counterexamples.pop(name, None),
+                                          setattr(s, "unused", [u for u in s.unused if u != name])))
+            lines.append(f"{name}: redefined (its old folder removed: its examples were for the old interface)")
         shared = splits.from_parent(node, answer)
         children = []
         for sub in given:
@@ -1062,7 +967,6 @@ class Workbench:
                           ": this part (or one of its examples) is wrong" if extract else ""))
             lines.append(line)
         self.created += children
-        self.planned = self.planned or bool(children)  # a split made is the node's plan
         if children:
             node.log(f"## {'Split' if extract else 'Decomposition'} into {', '.join(c.path.name for c in children)}\n"
                      f"{answer['reason'].strip()}")
@@ -1088,38 +992,21 @@ class Workbench:
                 f"{r} ({wanted[r]})" for r in kept) + ". Tag its rules with them.")
         return "\n".join(lines + await self._solve_all(children) + [self._standing()])
 
-    def _composing(self, given: list[dict]) -> list[str]:
-        """The subproblems that compose the others of the split (their text names one: "applies line_check to the
-        rows"): that is this node's own program, written after the split; a subproblem is one part, solved in a
-        session that knows nothing of the other parts."""
-        found = []
+    def _redefined(self, given: list[dict]) -> tuple[set, set]:
+        """The subproblems given under the name of an existing one with another interface: those this node's program
+        does not apply (redefined), and those it does (refused). The same interface keeps the existing one."""
+        node = self.node
+        calls = set(templates.CALLED.findall((node.solution or "") + "\n" + (self.draft or "")))
+        redefined, applied = set(), set()
         for sub in given:
-            named = [o["name"] for o in given if o is not sub and re.search(rf"(?<![\w/]){re.escape(o['name'])}(?!\w)",
-                                                                          sub.get("description", ""))]
-            if named:
-                found.append(f"{sub['name']}: it uses {', '.join(named)}, another part of this split: putting the "
-                             f"parts together (guess, apply each, define the output) is this node's own program, "
-                             f"written after the split with __apply_template__. Leave {sub['name']} out, or make it "
-                             f"one part that says something of its own, without the others (its session does not "
-                             f"see them).")
-        return found
-
-    def _missing_data(self, given: list[dict]) -> list[str]:
-        """The subproblems that do not receive the data they need: a requirement they cover (or their text) bounds
-        a range by a value (N in "1..N") that only an input they do not read gives (size/1). A subproblem reads
-        what it needs (its input) and gives or checks what it must (its output); its other predicates are its own."""
-        found, said = [], spec.requirements(self.node)
-        for sub in given:
-            texts = [sub.get("description", "")] + [said.get(r, "") for r in spec.ids(sub.get("covers"))]
-            have = {str(p) for p in sub.get("input", []) + sub.get("output", [])}
-            for variable in sorted(spec.bounds("\n".join(texts))):
-                carry = spec.carriers(self.node, variable)
-                if carry and not have & set(carry):
-                    found.append(f"{sub['name']}: it needs {variable} (\"..{variable}\" in what it covers), which "
-                                 f"{' or '.join(carry)} gives, and it does not read it: add {carry[0]} to its "
-                                 f"input. A subproblem receives all the data it needs; its other predicates are "
-                                 f"its own.")
-        return found
+            old = next((c for c in node.children if c.path.name == sub["name"]), None)
+            if old is None:
+                continue
+            same = (sorted(map(str, old.inputs)) == sorted(map(str, sub["input"]))
+                    and sorted(map(str, old.outputs)) == sorted(map(str, sub["output"])))
+            if not same:
+                (applied if old.template_name in calls else redefined).add(sub["name"])
+        return redefined, applied
 
     def _same_interfaces(self, given: list[dict]) -> list[str]:
         """The subproblems of a split that say again what another one says: one with the interface of another of
@@ -1142,7 +1029,8 @@ class Workbench:
             up = up.parent
         # what this node can apply instead: its own subproblems (a node applies only the templates below it, each
         # solved before the node is); a node elsewhere in the tree cannot be pointed to
-        others = [n for n in self.node.descendants() if n not in ancestors]
+        others = [n for n in self.node.descendants() if n not in ancestors
+                  and not any(n.path.is_relative_to(self.node.path / SUB / r) for r in self.redefining)]
 
         def shape(inputs, outputs) -> tuple:
             def arities(ps):
@@ -1190,8 +1078,25 @@ class Workbench:
             return (f"There is no subproblem {name!r}: they are "
                     f"{', '.join(c.path.name for c in self.node.children) or '(none)'}.")
         written = [line for line in ex.write_counterexamples(self.node) if line.startswith(child.template_name)]
-        head = "".join(f"Written into it: {line}\n" for line in written)
-        return head + await self._solve(child, str(note)) + "\n" + self._standing()
+        files = _files_of(child)
+        shown = (f"Its interface: {', '.join(child.inputs) or '-'} -> {', '.join(child.outputs) or '-'}\n"
+                 f"Its program:\n{child.solution or ''}")
+        if not written and tree.solved(child) and self.solved_seen.get(child.path.name) == files \
+                and not str(note).strip():
+            # in nono, the root called compute_domains 7 times ("show the solution"): 7 sessions of 1 turn, done.
+            # A note is always run: in the next nono run, a refused note asked compute_runs to drop a check
+            return (f"Not run: {child.template_name} is solved and nothing changed since its last session (no "
+                    f"example, no counterexample, no note): a session would say done again. If this node fails, the "
+                    f"failure is in this node's rules or in how it applies {child.path.name} (the mapping, the data "
+                    f"it passes). If {child.path.name} is wrong, call subproblem with a note that says what is "
+                    f"wrong, with a case: an input in its terms and what it must give.\n" + shown)
+        said = await self._solve(child, str(note))
+        if tree.solved(child):
+            after = _files_of(child)
+            self.solved_seen[child.path.name] = after
+            if after == files:  # nothing changed: what the parent may have asked to look at
+                said += f"\n{child.template_name} is as it was. " + shown
+        return head_of(written) + said + "\n" + self._standing()
 
     async def _solve(self, child: Node, note: str, alone: bool = True) -> str:
         if self.run_child is None:
@@ -1227,12 +1132,82 @@ class Workbench:
         return (f"This node's program now passes {sum(o.ok for o in outcomes)} of {len(outcomes)} examples:\n"
                 + context.outcome_lines(outcomes))
 
+    def interface(self, input: list | None = None, reason: str = "") -> str:
+        """A subproblem's input, extended: what it needs from outside is an input, never defined here."""
+        node = self.node
+        if node.parent is None:
+            return "Not changed: the root's interface is the human's (ask, if it is wrong)."
+        given = [str(s).strip() for s in (input if isinstance(input, list) else [input] if input else [])]
+        wrong = [s for s in given if not re.fullmatch(r"[a-z][A-Za-z0-9_]*/\d+", s)]
+        if not given or wrong:
+            return ("Not changed: give the predicates as name/arity (edge/2)"
+                    + (f"; not so: {', '.join(wrong)}" if wrong else "") + ".")
+        names = {asp.signature(s)[0] for s in node.outputs}
+        clash = [s for s in given if asp.signature(s)[0] in names]
+        if clash:
+            return f"Not changed: {', '.join(clash)} {'is an output' if len(clash) == 1 else 'are outputs'} of this node."
+        new = [s for s in given if s not in node.inputs]
+        if not new:
+            return f"Nothing to change: the input is {', '.join(node.inputs)} already."
+        parent = node.parent
+        theirs = {asp.signature(s)[0] for s in [*parent.inputs, *parent.outputs]}
+        above, up = {}, parent
+        while (up := up.parent) is not None:
+            for s in [*up.inputs, *up.outputs]:
+                above.setdefault(asp.signature(s)[0], up.template_name)
+        foreign = [s for s in new if asp.signature(s)[0] in above and asp.signature(s)[0] not in theirs]
+        if foreign:
+            # in nono, verify_runs/compute_runs added the root's row_clue/3 and col_clue/3, which verify_runs
+            # (input line/1, pos/1, clue/3, filled_in_line/2) does not have: the requirements were in the root's words
+            return (f"Not changed: {', '.join(foreign)} {'is a predicate' if len(foreign) == 1 else 'are predicates'} "
+                    f"of {above[asp.signature(foreign[0])[0]]}, above the node that applies this one "
+                    f"({parent.template_name}: input {', '.join(parent.inputs) or '-'}; output "
+                    f"{', '.join(parent.outputs) or '-'}), which cannot pass {'it' if len(foreign) == 1 else 'them'}. "
+                    f"The requirements are in the words of the whole problem: here they hold of this node's own "
+                    f"predicates. Read what you need from your input; add an input only for data your parent has.")
+        set_interface(node, node.inputs + new, node.outputs)
+        self.node = Node(node.path)  # the problem.md read again
+        # the parent's counterexamples were its input projected on the old interface: without the new inputs, and
+        # what they expect may be wrong now (in nono, max_run_row(R,0) everywhere, the clues left out); blame
+        # writes them again if the parent still needs them
+        stale = state.load(node.parent).counterexamples.get(node.path.name, [])
+        for name in stale:
+            for suffix in (".in.lp", ".expect.yaml"):
+                (node.path / EXAMPLES / f"{name}{suffix}").unlink(missing_ok=True)
+        if stale:
+            state.update(node.parent, lambda s: s.counterexamples.pop(node.path.name, None))
+        why = " ".join(str(reason).split())
+        note = f"## Interface: input + {', '.join(new)} (by the session on it)\n{why}"
+        if stale:
+            note += f"\nRemoved the parent's counterexamples, made on the old interface: {', '.join(stale)}"
+        self.node.log(note)
+        node.parent.log(f"## Interface of {self.node.template_name}: input + {', '.join(new)}\n{why}\nMap "
+                        f"{'it' if len(new) == 1 else 'them'} where this node applies it.")
+        removed = (f" The parent's counterexamples were made on the old interface, without "
+                   f"{'it' if len(new) == 1 else 'them'}: removed ({', '.join(stale)})." if stale else "")
+        return (f"The input is now {', '.join(self.node.inputs)}. Add examples that give facts of "
+                f"{', '.join(new)} (the node is not solved until one does), and check the examples you have: they "
+                f"were written without {'it' if len(new) == 1 else 'them'}. The parent maps "
+                f"{'it' if len(new) == 1 else 'them'} when it applies this node. Remove any rule that defined "
+                f"{'it' if len(new) == 1 else 'them'} here.{removed}")
+
     # ------------------------------------------------------------ ending
     def ask(self, blocker: str = "other", question: str = "", evidence: str = "") -> str:
         question = " ".join(str(question).split())
         if not question:
             return "Say the question."
         node = self.node
+        named = [e.name for e in node.examples if re.search(rf"\b{re.escape(e.name)}\b", f"{question} {evidence}")]
+        mine = set(state.model_written(node))
+        if blocker == "example" and named and all(n in mine for n in named):
+            return (f"Not asked: {', '.join(named)} {'is an example' if len(named) == 1 else 'are examples'} that "
+                    f"this node's sessions wrote, not the human's: decide by the text yourself. Settle what it "
+                    f"should be with a scratch encoding of the text, run alone on its input (run, draft false), then "
+                    f"correct it (add_examples, same name) or the program, and go on.")
+        if blocker == "interface" and node.parent is not None:
+            return ("Not asked: this node's input may be extended by this session: call interface with the "
+                    "predicates it needs (name/arity). An output that is wrong, or one to remove, is the parent's: "
+                    "say it in the report of done.")
         below = [n for c in node.children for n in tree.all_waiting(c)]
         if below:  # one question per problem: the human sees that one, and its answer goes there
             return (f"Not asked: {below[0].template_name} asks a human already, and the human sees that question "
@@ -1253,6 +1228,102 @@ class Workbench:
         self.ended = "ask"
         return "Asked: the node waits for a human."
 
+    def _facts(self) -> None:
+        """What tiger knows of the node as it is done, written by tiger, not by the model: in the log, and after the
+        model's report (report.md), which the parent reads. The model's report may say otherwise (in nono, that two
+        constraints no example tests were "necessary")."""
+        node = self.node
+        facts = []
+        if untested := mutants.untested_cached(node):
+            facts.append("Constraints no example tests (the other rules imply them, or no example checks them): "
+                         + "; ".join(f"`{c}`" for c in untested))
+        if disputed := state.load(node).disputed:
+            facts.append("Examples the model wrote and kept against the solution, which fails them: "
+                         + ", ".join(disputed))
+        if aside := [c.path.name for c in node.children if state.unused(c)]:
+            facts.append("Subproblems set aside (no program applies them): " + ", ".join(aside))
+        if not facts:
+            return
+        text = "## What tiger checked\n\n" + "\n".join(f"- {f}" for f in facts)
+        node.log(text)
+        if node.parent is not None:
+            file = node.path / REPORT
+            mine = file.read_text().split("## What tiger checked")[0].rstrip() if file.exists() else ""
+            file.write_text((mine + "\n\n" if mine else "") + text + "\n")
+
+    def _set_aside(self) -> str:
+        """The subproblems the solution does not apply, set aside now (tree.set_aside), as done says them."""
+        new = tree.set_aside(self.node)
+        if not new:
+            return ""
+        return (f" Set aside, as no program applies {'it' if len(new) == 1 else 'them'}: {', '.join(new)} (kept in "
+                f"sub/, not solved further, not offered as templates).")
+
+    def compare(self, encoding: str = "", generator: str = "") -> str:
+        node = self.node
+        if not node.inputs:
+            return "Not compared: this node has no input, so there are no inputs to generate."
+        if not self.draft.strip():
+            return "The draft is empty: write it first."
+        kept = comparing.saved(node) or ("", "")
+        encoding = clean_code(str(encoding)) if str(encoding or "").strip() else kept[0]
+        generator = clean_code(str(generator)) if str(generator or "").strip() else kept[1]
+        if not encoding.strip() or not generator.strip():
+            return ("Not compared: give " + " and ".join(w for w, v in (("the encoding", encoding),
+                                                                       ("the generator", generator)) if not v.strip())
+                    + " (none is kept yet).")
+        comparing.save(node, encoding, generator)
+        result = comparing.compare(node, self.draft, encoding, generator)
+        node.log(f"## Compared with an independent encoding\n{result.text()}")
+        if result.differences:
+            return (result.text() + "\nDecide each by the text (run it, to see why): the draft wrong, fix it and add "
+                    "the input as an example (add_examples); the encoding wrong, fix it and compare again.")
+        return result.text()
+
+    def _reviewed(self) -> str:
+        """Why done is refused by the review of the whole tree (once a session, at the root): the inputs the reviewer
+        proposed that the solution disagrees with, by the reviewer's reading of the text."""
+        if self.reviewer is None or self.reviewed or self.node.parent is not None:
+            return ""
+        self.reviewed = True
+        answer = self.reviewer(self.node)
+        found = review.cases(answer or "")
+        said = review.disagreements(self.node, found)
+        self.node.log(f"## Review of the whole tree\n{len(found)} inputs proposed, the solution disagrees with "
+                      f"{len(said)}" + ("".join(f"\n{s}" for s in said)))
+        if not said:
+            return ""
+        return ("Not done: a reviewer who saw the whole tree (every part's text, interface and program, not your "
+                "work) proposed inputs where the solution disagrees with its reading of the text:\n" + "\n".join(said)
+                + "\nDecide each by the text (the reviewer may misread it): where the solution is wrong, add the input "
+                "as an example (add_examples) and fix the part it points at (subproblem, with a note, for a part "
+                "of a subproblem); where the reviewer is wrong, call done again.")
+
+    def _not_compared(self) -> str:
+        """Why done is refused by the comparison with an independent encoding: none kept (asked once), or one that
+        disagrees with the solution (once for each program, encoding and generator)."""
+        node = self.node
+        if not compare_from_env() or not node.inputs or node.solution is None:
+            return ""
+        kept = comparing.saved(node)
+        if kept is None:
+            if self.compare_asked:
+                return ""
+            self.compare_asked = True
+            return ("Not done: compare the solution with an independent encoding first (compare): examples test the "
+                    "inputs someone thought of; the generated inputs test the others. Then call done again.")
+        key = (node.solution, *kept)
+        if key in self.compared:
+            return ""
+        result = comparing.compare(node, node.solution, *kept)
+        if not result.differences:
+            return ""
+        self.compared.add(key)
+        node.log(f"## Compared with an independent encoding, at done\n{result.text()}")
+        return ("Not done: the solution and the encoding kept (oracle/) differ.\n" + result.text() + "\nDecide each "
+                "by the text: the solution wrong, fix it and add the input as an example; the encoding wrong, fix it "
+                "(compare). Then call done again.")
+
     def done(self, reason: str = "", report: str = "") -> str:
         node = self.node
         if str(report).strip() and node.parent is not None:
@@ -1270,28 +1341,40 @@ class Workbench:
             return ("Not done: no rule says " + "; ".join(f"{r} ({wanted[r]})" for r in missing) + ". Tag the rules "
                     "that say each requirement with its id, in a comment (`% R2: ...`); a requirement no rule says "
                     "is missing from the program: write it, and an example that tests it.")
+        if tree.solved(node) and not self.apart_refused and (pairs := self.told_apart(mutants.untested_cached(node))):
+            self.apart_refused = True  # once: the model may know that the text accepts those inputs
+            return ("Not done: no example tests these constraints, and an input you ran tells each apart:\n"
+                    + self._told_apart_text(pairs) + "\nAdd it as an example (add_examples, sat: false) if the text "
+                    "rejects it; if the text accepts it, the constraint is wrong: remove it. Then call done again.")
+        if tree.solved(node) and self.task == "solve" and (refused := self._not_compared() or self._reviewed()):
+            return refused
         if tree.solved(node):
             if now is not None and mutants.untested_cached(node):  # its untested constraints were seen: reviewed
                 state.update(node, lambda s: setattr(s, "reviewed", sorted(set(s.reviewed) | {now.number})))
             self.ended = "done"
-            return "Done."
-        if now is not None and context.only_disputed_fail(node):
-            failing = {o.example for o in checks.check_all(node) if not o.ok}
+            said = "Done." + self._set_aside()
+            self._facts()
+            return said
+        if now is not None and (failing := context.failing_only_own(node)):
             state.update(node, lambda s: (setattr(s, "disputed", sorted(set(s.disputed) | failing)),
                                           setattr(s, "accepted", now.number)))
             node.log(f"## Accepted attempt {now.number}, against the examples the model kept "
                      f"({', '.join(sorted(failing))})\n{str(reason).strip()}")
             self.ended = "done"
-            return f"Done: attempt {now.number} is accepted; {', '.join(sorted(failing))} stay disputed."
+            said = (f"Done: attempt {now.number} is accepted; {', '.join(sorted(failing))} stay disputed."
+                    + self._set_aside())
+            self._facts()
+            return said
         status = checks.status(node)
         why = {"open": "it has no solution", "decomposed": "its program waits for subproblems not solved"}.get(
             status, status)
         if status == "solved":  # it passes, but the node has errors no example shows
             errors = [i.line() for i in lint.lint(node) if i.level == lint.ERROR]
             why = ("its solution passes every example, but the node has errors to fix first:\n"
-                   + "\n".join(f"- {e}" for e in errors) + "\n(An example's input has only facts of the node's "
-                   "inputs; a fact it needs of another predicate means that predicate is an input: say so in the "
-                   "text, or leave the facts out.)")
+                   + "\n".join(f"- {e}" for e in errors))
+            if any("an input" in e for e in errors):
+                why += ("\n(An example's input has only facts of the node's inputs; a fact it needs of another "
+                        "predicate means that predicate is an input: say so in the text, or leave the facts out.)")
         if node.solution is not None and status == "failing":
             failing = [o.example for o in checks.check_all(node) if not o.ok and o.status != checks.SKIP]
             human = state.human(node)
@@ -1334,6 +1417,25 @@ FIX_IT = ("If it is wrong (an input where it gives what its text forbids), fix i
           "adds it as an example and corrects it.")
 
 
+def head_of(written: list[str]) -> str:
+    return "".join(f"Written into it: {line}\n" for line in written)
+
+
+def _files_of(node: Node) -> dict:
+    """What a session on node reads that may change: its problem, its program, its examples."""
+    files = [node.path / "problem.md", node.path / "solution.lp"]
+    folder = node.path / EXAMPLES
+    files += sorted(folder.iterdir()) if folder.is_dir() else []
+    return {f.name: f.read_text() for f in files if f.is_file()}
+
+
+DOMAIN = re.compile(r"^\s*(define|derive|compute|generate|list|create|enumerate)\b", re.I)
+RANGE = re.compile(r"\.\.|\bdomains?\b|\b(from|for) 1 to\b", re.I)
+
+
+APPLYING = re.compile(r"__apply_template__|@(dumbo|tiger)/|\blib/|^\s*(apply|call)\b", re.I)
+
+
 def alike(a: str, b: str) -> bool:
     """Whether two texts say the same thing, by their words (stop words aside): their overlap over the smaller."""
     def words(t: str) -> set[str]:
@@ -1369,6 +1471,19 @@ def empty_template_inputs(node: Node, program: str) -> list[str]:
     defined = set(heads) | given | made
     said = []
     for name, pairs, role in roles:
+        if not role:
+            continue
+        def signature(p: str) -> str:
+            return f"{p}/{role[p][1]}"
+        if unknown := sorted({a for a, _ in pairs if a and a not in role}):
+            said.append(f"`{name}` has no predicate {', '.join(unknown)}: its predicates are "
+                        + ", ".join(f"{signature(p)} ({role[p][0]})" for p in sorted(role))
+                        + ". In a mapping (A, B), A is the template's predicate and B the program's.")
+        mapped = {a for a, _ in pairs if a}
+        for a in sorted(p for p in role if role[p][0] == "input" and p not in mapped
+                        and (p, role[p][1]) not in defined):
+            said.append(f"`{name}` reads {signature(a)}, which the call does not map and nothing defines: the "
+                        f"template gets no {a}. Map it, ({a}, your_predicate).")
         for a, b in pairs:
             if not (a and b and a in role and role[a][0] == "input"):
                 continue
@@ -1454,7 +1569,7 @@ def run_program(node: Node, program: str, given: str, show: list[str] | None = N
         hint = " (does every rule end with a period?)" if "unexpected EOF" in str(e) else ""
         return (f"It does not run: {what}: {e}{hint}" if what != "template expansion"
                 else f"It does not expand: {e}{hint}")
-    result = asp.solve(expanded + "\n" + facts + "\n", RUN_MODELS, RUN_TIMEOUT)
+    result = asp.solve(expanded + "\n" + facts + "\n", RUN_MODELS + 1, RUN_TIMEOUT)  # one more: are there more?
     if result.status in ("ERROR", "TIMEOUT"):
         error = f"{result.status.lower()}: {result.error}"
         if result.status == "ERROR":
@@ -1463,11 +1578,20 @@ def run_program(node: Node, program: str, given: str, show: list[str] | None = N
         return error + note
     if result.status == "UNSAT":
         return f"No answer set (on {'example ' + example.name if example else 'the facts given'})." + note
-    shown = []
-    for i, m in enumerate(result.models, 1):
+    shown, seen = [], {}
+    for i, m in enumerate(result.models[:RUN_MODELS], 1):
         text = checks.facts_text([a for a in m.atoms if is_shown(a, show)])
-        shown.append(f"answer set {i}" + (f" (cost {m.cost})" if m.cost else "") + ": "
-                     + (text if len(text) <= RUN_CHARS else text[:RUN_CHARS] + " ..."))
-    more = " (the first ones)" if len(result.models) == RUN_MODELS else ""
-    return (f"{len(result.models)} answer set{'s' if len(result.models) != 1 else ''}{more}:\n" + "\n".join(shown)
-            + note)
+        cost = f" (cost {m.cost})" if m.cost else ""
+        if text in seen:  # in graeco_latin, two answer sets alike on the predicates shown read as one
+            shown.append(f"answer set {i}{cost}: the same as answer set {seen[text]} on the predicates shown (they "
+                         f"differ in others)")
+            continue
+        seen[text] = i
+        shown.append(f"answer set {i}{cost}: " + (text if len(text) <= RUN_CHARS else text[:RUN_CHARS] + " ..."))
+    count = len(result.models)
+    head = (f"{RUN_MODELS + 1}+ answer sets (more than {RUN_MODELS}: the first {RUN_MODELS} shown; check counts "
+            f"them on the output predicates)" if count > RUN_MODELS  # in graeco_latin, "3 (the first ones)" was
+            # read as exactly 3 for two sessions, against check's "4 or more"
+            else f"{count} answer set{'s' if count != 1 else ''} (all of them)" if count > 1
+            else "1 answer set")
+    return head + ":\n" + "\n".join(shown) + note

@@ -25,6 +25,7 @@ from clingo import ast
 from dumbo_asp.primitives.programs import SymbolicProgram
 from dumbo_asp.primitives.templates import Template
 
+from tiger import state
 from tiger.asp import signature
 from tiger.node import Node, current_names
 
@@ -285,7 +286,7 @@ def available(node: Node, shared: bool = True) -> list[tuple[str, str]]:
     for name, text in library_templates(node, shared).items():
         found.append((name, _doc(text)))
     for d in node.descendants():
-        if d.solution is not None:
+        if d.solution is not None and not state.aside(d):  # set aside: not applied, not offered (tree.set_aside)
             found.append((d.template_name, f"{d.title}  (input {', '.join(d.inputs)}; output {', '.join(d.outputs)})"))
     return [(name, doc) for name, doc in found if not is_hidden(node, name)]
 

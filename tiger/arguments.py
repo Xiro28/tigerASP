@@ -1,4 +1,4 @@
-"""The arguments of the tools that take structured data (plan, decompose, add_examples), as Pydantic models: one
+"""The arguments of the tools that take structured data (specify, decompose, add_examples), as Pydantic models: one
 definition gives both the JSON schema the model is offered and the validation of what it sends.
 
 Each item is validated on its own (`validate`), so that one malformed subproblem or example is reported and left
@@ -6,7 +6,22 @@ out, not the whole call. The expectations of an example are checked by tiger/che
 types), so the Expect model is here for the schema only.
 """
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+import re
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+
+ATOM = re.compile(r"\s*([a-z_][A-Za-z0-9_']*)\s*\(([^()]*)\)")  # name(A,B), maybe followed by what it means
+
+
+def signature(text: str) -> str:
+    """name/arity from the forms models write: `p/2`, `p(X,Y)`, `p(X,Y): what it means`; anything else as it is (the
+    check of the signature then says what is wrong). In nono, two plans were refused for
+    `line_filled(L,P): cell at position P of line L is filled`."""
+    text = str(text)
+    if (found := ATOM.match(text)) and "/" not in text.split(":")[0]:
+        arguments = [a for a in found.group(2).split(",") if a.strip()]
+        return f"{found.group(1)}/{len(arguments)}"
+    return text.split(":")[0].strip() if re.fullmatch(r"\s*[a-z_]\w*/\d+\s*(:.*)?", text, re.S) else text
 
 
 class Expect(BaseModel):
@@ -33,7 +48,7 @@ class Example(BaseModel):
 
 
 class Part(BaseModel):
-    """A part of a node, as plan names it; with split, it becomes a subproblem."""
+    """A part of a node, as decompose names it: a subproblem."""
     model_config = ConfigDict(extra="ignore")
     name: str = Field(description="lowercase letters, digits and _: its template is then PREFIX/NAME")
     title: str = Field("", description="a few words")
@@ -42,12 +57,17 @@ class Part(BaseModel):
     input: list[str] = Field(default_factory=list, description="signatures name/arity (task/3), given to it as facts")
     output: list[str] = Field(default_factory=list, description="signatures name/arity of what it computes; none "
                                                                 "for a check")
+    @field_validator("input", "output", mode="before")
+    @classmethod
+    def _signatures(cls, value):
+        return [signature(s) for s in value] if isinstance(value, list) else value
+
     covers: list[str] = Field(default_factory=list, description="the requirements of the specification it says "
-                                                                "(R1, R2, ...): every requirement is in some part")
+                                                                "whole (R1, R2, ...): every requirement is in some "
+                                                                "part; a helper subproblem may say none")
     steps: list[str] = Field(default_factory=list, description=(
-        "plan: the part refined top down into elementary steps, one sentence each: one ASP pattern (a choice, a "
-        "rule deriving one predicate, a count, a constraint) or a template applied (its name). More than 3 steps: "
-        "the part is a subproblem"))
+        "optional: how you see it done, one sentence a step (a choice, a rule deriving one predicate, a count, a "
+        "constraint, a template applied); its session reads them as a suggestion"))
 
 
 class Term(BaseModel):

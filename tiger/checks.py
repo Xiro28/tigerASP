@@ -249,6 +249,31 @@ def _constraints(program: str) -> tuple[list[str], list[str]]:
     return rules, constraints
 
 
+AGGREGATE = re.compile(r"#(?:count|sum\+?|min|max)\s*\{([^{}]*)\}")
+VARIABLE = re.compile(r"(?<![\w'\"])[A-Z]\w*")
+
+
+def _pooled(constraints: list[str]) -> list[str]:
+    """For constraints that reject an expected answer set: an aggregate with a variable that occurs only in the
+    condition of its elements (not in the tuple, not elsewhere in the rule). The aggregate then pools every value of
+    that variable: `#count { C : assign(R,C,V) }` counts the columns of V over all rows together, not per row."""
+    said = []
+    for c in constraints:
+        outside = AGGREGATE.sub(" ", c)
+        for inner in AGGREGATE.findall(c):
+            for element in inner.split(";"):
+                tuple_, _, condition = element.partition(":")
+                pooled = sorted(set(VARIABLE.findall(condition)) - set(VARIABLE.findall(tuple_))
+                                - set(VARIABLE.findall(outside)))
+                if pooled:
+                    said.append(f"  note: in `{' '.join(c.split())}`, {', '.join(pooled)} occurs only in the "
+                                f"condition of the aggregate: it counts over every {', '.join(pooled)} together. To "
+                                f"count per {', '.join(pooled)}, bind it outside the aggregate, with an atom that "
+                                f"gives its values.")
+                    break
+    return said
+
+
 class _Run:
     """The checks of one example: every clingo call on the program with its input."""
 
@@ -311,7 +336,13 @@ class _Run:
             return [f"why: {what} is rejected only by "
                     + ("this constraint" if len(culprits) == 1 else "each of these constraints") + " (without it, "
                     + ("it is an answer set" if output is not None else "there is one") + "):"] + \
-                   [f"  {c}" for c in culprits]
+                   [f"  {c}" for c in culprits] + _pooled(culprits)
+        alone = [c for c in constraints if possible([c]) is False]
+        if alone:  # several reject it: each of these does on its own (in latin_diagonal, the two counts per row and
+            # per column with the row unbound: the model ran the expected grid for 30 calls without seeing which)
+            return [f"why: {what} breaks several constraints; each of these rejects it on its own (with the "
+                    f"choices and definitions, without the other constraints):"] + [f"  {c}" for c in alone] \
+                + _pooled(alone)
         return [f"why: {what} breaks several constraints (removing any one of them is not enough)"]
 
     def _forced(self, rules: list[str], output: list[str], timeout: float) -> list[str]:

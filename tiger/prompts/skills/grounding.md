@@ -10,8 +10,12 @@ A timeout has one of two causes.
   ground rules.
 - Search: the ground program is small, but the solver tries many guesses before a constraint rejects them.
 
-Find which, and where: `run` the draft on a smaller input (a smaller size, fewer items) and see how the time
-grows; run a part alone (`draft: false`, the part in `rules`) to see which rules are slow.
+The timeout says which: "grounding did not end" or "grounding ended in Ns, the search did not". Then find where:
+`run` the draft on a smaller input (a smaller size, fewer items) and see how the time grows; run a part alone
+(`draft: false`, the part in `rules`) to see which rules are slow.
+- Grounding that never ends, even on a small input, is a recursion whose numbers grow: `d(Y,D+L) :- d(X,D),
+  road(X,Y,L).` derives longer and longer distances around a cycle. Bound it (`D+L <= M`, M from the input), or
+  compute the minimum another way: a template (`find_templates`), or a guess checked by constraints.
 
 A smaller ground program:
 - Guess only what is unknown, over the domain it really has: `{ at(I,S) : slot(S) } = 1 :- item(I).`, not a choice

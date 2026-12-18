@@ -10,6 +10,8 @@
                                           and kept against it (it passes every example of the human)
       "splits_checked": {"8": "..."}      a split that did not replace the solution, compared with it again once its
                                           subproblems were solved (the key: their solutions then)
+      "unused": ["empty_line_check"]      subproblems set aside: when the node was done, neither its solution nor a
+                                          split kept aside applied them (tiger/tree.py: set_aside)
     }
 
 attempts.md stays the log for a human: tiger writes there what it did, but never reads its own decisions back from it.
@@ -33,6 +35,7 @@ class State:
     shared: dict = field(default_factory=dict)  # {"name": "lib/...", "attempt": N}: in the shared library
     accepted: int | None = None  # the attempt accepted (done) although it fails examples kept against it
     splits_checked: dict[str, str] = field(default_factory=dict)  # split attempt -> its subproblems, when compared
+    unused: list[str] = field(default_factory=list)  # subproblems set aside at done: not applied (tree.set_aside)
 
 
 def load(node: Node) -> State:
@@ -67,3 +70,22 @@ def model_written(node: Node) -> set[str]:
 def human(node: Node) -> set[str]:
     """The examples a human gave (none in a subproblem): they count first."""
     return {e.name for e in node.examples} - model_written(node)
+
+
+def unused(node: Node) -> bool:
+    """Whether node is a subproblem set aside: its parent's done found it not applied, and the parent's solution does
+    not apply it now (an attempt restored that applies it takes it back)."""
+    parent = node.parent
+    if parent is None or node.path.name not in load(parent).unused:
+        return False
+    from tiger.templates import CALLED
+    return node.template_name not in CALLED.findall(parent.solution or "")
+
+
+def aside(node: Node) -> bool:
+    """Whether node, or a subproblem it is inside, is set aside."""
+    while node.parent is not None:
+        if unused(node):
+            return True
+        node = node.parent
+    return False

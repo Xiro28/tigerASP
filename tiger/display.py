@@ -20,9 +20,9 @@ from rich.text import Text
 PREVIEW_LINES = 6  # lines of the reasoning shown live while the model thinks
 SIDE_LINES = 8  # lines of the panel of a session running beside others (its last lines, then its stream)
 RESULT_LINES = 4  # lines of a tool's result shown (all with verbose)
-AGENT_LINES = 40  # of a tool that ran sessions on subproblems (plan, decompose, subproblem): their outcomes and
+AGENT_LINES = 40  # of a tool that ran sessions on subproblems (decompose, subproblem): their outcomes and
 # reports are what the parent learns, so they are shown
-AGENT_TOOLS = ("plan", "decompose", "subproblem")
+AGENT_TOOLS = ("decompose", "subproblem")
 
 
 class Display:
@@ -108,8 +108,6 @@ def call_line(name: str, arguments: dict) -> str:
         "add_examples": lambda: ", ".join(str(e.get("name", "")) for e in a.get("examples") or [] if isinstance(e, dict)),
         "decompose": lambda: ", ".join(str(s.get("name", "")) for s in a.get("subproblems") or [] if isinstance(s, dict))
         + (" (split of the program)" if a.get("split_program") else ""),
-        "plan": lambda: ("split: " if str(a.get("split", "")).lower() == "true" else "one program: ")
-        + ", ".join(str(x.get("name", "")) for x in a.get("parts") or [] if isinstance(x, dict)),
         "subproblem": lambda: str(a.get("name", "")),
         "ask": lambda: str(a.get("question", ""))[:80],
         "done": lambda: str(a.get("reason", ""))[:80],

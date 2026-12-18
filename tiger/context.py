@@ -60,7 +60,9 @@ def describe(node: Node) -> str:
     if node.parent is not None:  # isolated, as a subagent: not the parent's text, nor its other parts
         parts.append("## Scope\n\nThis node is a part of a larger problem, which you are not shown and do not "
                      "need. Solve exactly what its text and requirements say, in its own predicates, for any input "
-                     "of its interface: whoever applies it maps its predicates onto theirs. Nothing else of the "
+                     "of its interface: whoever applies it maps its predicates onto theirs. Its requirements are in the words "
+                     "of the larger problem: they hold of this node's own predicates (the larger problem's days may "
+                     "be its items), and a predicate they name is no input of this node. Nothing else of the "
                      "larger problem is this node's work.")
     parts.append("## Examples\n\n" + (_examples(node) or "(none yet)"))
     if node.children:
@@ -96,13 +98,20 @@ def blame_text(node: Node) -> str:
     return text
 
 
-def only_disputed_fail(node: Node) -> bool:
-    """The solution fails only examples the model wrote and kept against it, and passes every example of the human
-    (there is at least one): the solution is not what is in doubt, the examples are."""
+def failing_only_own(node: Node) -> set[str]:
+    """The examples the solution fails, when they are all examples the model wrote and it passes every example of the
+    human (there is at least one): the solution is not what is in doubt, the examples are. Empty otherwise."""
     if node.solution is None or not state.human(node):
-        return False
+        return set()
     failing = {o.example for o in checks.check_all(node) if not o.ok and o.status != checks.SKIP}
-    return bool(failing) and failing <= set(state.load(node).disputed) & state.model_written(node)
+    return failing if failing <= state.model_written(node) else set()
+
+
+def only_disputed_fail(node: Node) -> bool:
+    """The solution fails only examples the model wrote and kept against it (disputed, by done), and passes every
+    example of the human."""
+    failing = failing_only_own(node)
+    return bool(failing) and failing <= set(state.load(node).disputed)
 
 
 STUCK = 2  # attempts in a row with no more examples passed than the best before them
@@ -155,9 +164,11 @@ def status_line(node: Node) -> str:
         now = attempts.current(node)
         text = (f"the solution{f' (attempt {now.number})' if now else ''} passes {passed} of {len(outcomes)} examples"
                 + (" (solved)" if outcomes and passed == len(outcomes) else ""))
-    if node.children:
-        solved = sum(checks.status(c) == "solved" for c in node.children)
-        text += f"; {solved} of {len(node.children)} subproblems solved"
+    if used := [c for c in node.children if not state.unused(c)]:
+        solved = sum(checks.status(c) == "solved" for c in used)
+        text += f"; {solved} of {len(used)} subproblems solved"
+    if aside := len(node.children) - len(used):
+        text += f" ({aside} set aside, not applied)"
     tried = len(attempts.all_of(node))
     return text + f"; {examples} examples; {tried} attempts so far"
 
@@ -200,6 +211,10 @@ def _examples(node: Node) -> str:
 def _children(node: Node) -> str:
     found = []
     for c in node.children:
+        if state.unused(c):
+            found.append(f"### {c.path.name} (set aside: no program applies it)\n\nTemplate: \"{c.template_name}\"; "
+                         f"not solved further, not offered as a template.")
+            continue
         first = c.description.strip().split("\n\n")
         text = "\n\n".join(p for p in first[:3] if not p.startswith("#"))
         found.append(f"### {c.path.name} ({checks.status(c)})\n\nTemplate: \"{c.template_name}\"; {interface(c)}\n\n{cut(text, 800)}"
@@ -245,7 +260,7 @@ def catalogue(node: Node) -> str:
         if entry.topic in INDEX_LEFT_OUT or all(templates.is_hidden(node, n) for n in entry.templates or (entry.name,)):
             continue
         topics.setdefault(entry.topic, []).append(_line(entry.name, entry.short_summary(INDEX_CHARS)))
-    text = ("## Templates\n\nTested pieces of ASP that a program may apply. `template` gives one's interface and an "
+    text = ("## Templates\n\nTested pieces of ASP that a program may apply, each for one step, with rules of its own around it (the data shaped before the call, the output read back and constrained after). `template` gives one's interface and an "
             "example call; `find_templates` searches them all, and the shared library, with your own words.\n\n"
             + "\n\n".join(f"dumbo-asp, {topic}:\n" + "\n".join(lines) for topic, lines in topics.items()))
     own = [_line(f'"{name}"', doc) for name, doc in templates.available(node, shared=False)
