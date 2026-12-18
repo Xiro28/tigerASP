@@ -15,6 +15,8 @@ EMBED_MODEL = "qwen3-embedding:8b"  # the default embedder
 EMBED_CTX = 2048  # tokens of context of the embedder: a template is at most ~150 (Ollama's default, 40960, takes 11 GB)
 INSTRUCTION = ("Instruct: Given keywords of a piece of a combinatorial problem, retrieve the Answer Set Programming "
                "template that implements it\nQuery: ")  # what qwen3-embedding puts before a query (none before a document)
+PROBLEM = ("Instruct: Given the text of a combinatorial problem, retrieve the Answer Set Programming templates that "
+           "implement pieces of it\nQuery: ")  # the same, when the query is the text of a problem
 DESCRIPTION = ("Search the library of tested ASP templates: give keywords of the piece you need, comma separated "
                "(e.g. \"graph, reachability, acyclic\" or \"latin square, all different\"); it returns the closest "
                "templates, with their name, description and predicates.")
@@ -59,12 +61,12 @@ class Embedder:
         found = np.array(response.json()["embeddings"], dtype=float)
         return found / np.linalg.norm(found, axis=1, keepdims=True)
 
-    def prefixed(self, text: str, task: str) -> str:
+    def prefixed(self, text: str, task: str, instruction: str | None = None) -> str:
         """What the model wants before the text: nomic-embed-text the task (search_query: / search_document:),
-        qwen3-embedding the instruction before a query."""
+        qwen3-embedding the instruction before a query (instruction: another one than the embedder's)."""
         if self.model.startswith("nomic"):
             return f"{task}: {text}"
-        return self.instruction + text if self.model.startswith("qwen3-embedding") and task == "search_query" else text
+        return (instruction or self.instruction) + text if self.model.startswith("qwen3-embedding") and task == "search_query" else text
 
 
 class Search(Embedder):
@@ -77,9 +79,12 @@ class Search(Embedder):
     def __call__(self, keywords: str) -> str:
         if not keywords.strip():
             return "give some keywords of the piece you need, comma separated"
-        scores = self.vectors() @ self.embed([self.prefixed(keywords, "search_query")])[0]
-        best = np.argsort(-scores)[:TOP]
-        return catalogue([self.templates[i] for i in best])
+        return catalogue(self.closest(keywords))
+
+    def closest(self, query: str, top: int = TOP, instruction: str | None = None) -> list:
+        """The top templates closest to the query (keywords, or with instruction PROBLEM the text of a problem)."""
+        scores = self.vectors() @ self.embed([self.prefixed(query, "search_query", instruction)])[0]
+        return [self.templates[i] for i in np.argsort(-scores)[:top]]
 
     def vectors(self) -> np.ndarray:
         """The embeddings of the templates (computed once per server, model and library)."""

@@ -73,4 +73,4 @@ def llm_of(worker: dict, base: LLM) -> LLM:
     token = str(worker.get("token") or "")
     token = os.getenv(token[1:], "") if token.startswith("$") else token
     return replace(base, provider="ollama", base_url=SERVERS.get(worker["url"], worker["url"]), api_key=token or "ollama",
-                   tokens=0, calls=0, cached=0)
+                   tokens=0, calls=0)

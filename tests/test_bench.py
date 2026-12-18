@@ -53,22 +53,6 @@ def test_the_workers_share_the_items_and_each_has_its_server():
     assert [r[0] for r in results] == list(range(9)) and len({r[1] for r in results}) > 1
 
 
-def test_llm_answers_are_cached_by_model_temperature_seed_think_and_prompt(tmp_path, monkeypatch):
-    from core.llm import LLM
-
-    asked = []
-    monkeypatch.setattr(LLM, "_ask", lambda self, system, user, think, schema=None: asked.append(user) or f"answer {len(asked)}")
-    llm = LLM(model="m", cache=str(tmp_path / "llm.sqlite"))
-    assert llm.ask("s", "u") == "answer 1" and llm.ask("s", "u") == "answer 1" and (llm.cached, len(asked)) == (1, 1)
-    assert llm.ask("s", "other") == "answer 2"  # another prompt
-    assert llm.ask("s", "u", think="true") == "answer 3"  # another reasoning setting
-    assert LLM(model="m", cache=str(tmp_path / "llm.sqlite"), seed=2).ask("s", "u") == "answer 4"
-    assert LLM(model="m", cache=str(tmp_path / "llm.sqlite"), temperature=0.2).ask("s", "u") == "answer 5"
-    assert LLM(model="other", cache=str(tmp_path / "llm.sqlite")).ask("s", "u") == "answer 6"
-    assert LLM(model="m", cache=str(tmp_path / "llm.sqlite")).ask("s", "u") == "answer 1"  # a new LLM finds the saved answer
-    assert LLM(model="m", cache="off").ask("s", "u") == "answer 7"
-
-
 def test_an_instance_with_its_official_solution_is_scored_on_it():
     problem = load_problems()["hot_pots"]
     assert set(problem["expected"]) == set(problem["instances"]) and not problem["reference"]

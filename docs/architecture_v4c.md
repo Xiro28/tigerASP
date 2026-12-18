@@ -142,7 +142,7 @@ Each code step carries in its task a fixed procedure for its kind of work, never
 
 One temperature everywhere: 0.6, top-p 0.95, top-k 20 (the model's advised sampling with reasoning). Every
 conversation on a piece of code has its own seed: the base seed plus the number of earlier conversations on that
-piece, so every fix is a fresh sample. Turns inside one conversation keep the seed. Context window 32768 tokens;
+piece, so every fix is a fresh sample. Turns inside one conversation keep the seed. Context window 131072 tokens;
 every call at most 8192 generated tokens, reasoning included.
 
 ---
@@ -525,7 +525,7 @@ pipes 10/10, minizinc_derby 4/4 (42/42, all direct; 1.86 h against 2.47 h in v4c
 | `DECOMPOSER_RETRIES` / `DECOMPOSER_REVIEWS` | 3 / 3 | decomposer retries on wiring issues / checker rounds |
 | `TOOL_CALLS` | 12 | tool calls per step, then only the answer |
 | `MAX_TOKENS` | 8192 | generated tokens per call, reasoning included |
-| `NUM_CTX` | 32768 | context window |
+| `NUM_CTX` | 131072 | context window |
 | `TEMPERATURE` / `TOP_P` / `TOP_K` | 0.6 / 0.95 / 20 | sampling, in every step |
 | `SEED` | 0 | base seed; + n per conversation on a piece of code; + k per voter |
 | `THINK` | (model's) | reasoning of `think`, decomposer, checker, test generator; runs: low |

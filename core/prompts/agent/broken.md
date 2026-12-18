@@ -1,2 +1,2 @@
-The rules of clingo it breaks (from the clingo reminder in the system prompt):
+The rules of clingo it breaks:
 {broken_rules}

@@ -1,20 +1,16 @@
 """Ask the LLM: the Ollama native API or any OpenAI-compatible endpoint.
 
-Cache (LLM_CACHE, an SQLite file; off, the default: none): one row per call, keyed by model, sampling, think and prompt; the same
-call returns the saved answer. Empty answers are not saved.
 Usage: every call adds a record to LLM.usage (tag, tokens, seconds, cut or empty), shared by the copies of an LLM;
 support/stats.py sums it.
 prompt(role, part, **fill) reads core/prompts/<role>/<part>.md; call(ask, system, text) asks and gives the exchange
 to record."""
 
-import hashlib
 import json
 import logging
 import os
 import re
-import sqlite3
 import time
-from contextlib import closing, contextmanager
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -34,12 +30,11 @@ ENV = {  # field of LLM -> (variable, default, meaning)
     "temperature": ("TEMPERATURE", "0.6", "sampling temperature"),
     "top_p": ("TOP_P", "0.95", "sampling top_p"),
     "top_k": ("TOP_K", "20", "sampling top_k"),
-    "num_ctx": ("NUM_CTX", "32768", "context window of Ollama, in tokens"),
+    "num_ctx": ("NUM_CTX", "131072", "context window of Ollama, in tokens"),
     "timeout": ("LLM_TIMEOUT", "600", "seconds an answer may take"),
     "max_tokens": ("MAX_TOKENS", "8192", "tokens of an answer, reasoning included (0: no limit)"),
     "think": ("THINK", "", "reasoning: true, false, low, medium, high (empty: the model's)"),
     "seed": ("SEED", "0", "seed of the sampling"),
-    "cache": ("LLM_CACHE", "off", "SQLite file of the cached answers (cache/llm.sqlite); off: no cache"),
     "stream": ("LLM_STREAM", "1", "0: Ollama answers in one piece, without progress"),
 }
 
@@ -172,11 +167,6 @@ def without_old_reasoning(messages: list[dict]) -> list[dict]:
             for i, m in enumerate(messages)]
 
 
-def spent(tokens: int, start: float) -> dict:
-    """What a call cost, saved with its answer in the cache: tokens and seconds."""
-    return {"tokens": tokens, "seconds": round(time.time() - start, 1)}
-
-
 def earlier(history: list[dict]) -> str:
     """The conversation so far, in one message, for a role that works alone with one call per turn."""
     turns = [f"{'You wrote' if m['role'] == 'assistant' else 'You were told'}:\n{m['content']}" for m in history]
@@ -209,16 +199,14 @@ class LLM:
     temperature: float = 0.6  # with top_p and top_k: the sampling Qwen advises with reasoning (greedy decoding degrades it)
     top_p: float = 0.95
     top_k: int = 20
-    num_ctx: int = 32768
+    num_ctx: int = 131072
     timeout: float = 600.0
     max_tokens: int = 0  # tokens of an answer, reasoning included (0: no limit)
     think: str = ""
     seed: int = 0
-    cache: str = "off"  # SQLite file of the cached answers, relative to tigerASP (cache/llm.sqlite); "off": no cache
     stream: str = "1"  # "0" (LLM_STREAM=0, --no-stream): Ollama answers in one piece, without progress events while it comes
     tokens: int = 0
     calls: int = 0
-    cached: int = 0  # answers taken from the cache (not counted in calls and tokens)
     cut: bool = False  # the last answer was cut by MAX_TOKENS (or by the server), reasoning included
     tag: dict = field(default_factory=dict)  # what the calls are for now ({"where": "direct", "state": "WRITE"}), in their usage
     usage: list = field(default_factory=list)  # a record per call and per timed work (note), shared by the copies
@@ -231,13 +219,8 @@ class LLM:
 
     def ask(self, system: str, user: str, think: str | None = None, schema: dict | None = None) -> str:
         """The answer text, without reasoning; "" on a timeout. think overrides THINK; schema: the JSON schema the
-        answer follows. From the cache when the same call was answered."""
+        answer follows."""
         think = self.think if think is None else think
-        key = self._key({"think": think, "system": system, "user": user} | ({"schema": schema} if schema else {}))
-        saved = self._load(key, "answer")
-        if saved is not None:
-            progress.step("llm", "answer from the cache", status="answered", cached=True)
-            return saved
         tokens, start = self.tokens, time.time()
         progress.step("llm", "waiting for the LLM", status="waiting")
         self.counted = {"timeout": True}
@@ -245,45 +228,7 @@ class LLM:
         self.note("llm", time.time() - start, reasoning=think not in ("", "false"), **self.counted)
         progress.step("llm", f"answered{'' if answer else ' (empty)'}", status="answered", tokens=self.tokens - tokens,
                       seconds=progress.since(start))
-        if key and answer:
-            self._save(key, "answer", {"think": think, "system": system, "user": user, "answer": answer} | spent(self.tokens - tokens, start))
         return answer
-
-    def _key(self, call: dict) -> str:
-        """The key of a call in the cache (model, temperature and seed added); "" without a cache."""
-        if self.cache == "off":
-            return ""
-        key = json.dumps({"model": self.model, "temperature": self.temperature, "seed": self.seed} | self._sampling() | call,
-                         sort_keys=True, default=str)
-        return hashlib.sha256(key.encode()).hexdigest()
-
-    def _db(self) -> sqlite3.Connection:
-        """The cache: one SQLite file, shared by parallel runs (WAL; a writer waits for the other)."""
-        path = ROOT / self.cache
-        path.parent.mkdir(parents=True, exist_ok=True)
-        db = sqlite3.connect(path, timeout=300)
-        db.execute("pragma journal_mode=wal")
-        db.execute("create table if not exists calls (key text primary key, model text, kind text, tokens integer,"
-                   " seconds real, saved text, record text)")
-        return db
-
-    def _load(self, key: str, field: str):
-        """A saved answer or assistant message; None when the call is not in the cache."""
-        if not key:
-            return None
-        with closing(self._db()) as db:
-            row = db.execute("select record from calls where key = ?", (key,)).fetchone()
-        if row is None:
-            return None
-        self.cached += 1
-        return json.loads(row[0])[field]
-
-    def _save(self, key: str, kind: str, call: dict) -> None:
-        """Save a call in the cache: kind "answer" (ask) or "message" (a turn with tools)."""
-        record = {"model": self.model, "temperature": self.temperature, "seed": self.seed} | self._sampling() | call
-        with closing(self._db()) as db, db:
-            db.execute("insert or replace into calls values (?, ?, ?, ?, ?, datetime('now'), ?)",
-                       (key, self.model, kind, call.get("tokens"), call.get("seconds"), json.dumps(record)))
 
     def _ask(self, system: str, user: str, think: str, schema: dict | None = None) -> str:
         """The answer of the LLM (in the form of schema, when given)."""
@@ -293,28 +238,22 @@ class LLM:
             return ""
         return strip_think(self._message(data)["content"] or "")
 
-    def chat(self, messages: list[dict], tools: list[dict], think: str | None = None, schema: dict | None = None) -> dict:
+    def chat(self, messages: list[dict], tools: list[dict], think: str | None = None, schema: dict | None = None,
+             limit: bool = True) -> dict:
         """One turn with tools: the assistant message, with its tool calls; empty on a timeout. think overrides THINK;
-        schema: the JSON schema of a turn without tools. From the cache when the same turn was answered."""
+        schema: the JSON schema of a turn without tools; limit: False, no MAX_TOKENS (only the timeout)."""
         think = self.think if think is None else think
         messages = without_old_reasoning(messages)
-        call = {"think": think, "messages": messages, "tools": tools} | ({"schema": schema} if schema else {})
-        key = self._key(call)
-        saved = self._load(key, "message")
         self.cut = False
-        if saved is not None:
-            return saved
-        tokens, start = self.tokens, time.time()
+        start = time.time()
         self.counted = {"timeout": True}
         try:
-            data = self._send(self._url("/api/chat", "/chat/completions"), self._body(messages, think) | ({"tools": tools} if tools else {}) | self._format(schema))
+            data = self._send(self._url("/api/chat", "/chat/completions"), self._body(messages, think, limit) | ({"tools": tools} if tools else {}) | self._format(schema))
         except RejectedToolCall as e:
             self.note("llm", time.time() - start, reasoning=think not in ("", "false"), rejected=True)
             return self._rejected(e, tools)
         message = self._message(data) if data else {"role": "assistant", "content": ""}
         self.note("llm", time.time() - start, reasoning=think not in ("", "false"), **self.counted)
-        if key and (message.get("content") or message.get("tool_calls")):
-            self._save(key, "message", call | {"message": message} | spent(self.tokens - tokens, start))
         return message
 
     def _rejected(self, error: RejectedToolCall, tools: list[dict]) -> dict:
@@ -347,22 +286,24 @@ class LLM:
             return {"format": schema}
         return {"response_format": {"type": "json_schema", "json_schema": {"name": "answer", "schema": schema}}}
 
-    def _body(self, messages: list[dict], think: str) -> dict:
-        """The request, for the API of the provider."""
-        return self._ollama_body(messages, think) if self.provider == "ollama" else self._openai_body(messages, think)
+    def _body(self, messages: list[dict], think: str, limit: bool = True) -> dict:
+        """The request, for the API of the provider; limit: False, without MAX_TOKENS."""
+        if self.provider == "ollama":
+            return self._ollama_body(messages, think, limit)
+        return self._openai_body(messages, think, limit)
 
-    def _ollama_body(self, messages: list[dict], think: str) -> dict:
+    def _ollama_body(self, messages: list[dict], think: str, limit: bool = True) -> dict:
         """The request for the Ollama native API; think: false/true, or low/medium/high (gpt-oss cannot turn it off)."""
-        options = {"temperature": self.temperature, "seed": self.seed, "num_predict": self.max_tokens or -1,
+        options = {"temperature": self.temperature, "seed": self.seed, "num_predict": (self.max_tokens if limit else 0) or -1,
                    "top_p": self.top_p, "top_k": self.top_k}
         options |= {"num_ctx": self.num_ctx} if self.num_ctx else {}  # NUM_CTX=0: the server's default (Ollama 0.40.11: the model's maximum)
         body = {"model": self.model, "messages": messages, "stream": False, "options": options}
         return body | ({"think": {"false": False, "true": True}.get(think, think)} if think else {})
 
-    def _openai_body(self, messages: list[dict], think: str) -> dict:
+    def _openai_body(self, messages: list[dict], think: str, limit: bool = True) -> dict:
         """The request for an OpenAI-compatible API."""
         body = {"model": self.model, "messages": messages, "temperature": self.temperature, "seed": self.seed, "top_p": self.top_p}
-        body |= {"max_tokens": self.max_tokens} if self.max_tokens else {}
+        body |= {"max_tokens": self.max_tokens} if self.max_tokens and limit else {}
         return body | ({"reasoning_effort": think} if think in ("low", "medium", "high") else {})
 
     def _send(self, url: str, body: dict) -> dict | None:
@@ -445,7 +386,7 @@ class LLM:
         self.calls += 1
 
     def _message(self, data: dict) -> dict:
-        """The assistant message of an answer; counts its tokens and warns when it was cut."""
+        """The assistant message of an answer; counts its tokens and warns when it is empty."""
         ollama = self.provider == "ollama"
         used = data.get("usage") or {}
         read, generated = (data.get("prompt_eval_count", 0), data.get("eval_count", 0)) if ollama else (used.get("prompt_tokens", 0), used.get("completion_tokens", 0))
@@ -454,9 +395,6 @@ class LLM:
         self.cut = reason == "length"
         empty = not (message.get("content") or "").strip() and not message.get("tool_calls")
         self.counted = {"read": read, "generated": generated, "cut": self.cut, "empty": empty}
-        if self.cut:
-            limit = f"MAX_TOKENS={self.max_tokens}" if self.max_tokens else "the server limit or a full context (NUM_CTX)"
-            log.warning("the LLM answer was cut by %s, reasoning included", limit)
         if empty:
             log.warning("empty LLM answer: done_reason %s, %s tokens generated, %s of prompt, %d characters of reasoning, "
                         "stream ended %s", reason, data.get("eval_count"), data.get("prompt_eval_count"),
@@ -485,10 +423,6 @@ class LLM:
             yield self
         finally:
             self.tag = before
-
-    def _sampling(self) -> dict:
-        """top_p and top_k, for the cache key and record."""
-        return {"top_p": self.top_p, "top_k": self.top_k}
 
     def _url(self, ollama_path: str, openai_path: str) -> str:
         """The URL of an endpoint of the server: Ollama native API, else OpenAI-compatible."""

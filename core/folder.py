@@ -196,10 +196,19 @@ class Folder:
         if echo:
             progress.step(kind, text, **fields)
 
-    def listing(self) -> str:
-        """The files of the folder as the agent sees them (internal files left out), with their size."""
+    def listing(self, described: dict[str, str] | None = None) -> str:
+        """The files of the folder as the agent sees them now (internal files left out), with their size; described:
+        what a file or a folder at the top holds, said once before its files (only for those there are)."""
         files = [f for f in sorted(self.path.rglob("*")) if f.is_file() and self.visible(f)]
-        return "\n".join(f"{f.relative_to(self.path)} ({f.stat().st_size} bytes)" for f in files) or "(empty)"
+        lines, said = [], set()
+        for f in files:
+            top, name = f.relative_to(self.path).parts[0], str(f.relative_to(self.path))
+            if top != name and top in (described or {}) and top not in said:
+                lines.append(f"{top}/: {described[top]}")
+                said.add(top)
+            about = f": {described[name]}" if name in (described or {}) else ""
+            lines.append(f"{'  ' if top in said else ''}{name} ({f.stat().st_size} bytes){about}")
+        return "\n".join(lines) or "(empty)"
 
     def visible(self, file: Path) -> bool:
         """Whether the agent sees a file: not hidden (.name), not internal."""

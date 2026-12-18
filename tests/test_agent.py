@@ -3,6 +3,7 @@ JSON object per message, a tool call or the answer, each with its next_step."""
 
 import json
 
+import httpx
 import pytest
 
 import agent as loop
@@ -17,6 +18,7 @@ from core.asp import run_limited
 from core.templater import expand, template_text
 from core import vote
 from core.vote import choose
+from core.template_search import PROBLEM as PROBLEM_QUERY
 
 PROBLEM = "Given edge(X,Y) and start(S), compute reach(X): the nodes reached from S following the edges.\nOutput: reach/1."
 FACTS = "start(a). edge(a,b). edge(b,c). edge(d,a)."
@@ -61,7 +63,7 @@ class FakeLLM:
     """Answers by role and step, as scripted: codes (the direct encodings, in order); the vote on the plans chooses the
     first."""
 
-    model, temperature, seed, tokens, calls, cached, base_url = "fake", 0.0, 0, 0, 0, 0, "http://fake"
+    model, temperature, seed, tokens, calls, base_url = "fake", 0.0, 0, 0, 0, "http://fake"
 
     def _headers(self):
         return {}
@@ -69,7 +71,7 @@ class FakeLLM:
     tagged, timed, note = LLM.tagged, LLM.timed, LLM.note  # the usage, as the real one (support/stats.py)
 
     def __init__(self, codes=(RIGHT,), difficulty=1):
-        self.codes, self.asked, self.schemas, self.difficulty = list(codes), [], [], difficulty
+        self.codes, self.asked, self.schemas, self.difficulty, self.turn_thinks, self.limits = list(codes), [], [], difficulty, [], []
         self.tag, self.usage = {}, []
 
     def ask(self, system, user, think=None, schema=None):
@@ -79,12 +81,14 @@ class FakeLLM:
             return json.dumps({"difficulty": self.difficulty} if "difficulty" in schema["properties"] else {"best": 1})
         return "OK"  # the checker of the decomposition, on each subtask alone
 
-    def chat(self, messages, tools, think=None, schema=None):
+    def chat(self, messages, tools, think=None, schema=None, limit=True):
         self.calls += 1
         system, last = messages[0]["content"], messages[-1]
         self.asked.append(last.get("content", ""))
         if schema and "anyOf" in schema:
             self.schemas.append(schema)
+            self.turn_thinks.append(think)
+            self.limits.append(limit)
             return self.agent(messages, schema["anyOf"][-1]["properties"])
         if system.startswith("You split a problem"):
             return {"role": "assistant", "content": "OK" if "Above are your evaluations" in last["content"] else DECOMPOSITION}
@@ -165,7 +169,7 @@ def test_every_message_is_a_tool_or_the_answer_with_its_next_step(folder):
     llm = FakeLLM()
     Agent(folder, llm).solve()
     analyze, plan, write = (llm.schemas[k]["anyOf"] for k in (0, 1, 2))
-    tools = ["ls", "cat", "grep", "echo", "time", "clingo", "search_templates", "think"]
+    tools = ["cat", "grep", "echo", "clingo", "search_templates", "think"]
     assert [o["properties"]["tool"]["const"] for o in analyze] == tools[:-1]  # ANALYZE: only commands, no think
     assert any("think is not available in this step" in a for a in llm.asked)
     assert analyze[0]["properties"]["next_step"]["enum"] == ["ANALYZE", "PLAN"]
@@ -175,7 +179,7 @@ def test_every_message_is_a_tool_or_the_answer_with_its_next_step(folder):
     assert write[-1]["required"] == ["tool", "next_step", "strategy", "code"]
     assert write[0]["properties"]["next_step"]["enum"] == ["WRITE", "FIX", "DONE"]  # nothing wrong yet: no DEBUG, no GROUND
     system = saved(folder, 1)[0]["content"]
-    assert '"next_step"' in system and '- cat: Read a whole file' in system and '"path" (optional): a folder in it' in system
+    assert '"next_step"' in system and '- cat: Read a whole file' in system and '"path" (optional): a file or folder in it' in system
 
 
 def test_once_the_plan_is_written_the_history_is_the_task_and_the_plan(folder):
@@ -242,11 +246,18 @@ def test_a_wrong_encoding_is_an_attempt_and_it_is_fixed(folder):
 def test_after_wrong_results_debug_and_after_a_clingo_error_fix_with_their_procedures(folder):
     assert Agent(folder, FakeLLM(codes=[WRONG, BROKEN, RIGHT])).solve() == 3
     assert [folder.encoding_info(k)["state"] for k in (1, 2, 3)] == ["WRITE", "DEBUG", "FIX"]
-    task = next(m["content"] for m in saved(folder, 2) if m["role"] == "user")
-    assert "Your plan (saved in" in task and ANALYSIS in task and "Finding why an encoding is wrong, step by step" in task
-    assert "This is the step ANALYZE" not in task and "runs but gives wrong results" in task
-    fix = json.dumps(saved(folder, 3))
-    assert "Fixing a clingo error, step by step" in fix and "Fix the error, changing only what it needs" in fix
+    debug = saved(folder, 2)  # the history of WRITE, then the DEBUG step
+    assert [m["role"] for m in debug[:4]] == ["system", "user", "assistant", "user"] and debug[0]["role"] == "system"
+    assert sum(m["role"] == "system" for m in debug) == 1
+    written, answered, task = debug[1]["content"], json.loads(debug[2]["content"]), debug[3]["content"]
+    assert "Your plan (saved in" in written and ANALYSIS in written and "The files of the problem folder" not in written
+    assert "This is the step" not in written and answered["tool"] == "answer" and answered["code"] == WRONG  # WRITE: its task and its code
+    assert "Result of" not in written + task  # not the tool calls of WRITE
+    assert "The files of the problem folder" in task and "Finding why an encoding is wrong, step by step" in task
+    assert "Your plan (saved in" not in task and "runs but gives wrong results" in task
+    fix = saved(folder, 3)  # the same history: WRITE and DEBUG, then FIX
+    assert [json.loads(m["content"]).get("code") for m in fix if m["role"] == "assistant" and '"answer"' in m["content"]][:2] == [WRONG, BROKEN]
+    assert "Fixing a clingo error, step by step" in json.dumps(fix) and "Fix the error, changing only what it needs" in json.dumps(fix)
 
 
 class DoneEarlyLLM(FakeLLM):
@@ -307,6 +318,38 @@ def test_a_hard_plan_decomposes_at_once(folder):
     assert "The plan chosen for its encoding:" in next(q for q in llm.asked if "Estimate, from this plan" in q)
     assert stats.run_stats(folder, llm.usage, 1000)["decomposed_after"] == 0
 
+
+def test_with_decompose_off_a_hard_plan_is_written_directly_and_stops_after_the_direct_attempts(folder, one_attempt, monkeypatch):
+    monkeypatch.setattr(loop, "DECOMPOSE", False)
+    llm = FakeLLM(codes=[WRONG, WRONG], difficulty=5)
+    k = Agent(folder, llm).solve()
+    assert k == 1 and folder.encoding_info(1)["phase"] == "direct" and folder.decomposition() is None
+    assert not any("Estimate, from this plan" in q for q in llm.asked)  # no difficulty vote
+    assert any("stop (DECOMPOSE=off)" in e["text"] for e in events(folder, "decision"))
+
+
+def test_without_adaptive_the_turns_do_not_reason_and_think_is_a_tool(folder, one_attempt):
+    llm = FakeLLM()
+    Agent(folder, llm).solve()
+    assert set(llm.turn_thinks) == {"false"} and set(llm.limits) == {True} and any('"think"' in json.dumps(s) for s in llm.schemas)
+    assert not any("in plain words" in q for q in llm.asked)
+
+
+def test_with_adaptive_every_turn_reasons_at_think_and_there_is_no_think_tool(folder, one_attempt, monkeypatch):
+    monkeypatch.setattr(loop, "ADAPTIVE", True)
+    llm = FakeLLM()
+    llm.think = "high"
+    k = Agent(folder, llm).solve()
+    assert k == 1 and set(llm.turn_thinks) == {"high"} and set(llm.limits) == {False} and not any('"think"' in json.dumps(s) for s in llm.schemas)
+    system = folder.read(folder.encoding_info(1)["conversation"])[0]["content"]
+    assert "Before each message you may reason" in system and "call think first" not in system
+    assert not any(w in system for w in ("ASP", "clingo", "__apply_template__", "dumbo"))  # no ASP before a code step
+    for step in ("This is the step ANALYZE", "This is the step PLAN"):  # reasoned in plain words, without ASP
+        assert any("in plain words" in q for q in llm.asked if step in q)
+    reading = [json.dumps(s) for s in llm.schemas if '"ANALYZE"' in json.dumps(s) or '"plan"' in json.dumps(s)]
+    assert reading and not any('"clingo"' in s or '"search_templates"' in s for s in reading)  # ANALYZE, PLAN: read only
+    assert any('"clingo"' in json.dumps(s) and '"code"' in json.dumps(s) for s in llm.schemas)  # WRITE runs clingo
+    assert any(q.startswith("The code is Answer Set Programming") or "The code is Answer Set Programming" in q for q in llm.asked)
 
 def test_the_usage_is_tagged_and_the_statistics_say_what_the_agent_did(folder, one_attempt):
     llm = FakeLLM(codes=[WRONG, WRONG])
@@ -443,7 +486,7 @@ class ThinkingLLM(FakeLLM):
         super().__init__()
         self.thinks, self.sent = [], []
 
-    def chat(self, messages, tools, think=None, schema=None):
+    def chat(self, messages, tools, think=None, schema=None, limit=True):
         from core.llm import without_old_reasoning
         self.thinks.append((think, messages[-1].get("content", "")))
         self.sent += [m for m in without_old_reasoning(messages)]
@@ -485,12 +528,29 @@ class RepeatingLLM(FakeLLM):
         return answer(strategy="a try", code=RIGHT)
 
 
-def test_a_repeated_call_is_not_run(folder):
+def test_a_repeated_call_runs_again(folder):
     assert Agent(folder, RepeatingLLM()).solve() == 1
     results = [m["content"].removeprefix("Result of ").split(":\n", 1) for m in saved(folder, 1) if m["content"].startswith("Result of ")]
     assert [c for n, c in results if n == "think"] == ["Guess the colour of every node."] * 2  # two thinks, both run
     clingo = [c for n, c in results if n == "clingo"]
-    assert "status: SAT" in clingo[0] and clingo[1] == loop.SAME
+    assert "status: SAT" in clingo[0] and clingo[1] == clingo[0]  # the same call, run again
+
+
+def test_the_clingo_reminder_is_in_write_only(folder):
+    agent, reminder = Agent(folder, FakeLLM()), "- Names:"
+    assert reminder not in agent.system() and reminder not in agent.voter()
+    assert reminder in agent.decide("direct", "WRITE") and "The clingo reminder" in agent.decide("direct", "WRITE")
+    assert all(reminder not in agent.decide("direct", s) for s in ("ANALYZE", "PLAN", "FIX", "DEBUG", "GROUND"))
+
+
+def test_a_file_read_again_says_how_many_times_the_step_read_it(folder):
+    from collections import Counter
+    agent, reads = Agent(folder, FakeLLM()), Counter()
+    read = lambda path: agent.execute(loop.Cat(tool="cat", next_step="ANALYZE", path=path), agent.llm, [], reads)[0]
+    first, second, third = read("problem.md"), read("./problem.md"), read("problem.md")
+    assert first == folder.problem() and second == "(you have read this file 2 times in this step)\n" + folder.problem()
+    assert third.startswith("(you have read this file 3 times in this step)\n")
+    assert read("instances/i1.lp") == (folder.path / "instances" / "i1.lp").read_text()  # another file: its own count
 
 
 # ---------------------------------------------------------------- the tools
@@ -498,7 +558,6 @@ def test_a_repeated_call_is_not_run(folder):
 
 def test_the_tools_read_and_write_only_the_folder_and_run_the_templates(folder):
     tool = Agent(folder, FakeLLM()).tool
-    assert "instances/i1.lp" in tool("ls", {}) and "problem.md" in tool("ls", {}) and "history" not in tool("ls", {})
     assert tool("echo", {"path": "problem.md", "text": "x"}).endswith("cannot be written")
     assert tool("echo", {"path": "instances/i2.lp", "text": "x"}).endswith("cannot be written")
     assert "written by the framework" in tool("echo", {"path": "encodings/encoding_1.lp", "text": "x"})
@@ -512,7 +571,7 @@ def test_the_tools_read_and_write_only_the_folder_and_run_the_templates(folder):
     assert "__step" in found and "__template__" not in found and "__doc__" not in found and "__end__" not in found
     found = tool("clingo", {"code": FINAL + "\n" + "#show reach/1.", "instance": "i1"})
     assert "status: SAT" in found and "reach(c)" in found
-    assert tool("time", {"path": "problem.md", "instance": "i1"}).startswith("ERROR")
+    assert tool("clingo", {"path": "problem.md", "instance": "i1"}).startswith("status: ERROR")
 
 
 def test_cat_gives_a_file_whole_and_cuts_only_a_very_long_one(folder):
@@ -731,7 +790,7 @@ class BlamedLLM(FakeLLM):
         super().__init__()
         self.tests, self.wrong_test, self.tasks = list(tests), wrong_test, []
 
-    def chat(self, messages, tools, think=None, schema=None):
+    def chat(self, messages, tools, think=None, schema=None, limit=True):
         if messages[0]["content"].startswith("You write the tests") and "Its developer says" in messages[-1]["content"]:
             return {"role": "assistant", "content": '<tests>[{"case": "fixed", "facts": "origin(a). link(a,b).", "answers": ["reached(a) reached(b)"]}]</tests>'}
         return super().chat(messages, tools, think, schema)
@@ -882,7 +941,7 @@ def test_a_reasoning_cut_by_the_limit_of_tokens_says_so(folder):
     class CutLLM(FakeLLM):
         max_tokens, cut = 8192, True
 
-        def chat(self, messages, tools, think=None, schema=None):
+        def chat(self, messages, tools, think=None, schema=None, limit=True):
             return {"role": "assistant", "content": "", "thinking": "first this, then that"}
 
     result, kept = Agent(folder, CutLLM()).think(CutLLM(), [{"role": "system", "content": "s"}], "why?")
@@ -929,13 +988,28 @@ def test_the_votes_get_the_plan_and_no_tools():
     assert '"tool"' not in Agent.voter() and "tools" in Agent.voter()  # it says there are none
 
 
-def test_the_plan_sees_every_template_of_the_library(folder):
+def test_the_plan_sees_the_templates_its_searches_found_and_those_closest_to_the_problem(folder, monkeypatch):
     agent = Agent(folder, FakeLLM())
-    asked = agent.decide("direct", "PLAN")
-    assert all(f'- "{t.call}":' in asked for t in agent.library)
-    assert any(t.call.startswith("@lib/") for t in agent.library)  # the supplementary templates too
-    assert "applied, not written" in asked and "rename its predicates" in asked
+    searched, close = agent.library[0], agent.library[-3:]
+    asked_for = []
+    monkeypatch.setattr(agent.search, "closest", lambda query, top, instruction: asked_for.append((query, top, instruction)) or close)
+    messages = [{"role": "user", "content": f'Result of search_templates:\n- "{searched.call}": ...'}]
+    asked = agent.decide("direct", "PLAN", messages=messages)
+    shown = [t.call for t in agent.library if f'- "{t.call}":' in asked]
+    assert shown == [t.call for t in agent.library if t in [searched] + close] and len(shown) == 4  # not the whole library
+    assert asked.index(f'- "{searched.call}":') < asked.index(f'- "{close[0].call}":')  # the ones it found first
+    assert asked_for == [(folder.problem(), loop.PLAN_TEMPLATES, PROBLEM_QUERY)]  # the closest to the text of the problem
+    assert "applied, not written" in asked and "its code is not needed" in asked and "rename its predicates" in asked
     assert "@dumbo/" not in agent.decide("direct", "ANALYZE")  # ANALYZE searches, if it wants
+
+    def down(*_):
+        raise httpx.ConnectError("no embedder")
+    monkeypatch.setattr(agent.search, "closest", down)
+    asked = agent.decide("direct", "PLAN", messages=messages)
+    assert f'- "{searched.call}":' in asked and f'- "{close[0].call}":' not in asked  # without the embedder: the ones found
+    assert "search with search_templates" in agent.decide("direct", "PLAN", messages=[])
+
+
 def test_a_clingo_error_comes_with_the_rules_of_clingo_it_breaks(folder, monkeypatch):
     agent = Agent(folder, FakeLLM())
     n = folder.add_encoding("reach(X) :- start(X).\nNs(N) :- N = #count{ X : reach(X) }.", {"phase": "direct"})

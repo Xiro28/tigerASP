@@ -1,8 +1,8 @@
 # tigerASP
 
-tigerASP writes ASP encodings for clingo from the text of a combinatorial problem. Version 4 (branch `v4`) is version 3 on a state machine, where the difficulty of the plan decides direct or decomposed, and the best encoding is kept; version 3 (branch `v3`) is **one agent** in one loop (`agent.py`): an LLM with tools that works in the folder of a problem, every message a JSON call with the step it wants next. The folder is its only state. Version 2, the same steps without the loop, is in branch `main`; version 1, the fixed pipeline of decomposer, writers and composer, in branch `v1`.
+tigerASP writes ASP encodings for clingo from the text of a combinatorial problem. Version 4 (branch `main`; the first v4 in branch `v4`) is version 3 on a state machine, where the difficulty of the plan decides direct or decomposed, and the best encoding is kept; version 3 (branch `v3`) is **one agent** in one loop (`agent.py`): an LLM with tools that works in the folder of a problem, every message a JSON call with the step it wants next. The folder is its only state. Version 2, the same steps without the loop, is in branch `v2`; version 1, the fixed pipeline of decomposer, writers and composer, in branch `v1`.
 
-The specification is [docs/pipeline_v2_finale.md](docs/pipeline_v2_finale.md). The implementation, step by step with real excerpts, is [docs/pipeline.md](docs/pipeline.md); the same in Italian, for the web page, is [docs/come_funziona.md](docs/come_funziona.md).
+The implementation, step by step with real excerpts, is [docs/pipeline.md](docs/pipeline.md); the same in Italian, for the web page, is [docs/come_funziona.md](docs/come_funziona.md).
 
 ```
 ANALYZE ─► PLAN × 3 ─► vote {"best"} ─► vote {"difficulty": 1..5} ─► from DECOMPOSE_FROM=4: B at once
@@ -35,9 +35,11 @@ next_step ANALYZE or PLAN) and moves to PLAN when it wants; from that one analys
 with its seed and each different from the one before it (it sees it), and a vote (`{"best": N}`) chooses the one written in `notes/<where>.md`. The direct encoding is always
 written first unless a vote on the difficulty of the plan (`{"difficulty": 1..5}`) reaches `DECOMPOSE_FROM` (4): then it decomposes at once. Every conversation on the code has its own seed (the seed + the number of the
 earlier ones), so every fix is sampled anew. Then the history is reset to the task and the
-plan, which stays until the code is written; never back to ANALYZE (the schema of each turn has only the steps that
+plan; the code steps on the same piece (WRITE, FIX, DEBUG, GROUND) share one compact history (the system prompt once,
+then each finished step's subject and code, without its instructions and tool calls), until a new plan. PLAN sees the
+templates its searches found and the `PLAN_TEMPLATES` (8) closest to the problem, not the whole library. Never back to ANALYZE (the schema of each turn has only the steps that
 can follow; DEBUG and GROUND only after a failed attempt).
-The text fields of a message have no length bound; every LLM call is at most `MAX_TOKENS` (8192) tokens, reasoning included (a cut `think` returns the end of its reasoning). The failures stay in the task until the new plan. The
+The text fields of a message have no length bound (the system prompt only asks to be brief); every LLM call is at most `MAX_TOKENS` (8192) tokens, reasoning included (a cut `think` returns the end of its reasoning). The failures stay in the task until the new plan. The
 decomposer starts from the direct plan and its failures; then the decomposition is the plan of the final encoding.
 A subtask never defines what it reads (a state: `state/3` in, `next/3` out). A test the agent says is wrong
 (`wrong_test`) is checked again by the template test generator.
@@ -50,7 +52,7 @@ A subtask never defines what it reads (a state: `state/3` in, `next/3` out). A t
 | `bench.py` | the benchmark: a folder per problem (problem text, example, 2 seen instances), `solve`, scoring on every instance |
 | `chat.py` | the console in the terminal (curses), in two panes: commands on the left (`cd`/`ls` through the folders, the agent's commands on the folder you are in, `cmd` for the shell, `set`/`load`/`env` for the environment variables), on the right what the agent does |
 | `debugger.py`, `debugger.html` | the web page (it only shows): run graph, history, live view, "Come funziona" |
-| `agent.py` | the loop: the classes of the tool calls (with `next_step`), decide (the task of a step), the execution of a call (`ls`, `cat`, `grep`, `echo`, `time`, `clingo`, `search_templates`, `think`), the loop of a step, the tables of the moves and the state machine of the code (direct and final), the correction by the runs, the best encoding kept, main (`python agent.py FOLDER`) |
+| `agent.py` | the loop: the classes of the tool calls (with `next_step`), decide (the task of a step), the execution of a call (`cat`, `grep`, `echo`, `clingo`, `search_templates`, `think`), the loop of a step, the tables of the moves and the state machine of the code (direct and final), the correction by the runs, the best encoding kept, main (`python agent.py FOLDER`) |
 | `core/decomposition.py` | DECOMPOSE: decomposer and checker, the choice of the subtasks, their tests and implementation, the final encoding, the blame |
 | `core/folder.py` | the problem folder: its layout, encodings, runs, failures, votes, subtasks, templates, conversations, history |
 | `support/runner.py` | runs an encoding on the instances, checks the answers, counts the ground rules by origin and by rule of the encoding (AST, with lines); when it is UNSAT but must have answer sets, the constraints without which it has one, and what each lacks (the atoms it needs never derived, what their rules read) |
@@ -64,7 +66,7 @@ A subtask never defines what it reads (a state: `state/3` in, `next/3` out). A t
 | `core/decomposer.py` | the decomposer and its checker (from v1, with renaming, adapters and reuse) and the check of the wiring |
 | `core/template_test_generator.py` | the tests of a subtask (the template designer of v1) |
 | `core/validate.py`, `core/asp.py` | clingo checks and runs with limits |
-| `core/llm.py`, `core/conversation.py` | LLM calls (Ollama or OpenAI-compatible, structured output, SQLite cache); the native tool turns of the decomposer and the test generator |
+| `core/llm.py`, `core/conversation.py` | LLM calls (Ollama or OpenAI-compatible, structured output); the native tool turns of the decomposer and the test generator |
 | `core/template_search.py`, `core/library/` | the library of templates (dumbo-asp's, `@dumbo/`; the supplementary ones from ASP textbooks, `@lib/`: modules, and composite patterns made of them) and its search by embeddings |
 | `core/prompts/<role>/` | the prompts: `agent/`, `decomposer/`, `decomposer_checker/`, `template_test_generator/`, `clingo.md` |
 
@@ -154,9 +156,8 @@ python debugger.py            # http://0.0.0.0:8502, token WEB_TOKEN
 
 | what | variables |
 |---|---|
-| LLM | `PROVIDER`, `MODEL_NAME`, `PROVIDER_BASE_URL` (not set: the local Ollama, when it answers), `PROVIDER_API_KEY`, `TEMPERATURE` (0.6), `TOP_P` (0.95), `TOP_K` (20), `SEED`, `THINK` (the agent reasons only with its `think` tool), `VOTE_THINK` (low: the votes reason briefly; false: not at all), `NUM_CTX` (32768), `LLM_TIMEOUT`, `MAX_TOKENS` (tokens of an answer, reasoning included, 8192; 0: no limit) |
-| agent | `TOOL_CALLS` (tool turns per step, 12), `PLANS` (plans from one analysis, 3), `DIRECT_ATTEMPTS` (direct attempts before decomposing, 3), `DECOMPOSE_FROM` (difficulty of the plan that decomposes at once, 4; 6: never), `CLINGO_RULES` (on: a clingo error comes with the rules of the clingo reminder it breaks; off: the reminder of the system prompt only), `CLINGO_RULES_CLOSE` (the least cosine of a rule given by the embedder, 0.65), `MAX_ATTEMPTS` (attempts of a subtask and of the final encoding, 5), `DECOMPOSER_REVIEWS` (checker rounds, 3), `DECOMPOSER_RETRIES` (3) |
-| cache | `LLM_CACHE` (default `off`: no cache; an SQLite file, e.g. `cache/llm.sqlite`, turns it on) |
+| LLM | `PROVIDER`, `MODEL_NAME`, `PROVIDER_BASE_URL` (not set: the local Ollama, when it answers), `PROVIDER_API_KEY`, `TEMPERATURE` (0.6), `TOP_P` (0.95), `TOP_K` (20), `SEED`, `THINK` (the agent reasons only with its `think` tool), `VOTE_THINK` (low: the votes reason briefly; false: not at all), `NUM_CTX` (131072), `LLM_TIMEOUT`, `MAX_TOKENS` (tokens of an answer, reasoning included, 8192; 0: no limit) |
+| agent | `TOOL_CALLS` (tool turns per step, 12), `PLAN_TEMPLATES` (templates closest to the problem shown in PLAN, 8), `PLANS` (plans from one analysis, 3), `DIRECT_ATTEMPTS` (direct attempts before decomposing, 3), `DECOMPOSE_FROM` (difficulty of the plan that decomposes at once, 4; 6: never), `DECOMPOSE` (off: never decomposes, STOP after the direct attempts), `ADAPTIVE` (on: every turn reasons at `THINK`, without `MAX_TOKENS`, no `think` tool; ANALYZE and PLAN read only, in plain words, no ASP in the system prompt), `CLINGO_RULES` (on: a clingo error comes with the rules of the clingo reminder it breaks; off: the reminder of the system prompt only), `CLINGO_RULES_CLOSE` (the least cosine of a rule given by the embedder, 0.65), `MAX_ATTEMPTS` (attempts of a subtask and of the final encoding, 5), `DECOMPOSER_REVIEWS` (checker rounds, 3), `DECOMPOSER_RETRIES` (3) |
 | template search | `EMBED_MODEL` (default `qwen3-embedding:8b`), `EMBED_URL` (default: the LLM's server) |
 | more | `ERROR_FIXES`, `TOOL_GROUND`, `TOOL_SOLVE`, `RESULT_CHARS`, `CAT_CHARS`, `CONVERSATION`, `LLM_STREAM`: the console's `help` lists them all, with default and meaning |
 | page | `WEB_TOKEN` |
@@ -164,5 +165,5 @@ python debugger.py            # http://0.0.0.0:8502, token WEB_TOKEN
 ## Tests
 
 ```bash
-LLM_CACHE=off python -m pytest tests
+python -m pytest tests
 ```

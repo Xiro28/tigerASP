@@ -35,7 +35,7 @@ class Rejecting(LLM):
     """A server that cannot read the first tool call (error), then answers with replies."""
 
     def __init__(self, error, replies):
-        super().__init__(cache="off")
+        super().__init__()
         self.errors, self.replies, self.sent = [error], list(replies), []
 
     def _send(self, url, body):
@@ -108,7 +108,7 @@ def test_every_call_is_in_the_usage_with_its_tag_and_its_tokens():
 
         def _stream(self, url, body):
             return self._send(url, body)
-    llm = Counting(cache="off", max_tokens=30)
+    llm = Counting(max_tokens=30)
     with llm.tagged(where="direct", state="WRITE"):
         llm.chat([{"role": "user", "content": "x"}], [], think="false")
         llm.calls += 1
@@ -135,15 +135,15 @@ def test_tigerasp_does_not_start_without_its_server_its_model_or_its_embedder(mo
         return httpx.Response(200, json=served, request=httpx.Request("GET", url))
     asked = []
     monkeypatch.setattr(httpx, "get", answering)
-    assert run.missing(Workers([LLM(cache="off")])) == [] and asked == ["http://localhost:11434/api/tags"]  # asked once
-    assert run.missing(Workers([LLM(cache="off", model="nothing:1b")])) == [
+    assert run.missing(Workers([LLM()])) == [] and asked == ["http://localhost:11434/api/tags"]  # asked once
+    assert run.missing(Workers([LLM(model="nothing:1b")])) == [
         "the LLM: the server at http://localhost:11434 has no model nothing:1b; check PROVIDER_BASE_URL, PROVIDER and MODEL_NAME"]
     served = {"models": [{"name": "gpt-oss:20b"}]}
-    assert run.missing(Workers([LLM(cache="off")])) == [
+    assert run.missing(Workers([LLM()])) == [
         "the embedder of the template search: the server at http://localhost:11434 has no model qwen3-embedding:8b; check EMBED_URL and EMBED_MODEL"]
 
     def down(url, headers, timeout):
         raise httpx.ConnectError("refused")
     monkeypatch.setattr(httpx, "get", down)
     with pytest.raises(SystemExit, match="tigerASP cannot start:\n- the LLM: no server answers at http://localhost:11434"):
-        run.ready(Workers([LLM(cache="off")]))
+        run.ready(Workers([LLM()]))

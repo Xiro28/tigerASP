@@ -13,5 +13,5 @@ Writing an encoding, step by step:
    each one as "it is wrong when ...": :- body.
 6. Optimum: when the problem asks for the least or the most, one #minimize or #maximize over the atoms that count.
 7. Show: #show only the output predicates.
-8. Check: run it with clingo on the smallest instance and compare with what it must give; then time it on the
-   largest.
+8. Check: run it with clingo on the smallest instance and compare with what it must give; then run it
+   on the largest and read its seconds and ground rules.

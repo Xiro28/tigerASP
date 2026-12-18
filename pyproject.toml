@@ -14,7 +14,6 @@ numpy = "^2.0"
 pydantic = "^2.0"
 python-dotenv = "^1.2"
 pyyaml = "^6.0"
-ollama = "^0.6"  # main.py
 
 [tool.poetry.group.bench.dependencies]  # the contest checkers of some benchmark problems
 igraph = "^0.11"

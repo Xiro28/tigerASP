@@ -136,8 +136,8 @@ def run_job(item: tuple[str, int, str], problems: dict, llm: LLM, workers: Worke
 
 def with_seed(llm: LLM, k: int) -> LLM:
     """The LLM of a run: the seed is SEED + the run number, so that the runs differ when the temperature is above 0
-    and each run can be repeated (and found in the cache); its usage of its own."""
-    return replace(llm, seed=llm.seed + k, tokens=0, calls=0, cached=0, usage=[], tag={})
+    and each run can be repeated; its usage of its own."""
+    return replace(llm, seed=llm.seed + k, tokens=0, calls=0, usage=[], tag={})
 
 
 def run_stats(folder: Folder, llm: LLM) -> dict:
@@ -204,7 +204,7 @@ def finished(record: dict, scores: dict, llm: LLM, start: float) -> dict:
     hidden = [n for n in scores if n not in record.get("seen", [])]
     record |= {"verified": all(s["correct"] for s in scores.values()), "hidden_correct": sum(scores[n]["correct"] for n in hidden),
                "hidden_total": len(hidden), "instances": scores, "correct": sum(s["correct"] for s in scores.values()), "total": len(scores),
-               "llm_calls": llm.calls, "cached_calls": llm.cached, "tokens": llm.tokens, "seconds": round(time.time() - start, 1)}
+               "llm_calls": llm.calls, "tokens": llm.tokens, "seconds": round(time.time() - start, 1)}
     progress.step("component", f"{record['correct']}/{record['total']} instances correct", node="run",
                   status="passed" if record["verified"] else "failed", correct=record["correct"], total=record["total"])
     log.info("%d/%d instances correct, %s, %d LLM calls, %.0fs", record["correct"], record["total"], record["outcome"],

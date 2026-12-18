@@ -300,8 +300,7 @@ def bench(given: dict) -> dict:
 def how(_: dict) -> list[dict]:
     """What the "Come funziona" tab lists: the description, then every prompt."""
     docs = [{"id": "doc:how", "group": "Descrizione", "title": "Come funziona (attuale)"},
-            {"id": "doc:pipeline", "group": "Descrizione", "title": "The agent, step by step (English)"},
-            {"id": "doc:spec", "group": "Descrizione", "title": "Specifica della v2"}]
+            {"id": "doc:pipeline", "group": "Descrizione", "title": "The agent, step by step (English)"}]
     prompts = [{"id": f"prompt:{f.relative_to(PROMPTS)}", "group": "Prompt (core/prompts)", "title": str(f.relative_to(PROMPTS))}
                for f in sorted(PROMPTS.rglob("*.md"), key=lambda f: (f.parent != PROMPTS, str(f.relative_to(PROMPTS))))]
     return docs + prompts
@@ -309,8 +308,7 @@ def how(_: dict) -> list[dict]:
 
 def how_file(given: dict) -> dict:
     """The text of one item of how()."""
-    files = {"doc:how": HOW, "doc:pipeline": ROOT / "docs" / "pipeline.md",
-             "doc:spec": ROOT / "docs" / "pipeline_v2_finale.md"}
+    files = {"doc:how": HOW, "doc:pipeline": ROOT / "docs" / "pipeline.md"}
     files |= {f"prompt:{f.relative_to(PROMPTS)}": f for f in PROMPTS.rglob("*.md")}
     if given.get("id") not in files:
         raise ValueError(f"unknown item {given.get('id')}")

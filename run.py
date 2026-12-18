@@ -162,7 +162,7 @@ def execute(folder: Folder, command: str, llm: LLM, workers: workers_of.Workers,
             folder.event("error", f"{command} stopped: {e!r}")
             raise
         finally:
-            folder.event("end", f"{command} ended: {llm.calls} LLM calls, {llm.tokens} tokens, {llm.cached} from the cache")
+            folder.event("end", f"{command} ended: {llm.calls} LLM calls, {llm.tokens} tokens")
     run = folder.run(k) if k else None
     return {"encoding": k, "status": run["status"] if run else "none", "report": runner.report(run) if run else "no encoding"}
 

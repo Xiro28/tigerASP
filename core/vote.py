@@ -27,10 +27,10 @@ def choose(llm, system: str, question: str, field: str, options: int, votes: int
 
 def one_vote(llm, system: str, question: str, form: dict, k: int) -> str:
     """One vote: the answer, under the schema form, with the seed of the LLM + k, reasoning at VOTE_THINK."""
-    voter = replace(llm, seed=llm.seed + k, tokens=0, calls=0, cached=0) if is_dataclass(llm) else llm
+    voter = replace(llm, seed=llm.seed + k, tokens=0, calls=0) if is_dataclass(llm) else llm
     answer = voter.ask(system, question, think=VOTE_THINK, schema=form)
     if voter is not llm:  # its tokens and calls count for the LLM of the agent
-        llm.tokens, llm.calls, llm.cached = llm.tokens + voter.tokens, llm.calls + voter.calls, llm.cached + voter.cached
+        llm.tokens, llm.calls = llm.tokens + voter.tokens, llm.calls + voter.calls
     return answer
 
 
