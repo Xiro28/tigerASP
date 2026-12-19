@@ -221,7 +221,9 @@ and largest instances; the holdout is the others. Expectations come from the pro
 solution, the reference encoding's answer sets, or the contest's checker (`judge`). The `*_scratch` problems hide the
 dumbo-asp templates that are the whole problem. `--library` shares a library across the problems of a run.
 `--agent claude-code` runs Claude Code headless on the same tree and LLM server as a baseline (`tiger/proxy.py`
-records its conversation).
+records its conversation); `--agent claude-asp` runs it with tiger's plugin and CLAUDE.md, `--agent kilo` runs Kilo
+with tiger's MCP server and AGENTS.md (below). They find the judge outside their folder (`TIGER_JUDGE_ROOT`): they
+cannot read the checker's code, as tiger's agent cannot.
 
 ```bash
 tiger bench --list
@@ -231,6 +233,37 @@ tiger bench --prompts my-prompts/ --label ablation     # prompt files replacing 
 
 Results go to `results/tiger-bench/<time>-<label>/`: `summary.md` (holdout, examples, status, minutes to the first
 pass, turns, nodes, attempts, tool calls, tokens), `runs.jsonl`, and every tree.
+
+## Claude Code
+
+`tiger/claude_code.py` lets Claude Code be the agent and tiger the checks. `tiger claude plugin DIR` writes a plugin
+(then `claude --plugin-dir DIR`):
+
+- skills: tiger's (`prompts/skills`), as `tiger-asp:NAME`, with tiger's tool names said as commands (`tiger run`,
+  `tiger templates --search`);
+- a PostToolUse hook (`tiger hook post-edit`): after each Write or Edit of a node's `solution.lp`, its results on
+  every example come back to the model, as tiger's `write` and `edit` give them (errors with their fixes, the
+  constraints that reject an expected answer set, timeouts, template calls that read nothing, untested constraints
+  once all pass, the skill a symptom calls for);
+- a Stop hook (`tiger hook stop`): stopping is refused while an example fails (5 times at most in a session).
+
+`tiger claude guide PATH --write` writes `CLAUDE.md` into a problem folder: tiger's system prompt for Claude Code
+(`tiger/claude/CLAUDE.md`). On a local model through Ollama, a reasoning budget (`thinking.budget_tokens`) is not
+kept, but `max_tokens` is: `tiger bench --agent claude-asp` sets `CLAUDE_CODE_MAX_OUTPUT_TOKENS` to
+`TIGER_CLAUDE_MAX_OUTPUT` (8000), so that a monologue is cut, as `TIGER_THINK_TOKENS` cuts tiger's.
+
+## MCP and Kilo
+
+`tiger mcp PATH` is tiger as an MCP server on stdio (`tiger/mcp_server.py`), for the problem folder PATH, so that any
+agent that speaks MCP gets tiger's checks: `write_solution` and `edit_solution` answer with the results on every
+example (what the Claude Code hook gives), `check`, `run` (some rules on one input), `find_templates`, `template`
+and `skill`.
+
+`tiger bench --agent kilo` runs Kilo (`kilo run`, headless) on that server, with its own configuration in a
+temporary home: the LLM server's OpenAI-compatible API, Kilo's editing tools denied (`solution.lp` is written through
+tiger's tools), a shell for clingo and commands that only read, and `AGENTS.md` (`claude_code.guide`, MCP variant).
+A run that stops with time left (an answer cut at `TIGER_CLAUDE_MAX_OUTPUT`, examples failing) is asked to go on in
+the same session, 5 times at most. `TIGER_KILO` names the kilo command (default: `kilo` on the PATH).
 
 ## Settings
 

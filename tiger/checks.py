@@ -30,6 +30,7 @@ import shlex
 import subprocess
 import sys
 from dataclasses import dataclass, field
+from pathlib import Path
 
 import yaml
 from clingo import ast
@@ -41,6 +42,7 @@ from tiger.templates import CALLED, expand
 PASS, FAIL, ERROR, TIMEOUT, SKIP = "pass", "fail", "error", "timeout", "skip"
 KEYS = {"sat", "models", "contains", "rejects", "all", "optimum", "brave", "cautious", "never", "judge", "timeout"}
 JUDGED = 2  # answer sets a judge looks at
+JUDGE_ROOT_ENV = "TIGER_JUDGE_ROOT"  # the folder of the judge's script, when it is not the root's
 JUDGE_TIMEOUT = 120
 OPTN = ("--opt-mode=optN",)
 
@@ -460,6 +462,7 @@ class _Run:
         if not found:
             self.fail("the judge needs an answer set: there is none", self.why_not(None))
             return
+        root = Path(os.environ.get(JUDGE_ROOT_ENV) or root)  # bench.agent_copy: out of the agent's reach
         script = (root / command[0]).resolve()
         for output in sorted(sorted(o) for o in found):
             try:

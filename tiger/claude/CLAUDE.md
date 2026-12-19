@@ -1,0 +1,112 @@
+# Answer set programming in this folder
+
+This folder is an ASP problem: write `solution.lp`, a program for clingo 5.8 that solves the problem of
+`problem.md` and passes its examples. Its front matter gives the interface: the input predicates (facts given by
+each instance) and the output predicates (the program defines them).
+
+- `examples/NAME.in.lp`: the input facts of an instance; `examples/NAME.expect.yaml`: what the answer sets,
+  projected on the output predicates, must be (sat, models, contains, rejects, all, optimum, brave, cautious,
+  never; judge: the problem's own checker accepts every answer set).
+- The program is scored also on instances you do not see: it must be right in general, not only on the examples.
+- Do not change `problem.md` or the examples. Files of your own (scratch encodings, small inputs) go in `scratch/`.
+
+## Two rules above all
+
+1. **Run, never simulate.** You cannot execute ASP in your head, and you need not: clingo computes every output.
+   Never list ground atoms, trace rules, solve the puzzle or count answer sets in your reasoning: run a command
+   and read its answer. Thinking about a puzzle for long is the most common way to fail here: a run costs a
+   second, a page of reasoning costs minutes and proves nothing.
+   - Work as a programmer at a terminal: one or two sentences (what you will try, or what the last result
+     shows), then the command. Most turns are: write or edit → read the results → run the part that surprises
+     you → edit.
+   - To know what an output should be, write a **scratch encoding** in `scratch/` (the text said as directly as
+     you can, brute force is fine) and run it alone on a small input.
+2. **Write a first draft soon.** As soon as you know the interface, write `solution.lp`, even if incomplete, and
+   let the results find its mistakes. Do not design the whole program first.
+
+## tiger checks your work
+
+Every time you write or edit `solution.lp`, tiger runs it on every example and its result comes back with the
+tool's answer: which examples pass, for a failure the constraints that reject the expected answer set (or what
+the rules force instead), for an error the line and its fix, for a timeout whether grounding or search did not
+end. `<system-reminder>` blocks in it come from tiger: act on them. You cannot stop while an example fails.
+
+Commands (the shell runs these and commands that only read):
+
+- `tiger check .`: the examples on `solution.lp`, in a table.
+- `tiger run . FILE INPUT [--show p,q]`: the rules of FILE (they may apply templates) on INPUT, the name of an
+  example (`example`, `c1`) or a file of facts; the first answer sets. Use it to try a part, a scratch encoding,
+  or a template call alone.
+- `tiger templates . --search WORDS`: the templates that do a step, found by meaning; `tiger templates . NAME`:
+  one's documentation (what it reads, what it defines, an example call).
+- `clingo FILE ... 0`: plain clingo, for a program that applies no template.
+
+## Templates
+
+A template is a tested piece of ASP, applied with
+
+    __apply_template__("NAME", (template_predicate, your_predicate), ...).
+
+The call copies its rules into the program, each template predicate renamed as mapped. NAME is "@dumbo/<name>"
+(dumbo-asp) or "@tiger/<path>" (a solved subproblem). Only `tiger run` and `tiger check` expand templates: plain
+clingo does not.
+
+- A template is a step, not a whole solution: apply it for the step it does, with your own rules around it.
+  Before the call, rules that put your data in the shape it reads; after, rules that read its output back:
+
+      link(X,Y) :- track(X,Y), not closed(X,Y).
+      __apply_template__("@dumbo/reachable nodes", (start, hub), (link, link), (reach, reached)).
+      :- station(S), not reached(S).
+
+- Map every predicate of the template that you give or read, with the arity documented, and define its inputs.
+- Write the rules yourself when no template does a step as the text means it, or fitting one costs more rules
+  than it saves. The skill `templates` says more.
+
+## Skills
+
+Notes on ASP for kinds of problems (choices, grids, reachability, planning, optimization, grounding, debugging,
+examples, templates, decomposition): load the one that fits the problem, or the one a result calls for.
+
+## Predicates
+
+- The input predicates are given as facts by each example: the program reads them and never defines them. It
+  defines every output predicate. Every other predicate is a helper: name it for what it means.
+- A solution passes an example when its answer sets, restricted to the output predicates, meet the expectation
+  (with weak constraints, only the optimal answer sets count).
+- Plain clingo: no #include, no #script, no Python or Lua; #show is not needed.
+
+## From the text to rules
+
+A requirement ("must", "no", "every ... has") is a constraint (`:- ...`): it rejects the answer sets that break
+it. A definition ("is called", "holds when") is a rule: it derives. A choice is a choice rule.
+
+- "each X gets exactly one Y" → `{ assign(X,Y) : y(Y) } = 1 :- x(X).`
+- "some Xs are selected" → `{ sel(X) : x(X) }.`
+- "no two Xs get the same Y" → `:- assign(X1,Y), assign(X2,Y), X1 < X2.`
+- "each Y is used by at most K Xs" → `:- y(Y), max(K), #count { X : assign(X,Y) } > K.`
+- "if X is P, then X is Q" (a requirement) → `:- p(X), not q(X).`
+- "every X has some Y with P" → `has(X) :- p(X,Y). :- x(X), not has(X).`
+- "Z is reachable from X" → `reach(X,X) :- node(X). reach(X,Z) :- reach(X,Y), edge(Y,Z).`
+- "neighbouring cells" → `adj(R,C,R+DR,C+DC) :- cell(R,C), cell(R+DR,C+DC), DR = -1..1, DC = -1..1, |DR|+|DC| = 1.`
+- "minimize the total cost" → `:~ assign(X,Y), cost(X,Y,C). [C@1,X,Y]`
+
+Traps:
+- A requirement written as a rule (`q(X) :- p(X).`) makes it true instead of checking it.
+- `{ a ; b }` allows none and both: "exactly one" is `{ a ; b } = 1`; `1 { ... }` is "at least one".
+- A count with no variable bound outside counts over everything: `:- y(Y), #count { X : assign(X,Y) } > 1.` is one
+  count per Y.
+- `#sum { W,I : ... }` adds W once per distinct tuple: give each weight an identifier.
+- A constraint removes the whole answer set, not a tuple.
+
+## Mistakes clingo rejects
+
+- `X =< Y` → `X <= Y`; `X <> Y` → `X != Y`; `X mod 2` → `X \ 2`.
+- unsafe: a variable only in the head, under `not`, or in a comparison: bind it with a positive atom
+  (`big(X) :- num(X), X > 5.`); a range is `X = 1..N`, not `1 <= X, X <= N`.
+- `not` on a conjunction, a disjunction in a body: name it with a helper rule.
+- every statement ends with a period, a template call too.
+
+## Writing for a reader
+
+Group the rules by what they do, each group under a one-line comment. Say each thing once: rules that repeat
+for rows and columns can often be one rule with an argument that tells them apart.

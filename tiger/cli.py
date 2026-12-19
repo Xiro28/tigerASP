@@ -740,12 +740,59 @@ def memory(path: PathArg = Path("."),
 @app.command(rich_help_panel="Check")
 def run(path: PathArg,
         program: Annotated[Path, typer.Argument(help="a file of ASP rules (they may apply templates)")],
-        given: Annotated[str, typer.Argument(help="the name of an example of the node, or a file of facts")]):
+        given: Annotated[str, typer.Argument(help="the name of an example of the node, or a file of facts")],
+        show: Annotated[str, typer.Option(help="the predicates to show, comma-separated (default: all but __x)")] = ""):
     """Run some rules on one input of the node, as the agent's run tool does: the first answer sets (no LLM)."""
     from tiger.tools import run_program
     node = node_at(path)
     facts = Path(given).read_text() if Path(given).is_file() else given
-    console.print(run_program(node, program.read_text(), facts), soft_wrap=True)
+    shown = [s for s in re.split(r"[,\s]+", show) if s] or None
+    console.print(run_program(node, program.read_text(), facts, shown), markup=False, highlight=False, soft_wrap=True)
+
+
+@app.command(rich_help_panel="Other")
+def hook(name: Annotated[str, typer.Argument(help="post-edit or stop")]):
+    """A hook of Claude Code (tiger/claude_code.py): its event on stdin (JSON), the answer on stdout."""
+    from tiger import claude_code
+    if name not in claude_code.HOOKS:
+        console.print(f"[red]no hook {name!r}: {', '.join(claude_code.HOOKS)}[/red]")
+        raise typer.Exit(2)
+    if answer := claude_code.hook(name, sys.stdin.read()):
+        print(answer)
+
+
+@app.command("mcp", rich_help_panel="Other")
+def mcp_command(path: PathArg = Path(".")):
+    """tiger as an MCP server on stdio, for the problem folder PATH: its checks as tools of any agent (Kilo, OpenCode,
+    Claude Code, ...): write_solution and edit_solution answer with the results on every example (tiger/mcp_server.py)."""
+    from tiger import mcp_server
+    mcp_server.main(node_at(path).path)
+
+
+claude_app = typer.Typer(no_args_is_help=True, help="tiger for Claude Code: its plugin (skills and hooks) and "
+                                                     "CLAUDE.md (tiger/claude_code.py).")
+app.add_typer(claude_app, name="claude", rich_help_panel="Other")
+
+
+@claude_app.command("plugin")
+def claude_plugin(folder: Annotated[Path, typer.Argument(help="where to write it (then claude --plugin-dir FOLDER)")]):
+    """Write the plugin: skills (tiger's), a hook that runs the examples after each edit of solution.lp, a hook that
+    refuses to stop while one fails."""
+    from tiger import claude_code
+    console.print(f"written: {claude_code.write_plugin(folder)}")
+
+
+@claude_app.command("guide")
+def claude_guide(path: PathArg = Path("."),
+                 write: Annotated[bool, typer.Option(help="write it to PATH/CLAUDE.md")] = False):
+    """CLAUDE.md for a problem folder: tiger's rules, for Claude Code."""
+    from tiger import claude_code
+    text = claude_code.guide(node_at(path))
+    if write:
+        (path / "CLAUDE.md").write_text(text)
+        console.print(f"written: {path / 'CLAUDE.md'}")
+    else:
+        print(text)
 
 
 @app.command(rich_help_panel="Check")
@@ -857,7 +904,9 @@ def bench_command(
         listing: Annotated[bool, typer.Option("--list", help="list the problems and exit")] = False,
         decompose: DecomposeOpt = "",
         agents: Annotated[str, typer.Option("--agent", help="comma-separated: tiger, claude-code (Claude Code on the "
-                                                            "same LLM server, the same tree, as a baseline)")] = "tiger"):
+                                                            "same LLM server, the same tree, as a baseline), claude-asp "
+                                                            "(Claude Code with tiger's plugin and CLAUDE.md), kilo (Kilo with "
+                                                            "tiger's MCP server and AGENTS.md)")] = "tiger"):
     """tiger on the benchmark problems: a tree per problem (examples: the example and two instances; holdout: the
     others), tiger solve on it, the holdout scored. Results in results/tiger-bench/<time>-<label>/."""
     import json
@@ -886,8 +935,8 @@ def bench_command(
         raise typer.Exit(2)
     folders = [f for f in folders if not wanted or f.name in wanted]
     chosen = [a.strip() for a in agents.split(",") if a.strip()]
-    if not chosen or set(chosen) - {"tiger", "claude-code"}:
-        console.print(f"[red]--agent: tiger, claude-code (got {agents})[/red]")
+    if not chosen or set(chosen) - {"tiger", "claude-code", bench.CLAUDE_ASP, "kilo"}:
+        console.print(f"[red]--agent: tiger, claude-code, {bench.CLAUDE_ASP}, kilo (got {agents})[/red]")
         raise typer.Exit(2)
     if prepare is not None:
         for f in folders:
@@ -927,10 +976,17 @@ def bench_command(
             console.print(f"[bold]{f.name}[/bold] {who} run {i}: {root.path} ({len(root.examples)} examples, "
                           f"{len(root.holdout)} in the holdout)")
             clock["start"] = timing.monotonic()
-            if who == "claude-code":
+            if who == "kilo":
+                try:
+                    with console.status(f"Kilo on {f.name} (up to {minutes:g} minutes)"):
+                        run = bench.kilo(root, settings, minutes, say=say)
+                except bench.LeftOut as e:
+                    console.print(f"[red]{e}[/red]")
+                    raise typer.Exit(2)
+            elif who in ("claude-code", bench.CLAUDE_ASP):
                 try:
                     with console.status(f"Claude Code on {f.name} (up to {minutes:g} minutes)"):
-                        run = bench.claude_code(root, settings, minutes, say=say)
+                        run = bench.claude_code(root, settings, minutes, say=say, asp=who == bench.CLAUDE_ASP)
                 except bench.LeftOut as e:
                     console.print(f"[red]{e}[/red]")
                     raise typer.Exit(2)
