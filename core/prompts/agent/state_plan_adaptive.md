@@ -12,9 +12,13 @@ reachable;
 ## Conditions
 each rule of the problem as "it is wrong when ...", with its exact scope;
 ## Plan
-the parts of the code in the order you will write them, and how you will check it.
+the parts of the code in the order you will write them, the pieces of the library you will use (by name, each with
+the part of the problem it solves and what of the problem it reads and gives), and how you will check it.
 Here you reason and write in plain words, as a person explains the problem: what the input says, what the solution
 chooses, what follows from it, what is forbidden. Do not write code, not even in your reasoning (say each rule in words),
 and do not work out the solution; the code is written in WRITE.
+A part that many problems share may already be solved by a tested piece of code of the library: you can search it
+with this tool, and name in the plan the pieces you will use (the code that uses them is written in WRITE):
+{pieces}
 You can still read what you need. Then answer, with "tool": "answer", "next_step": "PLAN" and "plan": the sections.
 The plan is saved in {notes}, and every later step on this code starts from it.

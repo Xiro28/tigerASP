@@ -3,8 +3,7 @@
     {"strategy": "multi-problem",
      "workers": [{"url": "laia-1", "token": "$LAIA_API_KEY"}, {"url": "laia-3:0"}]}
 
-multi-problem: one problem per worker at a time (bench.py); subtasks: one problem at a time, its subtasks on all the
-workers. url: an Ollama server, or a name in SERVERS; token: its key ("$NAME" from the environment). Without a file:
+multi-problem: one problem per worker at a time (bench.py), the only strategy. url: an Ollama server, or a name in SERVERS; token: its key ("$NAME" from the environment). Without a file:
 one worker, the LLM of the .env."""
 
 import json
@@ -16,7 +15,7 @@ from pathlib import Path
 
 from core.llm import LLM
 
-STRATEGIES = ("multi-problem", "subtasks")
+STRATEGIES = ("multi-problem",)
 SERVERS = {"laia-1": "https://laia-1.alviano.net:11444/gpu-0",  # laia-1 gpu-0, the native Ollama API behind its proxy
            "laia-3:0": "http://127.0.0.1:11430", "laia-3:1": "http://127.0.0.1:11431", "laia-3:2": "http://127.0.0.1:11432"}
 

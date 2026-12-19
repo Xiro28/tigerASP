@@ -38,7 +38,7 @@ def folder(tmp_path):
 
 def test_every_command_is_in_the_help():
     found = CliRunner().invoke(cli.app, ["--help"], terminal_width=200).output
-    for name in ("solve", "decompose", "code", "run", "bench", "chat", "debugger", "ping", "templates", "template",
+    for name in ("solve", "code", "run", "bench", "chat", "debugger", "ping", "templates", "template",
                  "expand", "status", "show"):
         assert f" {name} " in found
 
@@ -94,7 +94,7 @@ def test_the_bench_writes_the_hidden_templates_of_a_problem(tmp_path):
 
 
 def test_the_console_starts_the_commands_through_the_command_line():
-    assert Options(votes=1, model="m", no_stream=True).flags() == ["--votes=1", "--model=m", "--no-stream"]
+    assert Options(model="m", no_stream=True).flags() == ["--model=m", "--no-stream"]
     assert chat.is_bench(b"/venv/bin/python\0/x/cli.py\0bench\0-p\0hashi\0")
     assert chat.is_bench(b"/venv/bin/tiger\0bench\0") and chat.is_bench(b"python\0bench.py\0-p\0x\0")
     assert not chat.is_bench(b"/venv/bin/python\0/x/cli.py\0solve\0/r/bench/x\0")

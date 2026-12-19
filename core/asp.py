@@ -56,11 +56,6 @@ def parse_error(code: str, message: str) -> str:
     return message + shown + "".join(f"\nhint: {h}" for h in hints)
 
 
-def bullets(items) -> str:
-    """One "- item" line per item."""
-    return "\n".join(f"- {i}" for i in items)
-
-
 def names(signatures) -> set[str]:
     """The predicate names of some name/arity signatures."""
     return {s.split("/")[0] for s in signatures}
@@ -87,7 +82,7 @@ def run(code: str, models: int = 1, timeout: float = 10.0, grounded=None, projec
 
 EXAMPLE_GROUND = 30  # seconds of grounding of a program on an example (an instance) before it is stopped
 SOLVE_EXAMPLE = 120  # seconds of solving of a program on an example before it is stopped
-GROUND = 120  # seconds of grounding of any other run (a subtask, its test, the facts, the adapters) before it is stopped
+GROUND = 120  # seconds of grounding of any other run before it is stopped
 
 
 def run_limited(code: str, models: int = 1, timeout: float = 10.0, ground_limit: float = GROUND, project: bool = False,
@@ -292,20 +287,6 @@ def forms(code: str) -> dict[str, str]:
     for statement in statements(code)[0]:
         atoms(statement)
     return atoms.forms
-
-
-def dropped_variables(code: str) -> list[tuple[str, list[str], list[str]]]:
-    """The #sum elements and weak constraints whose condition has variables missing from the tuple: equal tuples
-    count once."""
-    found = []
-    for statement in statements(code)[0]:
-        if statement.ast_type == ast.ASTType.Minimize:
-            kept = variables(statement.weight, statement.priority, statement.terms)
-            tuple_ = [f"{statement.weight}@{statement.priority}"] + [str(t) for t in statement.terms]
-            found.append((str(statement), tuple_, sorted(variables(statement.body) - kept)))
-        elif statement.ast_type == ast.ASTType.Rule:
-            found += _dropped_in_sums(statement)
-    return [(text, tuple_, names) for text, tuple_, names in found if names]
 
 
 def _dropped_in_sums(rule) -> list[tuple[str, list[str], list[str]]]:

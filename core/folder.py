@@ -6,31 +6,27 @@
     encodings/encoding_K.lp     the encodings, from 1; encoding_K.json: step, phase, state, strategy, conversation
     runs/encoding_K.json        how encoding K ran (support/runner.py)
     kept.json                   the best encoding so far: the one the round ends with
-    failures.json               the failed attempts: [{"id": "F1", "encoding", "phase", "subtask", "text"}]
-    votes/vote_K.json           the votes: best plan, difficulty (core/vote.py)
-    subtasks/                   decomposition.json, S1.json one per subtask, chosen.json, skipped.json
-    notes/<where>.md            the plan of the direct encoding, the final encoding or a subtask
-    templates/S1.lp             a subtask's template; S1.tests.yaml its tests; S1.json their results
+    failures.json               the failed attempts: [{"id": "F1", "encoding", "phase", "text"}]
+    portions/P<n>.json          a portion of an encoding whose grounding took too long (core/decomposition.py)
+    notes/direct.md             the plan of the encoding
     conversations/NNN_step.json every conversation with the LLM
     history.jsonl               the commands and actions (the page and the console show them)
     live.jsonl                  the progress events of the LLM while a command runs
     running.json                the command running now; terminal.log its output
-    analysis.json               (v2) the first choice, still shown by the page"""
+    Folders of older versions may also have subtasks/, templates/ and votes/ (the decomposition of the whole problem
+    and the votes): the page still shows them."""
 
 import json
 import threading
 import time
-from dataclasses import asdict
 from pathlib import Path
 
-import yaml
-
 from support import progress
-from core.decomposer import Decomposition, Subtask
 
 INTERNAL = {"history.jsonl", "live.jsonl", "running.json", "terminal.log", "conversations"}  # not shown to the agent
 INPUTS = {"problem.md", "instances"}  # the inputs: the agent never writes them
-FRAMEWORK = {"encodings", "runs", "subtasks", "templates", "votes", "failures.json", "analysis.json"}  # written only by the framework
+FRAMEWORK = {"encodings", "runs", "portions", "failures.json", "subtasks", "templates", "votes", "analysis.json"}  # written only
+# by the framework (the last four: of older versions)
 _lock = threading.Lock()
 
 
@@ -106,76 +102,38 @@ class Folder:
         found = self.encodings()
         return (self.read("kept.json") or {}).get("encoding") or (found[-1] if found else None)
 
-    # ------------------------------------------------------------ attempts, failures, votes
+    # ------------------------------------------------------------ attempts, failures, portions
 
-    def failures(self, phase: str | None = None, subtask: str | None = None) -> list[dict]:
-        """The failed attempts, of one phase and subtask when given."""
+    def failures(self, phase: str | None = None) -> list[dict]:
+        """The failed attempts, of one phase when given."""
         found = self.read("failures.json") or []
-        return [f for f in found if (phase is None or f["phase"] == phase) and (subtask is None or f.get("subtask") == subtask)]
+        return [f for f in found if phase is None or f["phase"] == phase]
 
-    def add_failure(self, text: str, phase: str, encoding: int | None = None, subtask: str | None = None) -> dict:
+    def add_failure(self, text: str, phase: str, encoding: int | None = None) -> dict:
         """Record a failed attempt: F<n>, with what it tried and what went wrong."""
         with _lock:
             found = self.read("failures.json") or []
-            failure = {"id": f"F{len(found) + 1}", "phase": phase, "encoding": encoding, "subtask": subtask, "text": text}
+            failure = {"id": f"F{len(found) + 1}", "phase": phase, "encoding": encoding, "text": text}
             self.write_json("failures.json", found + [failure])
-        self.event("failure", f"{failure['id']}{f' ({subtask})' if subtask else ''}: {text}", phase=phase, subtask=subtask)
+        self.event("failure", f"{failure['id']}: {text}", phase=phase)
         return failure
 
-    def attempts_text(self, phase: str, subtask: str | None = None, since: int = 0) -> str:
+    def attempts_text(self, phase: str, since: int = 0) -> str:
         """The attempts and the failed strategies, as every new attempt is told: those after since."""
-        found = self.failures(phase, subtask)
+        found = self.failures(phase)
         if not found[since:]:
             return f"Attempts done: {len(found)}."
-        lines = [f"- {f['id']}{' (' + f['subtask'] + ')' if f.get('subtask') and not subtask else ''}: {f['text']}" for f in found[since:]]
+        lines = [f"- {f['id']}: {f['text']}" for f in found[since:]]
         return f"Attempts done: {len(found)}. List of failures{' since your last plan' if since else ''}:\n" + "\n".join(lines)
 
-    def add_vote(self, vote: dict) -> int:
-        """Save a vote; its number."""
-        with _lock:
-            k = len(list((self.path / "votes").glob("vote_*.json"))) + 1
-            self.write_json(f"votes/vote_{k}.json", vote | {"vote": k, "time": round(time.time())})
-        return k
+    def portions(self) -> list[dict]:
+        """The portions taken out of the encodings, in order."""
+        files = sorted((self.path / "portions").glob("P*.json"), key=lambda f: int(f.stem[1:]))
+        return [json.loads(f.read_text(encoding="utf-8")) for f in files]
 
-    # ------------------------------------------------------------ decomposition and templates
-
-    def decomposition(self) -> Decomposition | None:
-        """The decomposition (None when the problem was never decomposed)."""
-        found = self.read("subtasks/decomposition.json")
-        if found is None:
-            return None
-        subtasks = [Subtask(**self.read(f"subtasks/{sid}.json")) for sid in found["subtasks"]]
-        return Decomposition(subtasks, found["output"], reviews=found.get("reviews", []), issues=found.get("issues", []))
-
-    def save_decomposition(self, decomposition: Decomposition) -> None:
-        """Save the decomposition: one json per subtask, and the list with the output predicates."""
-        for s in decomposition.subtasks:
-            self.save_subtask(s)
-        self.write_json("subtasks/decomposition.json", {"output": decomposition.output, "reviews": decomposition.reviews,
-                                                        "issues": decomposition.issues, "subtasks": [s.id for s in decomposition.subtasks]})
-
-    def save_subtask(self, subtask: Subtask) -> None:
-        """Save a subtask (its decomposer fields; its code goes into its template)."""
-        fields = {k: v for k, v in asdict(subtask).items() if k not in ("code", "applied", "tests")}
-        self.write_json(f"subtasks/{subtask.id}.json", fields | {"code": "", "applied": "", "tests": []})
-
-    def templates(self) -> dict[str, str]:
-        """The templates of the folder by name (tiger/S1 -> its text)."""
-        return {f"tiger/{f.stem}": f.read_text(encoding="utf-8") for f in sorted((self.path / "templates").glob("S*.lp"))}
-
-    def save_template(self, subtask: Subtask, text: str, report: dict) -> None:
-        """Save the template of a subtask, with the results of its tests and its measurements."""
-        self.write(f"templates/{subtask.id}.lp", text)
-        self.write_json(f"templates/{subtask.id}.json", report)
-
-    def save_tests(self, subtask: Subtask) -> None:
-        """Save the tests of a subtask (templates/S1.tests.yaml)."""
-        self.write(f"templates/{subtask.id}.tests.yaml", yaml.safe_dump(subtask.tests, sort_keys=False, allow_unicode=True))
-
-    def tests(self, sid: str) -> list[dict] | None:
-        """The tests of a subtask (None when it has none yet)."""
-        file = self.path / "templates" / f"{sid}.tests.yaml"
-        return yaml.safe_load(file.read_text(encoding="utf-8")) or [] if file.exists() else None
+    def add_portion(self, portion: dict) -> None:
+        """Save a portion (portions/<id>.json)."""
+        self.write_json(f"portions/{portion['id']}.json", portion)
 
     # ------------------------------------------------------------ conversations and history
 

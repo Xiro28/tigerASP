@@ -1,4 +1,4 @@
-"""Template search: the decomposer's tool search_templates (a small RAG). The keywords are embedded (EMBED_MODEL on
+"""Template search: the tool search_templates (a small RAG). The keywords are embedded (EMBED_MODEL on
 EMBED_URL) and compared (cosine) with every template's name, description and predicates; the TOP closest come back
 in the format of the catalogue."""
 
@@ -20,12 +20,17 @@ PROBLEM = ("Instruct: Given the text of a combinatorial problem, retrieve the An
 DESCRIPTION = ("Search the library of tested ASP templates: give keywords of the piece you need, comma separated "
                "(e.g. \"graph, reachability, acyclic\" or \"latin square, all different\"); it returns the closest "
                "templates, with their name, description and predicates.")
+PIECES = ("Search a library of tested pieces of code, each solving a part that many problems share (a path through a "
+          "graph, every value once per row, a count within bounds): give keywords of the part of the problem, comma "
+          "separated; it returns the closest pieces, with their name, what each solves, what it reads and what it "
+          "gives. A plan may use one of them for a part of the problem, by its name.")  # the same search, as PLAN sees
+# it in ADAPTIVE (no ASP in ANALYZE and PLAN)
 _vectors: dict[tuple, np.ndarray] = {}  # (url, model, names) -> the embeddings of the templates, one row each
 _lock = threading.Lock()
 
 
 def catalogue(templates: list) -> str:
-    """The templates as the decomposer sees them: name, description, and the predicates read and defined in the form
+    """The templates as search_templates and PLAN show them: name, description, and the predicates read and defined in the form
     of the template's code (assign((Row,Col),Value): 2 arguments, the first a pair)."""
     return "\n".join(f'- "{getattr(t, "call", t.name)}": {t.description} Reads {written(t, t.inputs)}; defines {written(t, t.outputs)}.'
                      + made_of(t) for t in templates)

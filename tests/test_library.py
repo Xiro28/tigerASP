@@ -32,7 +32,7 @@ def test_a_supplementary_template_has_exactly_the_answer_sets_of_its_tests(templ
 def test_a_supplementary_template_is_applied_with_its_predicates_renamed():
     code = ('road(1,2). town(1). town(2). paint(red). paint(blue).\n'
             '__apply_template__("@lib/graph colouring", (node, town), (link, road), (colour, paint), (coloured, painted)).\n')
-    program, error, origins = expand(code, {})
+    program, error, origins = expand(code)
     assert not error and applied_templates(code) == ["@lib/graph colouring"]
     assert origins["painted"] == "graph colouring"
     answers = run(program, models=0)["answers"]
@@ -42,7 +42,7 @@ def test_a_supplementary_template_is_applied_with_its_predicates_renamed():
 
 def test_an_unknown_supplementary_template_is_an_error_of_the_encoding():
     assert supplementary_template("@lib/no such pattern") is None
-    _, error, _ = expand('__apply_template__("@lib/no such pattern", (a, b)).\n', {})
+    _, error, _ = expand('__apply_template__("@lib/no such pattern", (a, b)).\n')
     assert "there is no template @lib/no such pattern" in error
 
 
@@ -52,18 +52,6 @@ def test_the_catalogue_names_each_template_as_it_is_applied_and_the_switch_leave
     shown = catalogue(both)
     assert '- "@dumbo/transitive closure":' in shown and '- "@lib/hamiltonian cycle":' in shown
     assert len({t.name for t in both}) == len(both)  # no name in both libraries
-
-
-def test_a_template_of_the_folder_may_apply_a_supplementary_one():
-    folder = {"tiger/S2": '__template__("tiger/S2").\n'
-                          '__apply_template__("@lib/hamiltonian path", (node, node), (link, link), (first, first), (path, path)).\n'
-                          ':- first(X), start_node(S), X != S.\n__end__.\n'}
-    code = ('node(1). node(2). node(3). link(1,2). link(2,3). link(3,1). start_node(2).\n'
-            '__apply_template__("tiger/S2", (node, node), (link, link), (start_node, start_node), (first, first), (path, path)).\n')
-    program, error, _ = expand(code, folder)
-    assert not error, error
-    answers = run(program, models=0)["answers"]
-    assert [sorted(a for a in m if a.startswith(("path", "first"))) for m in answers] == [["first(2)", "path(2,3)", "path(3,1)"]]
 
 
 def test_a_composite_template_is_its_modules_and_the_catalogue_says_so():
@@ -82,7 +70,7 @@ def test_a_path_over_the_nodes_you_choose_is_the_modules_of_a_hamiltonian_path_b
             '__apply_template__("@lib/at most one successor and one predecessor", (node, on), (link, road), (next, step)).\n'
             '__apply_template__("@lib/single first node", (node, on), (next, step), (first, from)).\n'
             ':- on(X), on(Y), X < Y, not step(X,Y), not step(Y,X).\n')
-    program, error, _ = expand(code, {})
+    program, error, _ = expand(code)
     assert not error, error
     answers = run(program, models=0)["answers"]
     assert [sorted(a for a in m if a.startswith(("step", "from"))) for m in answers] == [["from(1)", "step(1,4)"]]

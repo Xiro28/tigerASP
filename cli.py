@@ -2,7 +2,7 @@
 
     tiger --help        (installed by poetry install; or: python cli.py --help)
 
-The agent's commands on the folder of a problem (core/folder.py): solve, decompose, code, run. The benchmark: bench.
+The agent's commands on the folder of a problem (core/folder.py): solve, code, run. The benchmark: bench.
 The console in the terminal: chat; the web page: debugger. To look and check, without the agent: ping (the LLM
 servers), templates and template (the library), expand (an encoding as clingo reads it), status and show (a folder)."""
 
@@ -21,8 +21,6 @@ from rich.panel import Panel
 from rich.syntax import Syntax
 from rich.table import Table
 
-from core.vote import VOTES
-
 app = typer.Typer(no_args_is_help=True, add_completion=False, help=__doc__.split("\n\n")[0],
                   context_settings={"help_option_names": ["-h", "--help"]})
 console = Console()
@@ -31,17 +29,14 @@ FolderArg = Annotated[Path, typer.Argument(help="the folder of a problem (proble
 ModelOpt = Annotated[Optional[str], typer.Option("--model", help="model name, overrides MODEL_NAME")]
 EnvOpt = Annotated[Optional[Path], typer.Option("--env", help="settings file (default: tigerASP/.env, else agentic-asp-solver/.env)")]
 StreamOpt = Annotated[bool, typer.Option("--no-stream", help="Ollama answers in one piece (no progress events while it comes; LLM_STREAM=0)")]
-VotesOpt = Annotated[int, typer.Option("--votes", help="how many times a decision by vote is asked")]
 WorkersOpt = Annotated[Optional[Path], typer.Option("--workers", help="JSON file of the workers (LLM servers) and of the strategy (workers.example.json)")]
-UseOpt = Annotated[Optional[str], typer.Option("--use", help="from the decomposition, with these subtasks (numbers from 1 or ids: 1,4,5) as "
-                                                             "templates, no choice; the others are written in the final encoding")]
 EncodingOpt = Annotated[Optional[int], typer.Option("--encoding-n", "-k", help="the number of the encoding (default: the last one)")]
 
 
-def options(model, env, no_stream, votes, workers):
+def options(model, env, no_stream, workers):
     """The settings every command shares."""
     from run import Options
-    return Options(model=model, env=env, no_stream=no_stream, votes=votes, workers=workers)
+    return Options(model=model, env=env, no_stream=no_stream, workers=workers)
 
 
 def folder_at(path: Path):
@@ -62,44 +57,35 @@ def settings(env: Path | None = None) -> None:
 # ---------------------------------------------------------------- the agent's commands
 
 
-def command(name: str, path: Path, given, k: int | None = None, use: str | None = None) -> None:
+def command(name: str, path: Path, given, k: int | None = None) -> None:
     """A command of the agent on a folder; at its end one JSON line (what the console reads), then the report."""
     from run import execute, setup, setup_logging
     setup_logging(threads=False)
-    llm, workers = setup(given)
+    llm, _ = setup(given)
     folder = folder_at(path)
-    logging.info("%s on %s: model %s, %d workers (%s), %d votes", name, folder.path, llm.model, len(workers.llms),
-                 workers.strategy, given.votes)
-    found = execute(folder, name, llm, workers, given.votes, k, use)
+    logging.info("%s on %s: model %s", name, folder.path, llm.model)
+    found = execute(folder, name, llm, k)
     print(json.dumps({key: v for key, v in found.items() if key != "report"}), found.get("report", ""), sep="\n", flush=True)
 
 
 @app.command()
-def solve(path: FolderArg, use: UseOpt = None, model: ModelOpt = None, env: EnvOpt = None, no_stream: StreamOpt = False,
-          votes: VotesOpt = VOTES, workers: WorkersOpt = None):
-    """A whole round on the folder, up to a final encoding (also wrong)."""
-    command("solve", path, options(model, env, no_stream, votes, workers), use=use)
+def solve(path: FolderArg, model: ModelOpt = None, env: EnvOpt = None, no_stream: StreamOpt = False, workers: WorkersOpt = None):
+    """A whole round on the folder, up to an encoding (also wrong): the encoding is written directly, and a portion of
+    it whose grounding takes too long is decomposed."""
+    command("solve", path, options(model, env, no_stream, workers))
 
 
 @app.command()
-def decompose(path: FolderArg, model: ModelOpt = None, env: EnvOpt = None, no_stream: StreamOpt = False,
-              votes: VotesOpt = VOTES, workers: WorkersOpt = None):
-    """Only the decomposition (subtasks/)."""
-    command("decompose", path, options(model, env, no_stream, votes, workers))
-
-
-@app.command()
-def code(path: FolderArg, use: UseOpt = None, model: ModelOpt = None, env: EnvOpt = None, no_stream: StreamOpt = False,
-         votes: VotesOpt = VOTES, workers: WorkersOpt = None):
-    """The final encoding, once: from the decomposition if any, else direct."""
-    command("code", path, options(model, env, no_stream, votes, workers), use=use)
+def code(path: FolderArg, model: ModelOpt = None, env: EnvOpt = None, no_stream: StreamOpt = False, workers: WorkersOpt = None):
+    """The encoding, once: until it runs, right or wrong."""
+    command("code", path, options(model, env, no_stream, workers))
 
 
 @app.command()
 def run(path: FolderArg, encoding_n: EncodingOpt = None, model: ModelOpt = None, env: EnvOpt = None,
-        no_stream: StreamOpt = False, votes: VotesOpt = VOTES, workers: WorkersOpt = None):
+        no_stream: StreamOpt = False, workers: WorkersOpt = None):
     """The instances of the folder on an encoding."""
-    command("run", path, options(model, env, no_stream, votes, workers), k=encoding_n)
+    command("run", path, options(model, env, no_stream, workers), k=encoding_n)
 
 
 @app.command()
@@ -108,20 +94,18 @@ def bench(problems: Annotated[str, typer.Option("--problems", "-p", help="comma-
           runs: Annotated[int, typer.Option("--runs", "-n", help="runs of each problem")] = 1,
           listed: Annotated[bool, typer.Option("--list", help="list problems and configurations and exit")] = False,
           label: Annotated[str, typer.Option(help="a name for this benchmark, added to its folder and to each run")] = "",
-          model: ModelOpt = None, env: EnvOpt = None, no_stream: StreamOpt = False, votes: VotesOpt = VOTES,
-          workers: WorkersOpt = None):
+          model: ModelOpt = None, env: EnvOpt = None, no_stream: StreamOpt = False, workers: WorkersOpt = None):
     """The agent on the benchmark problems; results in results/bench/<time>-<label>/."""
     import bench as benchmark
-    benchmark.start(benchmark.Choice(problems, configs, runs, label, options(model, env, no_stream, votes, workers)), listed)
+    benchmark.start(benchmark.Choice(problems, configs, runs, label, options(model, env, no_stream, workers)), listed)
 
 
 @app.command()
 def chat(path: Annotated[Optional[Path], typer.Argument(help="the folder to start in (default: where it is launched)")] = None,
-         model: ModelOpt = None, env: EnvOpt = None, no_stream: StreamOpt = False, votes: VotesOpt = VOTES,
-         workers: WorkersOpt = None):
+         model: ModelOpt = None, env: EnvOpt = None, no_stream: StreamOpt = False, workers: WorkersOpt = None):
     """The console in the terminal: folders, the agent's commands in the background, what it does now."""
     import chat as console_app
-    console_app.start(path, options(model, env, no_stream, votes, workers))
+    console_app.start(path, options(model, env, no_stream, workers))
 
 
 @app.command()
@@ -241,7 +225,7 @@ def expand(path: FolderArg, encoding_n: EncodingOpt = None,
     from core.templater import expand as expanded
     folder = folder_at(path)
     k = encoding_of(folder, encoding_n)
-    program, error, _ = expanded(folder.encoding(k), folder.templates())
+    program, error, _ = expanded(folder.encoding(k))
     if error:
         console.print(f"[red]{error}[/red]")
         raise typer.Exit(1)
@@ -257,34 +241,29 @@ STYLE = {"correct": "green", "wrong": "red", "error": "yellow", "none": "dim"}
 
 @app.command()
 def status(path: FolderArg = Path(".")):
-    """A folder at a glance: the command running, every encoding and how it ran, the decomposition."""
+    """A folder at a glance: the command running, every encoding and how it ran, the portions decomposed."""
     from core.templater import applied_templates
     folder = folder_at(path)
     running = folder.read("running.json")
     kept = folder.kept()
     console.print(f"[bold]{folder.path}[/bold]  {len(folder.instances())} instances"
                   + (f", [cyan]running: {running['command']}[/cyan]" if running else ""))
-    table = Table("k", "phase", "step", "outcome", "right", "templates", "strategy")
+    table = Table("k", "step", "portion", "outcome", "right", "templates", "strategy")
     for k in folder.encodings():
         info, ran = folder.encoding_info(k), folder.run(k) or {}
         outcome = ran.get("status", "none")
         right = sum(not i.get("errors") for i in ran.get("instances", {}).values())
-        table.add_row(f"{k}{' *' if k == kept else ''}", info.get("phase", ""), info.get("state", ""),
+        table.add_row(f"{k}{' *' if k == kept else ''}", info.get("state", ""), info.get("portion", ""),
                       f"[{STYLE.get(outcome, '')}]{outcome}[/]", f"{right}/{len(ran.get('instances', {}))}" if ran.get("instances") else "-",
                       ", ".join(applied_templates(folder.encoding(k))), " ".join((info.get("strategy") or "").split())[:80])
     console.print(table if folder.encodings() else "[dim]no encoding yet[/dim]")
-    found = folder.decomposition()
-    if found:
-        chosen = folder.read("subtasks/chosen.json") or []
-        skipped = folder.read("subtasks/skipped.json") or {}
-        subtasks = Table("subtask", "goal", "template", box=None)
-        for s in found.subtasks:
-            made = "yes" if s.id in folder.templates() else ("skipped: " + skipped[s.id] if s.id in skipped else
-                                                             "chosen" if s.id in chosen else "-")
-            subtasks.add_row(s.id, " ".join(s.goal.split())[:70], made)
-        console.print("[bold]decomposition[/bold]", subtasks)
-    console.print(f"[dim]* the encoding kept; {len(folder.failures())} failed attempts, "
-                  f"{len(list((folder.path / 'votes').glob('vote_*.json')))} votes[/dim]")
+    portions = Table("portion", "encoding", "lines", "reads", "defines", box=None)
+    for found in folder.portions():
+        portions.add_row(found["id"], str(found["encoding"]), ", ".join(f"{a}-{b}" for a, b in found["spans"]),
+                         ", ".join(found["inputs"]), ", ".join(found["outputs"]))
+    if portions.rows:
+        console.print("[bold]portions decomposed[/bold]", portions)
+    console.print(f"[dim]* the encoding kept; {len(folder.failures())} failed attempts[/dim]")
 
 
 @app.command()

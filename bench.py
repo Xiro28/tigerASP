@@ -37,7 +37,7 @@ from core.asp import names, run_limited
 from core.folder import Folder
 from core.library import HIDE_FILE
 from core.llm import LLM, ROOT
-from core.templater import expand
+from core.templater import applied_templates, expand
 from support.workers import Workers
 from run import Options, execute, setup, setup_logging
 
@@ -66,10 +66,6 @@ class Choice:
     label: str = ""  # a name for this benchmark, added to its folder and to each run
     options: Options = field(default_factory=Options)  # the settings every command shares
 
-    @property
-    def votes(self) -> int:
-        return self.options.votes
-
 
 def chosen(choice: Choice, problems: dict) -> tuple[list[str], list[str]]:
     """The problems and configurations asked on the command line (default: all)."""
@@ -97,17 +93,11 @@ def new_output(label: str = "") -> Path:
 
 def run_all(problems: dict, chosen_problems: list[str], chosen_configs: list[str], choice: Choice,
             workers: Workers, out: Path) -> str:
-    """Run every configuration of every problem; the summary. multi-problem: one run per worker at a time; subtasks:
-    one run at a time, its subtasks on every worker."""
+    """Run every configuration of every problem, one run per worker at a time; the summary."""
     items = [(p, k, c) for p in chosen_problems for k in range(1, choice.runs + 1) for c in chosen_configs]
-    log.info("%d runs on %d workers (%s), output in %s", len(items), len(workers.llms), workers.strategy, out)
+    log.info("%d runs on %d workers, output in %s", len(items), len(workers.llms), out)
     records, report = [], lambda rs: summary(rs, chosen_configs, chosen_problems)
-    job = lambda item, llm: keep(out, records, run_job(item, problems, llm, workers, choice, out), report)
-    if workers.strategy == "multi-problem":
-        workers.map(items, job)
-    else:
-        for item in items:
-            job(item, workers.llms[0])
+    workers.map(items, lambda item, llm: keep(out, records, run_job(item, problems, llm, choice, out), report))
     return report(records)
 
 
@@ -120,17 +110,15 @@ def keep(out: Path, records: list[dict], record: dict, report) -> None:
         (out / "summary.md").write_text(report(records), encoding="utf-8")
 
 
-def run_job(item: tuple[str, int, str], problems: dict, llm: LLM, workers: Workers, choice: Choice, out: Path) -> dict:
+def run_job(item: tuple[str, int, str], problems: dict, llm: LLM, choice: Choice, out: Path) -> dict:
     """One configuration of one problem and run, on the LLM of a worker (its seed + the run number)."""
     name, k, config = item
     threading.current_thread().name = f"{name}#{k}/{config}"
     llm = with_seed(llm, k)
     start, folder = time.time(), prepare_folder(problems[name], out / name / f"run{k}" / config)
     progress.step("component", f"{name} run {k} (agent)", node="run", status="running")
-    others = [replace(w, usage=llm.usage, tag={}) for w in workers.llms if w.base_url != llm.base_url]  # their usage is the run's
-    mine = Workers([llm] + others, "subtasks") if workers.strategy == "subtasks" else Workers([llm], workers.strategy)
     try:
-        execute(folder, "solve", llm, mine, choice.votes)
+        execute(folder, "solve", llm)
         fields, scores = agent_fields(folder), score(final_program(folder), problems[name])
     except Exception as e:  # noqa: BLE001 - a crashed run is a result of the benchmark
         log.exception("run failed")
@@ -182,25 +170,23 @@ def final_program(folder: Folder) -> str:
     if k is None:
         return ""
     program = folder.program(k)
-    return program if program is not None else expand(folder.encoding(k), folder.templates())[0]
+    return program if program is not None else expand(folder.encoding(k))[0]
 
 
 def agent_fields(folder: Folder) -> dict:
     """What the agent did in a run: the outcome of the encoding it ends with (Folder.kept) on the instances it saw, the encodings, the
-    attempts, the decomposition and the subtasks implemented."""
+    attempts, the portions decomposed and the library templates the encoding applies."""
     found, k = folder.encodings(), folder.kept()
     run = folder.run(k) if k else None
-    decomposition = folder.decomposition()
     return {"outcome": (run or {}).get("status", "none"), "encodings": len(found), "attempts": len(folder.failures()),
-            "decomposed": decomposition is not None, "subtasks": len(decomposition.subtasks) if decomposition else 0,
-            "templates": len(folder.templates()), "votes": len(list((folder.path / "votes").glob("vote_*.json")))}
+            "portions": len(folder.portions()), "templates": len(applied_templates(folder.encoding(k))) if k else 0}
 
 
 def base_record(name: str, config: str, k: int, llm: LLM, choice: Choice) -> dict:
     """What identifies a run: problem, configuration, run number and LLM settings."""
     return {"problem": name, "config": config, "run": k, "model": llm.model, "temperature": llm.temperature, "seed": llm.seed,
             "think": getattr(llm, "think", ""), "num_ctx": getattr(llm, "num_ctx", 0), "version": VERSION, "server": llm.base_url,
-            "votes": choice.votes, "label": choice.label}
+            "label": choice.label}
 
 
 def crashed(problem: dict, error: Exception) -> tuple[dict, dict]:
@@ -469,10 +455,10 @@ def agent_table(records: list[dict]) -> list[str]:
     rows = [r for r in records if r["config"] == "agent"]
     if not rows:
         return []
-    lines = ["", "| problem | run | last encoding | encodings | attempts | votes | decomposed | templates | LLM calls | tokens | seconds |",
-             "|---" * 11 + "|"]
+    lines = ["", "| problem | run | last encoding | encodings | attempts | portions | templates | LLM calls | tokens | seconds |",
+             "|---" * 10 + "|"]
     return lines + [f"| {r['problem']} | {r['run']} | {r.get('outcome', '-')} | {r.get('encodings', 0)} | {r.get('attempts', 0)} | "
-                    f"{r.get('votes', 0)} | {'yes' if r.get('decomposed') else 'no'} | {r.get('templates', 0)} | {r['llm_calls']} | "
+                    f"{r.get('portions', 0)} | {r.get('templates', 0)} | {r['llm_calls']} | "
                     f"{r['tokens']} | {r['seconds']:.0f} |" for r in rows]
 
 

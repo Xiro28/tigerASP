@@ -3,9 +3,10 @@ only shows: commands are given from the console (tiger chat).
 
     tiger debugger [--host 0.0.0.0] [--port 8502]   login with WEB_TOKEN (.env), else a random one printed at start
 
-What the page asks: collections (single runs, benchmarks), folders, live, graph (problem -> encodings and votes ->
-decomposition -> subtasks -> final encodings, with everything saved and the heat of each encoding), history, file,
-how (docs/come_funziona.md and the prompts)."""
+What the page asks: collections (single runs, benchmarks), folders, live, graph (problem -> encodings, and the portions
+decomposed because their grounding took too long, with everything saved and the heat of each encoding; the votes, the
+decomposition and the subtasks of the folders of older versions), history, file, how (docs/come_funziona.md and the
+prompts)."""
 
 import hmac
 import json
@@ -18,6 +19,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
+import yaml
 from dotenv import load_dotenv
 
 from core.folder import Folder
@@ -145,10 +147,11 @@ def folder_of(given: dict) -> Folder:
 
 
 def graph(given: dict) -> dict:
-    """A folder as a graph: what the agent did in order, the subtasks beside the decomposition, and the templates each
-    final encoding applies."""
+    """A folder as a graph: what the agent did in order (the encodings, the portions decomposed); for a folder of an
+    older version also its votes, its decomposition, the subtasks beside it and the templates each final encoding
+    applies."""
     folder = folder_of(given)
-    decomposition = folder.decomposition()
+    decomposition = folder.read("subtasks/decomposition.json")
     chain = chain_nodes(folder, decomposition)
     subtasks = subtask_nodes(folder, decomposition) if decomposition else []
     edges = [{"from": a["id"], "to": b["id"], "kind": "flow"} for a, b in zip(chain, chain[1:])]
@@ -161,8 +164,9 @@ def graph(given: dict) -> dict:
             "live": live_step(folder)}
 
 
-def chain_nodes(folder: Folder, decomposition) -> list[dict]:
-    """The nodes of the chain, by time: problem, analysis, the encodings, the votes, the decomposition."""
+def chain_nodes(folder: Folder, decomposition: dict | None) -> list[dict]:
+    """The nodes of the chain, by time: problem, the encodings, the portions; of an older version also its analysis,
+    votes and decomposition."""
     files = folder.path
     nodes = [{"id": "problem", "kind": "problem", "title": "Problema", "time": 0, "instances": list(folder.instances())}]
     if (analysis := folder.read("analysis.json")) is not None:
@@ -175,26 +179,39 @@ def chain_nodes(folder: Folder, decomposition) -> list[dict]:
                       "info": info, "code": folder.encoding(k), "run": run, "status": (run or {}).get("status", "not run"),
                       "right": right_of(run), "templates": applied_templates(folder.encoding(k)),
                       "failures": [f for f in folder.failures() if f.get("encoding") == k], "heat": heat.get(k)})
+    for found in folder.portions():
+        nodes.append({"id": f"portion:{found['id']}", "kind": "portion", "title": f"Porzione {found['id']}",
+                      "time": mtime(files / "portions" / f"{found['id']}.json"), "portion": found})
     for f in sorted((files / "votes").glob("vote_*.json")):
         vote = json.loads(f.read_text(encoding="utf-8"))
         nodes.append({"id": f"vote:{vote['vote']}", "kind": "vote", "title": f"Voto {vote['vote']}", "time": vote.get("time", 0), "vote": vote})
     if decomposition:
         nodes.append({"id": "decomposition", "kind": "decomposition", "title": "Decomposizione", "time": mtime(files / "subtasks" / "decomposition.json"),
-                      "output": decomposition.output, "reviews": decomposition.reviews, "chosen": folder.read("subtasks/chosen.json"),
-                      "conversation": conversation_of(folder, "decompose")})
+                      "output": decomposition.get("output", []), "reviews": decomposition.get("reviews", []),
+                      "chosen": folder.read("subtasks/chosen.json"), "conversation": conversation_of(folder, "decompose")})
     return sorted(nodes, key=lambda n: (n["time"], n["id"] != "problem"))
 
 
-def subtask_nodes(folder: Folder, decomposition) -> list[dict]:
-    """The subtasks of the decomposition: what the decomposer wrote, their template, tests, results and attempts."""
+def subtask_nodes(folder: Folder, decomposition: dict) -> list[dict]:
+    """The subtasks of the decomposition of a folder of an older version: what the decomposer wrote, their template,
+    tests, results and attempts."""
     chosen = folder.read("subtasks/chosen.json") or []
     skipped = folder.read("subtasks/skipped.json") or {}  # why a subtask is not implemented
-    templates = folder.templates()
-    return [{"id": f"sub:{s.id}", "kind": "subtask", "title": s.id, "subtask": {"id": s.id, "goal": s.goal, "description": s.description,
-             "inputs": s.inputs, "outputs": s.outputs, "templates": s.templates}, "chosen": s.id in chosen, "skipped": skipped.get(s.id, ""),
-             "template": templates.get(f"tiger/{s.id}", ""), "report": folder.read(f"templates/{s.id}.json"), "tests": folder.tests(s.id),
-             "failures": folder.failures(subtask=s.id), "conversations": conversations_of(folder, f"implement_{s.id}") + conversations_of(folder, f"tests_{s.id}")}
-            for s in decomposition.subtasks]
+    found = []
+    for sid in decomposition.get("subtasks", []):
+        s = folder.read(f"subtasks/{sid}.json") or {"id": sid}
+        tests = folder.path / "templates" / f"{sid}.tests.yaml"
+        template = folder.path / "templates" / f"{sid}.lp"
+        found.append({"id": f"sub:{sid}", "kind": "subtask", "title": sid,
+                      "subtask": {k: s.get(k, [] if k in ("inputs", "outputs", "templates") else "") for k in
+                                  ("id", "goal", "description", "inputs", "outputs", "templates")},
+                      "chosen": sid in chosen, "skipped": skipped.get(sid, ""),
+                      "template": template.read_text(encoding="utf-8") if template.exists() else "",
+                      "report": folder.read(f"templates/{sid}.json"),
+                      "tests": yaml.safe_load(tests.read_text(encoding="utf-8")) or [] if tests.exists() else None,
+                      "failures": [f for f in folder.failures() if f.get("subtask") == sid],
+                      "conversations": conversations_of(folder, f"implement_{sid}") + conversations_of(folder, f"tests_{sid}")})
+    return found
 
 
 def mtime(path: Path) -> float:
@@ -215,7 +232,8 @@ def conversations_of(folder: Folder, step: str) -> list[str]:
 
 def live_step(folder: Folder) -> dict | None:
     """The step open now (started, not answered) when a command runs: its name and since when; the state of the state
-    machine each piece of code is in (direct, final, S1: ANALYZE, WRITE, FIX, DEBUG, GROUND, DONE), the last one first."""
+    machine each piece of code is in (direct; final, S1 in older versions: ANALYZE, WRITE, FIX, DEBUG, GROUND,
+    DECOMPOSE, DONE), the last one first."""
     if not running_of(folder):
         return None
     events = read_history(folder)

@@ -1,7 +1,7 @@
-"""tiger chat [FOLDER] [--workers FILE] [--votes N] [--model NAME] [--env FILE] [--no-stream]
+"""tiger chat [FOLDER] [--workers FILE] [--model NAME] [--env FILE] [--no-stream]
 
-The console of tigerASP v4 in the terminal (curses). Left: cd, ls, pwd through the folders; solve, decompose, code
-and run on the folder you are in, in the background; cmd for the shell; set, load, unset, env for the environment
+The console of tigerASP v4 in the terminal (curses). Left: cd, ls, pwd through the folders; solve, code and run on
+the folder you are in, in the background; cmd for the shell; set, load, unset, env for the environment
 variables. Right: what the agent does and what its LLM does now. help lists commands, keys and variables."""
 
 import curses
@@ -32,13 +32,13 @@ PROBLEMS = ROOT / "benchmarks" / "problems"
 SOURCES = [ROOT / "agent.py", *sorted((ROOT / "core").glob("*.py")), *sorted((ROOT / "support").glob("*.py"))]
 SETTING = re.compile(r'\benv\("([A-Z][A-Z0-9_]*)",\s*(?:"([^"]*)"|([\w.]+))\)(?:.*#\s*(.*))?')  # env("NAME", default)  # meaning
 SECRET = re.compile(r"(KEY|TOKEN|SECRET|PASSWORD)$")  # values never shown (MAX_TOKENS is not one)
-COMMAND = re.compile(r"^(solve|decompose|code|run)(?:\s+(?:--encoding-n[= ])?(\d+))?(?:\s+(?:--)?use[= ]([\w,-]*))?$")
+COMMAND = re.compile(r"^(solve|code|run)(?:\s+(?:--encoding-n[= ])?(\d+))?$")
 TICK = 200  # ms between two looks at the files followed
 BACKLOG = 40  # actions shown when the log starts following a folder
 TAIL = 2_000_000  # bytes read from the end of a history.jsonl for them
 KEPT = 3000  # lines kept by a pane
 LEFT = 0.45  # share of the columns for the console
-WORDS = ["cd", "ls", "pwd", "status", "new", "problem_list", "cmd", "solve", "decompose", "code", "run", "stop", "history",
+WORDS = ["cd", "ls", "pwd", "status", "new", "problem_list", "cmd", "solve", "code", "run", "stop", "history",
          "env", "set", "load", "unset", "clear", "help", "quit"]
 
 HELP = """l'agente lavora sulla cartella in cui sei (con problem.md);
@@ -55,13 +55,10 @@ cartelle
   cmd COMANDO     comando della shell qui (cmd git log -3)
 
 l'agente, qui, in background
-  solve           un giro completo fino all'encoding finale
-  decompose       solo la decomposizione
-  code            l'encoding finale (dalla decomposizione)
-  solve use=1,4,5 dopo decompose: continua dalla decomposizione
-  code use=1,4,5  con questi subtask come template (numeri da 1
-                  o id), senza scelta; gli altri li scrive
-                  l'encoding finale (use= : nessuno)
+  solve           un giro completo fino all'encoding (scritto
+                  diretto; la porzione che non finisce il
+                  grounding in tempo viene decomposta)
+  code            l'encoding, una volta
   run [K]         istanze sull'encoding K (senza: l'ultimo)
   stop            ferma il comando, anche lanciato altrove
                   (un'altra console, tiger); Ctrl-C quello di qui
@@ -230,7 +227,7 @@ def is_result(line: str) -> bool:
         found = json.loads(line)
     except json.JSONDecodeError:
         return False
-    return isinstance(found, dict) and bool({"encoding", "subtasks"} & set(found))
+    return isinstance(found, dict) and "encoding" in found
 
 
 def completions(before: str) -> tuple[int, list[str]]:
@@ -369,7 +366,7 @@ class Console:
             if word in actions:
                 actions[word](rest)
             elif match := COMMAND.match(" ".join(line.split())):
-                self.command(match[1], int(match[2]) if match[2] else None, match[3])
+                self.command(match[1], int(match[2]) if match[2] else None)
             elif line:
                 self.say(f"comando sconosciuto: {line} (help per l'elenco)", "yellow")
         except Exception as e:  # noqa: BLE001 - a line that fails never ends the console
@@ -396,8 +393,8 @@ class Console:
             return self.say("non è la cartella di un problema (non c'è problem.md)", "dim")
         title = (folder.problem().splitlines() or [""])[0].lstrip("# ")
         self.say(f"★ {title}: {one_line(folder)}")
-        if decomposition := folder.decomposition():
-            self.say(f"decomposizione: {len(decomposition.subtasks)} subtask")
+        if portions := folder.portions():
+            self.say(f"porzioni decomposte: {', '.join(p['id'] + ' (encoding ' + str(p['encoding']) + ')' for p in portions)}")
 
     def ls(self, given: str) -> None:
         """The content of a folder, folders first; a problem's is marked ★, with its status."""
@@ -525,8 +522,8 @@ class Console:
 
     # ------------------------------------------------------------ a command of the agent (the job)
 
-    def command(self, command: str, k: int | None, use: str | None = None) -> None:
-        """Start a command (tiger COMMAND) on the folder the console is in, in the background (use: its --use)."""
+    def command(self, command: str, k: int | None) -> None:
+        """Start a command (tiger COMMAND) on the folder the console is in, in the background."""
         folder = self.folder
         if self.job:
             return self.say(f"è già in corso {self.job.line} su {short(self.job.folder.path)} (stop per fermarlo)", "yellow")
@@ -534,7 +531,7 @@ class Console:
             return self.say("qui non c'è problem.md: vai con cd nella cartella di un problema, o new PROBLEMA", "yellow")
         if running := running_of(folder):
             return self.say(f"su questa cartella è già in corso {running['command']} (da un altro processo)", "yellow")
-        line = command + (f" --encoding-n={k}" if k else "") + (f" --use={use}" if use is not None else "")
+        line = command + (f" --encoding-n={k}" if k else "")
         log_file = folder.path / "terminal.log"
         with log_file.open("a", encoding="utf-8") as log:
             log.write(f"\n$ {line}\n")

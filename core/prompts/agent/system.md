@@ -15,12 +15,12 @@ Steps: every message says in "next_step" the step that follows it: the step you 
 - PLAN: write your plan; your answer is the plan. Every later step on that code starts from it, and you do not come
   back to ANALYZE: you go on with the code.
 - WRITE: write the code. FIX: fix a clingo error. DEBUG: find why the results are wrong and fix it. GROUND: make the
-  grounding smaller.
-- DECOMPOSE: the problem split into subtasks, each one implemented and tested as a template; the framework moves
-  there when the plan of the whole problem is hard, or after some wrong encodings of it.
+  grounding smaller and the solving faster.
+- DECOMPOSE: the framework moves there when the grounding of an encoding takes too long: it takes out the rules that
+  ground most, as a portion, and you rewrite that portion alone; the rest of the encoding stays as it is.
 - DONE: with your answer, when you think its code is right.
 When you move to another step, its task, with the procedure to follow, comes in the next message. After your answer the framework runs your code, and
-the run decides the step that follows it: a code that does not run goes to FIX, a right one to DONE, a wrong one to DEBUG
-or GROUND.
+the run decides the step that follows it: a code that does not run goes to FIX, a right one to DONE, a wrong one to DEBUG,
+GROUND (too slow) or DECOMPOSE (its grounding too long).
 
 {asp}

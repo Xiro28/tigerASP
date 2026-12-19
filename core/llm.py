@@ -178,16 +178,6 @@ def env(name: str, default: str) -> str:
     return os.getenv(name, default).split("#")[0].strip() or default
 
 
-def arguments(given) -> dict:
-    """The arguments of a tool call: a dict (Ollama) or a JSON string (OpenAI); {} when they cannot be read."""
-    if isinstance(given, dict):
-        return given
-    try:
-        return json.loads(given or "{}")
-    except json.JSONDecodeError:
-        return {}
-
-
 @dataclass
 class LLM:
     """Connection settings and the tokens used so far."""
@@ -267,16 +257,6 @@ class LLM:
             return error.partial | {"tool_calls": [{"function": {"name": name, "arguments": args}}], "repaired": error.why}
         log.warning("a tool call the server could not read (%s) cannot be repaired: the LLM is asked again", error.why[:200])
         return error.partial | {"rejected": error.why}
-
-    def tool_calls(self, message: dict) -> list[tuple[str, str, dict]]:
-        """(id, name, arguments) of the tool calls of an assistant message."""
-        calls = message.get("tool_calls") or []
-        return [(c.get("id", ""), c["function"]["name"], arguments(c["function"].get("arguments"))) for c in calls]
-
-    def tool_reply(self, call_id: str, name: str, text: str) -> dict:
-        """The message that gives the LLM the result of one of its tool calls."""
-        reply = {"role": "tool", "content": text}
-        return reply | ({"tool_name": name} if self.provider == "ollama" else {"tool_call_id": call_id})
 
     def _format(self, schema: dict | None) -> dict:
         """The part of a request that asks for an answer in the form of a JSON schema (none without schema)."""

@@ -2,8 +2,8 @@
 
 The encoding is expanded by dumbo-asp (core/templater.py), run by clingo on every instance (EXAMPLE_GROUND,
 SOLVE_EXAMPLE seconds), compared with what the instance must give (core/validate.py), and measured: seconds, ground
-rules, and ground rules by origin (a subtask, a library template, the encoding's own rules, the instance), tied to the
-rules and lines that make them (own_rules, template_rules). When it is UNSAT but must have an answer set, the run
+rules, and ground rules by origin (a library template, the encoding's own rules, the instance), tied to the rules
+and lines of the encoding that make them (own_rules). When it is UNSAT but must have an answer set, the run
 says without which constraints it has one (unsat_causes) and what each lacks (missing).
 
 The outcome: error (it cannot run: not an attempt), wrong (wrong, too large or too slow somewhere: an attempt), correct."""
@@ -13,10 +13,10 @@ from collections import Counter
 
 from clingo import ast
 
-from core.asp import EXAMPLE_GROUND, GROUND_COUNT, SOLVE_EXAMPLE, analyze, ground_counts, rename, run_limited, variables
+from core.asp import EXAMPLE_GROUND, GROUND_COUNT, SOLVE_EXAMPLE, analyze, ground_counts, run_limited, variables
 from core.folder import Folder
 from core.library import hidden_error, hidden_patterns
-from core.templater import CALL, OWN, expand, located, unwrapped
+from core.templater import OWN, expand, located
 from core.validate import example_errors
 
 INSTANCE = "instance"  # the origin of the facts of an instance
@@ -26,26 +26,26 @@ _ATOM = re.compile(r"\b([a-z_][A-Za-z0-9_']*)\(([^()]*(?:\([^()]*\)[^()]*)*)\)")
 def run_encoding(folder: Folder, k: int) -> dict:
     """Run encoding k on the instances of the folder; the result, also saved in runs/encoding_k.json."""
     folder.event("run", f"encoding {k}: running on {len(folder.instances())} instances", encoding=k)
-    program, error, origins = expand(folder.encoding(k), folder.templates())
+    program, error, origins = expand(folder.encoding(k))
     error = hidden_error(folder.encoding(k), hidden_patterns(folder.path)) or error  # a hidden template does not run
     if error:
         result = {"encoding": k, "status": "error", "error": error, "instances": {}, "by_origin": {}}
     else:
-        rules, inside = own_rules(folder.encoding(k)), template_rules(folder.encoding(k), folder.templates())
-        instances = {name: on_instance(program, facts, folder.expected(name), origins, rules, inside) for name, facts in folder.instances().items()}
+        rules = own_rules(folder.encoding(k))
+        instances = {name: on_instance(program, facts, folder.expected(name), origins, rules) for name, facts in folder.instances().items()}
         result = {"encoding": k, "status": outcome(instances), "error": first_error(instances), "instances": instances,
                   "by_origin": dict(sum((Counter(i["by_origin"]) for i in instances.values()), Counter()).most_common())}
         if unsat := first_unsat(instances, folder.instances()):
-            result["unsat"] = {"instance": unsat} | unsat_causes(program, folder.instances()[unsat], origins, rules, inside)
+            result["unsat"] = {"instance": unsat} | unsat_causes(program, folder.instances()[unsat], origins, rules)
     if result["status"] == "error":  # said on the encoding's lines, with the templates it comes from
-        result["error"], result["templates"] = located(result["error"], folder.encoding(k), folder.templates())
+        result["error"], result["templates"] = located(result["error"], folder.encoding(k))
     folder.save_run(k, result, "" if error else program)
     folder.event("run", f"encoding {k}: {summary(result)}", encoding=k, status=result["status"])
     return result
 
 
-def on_instance(program: str, facts: str, expected, origins: dict[str, str], rules: dict | None = None, inside: list | None = None) -> dict:
-    """The run on one instance: its outcome and its measurements, with the heaviest own rules and template rules."""
+def on_instance(program: str, facts: str, expected, origins: dict[str, str], rules: dict | None = None) -> dict:
+    """The run on one instance: its outcome and its measurements, with the heaviest own rules."""
     optimize = "#minimize" in program or "#maximize" in program or ":~" in program
     result = run_limited(program + "\n" + facts, models=0 if optimize else 3, timeout=SOLVE_EXAMPLE, ground_limit=EXAMPLE_GROUND)
     found = {"status": result["status"], "answer": (result["answers"] or [[]])[-1][:60], "ground_s": result.get("times", {}).get("ground"),
@@ -55,7 +55,6 @@ def on_instance(program: str, facts: str, expected, origins: dict[str, str], rul
     counts = ground_counts(program + "\n" + facts, GROUND_COUNT)
     found["by_origin"] = by_origin(counts, origins, facts)
     found["heaviest"] = heaviest_rules(counts, rules or {})
-    found["heaviest_inside"] = heaviest_inside(counts, inside or [])
     if result["status"] == "UNKNOWN" and any("grounding over" in m for m in result["messages"]):
         return found | {"errors": [f"the grounding takes more than {EXAMPLE_GROUND} s: the program grounds too many atoms"], "match": False}
     report = {"match": None}
@@ -77,9 +76,9 @@ def first_unsat(instances: dict[str, dict], facts: dict[str, str]) -> str | None
     return min(unsat, key=lambda n: len(facts[n])) if unsat else None
 
 
-def unsat_causes(program: str, facts: str, origins: dict[str, str], rules: dict, inside: list | None = None) -> dict:
+def unsat_causes(program: str, facts: str, origins: dict[str, str], rules: dict) -> dict:
     """Why the program is UNSAT on an instance that must have an answer set: its constraints removed one at a time;
-    found, those without which it has one, each with its text and line (in the encoding or in its template); tried; of."""
+    found, those without which it has one, each with its text and line (in the encoding) or its template; tried; of."""
     statements: list = []
     try:
         ast.parse_string(program, statements.append)
@@ -88,16 +87,13 @@ def unsat_causes(program: str, facts: str, origins: dict[str, str], rules: dict,
     constraints = [i for i, s in enumerate(statements) if s.ast_type == ast.ASTType.Rule and s.head.ast_type == ast.ASTType.Literal
                    and s.head.atom.ast_type == ast.ASTType.BooleanConstant and not s.head.atom.value]
     own = {text: line for entries in rules.values() for line, text in entries}
-    applied = {e["applied"]: e for e in inside or []}
     found = []
     for i in constraints[:UNSAT_CONSTRAINTS]:
         rest = "\n".join(str(s) for j, s in enumerate(statements) if j != i)
         if run_limited(rest + "\n" + facts, models=1, timeout=UNSAT_SECONDS, ground_limit=UNSAT_SECONDS)["status"] == "SAT":
             text = " ".join(str(statements[i]).split())
             template = next((origins[p] for p in sorted(predicates(statements[i].body)) if origins.get(p, OWN) != OWN), None)
-            at = applied.get(plain(text))
-            where = {"template": at["template"], "template_line": at["line"], "template_rule": at["rule"]} if at and text not in own \
-                else {"template": template} if text not in own and template else {}
+            where = {"template": template} if text not in own and template else {}
             found.append({"rule": text, "line": own.get(text)} | where | (missing(statements, i, facts) if len(found) < UNSAT_TRACED else {}))
     return {"found": found, "tried": min(len(constraints), UNSAT_CONSTRAINTS), "of": len(constraints)}
 
@@ -241,45 +237,14 @@ def own_rules(code: str) -> dict[str, list[tuple[int, str]]]:
     return found
 
 
-UUID = re.compile(r"(_[0-9a-f]{8}_[0-9a-f]{4}_[0-9a-f]{4}_[0-9a-f]{4}_[0-9a-f]{12})+")  # what dumbo-asp adds to a local predicate
-PAIRS = re.compile(r"\(\s*([\w']+)\s*,\s*([a-z][\w']*)\s*\)")  # the renamings of a call: (template's predicate, new name)
+LOCAL_ID = re.compile(r"(_h[0-9a-f]{16}_\d+|_[0-9a-f]{8}_[0-9a-f]{4}_[0-9a-f]{4}_[0-9a-f]{4}_[0-9a-f]{12})+")  # what dumbo-asp adds
+# to a local predicate: the id of its application (prefix "auto": h<digest>_<n>; without a prefix: a uuid)
 
 
 def plain(text: str) -> str:
     """A rule, or a key of the ground counts, without the suffixes dumbo-asp gives the local predicates at each
     expansion: the names the template itself writes (__step)."""
-    return UUID.sub("", text)
-
-
-def template_rules(code: str, templates: dict[str, str]) -> list[dict]:
-    """The rules of the folder's templates the encoding applies, as cat shows them: template, line, rule, the keys
-    of their ground rules in the run's names, and the rule with the call's renamings."""
-    found = []
-    for m in CALL.finditer(code):
-        name, call = m.group(1), m.group(0)
-        rules = parsed(unwrapped(templates.get(name, ""))) if name.startswith("tiger/") else None
-        if not rules:
-            continue
-        renamed = dict(PAIRS.findall(call[call.index(","):])) if "," in call else {}
-        for r in rules:
-            heads = head_predicates(r.head)
-            if "__apply_template__" in heads:  # the predicates its renamings name
-                heads = {new for _, new in PAIRS.findall(str(r.head))}
-            keys = {renamed.get(h, h) for h in heads} or {":-" + renamed.get(b, b) for b in predicates(r.body)}
-            text = " ".join(str(r).split())
-            found.append({"template": name.removeprefix("tiger/"), "line": r.location.begin.line, "rule": text, "keys": keys,
-                          "applied": " ".join(rename(text, renamed).split()) if renamed and "__apply_template__" not in text else text})
-    return found
-
-
-def parsed(code: str) -> list | None:
-    """The rules of some code (None when it does not parse)."""
-    found: list = []
-    try:
-        ast.parse_string(code, found.append, logger=lambda *_: None)
-    except RuntimeError:
-        return None
-    return [s for s in found if s.ast_type == ast.ASTType.Rule]
+    return LOCAL_ID.sub("", text)
 
 
 def head_predicates(head) -> set[str]:
@@ -317,26 +282,6 @@ def heaviest_rules(counts: Counter, rules: dict[str, list[tuple[int, str]]]) -> 
     """The encoding's own rules that make most ground rules: [{"key", "ground", "lines", "rules"}], the heaviest first."""
     return [{"key": key, "ground": n, "lines": [line for line, _ in rules[key]], "rules": [text for _, text in rules[key]]}
             for key, n in counts.most_common() if key in rules][:HEAVIEST]
-
-
-def heaviest_inside(counts: Counter, inside: list[dict]) -> list[dict]:
-    """The rules of the templates that make most ground rules: [{"template", "line", "rule", "ground"}], the heaviest
-    first (a rule's ground rules: those counted with its keys)."""
-    merged: Counter = Counter()
-    for key, n in counts.items():
-        merged[plain(key)] += n
-    counts = merged
-    by_rule: dict[tuple, int] = {}
-    for e in inside:
-        by_rule[(e["template"], e["line"], e["rule"])] = max(by_rule.get((e["template"], e["line"], e["rule"]), 0),
-                                                              sum(counts.get(key, 0) for key in e["keys"]))
-    ranked = sorted(((n, t, line, rule) for (t, line, rule), n in by_rule.items() if n), key=lambda x: -x[0])[:HEAVIEST]
-    return [{"template": t, "line": line, "rule": rule, "ground": n} for n, t, line, rule in ranked]
-
-
-def inside_text(heaviest: list[dict]) -> str:
-    """The heaviest rules of the templates of an instance, as the agent reads them."""
-    return "; ".join(f"{h['template']} line {h['line']} of templates/{h['template']}.lp ({h['rule'][:90]}): {h['ground']}" for h in heaviest)
 
 
 def heaviest_text(heaviest: list[dict]) -> str:
@@ -387,7 +332,5 @@ def report(result: dict) -> str:
                      + (f" (counted by origin: {origins})" if origins else ""))
         if i.get("heaviest"):
             lines.append(f"    the encoding's rules with most ground rules: {heaviest_text(i['heaviest'])}")
-        if i.get("heaviest_inside"):
-            lines.append(f"    the templates' rules with most ground rules: {inside_text(i['heaviest_inside'])}")
         lines += [f"    {' '.join(e.split())[:600]}" for e in i["errors"]]
     return "\n".join(lines)

@@ -1,9 +1,8 @@
 """The library of templates (core/library/templates.yaml, dumbo-asp's, applied as "@dumbo/<name>"; and
 core/library/supplementary.yaml, common patterns of ASP from textbooks and guides, applied as "@lib/<name>"): the
-decomposer finds them with search_templates and names those that implement a subtask. Each has dumbo-asp's tests
-(core/library/tests.yaml, read on its own predicates: dumbo_test) or tests written for tigerASP
-(core/library/supplementary_tests.yaml for the supplementary ones); a subtask applying one template alone runs them,
-renamed."""
+agent finds them with search_templates (PLAN and the code steps) and applies them in its encoding. Each has dumbo-asp's
+tests (core/library/tests.yaml, read on its own predicates: dumbo_test) or tests written for tigerASP
+(core/library/supplementary_tests.yaml for the supplementary ones)."""
 
 import fnmatch
 import re
@@ -14,7 +13,8 @@ from pathlib import Path
 import yaml
 
 from core.asp import analyze, atoms_of, names, predicate_of, rename_atom, run
-from core.dumbo import SymbolicProgram, Template as DumboTemplate
+from dumbo_asp.primitives.programs import SymbolicProgram
+from dumbo_asp.primitives.templates import Template as DumboTemplate
 from core.llm import env
 from core.templater import applied_templates
 from core.validate import PAIR, read_test
@@ -46,7 +46,7 @@ class Template:
         """Its rules as clingo reads them: its code, the templates it applies expanded."""
         if not self.parts:
             return self.code
-        found = DumboTemplate.expand_program(SymbolicProgram.parse(supplementary_definitions(self.parts) + self.code), register_templates=False)
+        found = DumboTemplate.expand_program(SymbolicProgram.parse(supplementary_definitions(self.parts) + self.code), prefix="auto")
         return "\n".join(str(r) for r in found if not str(r).startswith("__debug__(")) + "\n"
 
     @cached_property
@@ -148,7 +148,7 @@ def dumbo_test(template: Template, test: dict) -> dict:
     call, renamed back; what it expects on its outputs."""
     call = re.search(rf'__apply_template__\(\s*"{re.escape(template.call)}"(.*?)\)\s*\.', test["program"], re.S)
     pairs = dict(PAIR.findall(call.group(1)))
-    setup = DumboTemplate.expand_program(SymbolicProgram.parse(test["program"].replace(call.group(0), "")))
+    setup = DumboTemplate.expand_program(SymbolicProgram.parse(test["program"].replace(call.group(0), "")), prefix="auto")
     model = run(str(setup))["answers"][0]
     facts = [rename_atom(a, {pairs.get(p, p): p}) for p in sorted(names(template.inputs)) for a in model if predicate_of(a) == pairs.get(p, p)]
     back = {pairs.get(o, o): o for o in names(template.outputs)}

@@ -1,9 +1,8 @@
 Applying a template, step by step:
-1. Read its interface: subtasks/S1.json (in and visible) and cat templates/S1.lp for a subtask; search_templates
-   shows the predicates of a template of the library.
+1. Read its interface: search_templates shows the predicates of a template of the library, as its code writes them.
 2. One call for each application, ended by a full stop right after its closing parenthesis:
-       __apply_template__("tiger/S1", (link, edge), (origin, start), (reached, reach)).
-   Each pair is (the template's predicate, your predicate). Rename every in and visible predicate; the others
+       __apply_template__("@lib/reachability", (link, edge), (start, origin), (reach, reached)).
+   Each pair is (the template's predicate, your predicate). Rename every predicate it reads or defines; the others
    stay local to that application. A template can be applied more than once, with other names.
 3. Each predicate you pass must have the template's arity and form: the template's code never changes. When yours
    differ (a pair (R,C) where you have R,C, a step T more), write the rules that adapt them as you write the call:

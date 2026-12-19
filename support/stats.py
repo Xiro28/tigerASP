@@ -1,14 +1,12 @@
 """The statistics of a benchmark run: from the LLM usage, tokens read and generated, the largest prompt against the
-context window, the seconds of each step, cut and empty answers; from the folder, the difficulty voted, whether and after
-how many direct attempts it decomposed, and how often subtasks were done again."""
+context window, the seconds of each step, cut and empty answers; from the folder, the encodings, the failed attempts and
+the portions decomposed because their grounding took too long."""
 
-import json
-import re
 from pathlib import Path
 
 import httpx
 
-STEPS = ("ANALYZE", "PLAN", "VOTE", "WRITE", "FIX", "DEBUG", "GROUND", "DECOMPOSE", "TESTS", "DECIDE")  # the order of the table
+STEPS = ("ANALYZE", "PLAN", "WRITE", "FIX", "DEBUG", "GROUND", "DECOMPOSE", "DECIDE")  # the order of the table
 _windows: dict[tuple, int] = {}  # (server, model) -> its context window
 
 
@@ -44,7 +42,7 @@ def cost(usage: list[dict], context: int) -> dict:
             "reasoning_calls": sum(bool(u.get("reasoning")) for u in calls),
             "cut": sum(bool(u.get("cut")) for u in calls), "empty": sum(bool(u.get("empty")) for u in calls),
             "timeouts": sum(bool(u.get("timeout")) for u in calls), "rejected": sum(bool(u.get("rejected")) for u in calls),
-            "steps": grouped(usage, lambda u: u.get("state", "-")), "pieces": grouped(usage, lambda u: piece(u.get("where", "-"))),
+            "steps": grouped(usage, lambda u: u.get("state", "-")),
             "tools": counted(u.get("tool", "?") for u in usage if u["kind"] == "tool")}
 
 
@@ -66,11 +64,6 @@ def grouped(usage: list[dict], key) -> dict:
     return found
 
 
-def piece(where: str) -> str:
-    """The piece of code of a tag: direct, final, a subtask (S1, S2, ... as one), the decomposition, a decision."""
-    return "subtask" if re.fullmatch(r"S\d+", where) else where
-
-
 def counted(names) -> dict:
     found: dict[str, int] = {}
     for n in names:
@@ -79,28 +72,14 @@ def counted(names) -> dict:
 
 
 def done(folder) -> dict:
-    """What the agent did: direct or decomposed (and when), the encodings, the plans, the subtasks and how often they
-    were done again."""
-    votes = [json.loads(f.read_text()) for f in sorted((folder.path / "votes").glob("vote_*.json"), key=lambda f: int(f.stem.split("_")[1]))]
-    events = [json.loads(line) for line in history(folder.path)]
-    decomposed = folder.decomposition() is not None
-    phases = [folder.encoding_info(k).get("phase") for k in folder.encodings()]
-    subtask_failures = folder.failures("subtask")
-    starts = counted(e.get("subtask") for e in events if e["kind"] == "subtask" and e.get("status") == "running")
-    ended = {e.get("subtask"): e.get("status") for e in events if e["kind"] == "subtask" and e.get("status") in ("passed", "failed")}
-    return {"decomposed_after": len(folder.failures("direct")) if decomposed else None,
-            "plan_votes": sum(v.get("after") == "plans" for v in votes),
-            "difficulty": next((v["decision"] for v in votes if v.get("field") == "difficulty"), None),
-            "direct_encodings": phases.count("direct"), "final_encodings": phases.count("final"),
-            "direct_attempts": len(folder.failures("direct")), "final_attempts": len(folder.failures("final")),
-            "subtasks_implemented": len(starts), "subtask_implementations": sum(starts.values()),
-            "subtasks_again": sum(n - 1 for n in starts.values()),
-            "blamed": sum(f.get("subtask") is not None for f in folder.failures("final")),
-            "subtask_conversations": sum(e["kind"] == "state" and bool(re.fullmatch(r"S\d+", e.get("where", ""))) and
-                                         e.get("state") in ("WRITE", "FIX", "DEBUG", "GROUND") for e in events),
-            "subtask_attempts": len(subtask_failures),
-            "subtasks_passed": sum(s == "passed" for s in ended.values()), "subtasks_failed": sum(s == "failed" for s in ended.values()),
-            "tests_rechecked": sum(e["kind"] == "step" and "a test is said to be wrong" in e["text"] for e in events)}
+    """What the agent did: its encodings, its failed attempts, the portions it decomposed and the encodings DECOMPOSE
+    wrote (and how many of them ground in time)."""
+    infos = [folder.encoding_info(k) | {"k": k} for k in folder.encodings()]
+    decomposed = [i["k"] for i in infos if i.get("state") == "DECOMPOSE"]
+    in_time = [k for k in decomposed if (run := folder.run(k)) and run.get("status") != "error" and
+               not any("the grounding takes more than" in e for i in run.get("instances", {}).values() for e in i.get("errors", []))]
+    return {"encodings": len(infos), "attempts": len(folder.failures()), "portions": len(folder.portions()),
+            "decompose_encodings": len(decomposed), "decompose_in_time": len(in_time)}
 
 
 def history(path: Path) -> list[str]:
@@ -116,20 +95,14 @@ def tables(records: list[dict]) -> list[str]:
     rows = [r for r in records if r["config"] == "agent" and r.get("stats")]
     if not rows:
         return []
-    return ["", "## Statistics", ""] + decisions(rows) + per_run(rows) + per_group(rows, "steps", "step", STEPS) + \
-        per_group(rows, "pieces", "piece of code", ("direct", "decompose", "subtask", "final", "choose", "blame")) + tools(rows)
+    return ["", "## Statistics", ""] + decisions(rows) + per_run(rows) + per_group(rows, "steps", "step", STEPS) + tools(rows)
 
 
 def decisions(rows: list[dict]) -> list[str]:
     s = [r["stats"] for r in rows]
-    after = [x["decomposed_after"] for x in s if x["decomposed_after"] is not None]
-    hard = [str(x["difficulty"]) for x in s if x["difficulty"] is not None]
-    return [f"- runs: {len(s)}; decomposed: {len(after)} (at once, by the difficulty of the plan: {after.count(0)}; "
-            f"after failed direct attempts: {', '.join(str(a) for a in after if a) or '-'}); difficulty of each run: {', '.join(hard) or '-'}",
-            f"- subtasks: {sum(x['subtasks_implemented'] for x in s)} implemented, {sum(x['subtasks_again'] for x in s)} times again after "
-            f"the failure of a final encoding was put on them ({sum(x['blamed'] for x in s)} blamed), "
-            f"{sum(x['subtask_conversations'] for x in s)} conversations on their code, {sum(x['subtask_attempts'] for x in s)} failed attempts, "
-            f"{sum(x['tests_rechecked'] for x in s)} tests checked again; {sum(x['subtasks_passed'] for x in s)} passed, {sum(x['subtasks_failed'] for x in s)} failed",
+    return [f"- runs: {len(s)}; portions decomposed (grounding too long): {sum(x.get('portions', 0) for x in s)}, in "
+            f"{sum(x.get('decompose_encodings', 0) for x in s)} encodings written by DECOMPOSE, "
+            f"{sum(x.get('decompose_in_time', 0) for x in s)} of them grounding in time",
             f"- LLM answers cut by MAX_TOKENS: {sum(x['cut'] for x in s)}, empty: {sum(x['empty'] for x in s)}, timeouts: "
             f"{sum(x['timeouts'] for x in s)}, tool calls the server could not read: {sum(x['rejected'] for x in s)}",
             "- read: the tokens of the prompts (each call sends the whole conversation again); generated: reasoning included; "
@@ -137,15 +110,14 @@ def decisions(rows: list[dict]) -> list[str]:
 
 
 def per_run(rows: list[dict]) -> list[str]:
-    lines = ["| problem | run | decomposed after | direct enc. | final enc. | subtasks | done again | subtask conv. | "
-             "LLM calls | with reasoning | read | generated | mean prompt | largest prompt | of the window | calls over half | cut | empty |",
-             "|---" * 18 + "|"]
+    lines = ["| problem | run | encodings | attempts | portions | by DECOMPOSE (in time) | LLM calls | with reasoning | read | "
+             "generated | mean prompt | largest prompt | of the window | calls over half | cut | empty |",
+             "|---" * 16 + "|"]
     for r in rows:
         s = r["stats"]
-        after = "-" if s["decomposed_after"] is None else f"{s['decomposed_after']} attempts" if s["decomposed_after"] else "at once"
         share = f"{s['max_window']:.0%}" if s["max_window"] is not None else "?"
-        lines.append(f"| {r['problem']} | {r['run']} | {after} | {s['direct_encodings']} | {s['final_encodings']} | "
-                     f"{s['subtasks_implemented']} | {s['subtasks_again']} | {s['subtask_conversations']} | {r['llm_calls']} | "
+        lines.append(f"| {r['problem']} | {r['run']} | {s.get('encodings', '-')} | {s.get('attempts', '-')} | {s.get('portions', 0)} | "
+                     f"{s.get('decompose_encodings', 0)} ({s.get('decompose_in_time', 0)}) | {r['llm_calls']} | "
                      f"{s['reasoning_calls']} | {s['read']} | {s['generated']} | {s['mean_read']} | {s['max_read']} | {share} | "
                      f"{s['over_half']} | {s['cut']} | {s['empty']} |")
     return lines

@@ -540,7 +540,7 @@ async function loadHistory() {
   if (S.sel === "__live") renderDetails();
 }
 const KIND_IT = { command: "comando", step: "passo", tool: "tool", decision: "decisione", vote: "voto", encoding: "encoding", run: "run",
-                  failure: "fallimento", error: "errore", subtask: "subtask", decomposition: "decomp.", end: "fine", result: "esito", state: "stato" };
+                  failure: "fallimento", error: "errore", subtask: "subtask", decomposition: "decomp.", portion: "porzione", end: "fine", result: "esito", state: "stato" };
 function renderHistory() {
   const box = $("hist");
   if (!S.folder) { keepView(box, '<p class="muted small" style="padding:10px">Nessuna run scelta.</p>'); $("nowBox").hidden = true; return; }
@@ -580,6 +580,7 @@ function nodeView(n) {
     return { color: COLOR[n.status] || COLOR.idle, lines: [`${info.phase || info.step || ""}${info.state ? " · " + info.state : ""}${info.strategy ? ": " + info.strategy : ""}`,
              `${st}${n.right ? ` · ${n.right[0]}/${n.right[1]} istanze` : ""}${n.failures.length ? " · " + n.failures.map(f => f.id).join(" ") : ""}`] };
   }
+  if (n.kind === "portion") { const p = n.portion; return { color: COLOR.decision, lines: [`encoding ${p.encoding} · righe ${p.spans.map(s => s[0] === s[1] ? s[0] : s[0] + "-" + s[1]).join(", ")}`, `definisce ${p.outputs.join(", ") || "–"} · legge ${p.inputs.join(", ") || "–"}`] }; }
   if (n.kind === "vote") { const v = n.vote; return { color: COLOR.decision, lines: [voteDecision(v), `risposte: ${(v.answers || []).map(voteAnswer).join(" ")}`] }; }
   if (n.kind === "decomposition") { const subs = S.graph.nodes.filter(x => x.kind === "subtask"); return { color: COLOR.decision, lines: [`${subs.length} subtask · output ${n.output.join(", ")}`, `scelti: ${(n.chosen || []).join(", ") || "–"}`] }; }
   if (n.kind === "subtask") {
@@ -682,7 +683,7 @@ $("closeDetails").onclick = () => select(null);
 const node = id => id === "__live" ? { id, kind: "live" } : S.graph.nodes.find(n => n.id === id);
 function tabsOf(n) {
   return { problem: ["Testo", "Istanze", "Fallimenti"], analysis: ["Scelta", "Conversazione"], encoding: ["Codice", "Heatmap", "Esecuzione", "Tentativo", "Conversazione"],
-           vote: ["Voto"], decomposition: ["Panoramica", "Conversazione"], subtask: ["Panoramica", "Template", "Test", "Tentativi", "Conversazioni"], live: ["Ora"] }[n.kind];
+           portion: ["Porzione"], vote: ["Voto"], decomposition: ["Panoramica", "Conversazione"], subtask: ["Panoramica", "Template", "Test", "Tentativi", "Conversazioni"], live: ["Ora"] }[n.kind];
 }
 async function renderDetails() {
   const n = node(S.sel); if (!n) return showDetails(false);
@@ -716,8 +717,16 @@ async function bodyOf(n, tab) {
     if (tab === "Codice") return (n.templates.length ? `<p class="small">Template applicati: ${n.templates.map(t => `<span class="badge">${esc(t)}</span>`).join(" ")}</p>` : "") + codeBox(n.code, true);
     if (tab === "Heatmap") return heatView(n);
     if (tab === "Esecuzione") return runView(n.run);
-    if (tab === "Tentativo") return kv([["passo", esc(info.step || "")], ["fase", esc(info.phase || "")], ["strategia", esc(info.strategy || "")], info.fixes != null && ["correzioni", fmt(info.fixes)]]) + failuresList(n.failures);
+    if (tab === "Tentativo") return kv([["passo", esc(info.step || "")], ["fase", esc(info.phase || "")], info.portion && ["porzione riscritta", esc(info.portion)], ["strategia", esc(info.strategy || "")], info.fixes != null && ["correzioni", fmt(info.fixes)]]) + failuresList(n.failures);
     return conversation(info.conversation);
+  }
+  if (n.kind === "portion") {
+    const p = n.portion;
+    return kv([["dall'encoding", `${p.encoding}`], ["righe", p.spans.map(s => s[0] === s[1] ? s[0] : s[0] + "-" + s[1]).join(", ")],
+               ["istanze (grounding troppo lungo)", esc(p.instances.join(", "))],
+               ["legge", p.inputs.map(i => `<span class="badge tin">${esc(i)}</span>`).join(" ") || "–"],
+               ["definisce", p.outputs.map(o => `<span class="badge tout">${esc(o)}</span>`).join(" ") || "–"],
+               ["regole più pesanti", p.heaviest.map(h => `${esc(h.key)}: ${fmt(h.ground)}`).join(", ")]]) + codeBox(p.code, true);
   }
   if (n.kind === "vote") {
     const v = n.vote, best = v.field === "best";

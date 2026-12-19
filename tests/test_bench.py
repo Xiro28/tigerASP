@@ -16,10 +16,10 @@ def test_reference_is_correct_and_a_broken_program_is_not():
 def test_summary_table():
     run = lambda config, correct: {"problem": "sudoku", "config": config, "run": 1, "model": "m", "correct": correct, "total": 4,
                                    "hidden_correct": correct, "hidden_total": 4, "outcome": "wrong", "llm_calls": 3, "tokens": 10,
-                                   "seconds": 1.0, "instances": {}, "encodings": 2, "attempts": 1, "votes": 3, "decomposed": True, "templates": 2}
+                                   "seconds": 1.0, "instances": {}, "encodings": 2, "attempts": 1, "portions": 1, "templates": 2}
     text = summary([run("agent", 4)], ["agent"], ["sudoku"])
     assert "| agent | 4/4 | **4/4** |" in text and "| agent, hidden only | 4/4 | **4/4** |" in text
-    assert "| sudoku | 1 | wrong | 2 | 1 | 3 | yes | 2 | 3 | 10 | 1 |" in text
+    assert "| sudoku | 1 | wrong | 2 | 1 | 1 | 2 | 3 | 10 | 1 |" in text
 
 
 def test_the_folder_of_a_run_holds_the_problem_and_the_seen_instances_only(tmp_path):
@@ -42,12 +42,12 @@ def test_the_workers_share_the_items_and_each_has_its_server():
     from support.workers import load
 
     path = Path(__file__).parent / "workers.json"
-    path.write_text('{"strategy": "subtasks", "workers": [{"url": "laia-3:0"}, {"url": "http://gpu1"}, {"url": "laia-1", "token": "$NO_SUCH_KEY"}]}')
+    path.write_text('{"strategy": "multi-problem", "workers": [{"url": "laia-3:0"}, {"url": "http://gpu1"}, {"url": "laia-1", "token": "$NO_SUCH_KEY"}]}')
     try:
         workers = load(path, LLM(model="m"))
     finally:
         path.unlink()
-    assert workers.strategy == "subtasks" and [w.base_url for w in workers.llms][:2] == ["http://127.0.0.1:11430", "http://gpu1"]
+    assert workers.strategy == "multi-problem" and [w.base_url for w in workers.llms][:2] == ["http://127.0.0.1:11430", "http://gpu1"]
     assert workers.llms[2].base_url.startswith("https://laia-1") and workers.llms[2].model == "m"
     results = workers.map(list(range(9)), lambda item, llm: (time.sleep(0.01), item, llm.base_url)[1:])
     assert [r[0] for r in results] == list(range(9)) and len({r[1] for r in results}) > 1
