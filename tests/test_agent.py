@@ -439,11 +439,11 @@ def test_a_repeated_call_runs_again(folder):
     assert "status: SAT" in clingo[0] and clingo[1] == clingo[0]  # the same call, run again
 
 
-def test_the_clingo_reminder_is_in_write_only(folder):
+def test_the_clingo_reminder_is_in_write_debug_and_ground_only(folder):
     agent, reminder = Agent(folder, FakeLLM()), "- Names:"
     assert reminder not in agent.system()
-    assert reminder in agent.decide("direct", "WRITE") and "The clingo reminder" in agent.decide("direct", "WRITE")
-    assert all(reminder not in agent.decide("direct", s) for s in ("ANALYZE", "PLAN", "FIX", "DEBUG", "GROUND"))
+    assert all(reminder in agent.decide("direct", s) and "The clingo reminder" in agent.decide("direct", s) for s in ("WRITE", "DEBUG", "GROUND"))
+    assert all(reminder not in agent.decide("direct", s) for s in ("ANALYZE", "PLAN", "FIX"))
 
 
 def test_a_file_read_again_says_how_many_times_the_step_read_it(folder):

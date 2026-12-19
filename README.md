@@ -14,7 +14,7 @@ ANALYZE ─► PLAN (may name templates found with search_templates) ─► WRIT
                           what they define, are taken out as portion P<n> (portions/P<n>.json) with what it reads
                           and what the rest needs of it; the agent rewrites that portion alone; its new rules take
                           the place of the old ones (between two comment lines) and the whole encoding runs again
-   after MAX_ATTEMPTS=5: STOP, with the best encoding (most seen instances right)
+   after MAX_ATTEMPTS=10: STOP, with the best encoding (most seen instances right)
 ```
 
 The moves are two tables run by a small state machine (`core/fsm.py`): what the model may name in a conversation
@@ -171,7 +171,7 @@ tiger debugger               # http://0.0.0.0:8502, token WEB_TOKEN
 | what | variables |
 |---|---|
 | LLM | `PROVIDER`, `MODEL_NAME`, `PROVIDER_BASE_URL` (not set: the local Ollama, when it answers), `PROVIDER_API_KEY`, `TEMPERATURE` (0.6), `TOP_P` (0.95), `TOP_K` (20), `SEED`, `THINK` (the agent reasons only with its `think` tool, or every turn with `ADAPTIVE=on`), `NUM_CTX` (131072), `LLM_TIMEOUT`, `MAX_TOKENS` (tokens of an answer, reasoning included, 8192; 0: no limit) |
-| agent | `TOOL_CALLS` (tool turns per step, 12), `PLAN_TEMPLATES` (templates closest to the problem shown in PLAN, 8), `DECOMPOSE` (off: a grounding too long goes to GROUND, the whole encoding), `ADAPTIVE` (on: every turn reasons at `THINK`, without `MAX_TOKENS`, no `think` tool; ANALYZE reads only and PLAN also searches the templates as pieces of code, in plain words, no ASP in the system prompt), `CLINGO_RULES` (on: a clingo error comes with the rules of the clingo reminder it breaks; off: the reminder of the system prompt only), `CLINGO_RULES_CLOSE` (the least cosine of a rule given by the embedder, 0.65), `MAX_ATTEMPTS` (failed attempts, then STOP, 5), `HIDE_TEMPLATES` (templates the agent neither sees nor applies; none) |
+| agent | `TOOL_CALLS` (tool turns per step, 12), `PLAN_TEMPLATES` (templates closest to the problem shown in PLAN, 8), `DECOMPOSE` (off: a grounding too long goes to GROUND, the whole encoding), `ADAPTIVE` (on: every turn reasons at `THINK`, without `MAX_TOKENS`, no `think` tool; ANALYZE reads only and PLAN also searches the templates as pieces of code, in plain words, no ASP in the system prompt), `CLINGO_RULES` (on: a clingo error comes with the rules of the clingo reminder it breaks; off: the reminder of the system prompt only), `CLINGO_RULES_CLOSE` (the least cosine of a rule given by the embedder, 0.65), `MAX_ATTEMPTS` (failed attempts, then STOP, 10), `HIDE_TEMPLATES` (templates the agent neither sees nor applies; none) |
 | template search | `EMBED_MODEL` (default `qwen3-embedding:8b`), `EMBED_URL` (default: the LLM's server) |
 | more | `ERROR_FIXES`, `TOOL_GROUND`, `TOOL_SOLVE`, `RESULT_CHARS`, `CAT_CHARS`, `LLM_STREAM`: the console's `help` lists them all, with default and meaning |
 | page | `WEB_TOKEN` |

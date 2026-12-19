@@ -32,14 +32,14 @@ def test_set_load_and_unset_choose_the_variables_of_the_commands(tmp_path):
     (tmp_path / "x.env").write_text("THINK=low\nMAX_TOKENS=16384  # more\nA_API_KEY=s\n")
     console = chat.Console()
     console.do(f"load {tmp_path / 'x.env'}")
-    console.do("set MAX_ATTEMPTS='5'")
-    assert console.env.value("THINK") == ("low", "x.env") and console.env.value("MAX_ATTEMPTS") == ("5", "set")
+    console.do("set MAX_ATTEMPTS='10'")
+    assert console.env.value("THINK") == ("low", "x.env") and console.env.value("MAX_ATTEMPTS") == ("10", "set")
     assert console.env.for_command()["MAX_TOKENS"] == "16384" and "(nascosto)" in "\n".join(lines(console.left))
     console.do("env MAX_TOKENS")
     assert lines(console.left)[-1].startswith("MAX_TOKENS 16384 (x.env)")  # MAX_TOKENS is not a secret
     console.do("unset THINK")
-    assert "THINK" not in console.env.chosen and console.env.value("MAX_ATTEMPTS", "5")[0] == "5"
-    assert chat.settings()["MAX_ATTEMPTS"][0] == "5"  # read from the code
+    assert "THINK" not in console.env.chosen and console.env.value("MAX_ATTEMPTS", "10")[0] == "10"
+    assert chat.settings()["MAX_ATTEMPTS"][0] == "10"  # read from the code
     assert chat.settings()["EMBED_MODEL"][0] == "qwen3-embedding:8b"  # a constant of its file
     assert all(meaning for _, meaning in chat.settings().values())  # every variable says what it changes
     console.do("help")  # on the whole screen, from its top, with the variables

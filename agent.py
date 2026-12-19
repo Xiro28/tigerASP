@@ -42,7 +42,7 @@ from core.template_search import DESCRIPTION as SEARCH, PIECES, PROBLEM, Search,
 from core.templater import applied_templates, expand, located
 
 TOOL_CALLS = int(env("TOOL_CALLS", "12"))  # tool calls in one step; then only the answer
-MAX_ATTEMPTS = int(env("MAX_ATTEMPTS", "5"))  # failed attempts of the encoding (wrong, too slow, too large), then STOP
+MAX_ATTEMPTS = int(env("MAX_ATTEMPTS", "10"))  # failed attempts of the encoding (wrong, too slow, too large), then STOP
 ERROR_FIXES = int(env("ERROR_FIXES", "3"))  # clingo-error fixes in a row; then it is an attempt
 RESULT_CHARS = int(env("RESULT_CHARS", "6000"))  # a tool result longer than this is cut (not cat's)
 CAT_CHARS = int(env("CAT_CHARS", "20000"))  # cat gives a file whole up to this
@@ -52,7 +52,8 @@ DECOMPOSE = env("DECOMPOSE", "on") != "off"  # "off": a grounding that takes too
 ADAPTIVE = env("ADAPTIVE", "off") == "on"  # "on": every turn may reason (at THINK), as Claude Code's adaptive thinking, without
 # MAX_TOKENS; no think tool; ANALYZE and PLAN reason in plain words: a system prompt without ASP, no clingo; PLAN searches
 # the templates as pieces of code that solve parts of problems; ASP (tools, templates, code) comes in the task of a code step
-CLINGO_RULES = env("CLINGO_RULES", "on") != "off"  # FIX gets, next to the error, the rules of clingo.md it breaks ("off": none; the whole reminder is in WRITE only)
+CLINGO_RULES = env("CLINGO_RULES", "on") != "off"  # FIX gets, next to the error, the rules of clingo.md it breaks ("off": none; the whole reminder is in REMINDED only)
+REMINDED = ("WRITE", "DEBUG", "GROUND")  # the steps whose message has the whole clingo reminder (DEBUG and GROUND since 2026-12-19)
 MODELS, ATOMS = 3, 80  # answer sets shown by the tool clingo, atoms shown of each
 LIBRARY = ROOT / "core" / "library" / "templates.yaml"
 SUPPLEMENTARY = env("LIBRARY_SUPPLEMENTARY", "on") != "off"  # the supplementary templates (@lib/) too ("off": dumbo-asp's only)
@@ -542,7 +543,7 @@ class Agent:
                           adapt=APPLY + ADAPT)
         names = self.procedures_of(where, state)
         procedure = {"procedure": bool(names), "text": procedure_text(names)}
-        reminder = {"reminder": prompt("agent", "clingo_reminder") + "\n"} if state == "WRITE" else {"reminder": ""}  # the clingo reminder: WRITE only
+        reminder = {"reminder": prompt("agent", "clingo_reminder") + "\n"} if state in REMINDED else {"reminder": ""}
         asp = {"asp_step": ADAPTIVE, "asp_tools": listed(ASP_TOOLS), "asp": True}  # ADAPTIVE: the ASP the system prompt has not
         return prompt("agent", "state", act=ACT[state], **procedure, **reminder, **asp, **(PORTION if state == "DECOMPOSE" else ENCODING))
 
