@@ -20,9 +20,9 @@ makes it among its first.
 from dataclasses import dataclass, field
 
 from tiger import asp, checks, templates
-from tiger.node import Node
+from tiger.node import ORACLE, Node
 
-FOLDER = "oracle"
+FOLDER = ORACLE
 ENCODING = "encoding.lp"
 GENERATOR = "generator.lp"
 INSTANCES = 30  # inputs compared, at most
@@ -83,7 +83,7 @@ def saved(node: Node) -> tuple[str, str] | None:
 
 def save(node: Node, encoding: str, generator: str) -> None:
     folder = node.path / FOLDER
-    folder.mkdir(exist_ok=True)
+    folder.mkdir(parents=True, exist_ok=True)
     (folder / ENCODING).write_text(encoding.rstrip() + "\n")
     (folder / GENERATOR).write_text(generator.rstrip() + "\n")
 

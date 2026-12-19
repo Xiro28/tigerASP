@@ -10,6 +10,7 @@
                                           and kept against it (it passes every example of the human)
       "splits_checked": {"8": "..."}      a split that did not replace the solution, compared with it again once its
                                           subproblems were solved (the key: their solutions then)
+      "twice": ["a line reads as its clue"]   the logic needed more than once, as the node's plan said it
       "unused": ["empty_line_check"]      subproblems set aside: when the node was done, neither its solution nor a
                                           split kept aside applied them (tiger/tree.py: set_aside)
     }
@@ -21,9 +22,9 @@ A node with no state.json has the empty state. Keys that tiger no longer uses ar
 import json
 from dataclasses import asdict, dataclass, field
 
-from tiger.node import Node
+from tiger.node import STATE, Node
 
-FILE = "state.json"
+FILE = STATE
 
 
 @dataclass
@@ -36,6 +37,7 @@ class State:
     accepted: int | None = None  # the attempt accepted (done) although it fails examples kept against it
     splits_checked: dict[str, str] = field(default_factory=dict)  # split attempt -> its subproblems, when compared
     unused: list[str] = field(default_factory=list)  # subproblems set aside at done: not applied (tree.set_aside)
+    twice: list[str] = field(default_factory=list)  # the logic needed more than once, as the node's plan said it
 
 
 def load(node: Node) -> State:
@@ -48,7 +50,7 @@ def load(node: Node) -> State:
 
 
 def save(node: Node, state: State) -> None:
-    (node.path / FILE).write_text(json.dumps(asdict(state), indent=1) + "\n")
+    node.place(FILE).write_text(json.dumps(asdict(state), indent=1) + "\n")
 
 
 def update(node: Node, change) -> State:

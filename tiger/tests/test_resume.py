@@ -32,11 +32,11 @@ def test_a_new_session_starts_from_the_draft_left_and_says_so(guess):
     with pytest.raises(KeyboardInterrupt):
         Session(Stop([("write", {"program": "p(X)."})], None), turns=5).run(guess)  # it does not run: kept, not recorded
     assert (guess.path / DRAFT).read_text().strip() == "p(X)." and guess.solution is None
-    saved = load_conversation(guess.path / "conversations" / "001-session.yaml")
+    saved = load_conversation(guess.path / "_tiger/.trace/conversations" / "001-session.yaml")
     assert saved["ended"] == "stopped" and [p["part_kind"] for p in saved["messages"][-1]["parts"]] == ["tool-return"]
     llm = Tools([("edit", {"old_text": "p(X).", "new_text": GOOD.strip()})], [("done", {"reason": "ok"})])
     report = Session(llm, turns=5).run(guess)  # not resumed: a new conversation, from the draft
-    assert report.ended == "done" and report.conversation == "conversations/002-session.yaml"
+    assert report.ended == "done" and report.conversation == "_tiger/.trace/conversations/002-session.yaml"
     assert "The draft is not the solution: an earlier session left it" in llm.questions[0]
     assert not (guess.path / DRAFT).exists()  # done: no draft to go on with
 
@@ -49,7 +49,7 @@ def test_resume_goes_on_with_the_conversation(guess):
     llm = Tools([("edit", {"old_text": LOOSE.strip(), "new_text": GOOD.strip()})],
                 [("read", {})], [("done", {"reason": "ok"})])
     report = Session(llm, turns=5, resume=found).run(guess)
-    assert report.ended == "done" and report.conversation == "conversations/001-session.yaml"
+    assert report.ended == "done" and report.conversation == "_tiger/.trace/conversations/001-session.yaml"
     assert "This session was stopped, and goes on now" in llm.questions[0] and "1 of 2 examples pass" in llm.questions[0]
     saved = load_conversation(found)
     kinds = [m["kind"] for m in saved["messages"]]
@@ -60,7 +60,7 @@ def test_resume_goes_on_with_the_conversation(guess):
 def test_resume_answers_the_calls_left_without_a_result(guess):
     with pytest.raises(KeyboardInterrupt):
         Session(Stop([("write", {"program": LOOSE})], None), turns=5).run(guess)
-    file = guess.path / "conversations" / "001-session.yaml"
+    file = guess.path / "_tiger/.trace/conversations" / "001-session.yaml"
     from tiger.llm import Conversation
     conversation = Conversation.load(file)
     conversation.messages.append(ModelResponse(parts=[ToolCallPart("read", {}, tool_call_id="c9")]))

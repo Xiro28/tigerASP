@@ -720,14 +720,14 @@ files = [
 
 [[package]]
 name = "dumbo-asp"
-version = "0.5.1"
+version = "0.11.0"
 description = "Utilities for Answer Set Programming"
 optional = false
 python-versions = "<4.0,>=3.13"
 groups = ["main"]
 files = [
-    {file = "dumbo_asp-0.5.1-py3-none-any.whl", hash = "sha256:0c41d4764c43342755e5cbdc13a905ec9c94f03e17b303ab354095de6c52be82"},
-    {file = "dumbo_asp-0.5.1.tar.gz", hash = "sha256:9d18f4cf822d40a408d27307bc8bf068275a3bca023070d19266557261c9884e"},
+    {file = "dumbo_asp-0.11.0-py3-none-any.whl", hash = "sha256:2a27945a0f1e1683bdedce51de4d2de8804fed0135ba5e4da149353748f2e285"},
+    {file = "dumbo_asp-0.11.0.tar.gz", hash = "sha256:fb94a237fb250b2018deeb9d92e435ae9da415e64720edf5c8bd9522dcb9673d"},
 ]
 
 [package.dependencies]
@@ -735,6 +735,7 @@ clingo = ">=5.8.3,<6.0.0"
 clingox = ">=1.2.1,<2.0.0"
 dumbo-utils = ">=0.4.1,<0.5.0"
 igraph = ">=1.0.0,<2.0.0"
+typeguard = ">=4.5.1,<5.0.0"
 
 [[package]]
 name = "dumbo-utils"
@@ -2581,4 +2582,4 @@ six = "*"
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.13,<4.0"
-content-hash = "493e1998d98b5bcb518e7bfbde685982645b7cb317b3868ea5ae0ceace0f0961"
+content-hash = "dfb073ba6f78bffdfe9aaa71c63afa713c34077bef48757b7db4ff7b4c9c0e75"

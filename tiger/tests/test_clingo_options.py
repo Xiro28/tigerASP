@@ -1,0 +1,48 @@
+"""clingo's search options: TIGER_CLINGO, `clingo:` in problem.md, `%! clingo:` lines of a program (tiger/asp.py)."""
+
+from tiger import asp, lint, templates
+from tiger.node import Node, init
+
+WEIGHTED = "{ a; b; c }.\n:- not a, not b.\n:~ a. [2@1]\n:~ b. [1@1]\n:~ c. [1@2]\n"
+
+
+def test_only_search_options_are_taken():
+    found, refused = asp.parse_options("--opt-strategy=usc --configuration=trendy --models=0 --const n=3 usc")
+    assert found == ["--opt-strategy=usc", "--configuration=trendy"]
+    assert [r.split(":")[0] for r in refused] == ["--models=0", "--const", "n=3", "usc"]
+    assert "changes what tiger checks" in refused[0]
+
+
+def test_the_later_option_replaces_the_earlier():
+    assert asp.merged(["--opt-strategy=bb", "--seed=1"], ["--opt-strategy=usc"]) == ["--seed=1", "--opt-strategy=usc"]
+
+
+def test_a_program_runs_with_its_directive_and_the_environment(monkeypatch):
+    program = "%! clingo: --opt-strategy=usc --models=5\n" + WEIGHTED
+    assert asp.requested(program) == ["--opt-strategy=usc"]  # --models refused
+    monkeypatch.setenv(asp.CLINGO_ENV, "--opt-strategy=bb --seed=3")
+    assert asp.requested(program) == ["--seed=3", "--opt-strategy=usc"]  # the program's own wins
+    result = asp.solve(program, 0, 10, ("--opt-mode=optN",))
+    assert result.status == "SAT" and [m.cost for m in result.optimal] == [[0, 1]]
+    monkeypatch.setenv(asp.CLINGO_ENV, "--opt-strategy=nonsense")
+    assert asp.solve(WEIGHTED, 1, 10).status == "ERROR"  # clingo says what is wrong with a value
+
+
+def test_the_problem_gives_the_default_and_the_program_overrides_it(tmp_path):
+    root = init(tmp_path / "r", "R", ["x/1"], ["a/0"])
+    text = (root.path / "problem.md").read_text()
+    (root.path / "problem.md").write_text(text.replace("---\n", "---\nclingo: [--opt-strategy=usc, --seed=2]\n", 1))
+    child = init(root.path / "sub" / "c", "C", ["x/1"], ["a/0"])
+    assert templates.problem_options(child) == ["--opt-strategy=usc", "--seed=2"]  # the root's, for the tree
+    expanded = templates.expand(root, "%! clingo: --opt-strategy=bb\na.\n")
+    assert asp.requested(expanded) == ["--seed=2", "--opt-strategy=bb"]
+    assert templates.expand(root, "a.\n").startswith("%! clingo: --opt-strategy=usc --seed=2\n")
+
+
+def test_lint_says_the_refused_ones(tmp_path):
+    node = init(tmp_path / "n", "N", ["x/1"], ["a/0"])
+    errors = [i.text for i in lint.solution_errors(node, "%! clingo: --models=0 --opt-strategy=usc\na.\n")]
+    assert errors == ["%! clingo: --models=0: " + asp.REFUSED]
+    text = (node.path / "problem.md").read_text()
+    (node.path / "problem.md").write_text(text.replace("---\n", "---\nclingo: --project\n", 1))
+    assert any(i.where == "problem.md" and "--project" in i.text for i in lint.lint(Node(node.path)))

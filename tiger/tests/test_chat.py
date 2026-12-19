@@ -25,7 +25,7 @@ def user(*messages):
 
 
 def conversation(node: Node) -> list[dict]:
-    files = sorted((node.path / "conversations").glob("0*.yaml"))
+    files = sorted((node.path / "_tiger/.trace/conversations").glob("0*.yaml"))
     assert len(files) == 1  # one conversation, the whole chat
     return yaml.safe_load(files[0].read_text())["messages"]
 
@@ -83,7 +83,7 @@ def test_the_chat_command(tmp_path, monkeypatch):
     assert "- two_loops: pass" in out  # /draft: the draft and its results
     assert model.questions[1] == "write it" and len(model.turns) == 0 and "╰ stopped after 3 turns" in out
     out = run("chat", node.path, "--resume", input="")
-    assert "resuming conversations/001-session.yaml" in out
+    assert "resuming _tiger/.trace/conversations/001-session.yaml" in out
 
 
 def test_decompose_in_the_chat_asks_the_model_to_split(tmp_path, monkeypatch):

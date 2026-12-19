@@ -80,14 +80,16 @@ class Outcome:
     status: str
     reason: str = ""  # the first problem, in a line
     details: list[str] = field(default_factory=list)  # every problem, with what was found
+    debug: list[str] = field(default_factory=list)  # the debug messages of its answer set (tiger/debug.py)
 
     @property
     def ok(self) -> bool:
         return self.status == PASS
 
     def text(self) -> str:
+        from tiger import debug  # debug imports templates, which imports this module
         head = f"{self.example}: {self.status}" + (f" ({self.reason})" if self.reason else "")
-        return "\n".join([head] + [f"  {d}" for d in self.details])
+        return "\n".join([head] + [f"  {d}" for d in self.details + debug.shown(self.debug, not self.ok)])
 
 
 def _facts(value, where: str) -> list[str]:
@@ -279,7 +281,7 @@ def _pooled(constraints: list[str]) -> list[str]:
 class _Run:
     """The checks of one example: every clingo call on the program with its input."""
 
-    def __init__(self, node: Node, program: str, facts: str, timeout: float):
+    def __init__(self, node: Node, program: str, facts: str, timeout: float, judged: bool = False):
         self.outputs = node.outputs
         self.program, self.facts = program, facts
         self.base = program + "\n" + facts + "\n"
@@ -288,16 +290,27 @@ class _Run:
         self.weak = _has_weak_constraints(program)
         self.timeout = timeout
         self.problems: list[str] = []
-        self.first = self.solve("")  # an (optimal) answer set, or none
+        self.unproven = False  # the first solve timed out on an optimization: its best answer set found stands
+        self.first = self.solve("", best_found=judged)  # an (optimal) answer set, or none
         self.optimizing = self.first.optimizing
         best = self.first.optimal[0] if self.first.status == "SAT" else None
         self.optimum = best.cost if best and self.optimizing else None
         self.sample = asp.project(best.atoms, self.outputs) if best else None
+        from tiger import debug
+        self.debug = debug.messages(best.atoms) if best else []
 
-    def solve(self, extra: str, models: int = 1, options: tuple[str, ...] = ()) -> asp.Result:
+    def solve(self, extra: str, models: int = 1, options: tuple[str, ...] = (), best_found: bool = False) -> asp.Result:
+        """best_found: a timeout of a program that optimizes gives the best answer set found so far (taken as optimal,
+        and said so), for a judge that does not require the optimum."""
         result = asp.solve(self.base + extra, models, self.timeout, OPTN + options)
         if result.status == "ERROR":
             raise _Failed(ERROR, result.error)
+        if result.status == "TIMEOUT" and best_found and result.models:
+            best = min(result.models, key=lambda m: m.cost)
+            self.unproven = True
+            self.details.append(f"not proven optimal within {self.timeout:g}s: the best answer set found (cost "
+                                f"{best.cost}) is the one judged")
+            return asp.Result("SAT", [asp.Model(best.atoms, best.cost, True)], result.messages)
         if result.status == "TIMEOUT":
             raise _Failed(TIMEOUT, result.error)
         return result
@@ -327,6 +340,11 @@ class _Run:
             return {"SAT": True, "UNSAT": False}.get(result.status)
 
         what = "the expected answer set" if output is not None else "an answer set"
+        relaxed = asp.solve("\n".join(rules) + "\n" + self.facts + "\n" + wanted, 1, timeout, OPTN)
+        if relaxed.status == "SAT" and not self.debug:  # the rules alone, on what the example expects: the
+            from tiger import debug  # assertions they break (a helper wrong on the expected grid)
+            self.debug = [f"{m} (with {what}, without the constraints)"
+                          for m in debug.messages(relaxed.optimal[0].atoms)]
         if not possible([]):
             if output is None:
                 return ["why: even without any constraint (`:- ...`) there is no answer set: the other rules "
@@ -457,8 +475,11 @@ class _Run:
 
     def judged(self, command: list[str], root) -> None:
         """Every (optimal) answer set, up to JUDGED, accepted by the judge: a script under root, with the atoms of the
-        output on stdin, one per line."""
-        found, _ = self.outputs_of_all(JUDGED)
+        output on stdin, one per line. When the optimum was not proven in time, the best answer set found."""
+        if self.unproven:
+            found = {frozenset(asp.project(self.first.models[0].atoms, self.outputs))}
+        else:
+            found, _ = self.outputs_of_all(JUDGED)
         if not found:
             self.fail("the judge needs an answer set: there is none", self.why_not(None))
             return
@@ -515,7 +536,8 @@ def check(node: Node, example: Example, program: str | None = None, timeout: flo
         except Exception as e:
             return Outcome(example.name, ERROR, f"template expansion: {e}")
     try:
-        run = _Run(node, program, facts, timeout or spec.timeout)
+        run = _Run(node, program, facts, timeout or spec.timeout,
+                   judged=spec.judge is not None and spec.optimum is None)  # a judge: the optimum not required
         if spec.sat is not None:
             run.sat(spec.sat)
         if spec.optimum is not None:
@@ -536,8 +558,8 @@ def check(node: Node, example: Example, program: str | None = None, timeout: flo
     except _Failed as e:
         return Outcome(example.name, e.status, str(e).splitlines()[0] if str(e) else e.status, str(e).splitlines()[1:])
     if run.problems:
-        return Outcome(example.name, FAIL, run.problems[0], run.problems[1:] + run.details)
-    return Outcome(example.name, PASS)
+        return Outcome(example.name, FAIL, run.problems[0], run.problems[1:] + run.details, run.debug)
+    return Outcome(example.name, PASS, debug=run.debug)
 
 
 def expansion_error(code: str) -> str:
@@ -550,8 +572,12 @@ def expansion_error(code: str) -> str:
     return "template expansion"
 
 
-def check_all(node: Node, timeout: float | None = None, code: str | None = None, holdout: bool = False) -> list[Outcome]:
-    """Every example (with holdout: every holdout instance), on node's solution (or on code, as if it were it)."""
+def check_all(node: Node, timeout: float | None = None, code: str | None = None, holdout: bool = False,
+              progress=None) -> list[Outcome]:
+    """Every example (with holdout: every holdout instance), on node's solution (or on code, as if it were it).
+    progress(event, name): "start" and "done" of each example (done with its outcome as a third argument), and
+    "profile" when the grounding of a timed-out example is profiled: for a display that shows what runs."""
+    tell = progress or (lambda *args: None)
     examples = node.holdout if holdout else node.examples
     code = node.solution if code is None else code
     if code is None:
@@ -560,14 +586,34 @@ def check_all(node: Node, timeout: float | None = None, code: str | None = None,
         program = expand(node, code)
     except Exception as e:
         return [Outcome(e_.name, ERROR, f"{expansion_error(code)}: {e}") for e_ in examples]
+    from tiger import debug  # at check time only: an input of a template call with no facts
+    program += "\n" + debug.call_checks(node, code)
     from tiger import lint  # lint imports this module
-    if lint.unbounded_recursion(code):  # its grounding cannot end: no need to wait the whole timeout
+    endless = bool(lint.unbounded_recursion(code))
+    if endless:  # its grounding cannot end: no need to wait the whole timeout
         timeout = min(timeout or ENDLESS_TIMEOUT, ENDLESS_TIMEOUT)
+    def one(e: Example) -> Outcome:
+        tell("start", e.name)
+        outcome = check(node, e, program, timeout)
+        tell("done", e.name, outcome)
+        return outcome
+
     if len(examples) < 2 or PARALLEL < 2:
-        return [check(node, e, program, timeout) for e in examples]
-    from concurrent.futures import ThreadPoolExecutor
-    with ThreadPoolExecutor(min(PARALLEL, len(examples))) as pool:  # each clingo call is a process of its own
-        return list(pool.map(lambda e: check(node, e, program, timeout), examples))
+        outcomes = [one(e) for e in examples]
+    else:
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(min(PARALLEL, len(examples))) as pool:  # each clingo call is a process of its own
+            outcomes = list(pool.map(one, examples))
+    if not holdout and not endless and (slow := next((o for o in outcomes if o.status == TIMEOUT), None)):
+        # where the grounding goes, on the first example that timed out: once per check, for the model
+        given = next(e for e in examples if e.name == slow.example)
+        tell("profile", slow.example)
+        seconds = min(asp.PROFILE_SECONDS, timeout or spec_of(given).timeout or asp.PROFILE_SECONDS)
+        slow.details += asp.profile(program + "\n" + given.input.read_text() + "\n", seconds).lines()
+    if not holdout and not endless:  # the test blocks written in the solution, dumbo-asp's: checks too
+        from tiger import testblocks
+        outcomes += testblocks.run_written(node, code, timeout)
+    return outcomes
 
 
 ENDLESS_TIMEOUT = 3.0  # seconds per example, for a program with a recursion whose numbers grow without bound
@@ -617,7 +663,7 @@ HINTS = [
      "elements separated by `;`: no `|`, no square brackets"),
     (re.compile(r"^(?:- )?line \d+: :~(?![^.]*\.\s*\[)"), "a weak constraint is `:~ body. [Weight@Level,Terms]`: "
      "the body ends with a period, then the weight and its level in brackets, then the terms that make each penalty "
-     "distinct: `:~ wall(R,C). [1@2,R,C]` (a higher level counts first)"),
+     "distinct: `:~ used(X). [1@2,X]` (a higher level counts first)"),
     (re.compile(r"^line \d+: (?!.*:-)[A-Z]\w*\s*=\s*#(count|sum|min|max)\b"), "`N = #count { ... }.` defines nothing: "
      "with no head it is a constraint, with N unsafe. Give the value a predicate, "
      "`total(N) :- N = #count { X : item(X) }.`, and use `total(N)` where it is needed"),

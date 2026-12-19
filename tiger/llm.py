@@ -1,18 +1,23 @@
-"""The LLM, through Pydantic AI: an Ollama server (its OpenAI-compatible API), or any OpenAI-compatible endpoint
-(vLLM, llama.cpp, OpenRouter, ...). A session asks it turn by turn (`Client.turn`): one request of the model, streamed
+"""The LLM, through Pydantic AI: an Ollama server (its OpenAI-compatible API), OpenAI, or any OpenAI-compatible
+endpoint (vLLM, llama.cpp, OpenRouter, an Ollama server's /v1, ...). A session asks it turn by turn (`Client.turn`): one request of the model, streamed
 (tiger watches it: the deadline, a budget on reasoning, an answer that loops), then the tools it calls, run by
 Pydantic AI on the session's Workbench (tiger/tools.py).
 
 Settings, from the environment or a .env file (the one in the current folder or above it, as for the rest of the
 repository; TIGER_* first, then the names the rest of the repository uses):
 
-    TIGER_PROVIDER / PROVIDER                     ollama, or openai (any OpenAI-compatible endpoint with tool calls)
+    TIGER_PROVIDER / PROVIDER                     ollama, or openai (OpenAI, or any OpenAI-compatible endpoint with
+                                                  tool calls); default: openai when the URL ends with /v1, else ollama
     TIGER_MODEL / MODEL_NAME                      the model (default gpt-oss:20b)
     TIGER_OLLAMA_URL / TIGER_BASE_URL / PROVIDER_BASE_URL
                                                   the server: Ollama's without /v1 (default http://localhost:11434),
-                                                  an OpenAI-compatible one with it (https://host/v1)
-    TIGER_OLLAMA_KEY / TIGER_API_KEY / PROVIDER_API_KEY
+                                                  an OpenAI-compatible one with it (default for openai:
+                                                  https://api.openai.com/v1)
+    TIGER_OLLAMA_KEY / TIGER_API_KEY / PROVIDER_API_KEY / OPENAI_API_KEY (openai only)
                                                   sent as a Bearer key, when the server wants one
+    On OpenAI itself (api.openai.com), think goes to Pydantic AI as its unified `thinking` setting: the model's
+    profile decides the reasoning_effort it takes and drops the sampling settings a reasoning model refuses
+    (temperature, top_p, presence_penalty); top_k is not sent.
     TIGER_THINK / THINK                           reasoning: true, false, low, medium, high (default: the model's),
                                                   sent as reasoning_effort (false: none on Ollama, low elsewhere)
     TIGER_TEMPERATURE / TEMPERATURE               (default 0.6)
@@ -38,6 +43,7 @@ repository; TIGER_* first, then the names the rest of the repository uses):
 """
 
 import asyncio
+import warnings
 import copy
 import json
 import os
@@ -162,6 +168,13 @@ def repeating(text: str) -> str:
     return ""
 
 
+# On OpenAI itself, a reasoning model's profile drops temperature and top_p, as tiger means: no warning per request
+warnings.filterwarnings("ignore", message=r"Sampling parameters .* are not supported when reasoning is enabled")
+
+OPENAI_HOST = "api.openai.com"
+OPENAI_URL = f"https://{OPENAI_HOST}/v1"  # TIGER_PROVIDER=openai with no URL
+
+
 @dataclass
 class Settings:
     model: str
@@ -188,11 +201,17 @@ class Settings:
         seed = _env("TIGER_SEED", "SEED")
         penalty = _env("TIGER_PRESENCE_PENALTY", "PRESENCE_PENALTY")
         top_p, top_k = _env("TIGER_TOP_P", "TOP_P"), _env("TIGER_TOP_K", "TOP_K")
+        url = _env("TIGER_OLLAMA_URL", "TIGER_BASE_URL", "PROVIDER_BASE_URL").rstrip("/")
+        provider = _env("TIGER_PROVIDER", "PROVIDER").strip().lower() or (
+            "openai" if url.endswith("/v1") or OPENAI_HOST in url else "ollama")
+        url = url or (OPENAI_URL if provider == "openai" else "http://localhost:11434")
+        key = _env("TIGER_OLLAMA_KEY", "TIGER_API_KEY", "PROVIDER_API_KEY") or (
+            _env("OPENAI_API_KEY") if provider == "openai" else "")
+        if provider == "claude-code":  # Claude Code's own login and models; it compacts its context itself
+            return cls(model=model or _env("TIGER_CLAUDE_MODEL") or "claude-code", url="", provider=provider,
+                       num_ctx=0, timeout=float(_env("TIGER_LLM_TIMEOUT", "LLM_TIMEOUT", default="900")))
         return cls(model=model or _env("TIGER_MODEL", "MODEL_NAME", default="gpt-oss:20b"),
-                   url=_env("TIGER_OLLAMA_URL", "TIGER_BASE_URL", "PROVIDER_BASE_URL",
-                            default="http://localhost:11434").rstrip("/"),
-                   key=_env("TIGER_OLLAMA_KEY", "TIGER_API_KEY", "PROVIDER_API_KEY"),
-                   provider=_env("TIGER_PROVIDER", "PROVIDER", default="ollama").strip().lower(),
+                   url=url, key=key, provider=provider,
                    think=_think(_env("TIGER_THINK", "THINK")),
                    temperature=float(_env("TIGER_TEMPERATURE", "TEMPERATURE", default="0.6")),
                    top_p=float(top_p) if top_p else None,
@@ -244,7 +263,7 @@ def load_conversation(path) -> dict:
 
 @dataclass
 class Conversation:
-    """The messages of a session (Pydantic AI's), kept to be saved in conversations/ of the node, and to go on with.
+    """The messages of a session (Pydantic AI's), kept to be saved in _tiger/.trace/conversations/ of the node, and to go on with.
     system: the instructions it was asked with. stopped: the answers stopped before they ended (cut, looping, out of
     time), kept for the record and never sent."""
     messages: list[ModelMessage] = field(default_factory=list)
@@ -349,6 +368,11 @@ class Client:
     def ollama(self) -> bool:
         return self.settings.provider != "openai"
 
+    @property
+    def official(self) -> bool:
+        """OpenAI itself: Pydantic AI's profile of the model knows what it takes (reasoning, sampling settings)."""
+        return not self.ollama and OPENAI_HOST in self.settings.url
+
     @cached_property
     def model(self) -> Model:
         """The Pydantic AI model: Ollama through its OpenAI-compatible API (/v1), or another such endpoint."""
@@ -368,8 +392,8 @@ class Client:
         extra = {}  # in the body as they are: what Ollama's /v1 (and vLLM) read, whatever the model's profile says
         if s.top_p is not None:
             found["top_p"] = s.top_p
-        if s.top_k is not None:
-            extra["top_k"] = s.top_k  # vLLM's; Ollama's /v1 has no top_k (the model's own applies)
+        if s.top_k is not None and not self.official:
+            extra["top_k"] = s.top_k  # vLLM's; Ollama's /v1 has no top_k (the model's own applies); OpenAI refuses it
         if s.max_tokens > 0:
             found["max_tokens"] = s.max_tokens
         if s.seed is not None:
@@ -377,7 +401,10 @@ class Client:
         if penalty is not None or s.presence_penalty is not None:
             found["presence_penalty"] = penalty if penalty is not None else s.presence_penalty
         think = s.think if think is None else think
-        if isinstance(think, str):
+        if self.official:  # the profile maps it to the efforts the model takes, or to none for a model with no
+            if think is not None:  # reasoning, and drops what a reasoning model refuses
+                found["thinking"] = think
+        elif isinstance(think, str):
             extra["reasoning_effort"] = think
         elif think is False:  # Ollama: no reasoning; elsewhere the least an OpenAI-compatible endpoint takes
             extra["reasoning_effort"] = "none" if self.ollama else "low"
@@ -419,7 +446,7 @@ class Client:
         except httpx.HTTPError as e:
             return f"the server at {s.url} does not answer: {e}"
         names = {m.get("id") for m in response.json().get("data", [])}
-        if names and s.model not in names:
+        if names and s.model not in names and f"{s.model}:latest" not in names:  # an Ollama server's /v1
             return f"the server at {s.url} has no model {s.model}"
         return ""
 
@@ -600,5 +627,9 @@ def _piece(event) -> tuple[str, str]:
 
 
 def client(settings: Settings) -> Client:
-    """The client of settings (TIGER_PROVIDER: ollama or openai)."""
+    """The client of settings (TIGER_PROVIDER: ollama, openai, or claude-code: Claude Code's runs as the model,
+    tiger/claude_backend.py)."""
+    if settings.provider == "claude-code":
+        from tiger.claude_backend import ClaudeCodeClient
+        return ClaudeCodeClient(settings)
     return Client(settings)

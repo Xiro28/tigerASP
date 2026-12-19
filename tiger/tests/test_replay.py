@@ -14,16 +14,16 @@ def session(node):
                 [("edit", {"old_text": "{ cycle(X,Y) : edge(X,Y) }.", "new_text": GOOD.strip()})],
                 [("done", {"reason": "it passes"})])
     Session(llm, turns=10).run(node)
-    return node.path / "conversations" / "001-session.yaml"
+    return node.path / "_tiger/.trace/conversations" / "001-session.yaml"
 
 
 def test_a_session_replayed_by_the_same_tiger_answers_the_same_on_the_node_as_it_found_it(guess):
     saved = session(guess)
-    before = (guess.path / "attempts.md").read_text()
+    before = (guess.path / "_tiger/.trace/attempts.md").read_text()
     steps = replay.replay(saved)
     assert [s.tool for s in steps] == ["write", "edit", "done"] and not any(s.changed for s in steps)
     assert steps[0].after.startswith("The draft has 1 lines. 1 of 2 examples pass. Recorded as attempt 1")  # fresh
-    assert (guess.path / "attempts.md").read_text() == before  # the tree is not touched
+    assert (guess.path / "_tiger/.trace/attempts.md").read_text() == before  # the tree is not touched
     assert replay.replay(saved, as_is=True)[0].after.startswith("The draft has 1 lines. 1 of 2 examples pass.")
 
 
@@ -46,7 +46,7 @@ def test_a_verdict_is_the_first_line_and_the_problems_listed():
 
 
 def test_an_older_conversation_is_not_replayed(tmp_path):
-    old = tmp_path / "n" / "conversations" / "001-session.yaml"
+    old = tmp_path / "n" / "_tiger/.trace/conversations" / "001-session.yaml"
     old.parent.mkdir(parents=True)
     old.write_text("messages: []\n")
     with pytest.raises(ValueError, match="cannot be replayed"):

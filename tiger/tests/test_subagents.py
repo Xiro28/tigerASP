@@ -286,7 +286,7 @@ def test_a_human_at_the_terminal_answers_ask_and_the_session_goes_on(tmp_path):
     said = bench.ask("example", "Is example tri right?", "it has three nodes")
     assert said.startswith("The human answers: the example is right") and not bench.ended
     assert "Is example tri right?" in asked[0] and "## To answer" not in asked[0]
-    assert not tree.waiting(root) and "by the human: the example is right" in (root.path / "attempts.md").read_text()
+    assert not tree.waiting(root) and "by the human: the example is right" in (root.path / "_tiger/.trace/attempts.md").read_text()
     bench = Workbench(root)
     bench.human = lambda node, question: ""  # no answer: the node waits, as without a human
     assert bench.ask("example", "Again?") == "Asked: the node waits for a human." and bench.ended == "ask"
@@ -386,7 +386,7 @@ def test_auto_mode_answers_a_question_with_the_model_as_a_reviewer_of_the_whole_
     assert "# The whole problem" in asked[0] and root.description.strip()[:20] in asked[0]  # not isolated
     assert "May a node choose no edge?" in asked[0] and "The part that asks: @tiger/choose" in asked[0]
     assert not tree.waiting(choose)
-    assert "## Answer (by the model (auto mode))" in (choose.path / "answers.md").read_text()
+    assert "## Answer (by the model (auto mode))" in (choose.path / "_tiger/answer.md").read_text()
     assert "No: the text says" in context.describe(choose)
 
 
@@ -510,3 +510,59 @@ def test_a_solved_subproblem_that_nothing_changed_is_not_run_again(tmp_path):
     (child.path / "examples" / "two.expect.yaml").write_text("all:\n- y(2).\n")
     call()
     assert len(runs) == 4
+
+
+def test_interactive_mode_proposes_an_answer_that_enter_accepts(tmp_path, monkeypatch):
+    from pydantic_ai.messages import ModelResponse, TextPart
+    from tiger import cli, tree
+    from tiger.session import Session
+    root = root_with_examples(tmp_path)
+
+    class Model:
+        settings = None
+
+        async def turn(self, agent, conversation, text, deps, progress=None, answered=None):
+            conversation.messages.append(ModelResponse(parts=[TextPart("Yes: the text says one edge per node.")]))
+
+        def fresh(self):
+            return self
+    session = Session(None)
+    session.llm = Model()
+    session.agent = lambda system, tools=True, llm=None: None
+    assert session.propose(root, "Is tri right?") == "Yes: the text says one edge per node."
+
+    class Display:
+        def pause(self): pass
+        def resume(self): pass
+    typed = iter(["", "no: two edges", "wait"])
+    monkeypatch.setattr(cli.console, "input", lambda prompt="": next(typed))
+    bench = Workbench(root)
+    bench.human = cli.ask_human(Display(), session)
+    said = bench.ask("example", "Is example tri right?", "it has three nodes")  # Enter: the proposal
+    assert said.startswith("The human (the model's proposal, accepted) answers: Yes: the text says")
+    assert "## Answer (by the human (the model's proposal, accepted))" in (root.path / "_tiger/answer.md").read_text()
+    said = Workbench(root, human=bench.human).ask("example", "And loop?")  # an answer of the human's own
+    assert said.startswith("The human answers: no: two edges")
+    waiting = Workbench(root, human=bench.human)
+    assert waiting.ask("example", "And chain?") == "Asked: the node waits for a human." and tree.waiting(root)
+
+
+def test_a_proposal_that_does_not_come_in_time_is_left_out(tmp_path, monkeypatch):
+    import asyncio
+    from tiger import session as sessions
+    from tiger.session import Session
+    root = root_with_examples(tmp_path)
+
+    class Slow:
+        settings = None
+
+        async def turn(self, *args, **kwargs):
+            await asyncio.sleep(5)
+
+        def fresh(self):
+            return self
+    session = Session(None)
+    session.llm = Slow()
+    session.agent = lambda system, tools=True, llm=None: None
+    monkeypatch.setattr(sessions, "PROPOSE_SECONDS", 0.2)
+    assert session.propose(root, "Is tri right?") is None

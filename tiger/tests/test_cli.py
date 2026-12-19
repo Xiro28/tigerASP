@@ -161,7 +161,7 @@ def test_solve_resume(demo, scripted):
     run("solve", guess, "--turns", "1")  # ends with its turns: it may go on
     scripted.turns = [[("edit", {"old_text": "cycle(X,Y) :- edge(X,Y).", "new_text": GOOD.strip()})], [("done", {"reason": "passes"})]]
     out = run("solve", guess, "--resume")
-    assert "resuming conversations/002-session.yaml" in out and "@tiger/guess done" in out
+    assert "resuming _tiger/.trace/conversations/002-session.yaml" in out and "@tiger/guess done" in out
     assert "This session was stopped, and goes on now" in scripted.questions[-1]
     assert "nothing to resume" in run("solve", guess, "--resume")
 
@@ -230,20 +230,21 @@ def test_templates_lists_the_hidden_ones_apart(demo):
     text = re.sub(r"^hide_templates:.*\n", "", (demo / "problem.md").read_text(), flags=re.M)  # the demo's own
     (demo / "problem.md").write_text(text.replace("---\n", "---\nhide_templates: ['@dumbo/reachable*']\n", 1))
     out = run("templates", demo)
-    assert "1 hidden: @dumbo/reachable nodes" in out.replace("\n", " ")
+    assert "2 hidden: @dumbo/reachable nodes, @dumbo/reachable nodes per scenario" in out.replace("\n", " ")
     assert "@dumbo/reachable nodes" not in out.split("hidden")[0]
 
 
 def test_solve_stops_at_a_question_and_a_hint_answers_it(demo, scripted):
     guess = demo / "sub" / "guess"
     (guess / "solution.lp").unlink()
-    (guess / "question.md").write_text("# A question\n\nWhat blocks it: text\n\nWhich edges?\n\n## To answer\n\n...\n")
+    (guess / "_tiger").mkdir(exist_ok=True)
+    (guess / "_tiger/question.md").write_text("# A question\n\nWhat blocks it: text\n\nWhich edges?\n\n## To answer\n\n...\n")
     out = run("solve", demo)
-    assert "waiting for a human" in out and "Which edges?" in out and "waits for a human (question.md)" in out
+    assert "waiting for a human" in out and "Which edges?" in out and "(_tiger/question.md)" in out
     scripted.turns = [[("write", {"program": "#show cycle/2."})]]
     out = run("solve", demo, "--hint", "every edge is given", "--turns", "1")
-    assert "answered the question of @tiger/guess with the hint" in out and not (guess / "question.md").exists()
-    assert "## Question answered: hint: every edge is given" in (guess / "attempts.md").read_text()
+    assert "answered the question of @tiger/guess with the hint" in out and not (guess / "_tiger/question.md").exists()
+    assert "## Question answered: hint: every edge is given" in (guess / "_tiger/.trace/attempts.md").read_text()
 
 
 def test_blame_command(demo):
@@ -288,3 +289,53 @@ def test_solve_decompose_always_on_a_node_with_a_program_is_a_session_that_split
     assert "Split the current program as it is" not in scripted.questions[0]
     (demo / "solution.lp").unlink()
     run("solve", demo, "--split", code=1)  # no program to split
+
+
+def test_templates_by_topic_with_interface_and_who_applies_them(demo):
+    from tiger import templates
+    node = Node(demo)
+    found = {i.name: i for i in templates.catalogue(node)}
+    reach = found["@dumbo/reachable nodes"]
+    assert reach.topic == "graphs" and reach.source == "dumbo" and reach.example.count("__apply_template__(") == 1
+    assert [s.split(":")[0] for s in reach.inputs] == ["start/1", "link/2"]
+    family = next(i for i in found.values() if i.members)  # one entry per family, its members inside
+    assert all(m not in found for m in family.members)
+    assert templates.info(node, family.members[0]) == family
+    guess = found["@tiger/guess"]
+    assert guess.source == "tree" and guess.topic == templates.TREE_TOPIC and guess.applied_by == ("@tiger",)
+    out = run("templates", demo, "--topic", "this tree")
+    assert "@tiger/guess" in out and "@dumbo/" not in out.split("hidden")[0] and "applied by" in out
+    assert "graphs" in run("templates", demo, "--topics")
+    used = run("templates", demo, "--used").split(" hidden")[0]
+    assert "@tiger/guess" in used and "@dumbo/undirected edges" not in used  # only what some solution applies
+    import json
+    data = json.loads(run("templates", demo, "--source", "tree", "--json"))
+    assert {d["name"] for d in data} == {i.name for i in found.values() if i.source == "tree"}
+    assert "Topic: graphs." in run("templates", demo, "@dumbo/reachable nodes")
+    run("templates", demo, "--source", "x", code=2)
+
+
+def test_check_tells_what_runs_while_it_runs(demo):
+    from tiger import checks
+    seen = []
+    checks.check_all(Node(demo), progress=lambda *event: seen.append(event[:2]))
+    names = {e.name for e in Node(demo).examples}
+    assert {n for what, n in seen if what == "start"} == names == {n for what, n in seen if what == "done"}
+    display = cli.Running("examples", len(names))
+    with display:
+        for what, n in seen:
+            display.event(what, n)
+    assert not display.running  # every example ended
+
+
+def test_programs_are_coloured_as_asp_with_dumbo_constructs():
+    from pygments.token import Error, Name
+    from tiger.highlight import LOCAL, AspLexer
+    code = ('__template__("t").\n  __s(X) :- p(X), not q(X), X = 1..3.\n__end__.\n'
+            '__apply_template__("@dumbo/transitive closure", (relation, e)).\n:~ w(X). [1@2,X]\n'
+            '#count { X : p(X) } > 2.\n%* block *%\n')
+    tokens = [(t, v) for t, v in AspLexer().get_tokens(code) if v.strip()]
+    assert not [v for t, v in tokens if t is Error]
+    kinds = dict((v, t) for t, v in tokens)
+    assert kinds["__s"] is LOCAL and kinds["p"] is Name.Function and kinds["X"] is Name.Variable
+    assert kinds["__template__"] is Name.Tag and kinds["transitive closure"] is Name.Class

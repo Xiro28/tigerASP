@@ -14,8 +14,9 @@ from rich.live import Live
 from rich.markup import escape
 from rich.panel import Panel
 from rich.spinner import Spinner
-from rich.syntax import Syntax
 from rich.text import Text
+
+from tiger import highlight
 
 PREVIEW_LINES = 6  # lines of the reasoning shown live while the model thinks
 SIDE_LINES = 8  # lines of the panel of a session running beside others (its last lines, then its stream)
@@ -265,7 +266,7 @@ class Rich(Display):
         if self.verbose and name in ("write", "edit") and arguments:
             code = arguments.get("program") or arguments.get("new_text") or ""
             if code.strip():
-                self.print(Syntax(code.rstrip(), "prolog", theme="ansi_dark", padding=(0, 0, 0, len(self.pad) + 4)))
+                self.print(highlight.syntax(code.rstrip(), theme="ansi_dark", padding=(0, 0, 0, len(self.pad) + 4)))
         self._status(f"{name}…")
         self._refresh()
 

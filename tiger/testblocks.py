@@ -1,0 +1,170 @@
+"""dumbo-asp's test blocks, `__test__("name"). ... __end_test__.`, both ways.
+
+Written: the blocks in a solution.lp are tests of the program, run by `tiger check` with the program's rules (dumbo-asp's
+program tests); they are taken out of the program clingo runs (`strip`), so their facts never mix with an input.
+
+Exported: the examples of a node, as test blocks of its template (`template_tests`) or of its program
+(`program_tests`), for a file that dumbo-asp tests on its own (`Template.test_program`). An example's expectations go
+to dumbo-asp's: `sat` to `__expect__`, `models` to `__expect_models__`, `optimum` to `__expect_cost__`, `contains` and
+the answer sets of `all` to `__expect_answer_set__`, `rejects` to `__expect_no_answer_set__`, `cautious` to
+`__expect_true__`, `never` to `__expect_false__`, `brave` to `__expect_possible__`, `timeout` to `__timeout__`. A large
+input is read with `__input_file__`, its path relative to the node's folder. A judge is left out, with a comment saying
+so. Holdout instances are never exported."""
+
+import math
+import os
+import re
+from dataclasses import dataclass
+
+from tiger import asp
+from tiger.node import Example, Node
+
+BLOCK = re.compile(r'__test__\s*(?:\(\s*"((?:[^"\\]|\\.)*)"\s*\))?\s*\.(.*?)__end_test__\s*\.', re.DOTALL)
+MAX_INPUT = 20_000  # characters of an input put in a test block: a larger one is read from its file
+JOBS = max(1, min(4, (os.cpu_count() or 2) // 2))  # test blocks run in parallel, in dumbo-asp's worker processes
+
+
+@dataclass
+class Written:
+    name: str
+    text: str  # the rules and expectations between __test__ and __end_test__
+
+
+def strip(code: str) -> str:
+    """code without its test blocks, each replaced by as many empty lines (clingo's line numbers stay right)."""
+    return BLOCK.sub(lambda m: "\n" * m.group(0).count("\n"), code) if "__test__" in code else code
+
+
+def written(code: str | None) -> list[Written]:
+    """The test blocks of code, named as dumbo-asp names them (#1, #2, ... when unnamed)."""
+    return [Written(m.group(1) or f"#{i}", m.group(2)) for i, m in enumerate(BLOCK.finditer(code or ""), start=1)]
+
+
+# ------------------------------------------------------------------------------------------------- running them
+def _status(kind: str) -> str:
+    from tiger import checks
+    if kind == "__timeout__":
+        return checks.TIMEOUT
+    return checks.ERROR if kind in ("error", "malformed", "__input_file__") else checks.FAIL
+
+
+def run_written(node: Node, code: str | None = None, timeout: float | None = None) -> list:
+    """The outcomes of the test blocks of node's solution (or of code), each named `test NAME`, each run with the
+    program (dumbo-asp stops a test after timeout seconds, unless it says its own `__timeout__`); `__input_file__`
+    paths are relative to node's folder."""
+    from dumbo_asp.primitives.programs import SymbolicProgram
+    from dumbo_asp.primitives.templates import Template
+    from tiger import checks, templates
+    code = node.solution if code is None else code
+    blocks = written(code)
+    if not blocks:
+        return []
+    try:
+        program = templates.expand(node, code)
+        tests = "\n".join(m.group(0) for m in BLOCK.finditer(code))
+        with asp._STARTING, asp._no_main():  # dumbo-asp's workers are spawned: see asp._no_main
+            results = Template.test_program(SymbolicProgram.parse(program + "\n" + tests), lint=False,
+                                            timeout=timeout or asp.TIMEOUT, base_path=node.path,
+                                            jobs=min(JOBS, len(blocks)))
+    except Exception as e:  # a template that does not expand, a syntax error
+        reason = (str(e) or type(e).__name__).splitlines()[0]
+        return [checks.Outcome(f"test {b.name}", checks.ERROR, reason) for b in blocks]
+    outcomes = []
+    for r in results:
+        if r.template:
+            continue
+        lines = [line for line in r.failure.split("--- program ---")[0].splitlines() if line.strip()]
+        reason = lines[0].split(": ", 1)[-1] if lines else ""
+        outcomes.append(checks.Outcome(f"test {r.test}", checks.PASS if r.passed else _status(r.kind), reason,
+                                       lines[1:]))
+    return outcomes
+
+
+# ------------------------------------------------------------------------------------------------- exporting
+def _atoms(atoms) -> str:
+    return ", ".join(a.strip().rstrip(".") for a in atoms)
+
+
+def _indent(text: str, by: str) -> str:
+    return "\n".join(by + line if line.strip() else "" for line in text.strip().splitlines())
+
+
+def _whole(expectation: str, atoms) -> str:
+    return f"{expectation}({_atoms(atoms)})." if atoms else f"{expectation}."
+
+
+def blocks_of(node: Node, example: Example, apply: str | None) -> tuple[list[str], str]:
+    """The test block of one example (apply: the template the test applies, None for a test of the program), and why
+    it is left out ('' when it is not)."""
+    from tiger import checks
+    try:
+        spec = checks.spec_of(example)
+    except ValueError as e:
+        return [], f"its expectations are not well formed: {e}"
+    if spec.judge is not None:
+        return [], "a script judges it"
+    facts = example.input.read_text()
+    if len(facts) > MAX_INPUT:
+        head = f'    __input_file__("{example.input.relative_to(node.path).as_posix()}").\n'
+    else:
+        head = _indent(facts, "    ") + ("\n" if facts.strip() else "")
+    if apply:
+        head += f'    __apply_template__("{apply}").\n'
+    names = sorted({asp.signature(o)[0] for o in node.outputs})
+    if names:
+        head += f"    __project__({', '.join(names)}).\n"
+    if spec.timeout != asp.TIMEOUT:
+        head += f"    __timeout__({math.ceil(spec.timeout)}).\n"
+    main: list[str] = []
+    if spec.sat is not None:
+        main.append(f"__expect__({'sat' if spec.sat else 'unsat'}).")
+    if spec.models is not None:
+        low, high = spec.models
+        main.append(f"__expect_models__({low})." if low == high else
+                    f"__expect_models__({low}, {high if high is not None else '#sup'}).")
+    if spec.optimum is not None:
+        main.append(f"__expect_cost__({', '.join(map(str, spec.optimum))}).")
+    if spec.all is not None:
+        distinct = sorted({tuple(sorted(o)) for o in spec.all})
+        if len(distinct) == 1:
+            main.append(_whole("__expect_model__", distinct[0]))
+        else:
+            if spec.models is None:
+                main.append(f"__expect_models__({len(distinct)}).")
+            main += [_whole("__expect_answer_set__", o) for o in distinct]
+    main += [_whole("__expect_answer_set__", o) for o in spec.contains]
+    main += [_whole("__expect_no_answer_set__", o) for o in spec.rejects]
+    if spec.cautious:
+        main.append(f"__expect_true__({_atoms(spec.cautious)}).")
+    if spec.never and spec.sat is not False:
+        main.append(f"__expect_false__({_atoms(spec.never)}).")
+    if spec.brave:
+        main.append(f"__expect_possible__({_atoms(spec.brave)}).")
+    if not main:
+        return [], "it has no expectation"
+    return [f'__test__("{example.name}").\n{head}' + "".join(f"    {m}\n" for m in main) + "__end_test__."], ""
+
+
+def exported(node: Node, apply: str | None) -> str:
+    """The examples of node as test blocks (apply: see blocks_of), with a comment for each one left out."""
+    parts = []
+    for example in node.examples:
+        blocks, left = blocks_of(node, example, apply)
+        if left:
+            parts.append(f"% the example {example.name} is not a test: {left}")
+        parts += blocks
+    return "\n".join(parts)
+
+
+def template_tests(node: Node) -> str:
+    """The examples of node as test blocks of its template, each applying it; with the blocks node's solution.lp has
+    (tests of its program there) made to apply it too."""
+    own = [f'__test__("{"written " * w.name.startswith("#")}{w.name}").\n'
+           f'    __apply_template__("{node.template_name}").\n{_indent(w.text, "    ")}\n__end_test__.'
+           for w in written(node.solution)]
+    return "\n".join(filter(None, [exported(node, node.template_name), *own]))
+
+
+def program_tests(node: Node) -> str:
+    """The examples of node as test blocks of its program (run with its rules, nothing applied)."""
+    return exported(node, None)

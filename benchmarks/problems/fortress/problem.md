@@ -31,8 +31,9 @@ The walls must satisfy all rules:
 
 ## Evaluation
 
-Any set of walls satisfying all the rules above is accepted: an optimal solution is not strictly required.
-Among accepted solutions, better ones have fewer walls and, for the same number of walls, fewer cells inside the perimeter of the walls.
+A wrong answer (walls that break a rule above) scores nothing.
+A valid answer scores only if no better one is known: better ones have fewer walls and, for the same number of walls, fewer cells inside the perimeter of the walls.
+Stated differently, an optimal solution is not strictly required, but the point goes to the best solution: a valid set of walls that is worse than the best known scores nothing.
 
 
 ## Constraints

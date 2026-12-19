@@ -240,7 +240,7 @@ def _solution(node: Node, current: list | None) -> str:
     return text
 
 
-INDEX_LEFT_OUT = ("debugging", "utilities")  # dumbo-asp's topics not in the index: never a part of a solution
+INDEX_LEFT_OUT = ("utilities",)  # dumbo-asp's topics not in the index: never a part of a solution
 LIBRARY_LISTED = 5  # the shared library is listed whole up to this many templates; beyond, find_templates searches it
 INDEX_CHARS = 180  # a template's first sentence in the index: whole but for a few (it names the predicates)
 FOUND = 6  # templates find_templates gives, at most (by words: from each source)
@@ -346,17 +346,21 @@ def template_doc(node: Node, name: str) -> str:
         return "Give the name of a template."
     if templates.is_hidden(node, name):
         return str(templates.hidden_error(name))
+    known = templates.info(node, name)
+    where = "" if known is None else (f"\n\nTopic: {known.topic}" + (
+        f". Applied by {', '.join(known.applied_by)}." if known.applied_by else "."))
     for entry in Template.catalogue_entries() if name.startswith("@dumbo/") else ():
         if name == entry.name or name in entry.templates:
             text = Template.format_entry(entry, with_descriptions=True, max_summary_length=10_000)
             if entry.description and " ".join(entry.description.split()) not in " ".join(text.split()):
                 text += "\n\n" + entry.description.strip()
-            return text
+            return text + where
     docs = dict(templates.available(node))
     if name in docs:
         sub = next((d for d in node.root.descendants() if d.template_name == name), None)
         if sub is not None:
-            return f"{name}: {sub.title}\n\nInterface: {interface(sub)}\n\n{cut(sub.description, 2500)}"
-        return f"{name}: {docs[name]}"
+            return f"{name}: {sub.title}\n\nInterface: {interface(sub)}\n\n{cut(sub.description, 2500)}" + (
+                f"\n\nApplied by {', '.join(known.applied_by)}." if known and known.applied_by else "")
+        return f"{name}: {docs[name]}" + where
     close = difflib.get_close_matches(name, list(docs), 5, 0.5)
     return f"There is no template {name!r}." + (f" Close names: {', '.join(close)}." if close else "")

@@ -9,6 +9,7 @@ import subprocess
 import re
 import sys
 import threading
+import time
 from pathlib import Path
 from typing import Annotated, Optional
 
@@ -16,12 +17,11 @@ import typer
 from rich.console import Console, Group
 from rich.markdown import Markdown
 from rich.panel import Panel
-from rich.syntax import Syntax
 from rich.table import Table
 from rich.tree import Tree
 
-from tiger import attempts, checks, lint as linting, mutants, state as node_state, templates, tree
-from tiger.node import SUB, Node, init as init_node
+from tiger import asp, attempts, checks, highlight, lint as linting, mutants, state as node_state, templates, tree
+from tiger.node import CONVERSATIONS, SUB, Node, init as init_node
 
 app = typer.Typer(no_args_is_help=True, add_completion=False, help=__doc__.split("\n\n")[0])
 console = Console()
@@ -77,6 +77,24 @@ def init(path: PathArg, inputs: InputOpt = "", outputs: OutputOpt = "", title: T
 
 
 @app.command(rich_help_panel="Create")
+def migrate(path: Annotated[Path, typer.Argument(help="a problem folder, or a folder of them (searched below)")],
+            dry_run: Annotated[bool, typer.Option("--dry-run", help="say what would move, move nothing")] = False):
+    """Move what tiger wrote in each node under PATH into _tiger/: question.md, answer.md (was answers.md), spec.md
+    there, everything else (attempts, log, state, conversations, oracle, brief, report, memory) in _tiger/.trace/."""
+    from tiger.node import migrate as moving
+    if not path.is_dir():
+        console.print(f"[red]{path} is not a folder[/red]")
+        raise typer.Exit(1)
+    moved, left = moving(path, dry_run)
+    for line in moved:
+        console.print(("would move " if dry_run else "moved ") + line, soft_wrap=True, highlight=False)
+    for line in left:
+        console.print(f"[yellow]left[/yellow] {line}: its place in _tiger/ is taken", soft_wrap=True, highlight=False)
+    console.print(f"{len(moved)} {'to move' if dry_run else 'moved'}" + (f", {len(left)} left" if left else "")
+                  + ("" if moved or left else ": nothing in the old layout"))
+
+
+@app.command(rich_help_panel="Create")
 def sub(path: PathArg, name: Annotated[str, typer.Argument(help="the name of the subproblem")],
         inputs: InputOpt = "", outputs: OutputOpt = "", title: TitleOpt = None):
     """Create a subproblem of PATH, in PATH/sub/NAME (applied by PATH as the template @tiger/.../NAME)."""
@@ -102,7 +120,7 @@ def status(path: PathArg = Path("."),
             held = checks.check_all(n, holdout=True)
             colour = "green" if all(o.ok for o in held) else "red"
             tried += f" [{colour}]holdout {summary(held)}[/]"
-        asks = " [yellow]waits for a human (question.md)[/yellow]" if (n.path / tree.QUESTION).exists() else ""
+        asks = " [yellow]waits for a human (_tiger/question.md)[/yellow]" if (n.path / tree.QUESTION).exists() else ""
         if run and n.solution is not None and state == "failing" and tree.accepted(n):
             asks += " [cyan]accepted: fails only examples the model kept against it[/cyan]"
         if node_state.unused(n):
@@ -136,7 +154,7 @@ def show(path: PathArg = Path("."),
     if node.solution is not None:
         code = templates.expand(node) if expanded else node.solution
         title = "solution.lp" + (" (expanded)" if expanded else "") + (f", {which(node)}" if which(node) else "")
-        parts.append(Panel(Syntax(code, "prolog", line_numbers=True, word_wrap=True), title=title))
+        parts.append(Panel(highlight.syntax(code, line_numbers=True, word_wrap=True), title=title))
     if node.children:
         parts.append("subproblems: " + ", ".join(c.path.name for c in node.children))
     from tiger.tools import todo_items, todo_text
@@ -172,12 +190,14 @@ def check(path: PathArg = Path("."),
     failed = False
     for n in ([*node.descendants(), node] if recursive else [node]):
         failed |= print_issues(n)
-        outcomes = checks.check_all(n, timeout)
+        with Running(f"{n.template_name}: examples", len(n.examples)) as shown:
+            outcomes = checks.check_all(n, timeout, progress=shown.event)
         attempts.sync(n, outcomes)
         tried = f", {which(n)}" if which(n) else ""
         failed |= print_outcomes(outcomes, f"{n.template_name}: {summary(outcomes)}{tried}")
         if n.holdout:
-            held = checks.check_all(n, timeout, holdout=True)
+            with Running(f"{n.template_name}: holdout", len(n.holdout)) as shown:
+                held = checks.check_all(n, timeout, holdout=True, progress=shown.event)
             failed |= print_outcomes(held, f"{n.template_name}: holdout {summary(held)} (never shown to the agent)")
         if n.children and any(o.status == checks.FAIL for o in outcomes):
             from tiger import context
@@ -185,10 +205,62 @@ def check(path: PathArg = Path("."),
                 colour = {"child": "yellow", "parent": "red"}.get(f.verdict, "dim")
                 console.print(f"[{colour}]blame ({f.verdict})[/] {n.template_name}: {f.line()}", soft_wrap=True)
         if mutations and outcomes and all(o.ok or o.status == "skip" for o in outcomes):
-            for c in mutants.untested_cached(n):
+            with console.status(f"[cyan]{n.template_name}: the constraints no example tests (each removed in turn)"):
+                untested = mutants.untested_cached(n)
+            for c in untested:
                 console.print(f"[yellow]warning[/] {n.template_name}: the examples pass also without the "
                               f"constraint `{c}` (the other rules imply it, or no example tests it)", soft_wrap=True)
     raise typer.Exit(1 if failed else 0)
+
+
+class Running:
+    """What a check runs, while it runs (on a terminal, gone when it ends): a bar of the examples done, the ones
+    running with their time, the grounding profiled after a timeout. clingo may take its whole timeout on one."""
+
+    def __init__(self, title: str, total: int):
+        from rich.progress import BarColumn, MofNCompleteColumn, Progress, SpinnerColumn, TextColumn, TimeElapsedColumn
+        self.title, self.total, self.running, self.lock = title, total, {}, threading.Lock()
+        self.bar = Progress(SpinnerColumn(), TextColumn("[cyan]{task.description}"), BarColumn(), MofNCompleteColumn(),
+                            TimeElapsedColumn(), TextColumn("{task.fields[now]}"), console=console, transient=True,
+                            disable=not console.is_terminal or total == 0, refresh_per_second=4)
+        self.task, self.ended = None, threading.Event()
+
+    def __enter__(self) -> "Running":
+        self.bar.__enter__()
+        self.task = self.bar.add_task(self.title, total=self.total, now="")
+        threading.Thread(target=self._ticking, daemon=True).start()  # the seconds of a long run, as they pass
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.ended.set()
+        self.bar.__exit__(*exc)
+
+    def _ticking(self) -> None:
+        while not self.ended.wait(0.5):
+            self.tick()
+
+    def event(self, what: str, name: str, outcome=None) -> None:
+        with self.lock:
+            if what == "start":
+                self.running[name] = time.monotonic()
+            elif what == "done":
+                self.running.pop(name, None)
+                self.bar.advance(self.task)
+                if outcome is not None and not outcome.ok and outcome.status != checks.SKIP:
+                    colour = "yellow" if outcome.status == checks.TIMEOUT else "red"
+                    self.bar.console.print(f"  [{colour}]{name}: {outcome.status}[/]", highlight=False)
+            elif what == "profile":
+                self.running = {f"profiling the grounding of {name}": time.monotonic()}
+            self._show()
+
+    def _show(self) -> None:
+        now = time.monotonic()
+        text = ", ".join(f"{n} {now - t:.0f}s" for n, t in sorted(self.running.items(), key=lambda x: x[1]))
+        self.bar.update(self.task, now=f"[dim]{text}[/dim]" if text else "")
+
+    def tick(self) -> None:
+        with self.lock:
+            self._show()
 
 
 def print_outcomes(outcomes: list[checks.Outcome], title: str) -> bool:
@@ -266,6 +338,9 @@ def solution(path: PathArg = Path("."),
                                                                    "reads")] = False,
              show: Annotated[bool, typer.Option("--show", help="with --expand: #show for the output predicates "
                                                                "(the other #show dropped)")] = False,
+             tests: Annotated[bool, typer.Option("--tests", help="the examples as dumbo-asp's __test__ blocks, in "
+                                                                 "each template (and of the program): a file "
+                                                                 "dumbo-asp tests on its own")] = False,
              output: Annotated[Optional[Path], typer.Option("--output", "-o", help="write it to this file")] = None):
     """The solution as written, after the templates it applies (its subproblems', the library's, each after those it
     applies): with dumbo-asp, all it needs (dumbo-asp's own templates are known to dumbo-asp). --expand: plain ASP,
@@ -278,14 +353,21 @@ def solution(path: PathArg = Path("."),
     if show and not expand:
         console.print("[red]--show goes with --expand[/red]")
         raise typer.Exit(2)
+    if tests and expand:
+        console.print("[red]--tests or --expand, not both: an expanded program has no tests[/red]")
+        raise typer.Exit(2)
     try:
         if expand:
             code = transpiled(node, show)
         else:
             if node.solution is None:
                 raise ValueError(f"{node.path} has no solution")
-            own = templates.template_of(node) if template else node.solution
-            used = templates.definitions(node, node.solution)
+            own = templates.template_of(node, tests) if template else node.solution
+            if tests and not template:
+                from tiger import testblocks
+                if blocks := testblocks.program_tests(node):
+                    own = f"{own.rstrip()}\n\n{blocks}\n"
+            used = templates.definitions(node, node.solution, tests)
             code = f"{used}\n{own}" if used else own
     except ValueError as e:
         console.print(f"[red]{e}[/red]")
@@ -294,7 +376,7 @@ def solution(path: PathArg = Path("."),
         output.write_text(code)
         console.print(f"[green]written[/green] {output}")
     elif sys.stdout.isatty():
-        console.print(Syntax(code, "prolog", word_wrap=True))
+        console.print(highlight.syntax(code, word_wrap=True))
     else:
         sys.stdout.write(code)
 
@@ -304,10 +386,23 @@ def list_templates(path: PathArg = Path("."),
                    name: Annotated[str, typer.Argument(help='a template, "@dumbo/...", "lib/..." or "@tiger/...": its '
                                                             'documentation (default: the list)')] = "",
                    search: Annotated[str, typer.Option(help="the best matches for these words, as the agent's "
-                                                            "find_templates gives them")] = ""):
-    """The templates a solution of PATH may apply: dumbo-asp's, the library's, its subproblems'; not the hidden ones
-    (hide_templates in the root's problem.md, TIGER_HIDE_TEMPLATES). With NAME: its documentation, as the agent's
-    template tool gives it (what it does, the shape of each predicate, an example call)."""
+                                                            "find_templates gives them")] = "",
+                   topic: Annotated[str, typer.Option(help="only the topics containing this text (graphs, grids, "
+                                                           "\"this tree\", ...)")] = "",
+                   topics: Annotated[bool, typer.Option("--topics", help="the topics, with how many templates "
+                                                                         "each")] = False,
+                   source: Annotated[str, typer.Option(help="only these: dumbo, lib or tree")] = "",
+                   used: Annotated[bool, typer.Option("--used", help="only those a solution of the tree "
+                                                                     "applies")] = False,
+                   hidden: Annotated[bool, typer.Option("--hidden", help="the hidden ones too, marked")] = False,
+                   as_json: Annotated[bool, typer.Option("--json", help="everything known of each, as JSON")] = False):
+    """The templates a solution of PATH may apply: dumbo-asp's (by topic), the library's, its subproblems'; not the
+    hidden ones (hide_templates in the root's problem.md, TIGER_HIDE_TEMPLATES) unless --hidden. Each with its
+    interface (in -> out), what it does, and the nodes of the tree that apply it; a family (one template per arity)
+    is one row. With NAME: its documentation, as the agent's template tool gives it (what it does, the shape of
+    each predicate, an example call)."""
+    import dataclasses
+    import json
     from tiger import context
     node = node_at(path)
     if name:
@@ -316,15 +411,52 @@ def list_templates(path: PathArg = Path("."),
     if search:
         console.print(context.find_templates(node, search), markup=False, highlight=False)
         return
-    table = Table("template", "documentation")
-    for name, doc in templates.available(node):
-        table.add_row(name, doc)
-    console.print(table)
-    default = set(templates.hidden_by_default())
-    hidden = [n for n in templates.all_names(node) if templates.is_hidden(node, n) and n not in default]
-    if hidden:
-        console.print(f"[dim]{len(hidden)} hidden: {', '.join(hidden)}[/dim]", soft_wrap=True)
-    console.print(f"[dim]hidden in every tree: dumbo-asp's {', '.join(templates.HIDDEN_TOPICS)} (one rule each)[/dim]")
+    if source and source not in ("dumbo", "lib", "tree"):
+        raise typer.BadParameter("one of dumbo, lib, tree", param_hint="--source")
+    found = [i for i in templates.catalogue(node, hidden=hidden)
+             if (not topic or topic.lower() in i.topic.lower()) and (not source or i.source == source)
+             and (not used or i.applied_by)]
+    if as_json:
+        console.print_json(json.dumps([dataclasses.asdict(i) for i in found]))
+        return
+    by_topic: dict[str, list] = {}
+    for i in found:
+        by_topic.setdefault(i.topic, []).append(i)
+    if topics:
+        table = Table("topic", "templates", "applied here", "source")
+        for t, items in by_topic.items():
+            table.add_row(t, str(len(items)), str(sum(1 for i in items if i.applied_by)),
+                          ", ".join(sorted({i.source for i in items})))
+        console.print(table)
+        return
+    if not found:
+        console.print("No template matches.")
+        return
+
+    def shape(signatures) -> str:
+        return ", ".join(s.split(":")[0] for s in signatures) or "-"
+
+    for t, items in by_topic.items():
+        table = Table("template", "in -> out", "what it does", "applied by", title=f"{t} ({len(items)})",
+                      title_justify="left", show_lines=False)
+        for i in items:
+            label = i.name + (f"  [dim]x{len(i.members)}[/dim]" if i.members else "") + (
+                "  [dim]+ guaranteed[/dim]" if i.guaranteed else "") + ("  [red]hidden[/red]" if i.hidden else "")
+            table.add_row(label, f"{shape(i.inputs)} -> {shape(i.outputs)}", i.summary,
+                          ", ".join(i.applied_by))
+        console.print(table)
+    shown = len(found)
+    console.print(f"[dim]{shown} template{'s' * (shown != 1)} in {len(by_topic)} topic{'s' * (len(by_topic) != 1)}; a family (xN) is one template per arity; "
+                  f"+ guaranteed: a variant that also requires what it computes. tiger templates NAME for one's "
+                  f"interface and example call.[/dim]")
+    if not hidden:
+        default = set(templates.hidden_by_default())
+        others = [n for n in templates.all_names(node) if templates.is_hidden(node, n) and n not in default]
+        if others:
+            console.print(f"[dim]{len(others)} hidden: {', '.join(others)} (--hidden to list them)[/dim]",
+                          soft_wrap=True)
+        console.print(f"[dim]hidden in every tree: dumbo-asp's {', '.join(templates.HIDDEN_TOPICS)} (one rule "
+                      f"each)[/dim]")
 
 
 @app.command(rich_help_panel="Look")
@@ -343,7 +475,7 @@ def skills(name: Annotated[str, typer.Argument(help="a skill: its whole note (de
 def draft(path: PathArg = Path("."),
           submit: Annotated[bool, typer.Option("--submit", help="record it as an attempt, whatever it does (the "
                                                                  "agent's drafts are recorded only when better)")] = False):
-    """The draft a session left, when it is not the solution (conversations/draft.lp), with its results on the examples;
+    """The draft a session left, when it is not the solution (_tiger/.trace/conversations/draft.lp), with its results on the examples;
     the next session starts from it."""
     from tiger.tools import Workbench
     node = node_at(path)
@@ -351,7 +483,7 @@ def draft(path: PathArg = Path("."),
     if not bench.unsubmitted:
         console.print("[dim]no draft: the next session starts from the solution[/dim]")
         return
-    console.print(Syntax(bench.draft, "prolog", word_wrap=True) if sys.stdout.isatty() else bench.draft,
+    console.print(highlight.syntax(bench.draft, word_wrap=True) if sys.stdout.isatty() else bench.draft,
                   markup=False, highlight=False)
     said = bench.submit("submitted by the user") if submit else bench.results()
     said = re.sub(r"\n?<system-reminder>.*?</system-reminder>", "", said, flags=re.S)  # for the agent, not for you
@@ -549,18 +681,52 @@ def at_terminal() -> bool:
     return sys.__stdin__.isatty() and sys.__stdout__.isatty()
 
 
-def ask_human(display):
-    """What asks the human at the terminal a question of ask: the live display paused, the question shown, the
-    answer read (empty, Ctrl-D or Ctrl-C: none, the node waits as without a human)."""
+class Answer(str):
+    """A human's answer, with who gave it: the human, or the model's proposal the human accepted."""
+    by: str = "the human"
+
+
+ACCEPTED = "the human (the model's proposal, accepted)"
+WAIT = "wait"  # typed instead of an answer: the node waits, as with no human
+
+
+def put_to_human(node, question: str, proposal: str | None, title: str = "asks you") -> Answer | None:
+    """The question shown at the terminal, with the model's proposed answer when there is one; the answer read.
+    Enter accepts the proposal (with none: leaves the node waiting); `wait`, Ctrl-D or Ctrl-C leave it waiting."""
+    console.print(Panel(Markdown(question), title=f"[yellow]{node.template_name} {title}[/yellow]",
+                        border_style="yellow"))
+    if proposal:
+        console.print(Panel(Markdown(proposal), title="[cyan]proposed answer (the model, as a reviewer of the whole "
+                                                      "problem)[/cyan]", border_style="cyan"))
+    hint = (f"Enter: accept the proposal; {WAIT}: leave it waiting" if proposal else "empty: leave it waiting")
+    try:
+        said = console.input(f"[bold yellow]your answer[/bold yellow] ({hint}) [bold]>[/bold] ").strip()
+    except (EOFError, KeyboardInterrupt):
+        return None
+    if said.lower() == WAIT or (not said and not proposal):
+        return None
+    answer = Answer(said or proposal)
+    answer.by = "the human" if said else ACCEPTED
+    return answer
+
+
+def proposal_for(session, node, question: str) -> str | None:
+    """The model's proposed answer to a question, while the human waits (none when TIGER_PROPOSE is off)."""
+    from tiger.session import propose_from_env
+    if session is None or session.llm is None or not propose_from_env():
+        return None
+    with console.status("[dim]the model proposes an answer...[/dim]"):
+        return session.propose(node, question)
+
+
+def ask_human(display, session=None):
+    """What asks the human at the terminal a question of ask: the live display paused, the question shown with the
+    model's proposed answer, the answer read (wait, Ctrl-D or Ctrl-C: none, the node waits as without a human)."""
     def asking(node, question: str) -> str | None:
         with ASKING:
             display.pause()
             try:
-                console.print(Panel(Markdown(question), title=f"[yellow]{node.template_name} asks you[/yellow]",
-                                    border_style="yellow"))
-                return console.input("[bold yellow]your answer[/bold yellow] (empty: leave it waiting) [bold]>[/bold] ")
-            except (EOFError, KeyboardInterrupt):
-                return None
+                return put_to_human(node, question, proposal_for(session, node, question))
             finally:
                 console.print()
                 display.resume()
@@ -583,24 +749,24 @@ def agent(path: Path, hint: str, model: str | None, turns: int | None, resume: b
     if hint and (waiting := tree.waiting_in(node)):  # the answer to its question: it goes to that node
         tree.answered(waiting, f"hint: {hint}", hint)
         console.print(f"answered the question of {waiting.template_name} with the hint")
-    elif at_terminal() and not (auto or auto_from_env()):  # the questions waiting, to the human here, one by one
-        for waiting in tree.all_waiting(node):
-            question = (waiting.path / tree.QUESTION).read_text().split("## To answer")[0].strip()
-            console.print(Panel(Markdown(question), title=f"[yellow]{waiting.template_name} waits for you[/yellow]",
-                                border_style="yellow"))
-            try:
-                said = console.input("[bold yellow]your answer[/bold yellow] (empty: leave it waiting) "
-                                     "[bold]>[/bold] ").strip()
-            except (EOFError, KeyboardInterrupt):
-                break
-            if said:
-                tree.answered(waiting, f"by the human: {said}", said)
-                answers.append(f"The human answered the question of {waiting.template_name}: {said}")
-        hint = "\n".join(answers)
     from tiger.display import Rich
     here = at_terminal()  # before the live display: it replaces sys.stdout with a proxy that is no terminal
     with Rich(console, verbose) as display:
         session = session_for(model, display, turns, found, decompose, auto)
+        if here and not hint and not session.auto:  # the questions waiting, to the human here, one by one
+            display.pause()
+            try:
+                for waiting in tree.all_waiting(node):
+                    question = (waiting.path / tree.QUESTION).read_text().split("## To answer")[0].strip()
+                    said = put_to_human(waiting, question, proposal_for(session, waiting, question), "waits for you")
+                    if said:
+                        tree.answered(waiting, f"by {said.by}: {said}", said, by=said.by)
+                        answers.append(f"The human answered the question of {waiting.template_name}"
+                                       + (" (accepting the model's proposal)" if said.by == ACCEPTED else "")
+                                       + f": {said}")
+            finally:
+                display.resume()
+            hint = "\n".join(answers)
         if session.auto:  # the questions waiting, answered by the model first
             said = []
             for waiting in tree.all_waiting(node):
@@ -610,7 +776,7 @@ def agent(path: Path, hint: str, model: str | None, turns: int | None, resume: b
                     said.append(f"The model (auto mode) answered the question of {waiting.template_name}: {answer}")
             hint = "\n".join(x for x in (hint, *said) if x)
         elif here:  # a question of ask is put to the human now, and the session goes on with the answer
-            session.human = ask_human(display)
+            session.human = ask_human(display, session)
         try:
             report = session.run(node, " ".join(x for x in (note, hint) if x), task=task)
         except (LLMError, ValueError) as e:
@@ -656,7 +822,7 @@ def chat(path: PathArg = Path("."), model: ModelOpt = None, turns: TurnsOpt = No
     node = node_at(path)
     found = None
     if resume:
-        saved = [f for f in (node.path / "conversations").glob("[0-9][0-9][0-9]-*.yaml")
+        saved = [f for f in (node.path / CONVERSATIONS).glob("[0-9][0-9][0-9]-*.yaml")
                  if (load_conversation(f).get("ended") or "") != "compacted"]
         found = max(saved, key=lambda f: f.stat().st_mtime, default=None)
         console.print(f"resuming {found.relative_to(node.path)}" if found else "[yellow]no conversation: a new one")
@@ -691,6 +857,7 @@ def chat(path: PathArg = Path("."), model: ModelOpt = None, turns: TurnsOpt = No
                 display.resume()
 
         session = session_for(model, display, turns, found, decompose)
+        session.human = ask_human(display, session)  # a question of ask: answered here, with a proposal
         try:
             report = session.chat(node, listen)
         except (LLMError, ValueError) as e:
@@ -725,7 +892,7 @@ def examples(path: PathArg = Path("."), hint: HintOpt = "", model: ModelOpt = No
 @app.command(rich_help_panel="Look")
 def memory(path: PathArg = Path("."),
            add: Annotated[str, typer.Option("--add", help="a note for every later session of the tree")] = ""):
-    """The memory of the tree (memory.md at its root, as Claude Code's CLAUDE.md): read by every session of every
+    """The memory of the tree (_tiger/memory.md at its root, as Claude Code's CLAUDE.md): read by every session of every
     node. --add writes a note."""
     from tiger import memory as tree_memory
     node = node_at(path)
@@ -796,7 +963,7 @@ def claude_guide(path: PathArg = Path("."),
 
 
 @app.command(rich_help_panel="Check")
-def replay(conversation: Annotated[Path, typer.Argument(help="a saved conversation: NODE/conversations/NNN-session.yaml")],
+def replay(conversation: Annotated[Path, typer.Argument(help="a saved conversation: NODE/_tiger/.trace/conversations/NNN-session.yaml")],
            task: Annotated[str, typer.Option(help="the session's task: solve, decompose or examples")] = "solve",
            decompose: DecomposeOpt = "",
            as_is: Annotated[bool, typer.Option("--as-is", help="replay on the tree as it is now, not on the node as "
@@ -906,7 +1073,11 @@ def bench_command(
         agents: Annotated[str, typer.Option("--agent", help="comma-separated: tiger, claude-code (Claude Code on the "
                                                             "same LLM server, the same tree, as a baseline), claude-asp "
                                                             "(Claude Code with tiger's plugin and CLAUDE.md), kilo (Kilo with "
-                                                            "tiger's MCP server and AGENTS.md)")] = "tiger"):
+                                                            "tiger's MCP server and AGENTS.md)")] = "tiger",
+        claude_login: Annotated[bool, typer.Option("--claude-login", help="claude-code and claude-asp on Claude "
+                                                   "Code's own login and models (TIGER_CLAUDE_MODEL), not on the LLM "
+                                                   "server; tiger itself on Claude Code: TIGER_PROVIDER=claude-code")]
+        = False):
     """tiger on the benchmark problems: a tree per problem (examples: the example and two instances; holdout: the
     others), tiger solve on it, the holdout scored. Results in results/tiger-bench/<time>-<label>/."""
     import json
@@ -934,6 +1105,8 @@ def bench_command(
         console.print(f"[red]unknown problems: {', '.join(sorted(unknown))}[/red]")
         raise typer.Exit(2)
     folders = [f for f in folders if not wanted or f.name in wanted]
+    if claude_login:
+        os.environ[bench.CLAUDE_LOGIN_ENV] = "1"
     chosen = [a.strip() for a in agents.split(",") if a.strip()]
     if not chosen or set(chosen) - {"tiger", "claude-code", bench.CLAUDE_ASP, "kilo"}:
         console.print(f"[red]--agent: tiger, claude-code, {bench.CLAUDE_ASP}, kilo (got {agents})[/red]")
@@ -955,7 +1128,8 @@ def bench_command(
         info = {"model": settings.model, "provider": settings.provider, "think": settings.think,
                 "turns": turns if turns is not None else turns_from_env(), "sessions": sessions, "minutes": minutes,
                 "prompts": env["TIGER_PROMPTS"], "library": env["TIGER_LIBRARY"], "agents": ", ".join(chosen),
-                "decompose": mode}
+                "decompose": mode, "clingo": os.environ.get(asp.CLINGO_ENV, ""),
+                "claude": ("login " + (os.environ.get("TIGER_CLAUDE_MODEL") or "default")) if claude_login else ""}
         done = []
         console.print(f"[bold]tiger bench[/bold] → {out}")
         console.print("  " + ", ".join(f"{k} {v}" for k, v in info.items() if v not in (None, "")), soft_wrap=True)

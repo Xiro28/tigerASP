@@ -143,7 +143,7 @@ def test_a_question_on_an_example_the_model_wrote_is_not_asked_and_the_human_s_i
     state.update(node, lambda s: setattr(s, "model_written", ["mine"]))
     said = Workbench(node).ask("example", "Is the example mine right?", "line 1 has one cell")
     assert said.startswith("Not asked: mine is an example that this node's sessions wrote") and "draft false" in said
-    assert not (node.path / "question.md").exists()
+    assert not (node.path / "_tiger/question.md").exists()
     assert Workbench(node).ask("example", "Is theirs right?", "x") == "Asked: the node waits for a human."
 
 

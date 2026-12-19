@@ -21,9 +21,9 @@ from pathlib import Path
 import yaml
 
 from tiger import checks, state
-from tiger.node import Node
+from tiger.node import ATTEMPT_FOLDER, Node
 
-FOLDER = "attempts"
+FOLDER = ATTEMPT_FOLDER
 
 
 @dataclass
@@ -119,7 +119,7 @@ def record(node: Node, code: str, action: str, outcomes: list[checks.Outcome] | 
         outcomes = checks.check_all(node, code=code)
     earlier = best(node)
     folder = node.path / FOLDER
-    folder.mkdir(exist_ok=True)
+    folder.mkdir(parents=True, exist_ok=True)
     number = max((a.number for a in all_of(node)), default=0) + 1
     while True:  # another tiger may be recording on the same node: the folder that is made first wins its number
         path = folder / f"{number:03d}"

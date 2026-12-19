@@ -35,9 +35,19 @@ corrupt the tree (a hidden template, a malformed subproblem, a human's example o
 1. *Run, never simulate.* clingo computes every output. To know what an output should be, the model writes a
    **scratch encoding** (the text said as directly as it can) and runs it alone. An answer that computes ground atoms
    by hand (`TIGER_TRACE_ATOMS`) or talks at length before acting (`TIGER_TALK`) is stopped and asked again.
-2. *Split when it pays, and reuse.* A node is written as one program while it stays short. When it has parts that can
-   be stated and tested alone (the same logic applied twice, a general problem inside, a transition, a hard check),
-   `decompose` makes each a subproblem. A step that a template already does is applied, not written again.
+2. *Reuse, and split when it pays.* Logic needed twice (rows and columns, two days) is written once and applied
+   twice: one subproblem when it is hard to get right (a line against a run-length clue), a template of the program
+   (`__template__("NAME"). ... __end__.`) when it is a few easy rules. Otherwise a node is one program while it
+   stays short. When it has parts that can be stated and tested alone and are hard to get right (a general problem
+   inside, a transition, a hard check), `decompose` makes each a subproblem. A step that a template already does is
+   applied, not written again.
+
+A node with no program is planned first (`plan`, `TIGER_PLAN`): its parts, the logic it needs more than once and
+how that is written once, and whether to split it; `write` and `edit` are refused until then. Without this step (on
+nono), the model wrote the rows' rules, then a copy for the columns, and never thought of one line check applied
+twice. The plan's logic needed twice is kept (`state.json`): while the node is not split, a stall (5 changes in a row
+that run and do no better, or 10 that do no better, those that do not run included) asks to make it a subproblem,
+and a round that stalls ends with that request for the next round, not with a block delegated.
 
 Decomposition is a tool, not a procedure. With `--decompose auto` (the default) it is offered at the root, and in a
 subproblem once changes of it keep failing (5 in a row with no improvement). With `always` the root is split before
@@ -51,9 +61,8 @@ problem.md              text of the problem; front matter with its interface
                             input: [node/1, edge/2]
                             output: [cycle/2]
                             hide_templates: ["@dumbo/reachable*"]     (optional, root only)
+                            clingo: [--opt-strategy=usc]              (optional: clingo's search options)
                             ---
-spec.md                 optional, the agent's: the problem said again (vocabulary, requirements R1, R2, ... each
-                        quoting problem.md, objective, readings chosen); problem.md stays the human's
 examples/NAME.in.lp     input facts
 examples/NAME.expect.yaml   what the solution must do on them (below)
 holdout/                the same layout, never shown to the agent
@@ -61,14 +70,45 @@ solution.lp             current candidate; may apply templates:
                             __apply_template__("@tiger/<name>", (template_pred, my_pred), ...)   a subproblem
                             __apply_template__("@dumbo/<name>", ...)    dumbo-asp's
                             __apply_template__("lib/<name>", ...)       the shared library
-attempts/NNN/           every program recorded: solution.lp, result.json, info.md
-attempts.md             the log, for a human
-state.json              what tiger remembers (reviews, examples the model wrote, counterexamples, ...)
-conversations/          the sessions (YAML), the draft, the to-do list (out of git)
-memory.md               at the root: notes read by every session (as Claude Code's CLAUDE.md)
-answers.md, question.md the human's answers, and a question waiting for one
-sub/<name>/             a subproblem, same layout, with brief.md (from the parent) and report.md (to the parent)
+sub/<name>/             a subproblem, same layout
+_tiger/                 what tiger writes, apart from solution.lp:
+  question.md             a question waiting for a human
+  answer.md               the human's answers, read by later sessions
+  memory.md               at the root: notes read by every session (as Claude Code's CLAUDE.md); `tiger memory`
+  spec.md                 optional, the agent's: the problem said again (vocabulary, requirements R1, R2, ... each
+                          quoting problem.md, objective, readings chosen); problem.md stays the human's
+  .trace/                 tiger's working files:
+    attempts/NNN/           every program recorded: solution.lp, result.json, info.md
+    attempts.md             the log, for a human (`tiger show`)
+    state.json              what tiger remembers (reviews, examples the model wrote, counterexamples, ...)
+    conversations/          the sessions (YAML), the draft, the to-do list (out of git)
+    oracle/                 compare's independent encoding and generator
+    brief.md, report.md     of a subproblem: from the parent, and to the parent
 ```
+
+**clingo's options.** A program may ask for clingo's search options in a line of its own,
+`%! clingo: --opt-strategy=usc` (the model is told when, in the optimization skill: an optimum slow to prove).
+`clingo:` in the front matter of problem.md gives a default (the node's, else the root's, for the whole tree), and
+`TIGER_CLINGO` one for every run (a benchmark round with `--opt-strategy=usc`, say); a later one of an option replaces
+an earlier one: the environment, then problem.md, then the program. They run wherever tiger runs clingo (examples,
+holdout, judge, `run`, `tiger check`). Only options of the search are taken (`--opt-strategy`, `--opt-usc-shrink`,
+`--configuration`, `--heuristic`, restarts, deletion, `--seed`, ...); those that change what tiger checks
+(`--models`, `--enum-mode`, `--project`, `--opt-mode`, `--const`, `--parallel-mode`, limits, output) are refused, and
+lint says so (an error: a program that asks for one is not written).
+
+**dumbo-asp's test blocks.** `__test__("name"). ... __end_test__.` in a solution.lp: facts and dumbo-asp's
+expectations (`__expect__(sat)`, `__expect_model__(...)`, `__expect_true__(...)`, ...), run by `tiger check` with the
+program's rules (a row `test NAME`), never part of the program clingo runs on an input. The other way, `tiger solution
+PATH --tests` (with `--template`: the node's template) writes the examples as test blocks, in each template and of the
+program, for a file that dumbo-asp tests on its own; the library keeps a template with its examples so. Every
+expectation has a dumbo-asp one (`contains`/`rejects` and the answer sets of `all` are `__expect_answer_set__` /
+`__expect_no_answer_set__`, a `timeout` is `__timeout__`); only a judge is left out, with a `%` line saying so. An input
+of more than 20,000 characters is read with `__input_file__`, relative to the node's folder. Test blocks run in
+dumbo-asp's worker processes, in parallel, each stopped at its timeout (dumbo-asp 0.11).
+The holdout is never exported (tiger/testblocks.py).
+
+A tree written before `_tiger/` (with those files at the top of each node) is moved into it by `tiger migrate PATH`
+(`--dry-run` to see what would move); a file whose new place is taken stays where it is, and is said so.
 
 A subproblem's template is named after its path from the root without `sub/`: `sub/a/sub/b` is `@tiger/a/b`. Its
 rules are its `solution.lp`, with every predicate outside its interface made local (`__name`). A template applied
@@ -100,7 +140,9 @@ timeout: 60                     # seconds per clingo call (default 20)
 Outputs are answer sets projected on the output predicates. With weak constraints, every expectation refers to the
 optimal answer sets. The human's examples count first. An example the model wrote may be wrong: the model may
 correct it, or keep it as disputed when the solution passes every example of the human (the attempt is then
-**accepted**). `holdout/` is checked by `tiger check`, `tiger test` and `tiger status`, reported apart, and never
+**accepted**). The model's examples stay small and basic, one thing each on the smallest input that shows it: one of
+more than `TIGER_EXAMPLE_FACTS` (15) input facts, or of more than 4 answer sets listed or counted, is left out (a
+wrong example costs more than a missing one). `holdout/` is checked by `tiger check`, `tiger test` and `tiger status`, reported apart, and never
 shown to the agent.
 
 ## Templates and skills
@@ -109,7 +151,11 @@ The session prompt has an **index** of the templates: dumbo-asp's by topic (one 
 tree's solved subproblems, and the shared library while it is small. `find_templates` searches them by meaning
 (`tiger/semantic.py`: an embedding model of the server, `TIGER_EMBED_MODEL`, cached in `TIGER_CACHE`; by words
 without one). `template` gives one's documentation (never its rules). `run` with `draft: false` shows what it does
-with a mapping. `tiger templates PATH [NAME] [--search WORDS]` does the same at the terminal.
+with a mapping. `tiger templates PATH [NAME] [--search WORDS]` does the same at the terminal; the list is by topic
+(dumbo-asp's, then `shared library` and `this tree`), each template with its interface (in -> out), what it does
+and the nodes that apply it, a family (one template per arity) in one row, its guaranteed variant marked:
+`--topics` counts them, `--topic TEXT`, `--source dumbo|lib|tree` and `--used` filter, `--hidden` adds the hidden
+ones, `--json` gives all that is known of each (meanings of the predicates, example call, description).
 
 **Hidden templates** (`hide_templates` in the root's front matter, or `TIGER_HIDE_TEMPLATES`) are left out of the
 prompts and cannot be applied. They test whether the agent can write what a template does.
@@ -135,24 +181,25 @@ its results, lint issues, the templates and skills, the memory, a waiting draft,
 
 | tool | what it does |
 |---|---|
+| `plan` | on a node with no program, before its first draft: its parts (they become the to-do list), the logic needed more than once and how it is written once (a template of the program, or one subproblem applied twice), and whether to split it (then `decompose` comes next) |
 | `write`, `edit` | the whole draft, or an exact piece of it; the draft's results on every example come back. A draft that does better than every attempt, or passes every example, is recorded as an attempt and becomes the solution |
 | `read`, `check` | the draft with line numbers; its results again (after `add_examples`) |
 | `run` | the draft (or rules alone, `draft: false`) plus rules of the moment, on an example by name or on facts: up to 3 answer sets, restricted to `show`, saying whether there are more. With no answer set, it names the draft's constraints that reject the input. The same reading call made twice in a row, with nothing in between, is not run again |
-| `compare` | the draft against an independent encoding, on up to 30 small inputs from a generator (both ASP, kept in `oracle/`); the inputs where they differ, smallest first. A generator that makes fewer than 5 inputs is said to be little evidence |
+| `compare` | the draft against an independent encoding, on up to 30 small inputs from a generator (both ASP, kept in `_tiger/.trace/oracle/`); the inputs where they differ, smallest first. A generator that makes fewer than 5 inputs is said to be little evidence |
 | `template`, `find_templates`, `skill` | documentation, search, notes |
 | `add_examples` | examples, for a requirement none tests or to correct one of the model's; the human's are never replaced |
-| `specify` | optional, at the root: `spec.md` (vocabulary, requirements quoting the text, readings). Once written, `done` wants a rule tagged with each requirement (`% R2: ...`) |
-| `todo`, `remember` | the model's to-do list (as TodoWrite); a note in `memory.md` for later sessions |
+| `specify` | optional, at the root: `_tiger/spec.md` (vocabulary, requirements quoting the text, readings). Once written, `done` wants a rule tagged with each requirement (`% R2: ...`) |
+| `todo`, `remember` | the model's to-do list (as TodoWrite); a note in `_tiger/memory.md` for later sessions |
 | `decompose` | subproblems by name, text and interface (examples, brief and code optional); each solved in a session of its own (siblings in parallel, `TIGER_SUBAGENTS`), its outcome returned. With `split_program`, the current program is split as it is, and the split must behave as the program on the examples |
-| `delegate` | one block of the draft (its rules, copied) to a subagent, while the session goes on: the interface is inferred (what the block defines and the rest reads is output, what it reads and does not define is input, the rest private); the subproblem starts from the block's rules, with regression examples (the block's input and output on each example the draft passes) and the parent's failures in its text. When it ends, its call replaces the block if the draft passes at least as many examples with it; else the block stays. Refused for a block tangled with the rest (more than 8 shared predicates), defined partly outside it, or doing nothing the rest reads |
+| `delegate` | one block of the draft (its rules, copied) to a subagent, while the session goes on: the interface is inferred (what the block defines and the rest reads is output, what it reads and does not define is input, the rest private); the subproblem starts from the block's rules, with regression examples (the block's input and output on each example the draft passes) and the parent's failures in its text. When it ends, its call replaces the block if the draft passes at least as many examples with it; else the block stays. Refused for a block tangled with the rest (more than 8 shared predicates), defined partly outside it, doing nothing the rest reads, or only checking helpers that other rules of the draft derive (those rules may be what is wrong) |
 | `subproblem` | a session on a subproblem again (a blamed one gets its counterexample first) |
 | `interface` | in a subproblem: inputs it needs and was not given (the parent is told) |
-| `ask` | a question for the human: answered at once at a terminal; otherwise the node waits. In auto mode (`--auto`, `TIGER_AUTO=1`) the model answers as a reviewer that sees the whole problem, marked as such |
+| `ask` | a question for the human: answered at once at a terminal (`solve`, `chat`), with a proposed answer from the model as a reviewer of the whole problem: Enter accepts it (recorded as the model's proposal, accepted), an answer of your own replaces it, `wait` leaves the node waiting (`TIGER_PROPOSE=0`: no proposal); otherwise the node waits. In auto mode (`--auto`, `TIGER_AUTO=1`) the model answers as a reviewer that sees the whole problem, marked as such |
 | `done` | ends the session; refused unless the node passes its examples, or fails only examples the model wrote while it passes every example of the human (those are then kept as disputed, and the attempt accepted). Once each, it asks for an input the session ran that tells an untested constraint apart, for a comparison (`TIGER_COMPARE`), and at the root for a review of the tree (`TIGER_REVIEW`) |
 
 **Subproblems are isolated subagents.** Each sees its own text, interface, examples, the parent's brief, and the
 meaning of its shared predicates. It does not see the parent's conversation or the other parts. It reports back
-(`report` of `done`, kept in `report.md`). Its predicates are its own; the parent remaps them with
+(`report` of `done`, kept in `_tiger/.trace/report.md`). Its predicates are its own; the parent remaps them with
 `__apply_template__`. A split is refused when two subproblems have the same interface and say the same thing (one
 subproblem, applied twice), or when one has the interface of a node already in the tree (apply that one). A node
 that is done **sets aside** subproblems it no longer applies (kept in `sub/`, recorded in `state.json`).
@@ -175,7 +222,7 @@ parts are solved, and adds solved subproblems to the shared library.
 
 ## Attempts
 
-Every recorded program is an attempt (`attempts/NNN/`). `solution.lp` is the best: the human's examples passed
+Every recorded program is an attempt (`_tiger/.trace/attempts/NNN/`). `solution.lp` is the best: the human's examples passed
 first, then all examples. A `solution.lp` edited by hand is recorded as `manual` and stays even when it is worse.
 `tiger attempts PATH --restore N` puts an attempt back.
 
@@ -200,8 +247,9 @@ first, then all examples. A `solution.lp` edited by hand is recorded as `manual`
 ```bash
 tiger init PATH --input node/1,edge/2 --output cycle/2   # a problem
 tiger sub PATH NAME --input ... --output ...              # a subproblem
-tiger status PATH | show PATH | solution PATH [--expand] | attempts PATH [--restore N] | draft PATH [--submit]
-tiger templates PATH [NAME] [--search WORDS] | skills [NAME] | memory PATH [--add TEXT]
+tiger migrate PATH [--dry-run]                            # a tree of the layout before _tiger/, moved into it
+tiger status PATH | show PATH | solution PATH [--expand | --tests [--template]] | attempts PATH [--restore N] | draft PATH [--submit]
+tiger templates PATH [NAME] [--search WORDS] [--topic T] [--topics] [--source S] [--used] [--json] | skills [NAME] | memory PATH [--add TEXT]
 tiger check PATH [-r] [--lint] | test PATH | run PATH RULES.lp EXAMPLE|FACTS.lp | blame PATH [--write]
 tiger solve PATH [--hint TEXT] [--turns N] [--decompose auto|always|never] [--split] [--resume [--compact]] [--auto] [-v]
 tiger chat PATH [--resume]       # one conversation; /help, /check, /draft, /todo, /memory, /decompose, /compact
@@ -209,6 +257,13 @@ tiger examples PATH [--count N]  # the agent writes examples from the text
 tiger replay CONVERSATION [--all] [--as-is]   # a saved session's tool calls made again by tiger as it is now
 tiger ping | library list|add|check | bench ...
 ```
+
+Programs are coloured as ASP with dumbo-asp's constructs (`tiger show`, `solution`, `draft`, the live session:
+tiger/highlight.py), with the categories of dumbo-asp's own grammar for editors. To see `solution.lp` and the
+examples the same way in an editor, install the **dumbo-asp** extension in VS Code (`code --install-extension
+dumbo-asp.dumbo-asp`), or add the bundle `editors/dumbo-asp.tmbundle` of the dumbo-asp repository to PyCharm
+(*Settings → Editor → TextMate Bundles*); both apply to `.lp` files.
+
 
 `tiger replay` tries a change to tiger's rules on real sessions before a benchmark. It makes every tool call of a
 saved session again on a copy of the tree, and prints the calls whose answer changed (exit code 1 when some did).
@@ -271,15 +326,21 @@ Environment or `.env`; `TIGER_*` first, then the names the rest of the repositor
 
 | variable | default |
 |---|---|
-| `TIGER_PROVIDER` / `PROVIDER` | `ollama` (OpenAI-compatible API), or `openai` (any OpenAI-compatible endpoint with tool calls) |
+| `TIGER_PROVIDER` / `PROVIDER` | `ollama` (its OpenAI-compatible API, and `/api` for the rest), or `openai`: OpenAI itself, or any OpenAI-compatible endpoint with tool calls (vLLM, an Ollama server's `/v1`, ...). Default: `openai` when the URL ends with `/v1`, else `ollama`. On OpenAI itself, `TIGER_THINK` goes to Pydantic AI's `thinking`: the model's profile picks its `reasoning_effort` and drops what a reasoning model refuses (temperature, top_p); `top_k` is not sent |
 | `TIGER_MODEL` / `MODEL_NAME` | `gpt-oss:20b` |
-| `TIGER_OLLAMA_URL` / `TIGER_BASE_URL` / `PROVIDER_BASE_URL` | `http://localhost:11434` |
-| `TIGER_OLLAMA_KEY` / `TIGER_API_KEY` / `PROVIDER_API_KEY` | none |
+| `TIGER_OLLAMA_URL` / `TIGER_BASE_URL` / `PROVIDER_BASE_URL` | `http://localhost:11434`; with `openai`, `https://api.openai.com/v1` |
+| `TIGER_OLLAMA_KEY` / `TIGER_API_KEY` / `PROVIDER_API_KEY` / `OPENAI_API_KEY` (openai only) | none |
 | `TIGER_THINK` / `THINK` | the model's (`true`, `false`, `low`, `medium`, `high`) |
 | `TIGER_TEMPERATURE`, `TIGER_TOP_P`, `TIGER_TOP_K`, `TIGER_PRESENCE_PENALTY`, `TIGER_SEED` | 0.6, the model's |
 | `TIGER_NUM_CTX` / `NUM_CTX` | the context window the server has the model loaded with (else this, else 65536); for compaction |
 | `TIGER_MAX_TOKENS` | 32768: an answer's tokens (0: no cap) |
 | `TIGER_THINK_TOKENS` | 8000: reasoning with no text or call, then the answer is cut and asked again (0: off) |
+| `TIGER_CLINGO` | none: clingo's search options for every run (`--opt-strategy=usc`); recorded by `tiger bench` |
+| `TIGER_PROVIDER=claude-code` | Claude Code as tiger's model, on its own login (tiger/claude_backend.py): tiger keeps its loop, each turn is a `claude -p` run whose only tools are the session's, served over MCP by the tiger process |
+| `TIGER_CLAUDE_MODEL` | Claude Code's default: the model of `TIGER_PROVIDER=claude-code`, and of `tiger bench --claude-login` (opus, sonnet, haiku, a full name) |
+| `TIGER_CLAUDE_STEPS` | 40: tool-calling steps of one Claude Code turn, at most |
+| `TIGER_CLAUDE_EFFORT` | none: Claude Code's effort level for `TIGER_PROVIDER=claude-code` |
+| `TIGER_CLAUDE_LOGIN` | off (`tiger bench --claude-login`): the agents claude-code and claude-asp on Claude Code's own login and models, not on the LLM server (no recording proxy) |
 | `TIGER_TRACE_ATOMS` | 12: ground atoms computed by hand before a tool call, then stopped (0: off) |
 | `TIGER_TALK` | 1500: characters before the first tool call, then stopped (0: off) |
 | `TIGER_LLM_TIMEOUT` | 900 seconds |
@@ -289,9 +350,12 @@ Environment or `.env`; `TIGER_*` first, then the names the rest of the repositor
 | `TIGER_SPLIT_LEVELS` | 2: the levels whose nodes may be split |
 | `TIGER_SUBAGENTS` | 3: sibling subproblems solved at once |
 | `TIGER_PARALLEL` | 4: examples checked at once |
+| `TIGER_PLAN` | on: a node with no program is planned before its first draft (0: off) |
+| `TIGER_EXAMPLE_FACTS` | 15: input facts at most in an example the model writes |
 | `TIGER_COMPARE`, `TIGER_REVIEW` | on: `done` asks once for a comparison, and at the root for a review (0: off) |
+| `TIGER_PROPOSE` | on: at a terminal, a question comes with a proposed answer (0: off) |
 | `TIGER_AUTO` | off: questions answered by the model as a reviewer |
-| `TIGER_EMBED_MODEL`, `TIGER_CACHE` | `qwen3-embedding:8b`, `~/.cache/tiger` |
+| `TIGER_EMBED_MODEL`, `TIGER_CACHE` | `qwen3-embedding:8b` (on OpenAI itself `text-embedding-3-small`; with `openai`, through `/v1/embeddings`), `~/.cache/tiger` |
 | `TIGER_LIBRARY` | none: the shared library's folder |
 | `TIGER_PROMPTS` | none: a folder of prompts replacing tiger's, file by file |
 | `TIGER_HIDE_TEMPLATES` | none: template patterns hidden for one run |

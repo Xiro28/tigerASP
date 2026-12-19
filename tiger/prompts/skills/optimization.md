@@ -20,3 +20,8 @@ Templates first (dumbo-asp, optimization): `@dumbo/minimize selected`, `@dumbo/m
   valid but costs more.
 - "found 0: no weak constraint applies to this input": the atoms in the weak constraint are never derived. `run`
   the draft with `show` on them.
+- Slow to prove the optimum (an example times out, or `run` finds better and better answer sets and never ends): try
+  clingo's core-guided strategy, a line of the program: `%! clingo: --opt-strategy=usc`. It works up from the lower
+  bound and often proves an optimum at once where the default (branch and bound, `bb`) goes on improving, mostly with
+  several levels or many weak constraints. Keep it only if `run` is faster with it. Such lines take clingo's search
+  options only (`--opt-strategy`, `--configuration`, `--heuristic`, ...); they never change the answer sets.

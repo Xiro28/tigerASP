@@ -89,10 +89,10 @@ def test_a_worse_attempt_does_not_replace_the_solution(tree):
     good = tree.solution
     attempts.sync(tree)
     worse = attempts.record(tree, '__apply_template__("@tiger/guess").\n#show cycle/2.\n', "refine",
-                            reason="no connectivity", conversation="conversations/001-refine.json")
+                            reason="no connectivity", conversation="_tiger/.trace/conversations/001-refine.json")
     assert (worse.number, worse.passed) == (2, 1) and "from" not in worse.info
     assert tree.solution == good and attempts.current(tree).number == 1
-    assert worse.info["conversation"] == "conversations/001-refine.json"
+    assert worse.info["conversation"] == "_tiger/.trace/conversations/001-refine.json"
     assert "not kept as the solution" in tree.attempts and "- square: fail" in tree.attempts
     assert [o.status for o in worse.outcomes].count("fail") == 2
 
@@ -154,6 +154,8 @@ def test_what_the_child_process_sends(program, status, costs):
     result = receive.recv()
     if status != "ERROR":  # first, that grounding ended (and how long it took)
         assert result[0] == asp.GROUNDED and result[1] >= 0
+        result = receive.recv()
+    while isinstance(result, tuple) and result[0] == asp.FOUND:  # an answer set of an optimization, as found
         result = receive.recv()
     assert result.status == status
     assert [m.cost for m in result.models if m.proven] == costs
@@ -318,7 +320,8 @@ def test_the_catalogue_is_an_index_by_topic_and_find_templates_searches():
     assert "dumbo-asp, grids:\n" in text and "@dumbo/transpose grid" in text and "@dumbo/cycle detection" in text
     assert "@dumbo/runs in line" not in text  # hidden in the demo: it is sub/line/runs
     assert '"@tiger/line"' in text and '"@tiger/line/runs"' in text  # the subproblems of the tree
-    assert "@dumbo/collect arguments" not in text and "debug" not in text  # utilities and debugging: not parts
+    assert "@dumbo/collect arguments" not in text  # utilities: not parts
+    assert "dumbo-asp, debugging:" in text  # assertions (__debug__): feedback, listed since check shows them
     found = context.find_templates(nonogram, "no cycle among the chosen edges")
     assert found.splitlines()[1].startswith("- @dumbo/cycle detection")
     assert "@dumbo/runs in line" not in context.find_templates(nonogram, "runs in a line")  # hidden
@@ -401,3 +404,50 @@ def test_a_timeout_says_whether_grounding_or_the_search_did_not_end():
     search = asp.solve("v(1..40). {in(X)} :- v(X). :- #count{X:in(X)} = K, K\\2=1. :- #sum{X:in(X)} != 401.", 0,
                        timeout=1)
     assert search.status == "TIMEOUT" and "grounding ended in" in search.error and "the search did not" in search.error
+
+
+def test_migrate_moves_the_old_layout_into_tiger_folder(tmp_path):
+    """tiger migrate: what tiger wrote at the top of each node goes to _tiger/ (question, answer, spec) and to
+    _tiger/.trace/ (the rest); a file whose new place is taken stays, said so; a second run moves nothing."""
+    from typer.testing import CliRunner
+    from tiger import cli
+    root = init(tmp_path / "t", "T", ["a/1"], ["b/1"])
+    child = init(root.path / "sub" / "c", "C", ["a/1"], ["b/1"])
+    for name in ("attempts.md", "state.json", "spec.md", "question.md", "answers.md", "memory.md"):
+        (root.path / name).write_text(name)
+    (root.path / "attempts" / "001").mkdir(parents=True)
+    (root.path / "conversations").mkdir()
+    (root.path / "conversations" / "001-session.yaml").write_text("x")
+    (child.path / "brief.md").write_text("brief")
+    (child.path / "report.md").write_text("report")
+    (child.path / "_tiger").mkdir()
+    (child.path / "spec.md").write_text("old")
+    (child.path / "_tiger" / "spec.md").write_text("new")
+    out = CliRunner().invoke(cli.app, ["migrate", str(tmp_path), "--dry-run"]).output
+    assert "10 to move, 1 left" in out and (root.path / "state.json").exists()
+    out = CliRunner().invoke(cli.app, ["migrate", str(tmp_path)]).output
+    assert "10 moved, 1 left" in out
+    assert sorted(p.name for p in root.path.iterdir()) == ["_tiger", "examples", "problem.md", "sub"]
+    assert sorted(p.name for p in (root.path / "_tiger").iterdir()) == [".trace", "answer.md", "memory.md",
+                                                                       "question.md", "spec.md"]
+    assert sorted(p.name for p in (root.path / "_tiger" / ".trace").iterdir()) == [
+        "attempts", "attempts.md", "conversations", "state.json"]
+    assert (child.path / "_tiger" / ".trace" / "brief.md").read_text() == "brief"
+    assert (child.path / "spec.md").read_text() == "old" and (child.path / "_tiger" / "spec.md").read_text() == "new"
+    assert "nothing in the old layout" not in CliRunner().invoke(cli.app, ["migrate", str(tmp_path)]).output
+    (child.path / "spec.md").unlink()
+    assert "nothing in the old layout" in CliRunner().invoke(cli.app, ["migrate", str(tmp_path)]).output
+
+
+def test_the_profile_of_a_grounding_says_which_predicate_grows():
+    program = "n(1..30).\n{ c(X) : n(X) }.\n{ d(X) : n(X) }.\nw(X) :- c(X), d(Y), d(Z), Y < Z.\n"  # 30 atoms
+    found = asp.profile(program, 20)
+    assert found.ended and found.rules > 10000
+    assert found.by_head[0][0] == "w/1" and dict(found.atoms)["w/1"] == 30
+    [line] = found.lines()
+    assert line.startswith("grounding profile:") and "w/1" in line and "rules for 30 atoms" in line
+
+
+def test_a_profile_that_does_not_end_says_so():
+    found = asp.profile("n(1..2000).\np(X,Y,Z) :- n(X), n(Y), n(Z).\n", 1)
+    assert not found.ended and "growing" in found.lines()[0]

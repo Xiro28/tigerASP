@@ -22,9 +22,9 @@ from pathlib import Path
 
 from tiger import state
 from tiger.llm import load_conversation
-from tiger.node import EXAMPLES, REPORT, SOLUTION, SUB, Node
+from tiger.node import ATTEMPT_FOLDER, ATTEMPTS, CONVERSATIONS, EXAMPLES, QUESTION, REPORT, SOLUTION, SPEC, SUB, Node, node_of_conversation
 
-WRITTEN = ("attempts", "attempts.md", state.FILE, "conversations", "question.md")  # always the session's
+WRITTEN = (ATTEMPT_FOLDER, ATTEMPTS, state.FILE, CONVERSATIONS, QUESTION)  # always the session's
 
 
 @dataclass
@@ -76,8 +76,8 @@ def calls(conversation: Path) -> list[tuple[str, dict, str]]:
 
 
 def node_of(conversation: Path) -> Node:
-    """The node a conversation is of: the folder of its conversations/."""
-    return Node(Path(conversation).resolve().parent.parent)
+    """The node a conversation is of."""
+    return node_of_conversation(conversation)
 
 
 def found_attempt(conversation: Path) -> int | None:
@@ -95,11 +95,11 @@ def _fresh(node: Node, made: list[tuple[str, dict, str]], attempt: int | None = 
     """node's folder (in the copy) as the session found it, as far as the calls tell what it wrote: its attempts up
     to attempt (the solution then), none when it had none."""
     tools = {tool for tool, _, _ in made}
-    kept = node.path / "attempts" / f"{attempt:03d}" if attempt else None
+    kept = node.path / ATTEMPT_FOLDER / f"{attempt:03d}" if attempt else None
     solution = (kept / SOLUTION).read_text() if kept and (kept / SOLUTION).is_file() else None
-    for name in WRITTEN + ((SOLUTION,) if (node.path / "attempts").exists() else ()):
+    for name in WRITTEN + ((SOLUTION,) if (node.path / ATTEMPT_FOLDER).exists() else ()):
         target = node.path / name
-        if name == "attempts" and solution is not None:
+        if name == ATTEMPT_FOLDER and solution is not None:
             for later in (d for d in target.iterdir() if d.is_dir() and d.name.isdigit() and int(d.name) > attempt):
                 shutil.rmtree(later)
         elif target.is_dir():
@@ -109,7 +109,7 @@ def _fresh(node: Node, made: list[tuple[str, dict, str]], attempt: int | None = 
     if solution is not None:
         (node.path / SOLUTION).write_text(solution)
     if "specify" in tools:
-        (node.path / "spec.md").unlink(missing_ok=True)
+        (node.path / SPEC).unlink(missing_ok=True)
     if tools & {"plan", "decompose"} and (node.path / SUB).is_dir():
         shutil.rmtree(node.path / SUB)
     if "done" in tools and node.parent is not None:
@@ -141,7 +141,7 @@ def replay(conversation: Path, task: str = "solve", decompose: str = "", as_is: 
             return f"{child.template_name}: not solved (replay: the sessions of subproblems are not run)."
 
         session = Session(None, decompose=decompose)
-        bench = session.workbench(node, level, task, "conversations/replay.yaml", False, run_child=not_run)
+        bench = session.workbench(node, level, task, f"{CONVERSATIONS}/replay.yaml", False, run_child=not_run)
 
         async def run() -> list[Step]:
             steps = []

@@ -43,3 +43,10 @@ def no_review(monkeypatch):
     """done at the root asks no reviewer (TIGER_REVIEW=0): scripted sessions have no turns for it. The tests of the
     review give a reviewer of their own."""
     monkeypatch.setenv("TIGER_REVIEW", "0")
+
+
+@pytest.fixture(autouse=True)
+def no_plan_first(monkeypatch):
+    """A fresh node is written at once (TIGER_PLAN=0): most scripted sessions start with write. The tests of the plan
+    set it themselves."""
+    monkeypatch.setenv("TIGER_PLAN", "0")

@@ -69,7 +69,7 @@ def test_the_memory_of_the_tree_is_in_every_session(tmp_path):
     assert said.startswith("Written to memory.md: - Edges are directed") and "(session on @tiger/guess, " in said
     assert 'No note given' in Workbench(guess).remember("  ")
     out = runner.invoke(cli.app, ["memory", str(root.path), "--add", "Count per node."]).output
-    assert "by the user" in out and (root.path / "memory.md").read_text().startswith("# Memory")
+    assert "by the user" in out and (root.path / "_tiger/memory.md").read_text().startswith("# Memory")
     llm = Tools([("done", {"reason": "x"})], "stop", "stop")
     Session(llm, turns=2).run(Node(root.path / "sub" / "connected"), hint="again")  # another node of the tree
     # a sibling, isolated: the user's notes, not those of the other parts of the tree
@@ -77,7 +77,7 @@ def test_the_memory_of_the_tree_is_in_every_session(tmp_path):
     assert "Edges are directed" not in llm.questions[0]
     assert "Edges are directed" in memory.section(root) and "Edges are directed" in memory.section(guess)
     assert "Count per node. (by the user" in runner.invoke(cli.app, ["memory", str(guess.path)]).output
-    (root.path / "memory.md").write_text("# Memory\n" + "".join(f"- note {i}\n" for i in range(800)))
+    root.place("_tiger/memory.md").write_text("# Memory\n" + "".join(f"- note {i}\n" for i in range(800)))
     assert memory.section(root).count("- note") < 800 and "- note 799" in memory.section(root)
 
 
@@ -87,13 +87,13 @@ def test_a_conversation_near_the_window_is_compacted(guess):
                   "Fixed with the counts.", [("done", {"reason": "ok"})], used=800, window=1000)
     report = Session(llm, turns=6).run(guess)  # each call uses 80% of the window: compacted after each turn
     assert report.ended == "done" and report.compactions == 2 and report.turns == 3
-    assert report.conversation == "conversations/003-session.yaml"
-    first = load_conversation(guess.path / "conversations" / "001-session.yaml")
+    assert report.conversation == "_tiger/.trace/conversations/003-session.yaml"
+    first = load_conversation(guess.path / "_tiger/.trace/conversations" / "001-session.yaml")
     assert first["ended"] == "compacted" and first["stopped"][-1]["summary"] == "Tried a free choice: too loose."
-    second = load_conversation(guess.path / "conversations" / "002-session.yaml")
+    second = load_conversation(guess.path / "_tiger/.trace/conversations" / "002-session.yaml")
     opening = second["messages"][0]["parts"][0]["content"]
     assert second["system"] and "# Node guess (the root of the tree)" in opening
-    assert "was compacted: the earlier one is conversations/001-session.yaml" in opening
+    assert "was compacted: the earlier one is _tiger/.trace/conversations/001-session.yaml" in opening
     assert "Your summary of it:\n\nTried a free choice: too loose." in opening and "1 of 2 examples pass" in opening
     assert "The conversation is too long for the context window" in llm.questions[1]
 
@@ -104,7 +104,7 @@ def test_an_answer_cut_by_the_window_compacts_and_goes_on(guess):
                   [("done", {"reason": "ok"})])
     report = Session(llm, turns=5).run(guess)
     assert report.ended == "done" and report.compactions == 1
-    assert report.conversation == "conversations/002-session.yaml"
+    assert report.conversation == "_tiger/.trace/conversations/002-session.yaml"
 
 
 def test_compact_a_stopped_conversation_then_resume(guess, monkeypatch):
@@ -117,7 +117,7 @@ def test_compact_a_stopped_conversation_then_resume(guess, monkeypatch):
     assert runner.invoke(cli.app, ["solve", str(guess.path), "--compact"]).exit_code == 2  # only with --resume
     out = runner.invoke(cli.app, ["solve", str(guess.path), "--resume", "--compact"]).output
     assert resumed == [True]
-    assert "compacted conversations/001-session.yaml into conversations/002-session.yaml" in out
+    assert "compacted _tiger/.trace/conversations/001-session.yaml into" in out and "conversations/002-session.yaml" in out
     found = last_conversation(guess)
     assert found.name == "002-session.yaml"
     llm.turns = [[("edit", {"old_text": LOOSE.strip(), "new_text": GOOD.strip()})],

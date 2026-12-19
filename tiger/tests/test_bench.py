@@ -148,3 +148,38 @@ def test_claude_code_on_a_copy_of_the_tree(tmp_path, monkeypatch):
     text = bench.summary([result], {})
     assert "| claude-code |" in text and "holdout all correct in 1 of 1" in text
     assert result.first_pass is not None  # its solution.lp, seen by the snapshots, passed every example
+
+
+FORTRESS = bench.PROBLEMS / "fortress"
+BORDER = "wall(1,C) :- grid_size(R,K), C = 1..K. wall(R,C) :- grid_size(R,C0), C = C0, R = 1..R.\n"
+
+
+def test_a_valid_answer_worse_than_the_best_known_fails(tmp_path):
+    """fortress: only the best solution scores (instances/NAME.best, with a margin), as in the contest."""
+    root = bench.make_tree(FORTRESS, tmp_path / "f")
+    assert (root.path / bench.JUDGE_FOLDER / "instances" / "example.best").exists()
+    assert expect(root, "examples", "example")["timeout"] == bench.HOLDOUT_TIMEOUT  # a best known: the holdout's time
+    border = ("wall(1,C) :- grid_size(_,K), C = 1..K. wall(R,C) :- grid_size(R,K), C = 1..K.\n"
+              "wall(R,1) :- grid_size(H,_), R = 1..H. wall(R,C) :- grid_size(H,C), R = 1..H.\n")
+    [o] = [o for o in checks.check_all(root, code=border) if o.example == "example"]
+    assert o.status == "fail" and "not as good as the best known: walls 88" in o.reason and "walls 34" in o.reason
+
+
+def test_a_judge_takes_the_best_answer_set_found_when_the_optimum_is_not_proven(tmp_path, monkeypatch):
+    from tiger import asp
+    hard = "".join(f"n({i}).\n" for i in range(1, 81)) + (
+        "{ p(X) : n(X) }.\n:- #count { X : p(X) } < 40.\n:~ p(X), p(Y), X < Y, (X+Y) \\ 7 = 0. [1,X,Y]\n")
+    result = asp.solve(hard, 1, 1, ("--opt-mode=optN",))
+    assert result.status == "TIMEOUT" and result.models and result.models[-1].cost  # the best found, kept
+    root = init(tmp_path / "r", "R", ["n/1"], ["p/1"])
+    (root.path / "ok.py").write_text("import sys\nsys.exit(0)\n")
+    (root.path / "examples" / "e.in.lp").write_text("n(1).\n")
+    (root.path / "examples" / "e.expect.yaml").write_text("judge: ok.py\n")
+    root.write_solution("p(1).\n")
+    found = asp.Result("TIMEOUT", [asp.Model(["n(1)", "p(1)"], [3], False)], ["no answer within 20s"])
+    monkeypatch.setattr(asp, "solve", lambda *a, **k: found)
+    [o] = checks.check_all(root)
+    assert o.status == "pass"
+    (root.path / "examples" / "e.expect.yaml").write_text("all: [\"p(1).\"]\n")  # no judge: the optimum is required
+    o = checks.check_all(root)[0]
+    assert o.status == "timeout", o

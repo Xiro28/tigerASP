@@ -16,7 +16,11 @@ checker.py or check.py). The tree:
 
 Each expectation says what the problem's criterion says: `all: [the official solution]` or `sat: false`; the
 reference's answer sets (`all` when they are at most REFERENCE_ALL, else some of them in `contains` and their least
-number in `models`); `judge: judge.py NAME` for the checker. A problem scored on its derby is left out.
+number in `models`); `judge: judge.py NAME` for the checker. With instances/NAME.best (lines `label: number`, as the
+checker prints the cost, the first criterion first, lower better; `margin: 1%` raises each bound by that much), an
+answer the checker accepts fails when it costs more than that best known (an example then gets the holdout's time): only the best solution scores, as in a contest that gives the point to the best answer. A
+judge does not require the optimum to be proven: on a timeout, the best answer set found is judged. A problem scored
+on its derby is left out.
 
 Results in results/tiger-bench/<time>-<label>/: summary.md, runs.jsonl, and the tree of every run (the agent's
 conversations, attempts and subproblems, as `tiger status` shows them).
@@ -31,6 +35,7 @@ import sys
 import tempfile
 import time
 from datetime import datetime
+import contextlib
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -39,7 +44,7 @@ from typing import Callable
 import yaml
 
 from tiger import asp, attempts, checks
-from tiger.node import EXAMPLES, HOLDOUT, Node
+from tiger.node import ATTEMPT_FOLDER, CONVERSATIONS, EXAMPLES, HOLDOUT, Node
 
 PROBLEMS = Path(__file__).resolve().parent.parent / "benchmarks" / "problems"
 RESULTS = Path(__file__).resolve().parent.parent / "results" / "tiger-bench"
@@ -79,7 +84,26 @@ with tempfile.TemporaryDirectory() as work:
     result = subprocess.run(command, cwd=work, input=stdin, capture_output=True, text=True, timeout=110)
 printed = result.stdout.strip().splitlines()
 if result.returncode == 0 and printed and (printed[-1].strip().startswith("CORRECT") or printed[-1].strip() == "OK"):
-    sys.exit(0)
+    best = FOLDER / "instances" / f"{{instance}}.best"
+    if not best.exists():
+        sys.exit(0)
+    # the best known: "label: number" lines, the first the most important, lower better; the checker prints the same.
+    # "margin: 1%": each bound that much higher (the time and the load of a machine change what a search reaches)
+    lines = [(k.strip(), v.strip()) for k, v in (l.split(":", 1) for l in best.read_text().splitlines() if ":" in l)]
+    margin = next((float(v.rstrip("%")) / 100 for k, v in lines if k == "margin"), 0.0)
+    wanted = [(k, float(v)) for k, v in lines if k != "margin"]
+    said = {{k.strip(): v.strip() for k, v in (l.split(":", 1) for l in printed if ":" in l)}}
+    try:
+        mine = [float(said[k]) for k, _ in wanted]
+    except (KeyError, ValueError):
+        print(f"the checker accepts it, but does not print its cost ({{', '.join(k for k, _ in wanted)}})")
+        sys.exit(1)
+    if mine <= [v * (1 + margin) for _, v in wanted]:
+        sys.exit(0)
+    show = lambda values: ", ".join(f"{{k}} {{v:g}}" for (k, _), v in zip(wanted, values))
+    print(f"valid, but not as good as the best known: {{show(mine)}}, where the best known is {{show(v for _, v in wanted)}}"
+          f" (the first counts first; lower is better; a margin of {{margin:.0%}}): only the best solution scores")
+    sys.exit(1)
 print(((result.stdout + result.stderr).strip())[-500:] or f"checker exit code {{result.returncode}}")
 sys.exit(1)
 '''
@@ -155,7 +179,8 @@ def make_tree(folder: Path, dest: Path) -> Node:
     example = folder / "instances" / "example.lp"
     seen = ([example] if example.exists() else []) + seen_instances(folder)
     holdout = [f for f in instances if f not in seen]
-    plan = [(f, EXAMPLES, e) for f in seen if (e := expectation(folder, meta, f)) is not None]
+    plan = [(f, EXAMPLES, e | ({"timeout": HOLDOUT_TIMEOUT} if f.with_suffix(".best").exists() else {}))
+            for f in seen if (e := expectation(folder, meta, f)) is not None]  # a best known: the holdout's time
     plan += [(f, HOLDOUT, e | {"timeout": HOLDOUT_TIMEOUT}) for f in holdout
              if (e := expectation(folder, meta, f)) is not None]
     if not any(kind == EXAMPLES for _, kind, _ in plan) or not any(kind == HOLDOUT for _, kind, _ in plan):
@@ -183,6 +208,8 @@ def make_tree(folder: Path, dest: Path) -> Node:
         for f, _, e in plan:
             if "judge" in e:
                 shutil.copy(f.with_suffix(".in"), dest / JUDGE_FOLDER / "instances" / f"{f.stem}.in")
+                if f.with_suffix(".best").exists():  # the best known cost: a valid answer that costs more fails
+                    shutil.copy(f.with_suffix(".best"), dest / JUDGE_FOLDER / "instances" / f"{f.stem}.best")
     return Node(dest)
 
 
@@ -246,7 +273,7 @@ def measure(run: Run, root: Node) -> None:
             run.attempts += 1
             action = a.info.get("action", "?")
             run.actions[action] = run.actions.get(action, 0) + 1
-        folder = n.path / "conversations"
+        folder = n.path / CONVERSATIONS
         for f in sorted(folder.iterdir()) if folder.is_dir() else []:
             if f.suffix not in CONVERSATION_SUFFIXES:
                 continue
@@ -361,17 +388,31 @@ def claude_command() -> str:
     return found
 
 
+def anthropic_base(url: str) -> str:
+    """The base URL of the server's Anthropic API: Claude Code adds /v1/messages, so an OpenAI-style URL ending in
+    /v1 (vLLM's, say) loses it (before, Claude Code asked /v1/v1/messages and said the model had an issue)."""
+    return url.rstrip("/").removesuffix("/v1")
+
+
 def claude_environment(settings, config: Path) -> dict[str, str]:
     """Claude Code on the LLM server of settings (its Anthropic-compatible API: Ollama 0.14 or later), with a
     configuration of its own (no user settings, memory, CLAUDE.md, plugins or MCP servers)."""
     env = {k: v for k, v in os.environ.items() if not k.startswith(("ANTHROPIC_", "CLAUDE_"))}
-    env |= {"ANTHROPIC_BASE_URL": settings.url, "ANTHROPIC_AUTH_TOKEN": settings.key or "ollama",
+    env |= {"ANTHROPIC_BASE_URL": anthropic_base(settings.url), "ANTHROPIC_AUTH_TOKEN": settings.key or "ollama",
             "ANTHROPIC_API_KEY": "", "ANTHROPIC_MODEL": settings.model, "ANTHROPIC_SMALL_FAST_MODEL": settings.model,
             "ANTHROPIC_DEFAULT_OPUS_MODEL": settings.model, "ANTHROPIC_DEFAULT_SONNET_MODEL": settings.model,
             "ANTHROPIC_DEFAULT_HAIKU_MODEL": settings.model, "CLAUDE_CONFIG_DIR": str(config),
             "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "DISABLE_AUTOUPDATER": "1",
             "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ.get('PATH', '')}"}  # tiger, clingo
     return env
+
+
+CLAUDE_LOGIN_ENV = "TIGER_CLAUDE_LOGIN"  # 1: the Claude Code agents run on Claude Code's own login and models
+# (TIGER_CLAUDE_MODEL; default its own), not on the LLM server: no recording proxy, the totals from its stream
+
+
+def claude_login() -> bool:
+    return os.environ.get(CLAUDE_LOGIN_ENV, "").strip().lower() in ("1", "true", "yes", "on")
 
 
 CLAUDE_ASP = "claude-asp"  # Claude Code with tiger's plugin (skills, hooks) and CLAUDE.md (tiger/claude_code.py)
@@ -421,7 +462,9 @@ def claude_code(root: Node, settings, minutes: float, say: Callable[[str], None]
     With asp (the agent claude-asp): tiger's plugin and CLAUDE.md, and answers cut at TIGER_CLAUDE_MAX_OUTPUT."""
     from tiger.llm import to_yaml
     from tiger.proxy import Recorder, anthropic_conversation
-    run = Run(problem="", run=0, folder=str(root.path), agent=CLAUDE_ASP if asp else "claude-code",
+    login = claude_login()  # Claude Code's own login and models (option of the bench): no server, no proxy
+    run = Run(problem="", run=0, folder=str(root.path),
+              agent=(CLAUDE_ASP if asp else "claude-code") + ("@login" if login else ""),
               started=datetime.now().isoformat(timespec="seconds"))
     command = claude_command()
     with tempfile.TemporaryDirectory(prefix="tiger-cc-") as temporary:
@@ -431,8 +474,11 @@ def claude_code(root: Node, settings, minutes: float, say: Callable[[str], None]
         (work / "scratch").mkdir(exist_ok=True)
         allowed = [f"Read(/{work}/**)", f"Edit(/{work}/**)", f"Write(/{work}/**)", "Glob", "Grep", "TodoWrite",
                    *(f"Bash({c}:*)" for c in CLAUDE_BASH)]
-        args = [command, "-p", CLAUDE_PROMPT, "--model", settings.model, "--output-format", "stream-json", "--verbose",
-                "--permission-mode", "dontAsk", "--strict-mcp-config", "--allowedTools", *allowed]
+        model = os.environ.get("TIGER_CLAUDE_MODEL", "").strip() if login else settings.model
+        args = [command, "-p", CLAUDE_PROMPT, *(["--model", model] if model else []), "--output-format", "stream-json",
+                "--verbose", "--permission-mode", "dontAsk", "--strict-mcp-config", "--allowedTools", *allowed]
+        if login:  # the user's login, none of their settings, hooks or plugins
+            args += ["--setting-sources", "project"]
         extra = {checks.JUDGE_ROOT_ENV: str(judging)}
         if asp:
             from tiger import claude_code as plugin
@@ -441,10 +487,16 @@ def claude_code(root: Node, settings, minutes: float, say: Callable[[str], None]
             if (cap := int(os.environ.get(CLAUDE_OUTPUT_ENV, "8000") or 0)) > 0:
                 extra["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] = str(cap)
         log = root.path / "claude-code.jsonl"
-        say(f"Claude Code ({command}) with {settings.model} on {settings.url}, in {work}; its stream: {log}")
+        say(f"Claude Code ({command}) with {model or 'its default model'} "
+            f"{'on its own login' if login else 'on ' + settings.url}, in {work}; its stream: {log}")
         start = time.monotonic()
-        with log.open("w") as out, Recorder(settings.url) as proxy:
-            env = claude_environment(settings, config) | extra | {"ANTHROPIC_BASE_URL": proxy.url}
+        with log.open("w") as out, (contextlib.nullcontext() if login else Recorder(anthropic_base(settings.url))) as proxy:
+            if login:
+                from tiger import claude_backend
+                env = claude_backend.environment() | extra | {
+                    "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ.get('PATH', '')}"}
+            else:
+                env = claude_environment(settings, config) | extra | {"ANTHROPIC_BASE_URL": proxy.url}
             process = subprocess.Popen(args, cwd=work, env=env, stdout=out,
                                        stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, text=True)
             seen = 0  # the lines of the stream said so far: its tool calls are said while it runs
@@ -462,13 +514,14 @@ def claude_code(root: Node, settings, minutes: float, say: Callable[[str], None]
             follow(log, seen, say)
             snapshot(work / "solution.lp", snapshots, start)
         run.seconds = round(time.monotonic() - start, 1)
-        recorded = anthropic_conversation(proxy.exchanges)
-        (root.path / "claude-code.yaml").write_text(to_yaml(recorded))
+        recorded = anthropic_conversation(proxy.exchanges) if proxy is not None else {}
+        if proxy is not None:
+            (root.path / "claude-code.yaml").write_text(to_yaml(recorded))
         quiet(log)
         if (work / "solution.lp").exists():
             shutil.copy(work / "solution.lp", root.path / "solution.lp")
-        if (work / "attempts").is_dir():
-            shutil.copytree(work / "attempts", root.path / "attempts", dirs_exist_ok=True)
+        if (work / ATTEMPT_FOLDER).is_dir():
+            shutil.copytree(work / ATTEMPT_FOLDER, root.path / ATTEMPT_FOLDER, dirs_exist_ok=True)
         changed = [e.name for e in root.examples
                    if not (work / "examples" / e.input.name).exists()
                    or (work / "examples" / e.input.name).read_bytes() != e.input.read_bytes()
@@ -590,8 +643,8 @@ def kilo(root: Node, settings, minutes: float, say: Callable[[str], None] = lamb
         run.seconds = round(time.monotonic() - start, 1)
         if (work / "solution.lp").exists():
             shutil.copy(work / "solution.lp", root.path / "solution.lp")
-        if (work / "attempts").is_dir():
-            shutil.copytree(work / "attempts", root.path / "attempts", dirs_exist_ok=True)
+        if (work / ATTEMPT_FOLDER).is_dir():
+            shutil.copytree(work / ATTEMPT_FOLDER, root.path / ATTEMPT_FOLDER, dirs_exist_ok=True)
     read_kilo(run, log)
     run.first_pass = first_passing(root, snapshots)
     return run

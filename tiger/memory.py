@@ -9,10 +9,11 @@ neither the text nor the examples say. `tiger memory PATH` shows it, `--add` wri
 """
 
 import datetime
+from pathlib import Path
 
-from tiger.node import Node
+from tiger.node import MEMORY, Node
 
-FILE = "memory.md"
+FILE = MEMORY
 SHOWN = 4000  # characters of the memory in a prompt, at most: the last notes, when it is longer
 
 
@@ -33,6 +34,7 @@ def add(node: Node, note: str, by: str) -> str:
     file = path(node)
     head = "" if file.exists() else "# Memory\n\nNotes that hold for every node of this tree.\n\n"
     line = f"- {note} ({by}, {datetime.date.today().isoformat()})"
+    file.parent.mkdir(parents=True, exist_ok=True)
     with file.open("a") as f:
         f.write(head + line + "\n")
     return line
@@ -58,4 +60,4 @@ def section(node: Node) -> str:
         return ""
     if len(found) > SHOWN:
         found = "... (earlier notes left out)\n" + found[-SHOWN:].split("\n", 1)[-1]
-    return f"## Memory of this tree ({FILE}: notes from the user and from earlier sessions)\n\n{found}\n"
+    return f"## Memory of this tree ({Path(FILE).name}: notes from the user and from earlier sessions)\n\n{found}\n"

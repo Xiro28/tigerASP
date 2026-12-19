@@ -70,6 +70,13 @@ def interface(node: Node, draft: str, code: str) -> tuple[Block | None, list[str
     if not outputs and not rejects:
         return None, ["the block defines nothing the rest of the draft reads (nor an output of this node), and has "
                       "no constraint: as a subproblem it would do nothing"]
+    derived = sorted((set(inputs) & rest_defined) - set(node.inputs) - set(node.outputs))  # the draft's helpers
+    if not outputs and derived:  # in nono, check_cell: constraints on row_matches_clues, which the draft got wrong
+        return None, [f"the block only checks {', '.join(derived)}, which other rules of the draft derive: when its "
+                      f"constraints reject an expected answer set, those rules may be what is wrong, and a "
+                      f"subproblem could not change them. Delegate the rules that derive "
+                      f"{'it' if len(derived) == 1 else 'them'} together with the constraints (one block), or "
+                      f"decompose"]
     if len(inputs) + len(outputs) > MAX_INTERFACE:
         return None, [f"the block shares {len(inputs) + len(outputs)} predicates with the rest of the draft (input "
                       f"{', '.join(inputs)}; output {', '.join(outputs) or '-'}): it is tangled with it, and splitting "

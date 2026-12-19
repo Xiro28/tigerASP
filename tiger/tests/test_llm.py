@@ -359,3 +359,54 @@ def test_an_answer_waited_for_past_the_deadline_is_stopped(monkeypatch):
     with pytest.raises(TimeUp):
         turn(client, conversation)
     assert time.monotonic() - begun < 5 and conversation.stopped[0]["stopped"] == "time"
+
+
+def test_openai_from_the_environment(monkeypatch):
+    """No URL and TIGER_PROVIDER=openai: OpenAI itself, with OPENAI_API_KEY; a URL with /v1: openai by default."""
+    monkeypatch.setattr(llm, "load_dotenv", lambda *a, **k: None)  # the repository's .env stays out
+    for name in ("TIGER_PROVIDER", "PROVIDER", "TIGER_OLLAMA_URL", "TIGER_BASE_URL", "PROVIDER_BASE_URL",
+                 "TIGER_OLLAMA_KEY", "TIGER_API_KEY", "PROVIDER_API_KEY", "OPENAI_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    assert (Settings.from_env().provider, Settings.from_env().url) == ("ollama", "http://localhost:11434")
+    monkeypatch.setenv("TIGER_PROVIDER", "openai")
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-1")
+    s = Settings.from_env()
+    assert (s.provider, s.url, s.key) == ("openai", "https://api.openai.com/v1", "sk-1")
+    monkeypatch.delenv("TIGER_PROVIDER")
+    monkeypatch.setenv("PROVIDER_BASE_URL", "https://h/lb/v1/")
+    s = Settings.from_env()
+    assert (s.provider, s.url, s.key) == ("openai", "https://h/lb/v1", "sk-1")
+    monkeypatch.setenv("PROVIDER_BASE_URL", "https://h/lb")  # an Ollama server: OPENAI_API_KEY is not its key
+    assert (Settings.from_env().provider, Settings.from_env().key) == ("ollama", "")
+
+
+def test_on_openai_itself_the_profile_decides_reasoning_and_sampling():
+    official = Client(Settings(model="gpt-5", url="https://api.openai.com/v1", provider="openai", think="low",
+                               top_k=20, top_p=0.9))
+    found = official.model_settings()
+    assert found["thinking"] == "low" and "extra_body" not in found and found["top_p"] == 0.9
+    assert official.model_settings(think=False)["thinking"] is False
+    assert "thinking" not in Client(Settings(model="gpt-4.1", url="https://api.openai.com/v1",
+                                             provider="openai")).model_settings()
+    other = Client(Settings(model="m", url="https://h/v1", provider="openai", think="low", top_k=20))
+    assert other.model_settings()["extra_body"] == {"top_k": 20, "reasoning_effort": "low"}  # as before
+
+
+def test_embeddings_from_an_openai_compatible_endpoint(monkeypatch):
+    from tiger import semantic
+    monkeypatch.setattr(llm, "load_dotenv", lambda *a, **k: None)
+    monkeypatch.setenv("TIGER_PROVIDER", "openai")
+    monkeypatch.setenv("TIGER_BASE_URL", "https://h/v1")
+    asked = []
+
+    def post(url, json=None, **kwargs):
+        asked.append((url, json["model"], json["input"]))
+        data = [{"index": i, "embedding": [float(i), 1.0]} for i in range(len(json["input"]))]
+        return Answer({"data": list(reversed(data))})  # in any order: by index
+    monkeypatch.setattr(semantic.httpx, "post", post)
+    assert semantic._embed("emb", ["a", "b"]) == [[0.0, 1.0], [1.0, 1.0]]
+    assert asked == [("https://h/v1/embeddings", "emb", ["a", "b"])]
+    monkeypatch.delenv("TIGER_EMBED_MODEL", raising=False)
+    assert semantic.model_from_env() == semantic.EMBED_MODEL  # an endpoint of our own: the usual model
+    monkeypatch.setenv("TIGER_BASE_URL", "https://api.openai.com/v1")
+    assert semantic.model_from_env() == semantic.OPENAI_EMBED_MODEL

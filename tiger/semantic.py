@@ -38,11 +38,19 @@ _vectors: dict[str, dict[str, list[float]]] = {}  # model -> key -> unit vector 
 _failed: dict[str, float] = {}  # model -> when it last failed
 
 
+OPENAI_EMBED_MODEL = "text-embedding-3-small"  # the default on OpenAI itself
+
+
 def model_from_env() -> str:
-    """The embedding model: TIGER_EMBED_MODEL, "" when it is off (0, off, no, none, false), else EMBED_MODEL."""
+    """The embedding model: TIGER_EMBED_MODEL, "" when it is off (0, off, no, none, false), else EMBED_MODEL (on
+    OpenAI itself, OPENAI_EMBED_MODEL)."""
     value = os.environ.get("TIGER_EMBED_MODEL")
     if value is None:
-        return EMBED_MODEL
+        from tiger.llm import OPENAI_HOST, Settings
+        settings = Settings.from_env()
+        if settings.provider == "claude-code":  # no embedding server: templates are found by their words
+            return ""
+        return OPENAI_EMBED_MODEL if settings.provider == "openai" and OPENAI_HOST in settings.url else EMBED_MODEL
     value = value.strip()
     return "" if value.lower() in ("", "0", "off", "no", "none", "false") else value
 
@@ -93,14 +101,21 @@ def _save(model: str) -> None:
 
 
 def _embed(model: str, texts: list[str]) -> list[list[float]]:
-    """The embeddings of texts, from the server of tiger's model (Ollama's /api/embed)."""
+    """The embeddings of texts, from the server of tiger's model: Ollama's /api/embed, or /v1/embeddings of an
+    OpenAI-compatible one (TIGER_PROVIDER=openai)."""
     from tiger.llm import Settings
     settings = Settings.from_env()
     headers = {"Authorization": f"Bearer {settings.key}"} if settings.key else {}
-    url = settings.url.rstrip("/").removesuffix("/v1")
+    url = settings.url.rstrip("/")
     found = []
     for i in range(0, len(texts), BATCH):
-        reply = httpx.post(f"{url}/api/embed", headers=headers, timeout=TIMEOUT,
+        if settings.provider == "openai":
+            reply = httpx.post(f"{url}/embeddings", headers=headers, timeout=TIMEOUT,
+                               json={"model": model, "input": texts[i:i + BATCH]})
+            reply.raise_for_status()
+            found += [d["embedding"] for d in sorted(reply.json()["data"], key=lambda d: d["index"])]
+            continue
+        reply = httpx.post(f"{url.removesuffix('/v1')}/api/embed", headers=headers, timeout=TIMEOUT,
                            json={"model": model, "input": texts[i:i + BATCH]})
         reply.raise_for_status()
         found += reply.json()["embeddings"]

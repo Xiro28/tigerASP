@@ -2,9 +2,8 @@
 what tiger does by itself between sessions (sharing solved subproblems, reconsidering a split)."""
 
 from tiger import attempts, checks, context, library, lint, mutants, spec, state, templates
-from tiger.node import ANSWERS, EXAMPLES, Node
+from tiger.node import ANSWERS, EXAMPLES, QUESTION, Node
 
-QUESTION = "question.md"  # in a node's folder: what the agent asks a human; the node waits until it is answered
 
 
 def solved(node: Node) -> bool:
@@ -53,7 +52,7 @@ def waiting(node: Node) -> bool:
 
 def answered(node: Node, how: str, answer: str = "", by: str = "the human") -> None:
     """The question of node is answered (how: by whom, for the log), and removed. A human's answer (answer) is kept
-    with its question in answers.md, which every later session on the node reads."""
+    with its question in _tiger/answer.md, which every later session on the node reads."""
     q = node.path / QUESTION
     asked = q.read_text().strip()
     node.log(f"## Question answered: {how}\n{asked}")
@@ -61,7 +60,7 @@ def answered(node: Node, how: str, answer: str = "", by: str = "the human") -> N
     if str(answer).strip():
         question = asked.split("## Evidence")[0].split("\n", 1)[-1].strip()
         head = "" if (node.path / ANSWERS).exists() else "# The answers to this node's questions\n\n"
-        with (node.path / ANSWERS).open("a") as f:
+        with node.place(ANSWERS).open("a") as f:
             f.write(f"{head}## Asked\n\n{question}\n\n## Answer (by {by})\n\n{str(answer).strip()}\n\n")
 
 

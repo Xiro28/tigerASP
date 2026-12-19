@@ -52,6 +52,9 @@ The call copies its rules into the program, each template predicate renamed as m
 clingo does not.
 
 - A template is a step, not a whole solution: apply it for the step it does, with your own rules around it.
+- Logic needed twice (rows and columns, two days) is written once, as a template of solution.lp
+  (`__template__("NAME").` its rules `__end__.`), and applied once per use with different mappings; decide it before
+  the first draft (the skill `templates`). Never a block, then a copy of it with other names.
   Before the call, rules that put your data in the shape it reads; after, rules that read its output back:
 
       link(X,Y) :- track(X,Y), not closed(X,Y).

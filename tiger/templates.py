@@ -16,6 +16,7 @@ and those of its descendants. Only the ones applied are defined, each after the 
 """
 
 import fnmatch
+from dataclasses import dataclass
 import functools
 import os
 import re
@@ -25,7 +26,7 @@ from clingo import ast
 from dumbo_asp.primitives.programs import SymbolicProgram
 from dumbo_asp.primitives.templates import Template
 
-from tiger import state
+from tiger import asp, state
 from tiger.asp import signature
 from tiger.node import Node, current_names
 
@@ -33,7 +34,10 @@ APPLY = "__apply_template__"
 
 
 def statements(code: str) -> list:
-    """The statements of code (clingo's AST); ValueError with clingo's message when it does not parse."""
+    """The statements of code (clingo's AST), its test blocks aside; ValueError with clingo's message when it does
+    not parse."""
+    from tiger import testblocks
+    code = testblocks.strip(code)
     found: list = []
     messages: list[str] = []
     try:
@@ -131,15 +135,25 @@ def renamed(code: str, mapping: dict[tuple[str, int], str]) -> str:
     return "\n".join(str(rename(s)) for s in statements(code)) + "\n"
 
 
-def template_of(node: Node) -> str:
-    """The definition of node's template, from its solution; ValueError naming the node when it cannot be made."""
+def template_of(node: Node, tests: bool = False) -> str:
+    """The definition of node's template, from its solution; ValueError naming the node when it cannot be made. With
+    tests: its examples (and the test blocks of its solution) as dumbo-asp's test blocks in it (tiger/testblocks.py)."""
     code = node.solution
     if code is None:
         raise ValueError(f"{node.template_name} has no solution.lp: it cannot be a template")
     try:
-        return _template(node, code)
+        text = _template(node, code)
+        if tests:
+            from tiger import testblocks
+            if blocks := testblocks.template_tests(node):
+                text = text.removesuffix("__end__.\n") + _indent(blocks) + "\n__end__.\n"
+        return text
     except ValueError as e:
         raise ValueError(f"in the template {node.template_name} ({node.path / 'solution.lp'}): {e}") from None
+
+
+def _indent(text: str) -> str:
+    return "\n".join("    " + line if line.strip() else line for line in text.splitlines())
 
 
 def _template(node: Node, code: str) -> str:
@@ -201,7 +215,7 @@ def hidden_error(name: str, by: str = "") -> ValueError:
                       f'({HIDE} in the root\'s problem.md, or {HIDE_ENV}): write what it does instead')
 
 
-def definitions(node: Node, code: str) -> str:
+def definitions(node: Node, code: str, tests: bool = False) -> str:
     """The definitions of the templates code applies, also through other templates, each after those it applies:
     from the library and the subproblems of node (dumbo-asp's are known to dumbo-asp). Others are not looked at, so
     a broken subproblem that code does not apply does not matter."""
@@ -211,7 +225,7 @@ def definitions(node: Node, code: str) -> str:
         if d.solution is None:
             unsolved.add(d.template_name)
         else:
-            known[d.template_name] = lambda d=d: template_of(d)
+            known[d.template_name] = lambda d=d: template_of(d, tests)
     ordered: list[str] = []
     done: set[str] = set()
 
@@ -223,7 +237,8 @@ def definitions(node: Node, code: str) -> str:
         if name in done or name not in known:
             return
         text = known[name]()
-        for applied in CALLED.findall(text):
+        from tiger import testblocks  # a test block applies its own template: not a call of the definition
+        for applied in CALLED.findall(testblocks.strip(text)):
             if is_hidden(node, applied):
                 raise hidden_error(applied, name)
             visit(applied, path + [name])
@@ -242,15 +257,33 @@ def expand(node: Node, code: str | None = None) -> str:
     code = node.solution if code is None else current_names(code)
     if code is None:
         raise ValueError(f"{node.path} has no solution")
+    from tiger import testblocks
+    code = testblocks.strip(code)  # tests of the program: run by tiger check, not part of the program
+    head = clingo_head(node, code)
     if APPLY not in code:
-        return code
+        return head + code
     statements(code)  # a syntax error of the solution itself, said as clingo says it
     defined = definitions(node, code)  # an error in a subproblem's template names it
     try:
         program = Template.expand_program(SymbolicProgram.parse(defined + "\n" + code), prefix=prefix(node))
     except Exception as e:  # dumbo-asp: an unknown template, a wrong renaming, ...
         raise ValueError(f"expanding the templates of {node.template_name}: {_short(e)}{_meant(node, e)}") from None
-    return "\n".join(str(r) for r in program) + "\n"
+    return head + "\n".join(str(r) for r in program) + "\n"
+
+
+def problem_options(node: Node) -> list[str]:
+    """The clingo options of `clingo:` in the front matter of node's problem.md, else of its root's."""
+    for n in (node, node.root):
+        given = n.meta.get("clingo")
+        if given:
+            return asp.parse_options(" ".join(map(str, given)) if isinstance(given, list) else str(given))[0]
+    return []
+
+
+def clingo_head(node: Node, code: str) -> str:
+    """The directive an expanded program starts with: the options of the problem and of code merged (code's own
+    lines do not survive the expansion of templates)."""
+    return asp.directive(asp.merged(problem_options(node), asp.directives(code)))
 
 
 def prefix(node: Node) -> str:
@@ -302,3 +335,78 @@ def _doc(text: str) -> str:
         if line.strip().startswith("__doc__("):
             return line.strip()[len('__doc__("'):].rstrip(").").rstrip('"')
     return ""
+
+
+@dataclass(frozen=True)
+class Info:
+    """What is known of a template, wherever it comes from: dumbo-asp's catalogue gives a topic, an interface with
+    roles and meanings, an example call, the family it belongs to (one per arity) and its guaranteed variant; the
+    library and the tree give a title and an interface."""
+    name: str  # a family of dumbo-asp is one entry, its name with "(arity N)"
+    source: str  # "dumbo", "lib" or "tree"
+    topic: str
+    summary: str
+    inputs: tuple[str, ...] = ()  # name/arity, or "name/arity: what it means" when known
+    outputs: tuple[str, ...] = ()
+    example: str = ""
+    members: tuple[str, ...] = ()  # a family's templates, one per arity
+    guaranteed: str = ""  # its variant that also requires what it computes to exist
+    description: str = ""
+    hidden: bool = False
+    applied_by: tuple[str, ...] = ()  # the nodes of the tree whose solution applies it
+
+    @property
+    def names(self) -> tuple[str, ...]:
+        return self.members or (self.name,)
+
+
+LIBRARY_TOPIC = "shared library"
+TREE_TOPIC = "this tree"
+
+
+def _applied_by(node: Node) -> dict[str, list[str]]:
+    """template name -> the nodes of node's tree whose solution applies it."""
+    found: dict[str, list[str]] = {}
+    for n in [node.root, *node.root.descendants()]:
+        for name in sorted(set(CALLED.findall(n.solution or ""))):
+            found.setdefault(name, []).append(n.template_name)
+    return found
+
+
+def catalogue(node: Node, hidden: bool = False) -> list[Info]:
+    """Every template node's solution may apply, with what is known of each: dumbo-asp's by topic (in its order),
+    then the shared library's, then the tree's solved subproblems; with hidden, the hidden ones too (marked)."""
+    used = _applied_by(node)
+    found = []
+    for e in Template.catalogue_entries():
+        members = tuple(e.templates) if len(e.templates) > 1 else ()
+        names = members or (e.name,)
+        found.append(Info(
+            e.name, "dumbo", e.topic, e.summary,
+            tuple(f"{p.name}/{'N' if members else p.arity}: {p.description}" for p in e.interface if p.role == "input"),
+            tuple(f"{p.name}/{'N' if members else p.arity}: {p.description}" for p in e.interface
+                  if p.role == "output"),
+            e.example or "", members, e.guaranteed or "", e.description or "",
+            all(is_hidden(node, n) for n in names), tuple(b for n in names for b in used.get(n, []))))
+    from tiger import library
+    for entry in library.entries():
+        n = entry.node
+        found.append(Info(entry.template_name, "lib", str(n.meta.get("topic") or LIBRARY_TOPIC), n.title,
+                          tuple(n.inputs), tuple(n.outputs), description=n.description,
+                          hidden=is_hidden(node, entry.template_name),
+                          applied_by=tuple(used.get(entry.template_name, []))))
+    for d in node.root.descendants():
+        if d.solution is None or state.aside(d):
+            continue
+        found.append(Info(d.template_name, "tree", TREE_TOPIC, d.title, tuple(d.inputs), tuple(d.outputs),
+                          description=d.description, hidden=is_hidden(node, d.template_name),
+                          applied_by=tuple(used.get(d.template_name, []))))
+    return [i for i in found if hidden or not i.hidden]
+
+
+def info(node: Node, name: str) -> Info | None:
+    """What is known of the template name (a member of a family, or a guaranteed variant, finds its entry)."""
+    for i in catalogue(node, hidden=True):
+        if name == i.name or name in i.members or (i.guaranteed and name == i.guaranteed):
+            return i
+    return None

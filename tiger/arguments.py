@@ -89,8 +89,9 @@ class Requirement(BaseModel):
 
 class Subproblem(Part):
     examples: list[dict] = Field(default_factory=list, max_length=6, description=(
-        "optional: up to 6 small ones, in its own predicates, checkable at a glance; without them, its session writes "
-        "its examples first"))
+        "optional: up to 6 small and basic ones, in its own predicates, each checking one thing on the smallest input "
+        "that shows it (at most 15 facts, at most 4 answer sets), checkable at a glance; without them, its session "
+        "writes its examples first"))
     brief: str = Field("", description="optional: for the session that solves it, what you know and its text does "
                                        "not say: a reading chosen, a pitfall, the shape this node will give its "
                                        "input, how this node will apply it")

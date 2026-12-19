@@ -34,12 +34,12 @@ def test_a_session_writes_edits_and_ends_with_done_its_drafts_recorded_by_tiger(
     assert "<system-reminder>" in llm.results[1] and "call done" in llm.results[1] and llm.results[2] == "Done."
     assert guess.solution == GOOD and checks.status(guess) == "solved"
     first, second = report.tried
-    assert second.info["action"] == "draft" and second.info["conversation"] == "conversations/001-session.yaml"
-    saved = load_conversation(guess.path / "conversations" / "001-session.yaml")
+    assert second.info["action"] == "draft" and second.info["conversation"] == "_tiger/.trace/conversations/001-session.yaml"
+    saved = load_conversation(guess.path / "_tiger/.trace/conversations" / "001-session.yaml")
     assert "You are" in saved["system"] and "Hint from the user: keep it short" in saved["messages"][0]["parts"][0]["content"]
-    assert [m.kind for m in Conversation.load(guess.path / "conversations" / "001-session.yaml").messages] == [
+    assert [m.kind for m in Conversation.load(guess.path / "_tiger/.trace/conversations" / "001-session.yaml").messages] == [
         "request", "response", "request", "response", "request", "response", "request"]  # it goes on (--resume)
-    assert (guess.path / "conversations" / ".gitignore").read_text() == "*\n"
+    assert (guess.path / "_tiger/.trace/conversations" / ".gitignore").read_text() == "*\n"
     assert "Examples" in llm.questions[0] and "@dumbo/" in llm.questions[0]
     assert "## Session (done, 3 turns)" in guess.attempts
     assert llm.offered[0] == ["write", "edit", "read", "check", "compare", "run", "template", "find_templates", "skill", "specify", "todo",
@@ -159,7 +159,7 @@ def root_with_examples(tmp_path) -> Node:
 
 def test_decompose_writes_subproblems_and_solves_each_in_a_session_of_its_own(tmp_path):
     root = root_with_examples(tmp_path)
-    (root.path / "spec.md").write_text("# Specification\n\n## Vocabulary\n")  # specified already: no requirements
+    root.place("_tiger/spec.md").write_text("# Specification\n\n## Vocabulary\n")  # specified already: no requirements
     bad = dict(SUB, name="Deg")
     llm = Tools([("decompose", {"subproblems": [bad], "code": APPLY_DEG, "reason": "r"})],
                 [("decompose", {"subproblems": [SUB], "code": APPLY_DEG, "reason": "degrees are general"})],
@@ -179,7 +179,7 @@ def test_decompose_writes_subproblems_and_solves_each_in_a_session_of_its_own(tm
     deg = Node(root.path / "sub" / "deg")
     assert (deg.path / "examples" / "stuck.expect.yaml").read_text() == "sat: false\n"
     assert "## Decomposition into deg" in root.attempts and root.solution == APPLY_DEG
-    assert (deg.path / "conversations" / "001-session.yaml").exists()
+    assert (deg.path / "_tiger/.trace/conversations" / "001-session.yaml").exists()
 
 
 def test_a_subproblem_proposed_with_its_code_starts_with_it_as_an_attempt(tmp_path):

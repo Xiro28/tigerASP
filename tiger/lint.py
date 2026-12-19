@@ -246,6 +246,9 @@ def _solution(node: Node, code: str | None, inputs: set, outputs: set, issues: l
     except ValueError as e:
         issues.append(Issue(ERROR, "solution.lp", str(e)))
         return
+    for line in asp.DIRECTIVE.findall(code):
+        for why in asp.parse_options(line)[1]:
+            issues.append(Issue(ERROR, "solution.lp", f"%! clingo: {why}"))
     for rule, unfinished in commented_rules(code):
         if unfinished:
             issues.append(Issue(ERROR if node.parent is not None else WARNING, "solution.lp",
@@ -471,6 +474,9 @@ def lint(node: Node, code: str | None = None, holdout: bool = False) -> list[Iss
         return issues
     if node.parent is None:
         _hidden(node, issues)
+    given = node.meta.get("clingo")
+    for why in asp.parse_options(" ".join(map(str, given)) if isinstance(given, list) else str(given or ""))[1]:
+        issues.append(Issue(ERROR, "problem.md", f"clingo: {why}"))
     _examples(node, *interface, issues)
     if holdout:
         _examples(node, *interface, issues, kind=HOLDOUT)

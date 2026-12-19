@@ -1,4 +1,4 @@
-"""The specification the agent may write at the root (the tool specify, optional): `spec.md` next to `problem.md`, which stays the human's.
+"""The specification the agent may write at the root (the tool specify, optional): `_tiger/spec.md` of the node, while `problem.md` stays the human's.
 
 Contest problems are often written to be hard to read. The agent first says the problem again, cleaned up: the
 vocabulary (each predicate and what it means), the requirements one sentence each, numbered R1, R2, ..., each with
@@ -17,9 +17,9 @@ A subproblem's requirements are those its problem.md lists (from its parent); a 
 
 import re
 
-from tiger.node import Node
+from tiger.node import SPEC, Node
 
-FILE = "spec.md"
+FILE = SPEC
 REQUIREMENT = re.compile(r"^\s*(?:[-*]\s*)?\**(R\d+)\**[.:)]\s+(.+)$", re.M)
 COMMENT = re.compile(r"%[^\n]*")
 TAG = re.compile(r"\bR\d+\b")
@@ -258,7 +258,7 @@ def write(node: Node, vocabulary: list[dict], requirements: list[dict], objectiv
         lines += ["", "## Readings chosen (where the text is ambiguous)", ""]
         lines += [f"- {' '.join(str(r).split())}" for r in readings if str(r).strip()]
     content = "\n".join(lines) + "\n"
-    (node.path / FILE).write_text(content)
+    node.place(FILE).write_text(content)
     return content, []
 
 

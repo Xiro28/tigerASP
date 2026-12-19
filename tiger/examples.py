@@ -1,6 +1,7 @@
 """The examples the model writes: their form (tiger/arguments.py: name, input, expect), checks on it, how they are
 written into a node (the human's are never replaced), and the examples a node kept against its solution."""
 
+import os
 import re
 
 import yaml
@@ -100,6 +101,41 @@ def problems(examples: list[dict], inputs: list[str] | None = None, outputs: lis
             continue
         problems += [f"example {name}: expectations that contradict each other: {c}" for c in checks.contradictions(spec)]
     return problems
+
+
+FACTS_ENV = "TIGER_EXAMPLE_FACTS"
+FACTS = 15  # input facts at most, in an example the model writes: a small one, whose expectation is read at a glance
+OUTPUTS = 4  # answer sets at most that an example the model writes lists (contains, rejects, all) or counts (models)
+
+
+def facts_limit() -> int:
+    value = os.environ.get(FACTS_ENV, "").strip()
+    return int(value) if value.isdigit() and int(value) > 0 else FACTS
+
+
+def too_big(examples: list[dict]) -> list[str]:
+    """Why each example the model wrote is too big to be trusted: an input of more than FACTS facts, or more than
+    OUTPUTS answer sets listed or counted. A model-written example is the smallest input that shows one basic
+    thing: its expectation is then easy to get right (a wrong example costs more than a missing one)."""
+    found, limit = [], facts_limit()
+    for e in examples:
+        name = str(e.get("name", ""))
+        try:
+            facts = len(asp.parse_atoms(str(e.get("input", ""))))
+        except ValueError:
+            continue  # problems() says what is wrong with it
+        expect = normalized(e.get("expect"))
+        listed = max([len(expect.get(k) or []) for k in LISTS] + [0])
+        models = expect.get("models") if isinstance(expect.get("models"), int) else 0
+        why = []
+        if facts > limit:
+            why.append(f"{facts} input facts (at most {limit})")
+        if listed > OUTPUTS or models > OUTPUTS:
+            why.append(f"{max(listed, models)} answer sets (at most {OUTPUTS})")
+        if why:
+            found.append(f"example {name}: too big to be sure of, {' and '.join(why)}: an example is the smallest "
+                         f"input that shows one basic thing (2 or 3 items), its expectation read at a glance")
+    return found
 
 
 def broken(node: Node) -> set[str]:

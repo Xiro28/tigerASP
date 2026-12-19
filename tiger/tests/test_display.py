@@ -61,7 +61,7 @@ def test_the_box_says_what_the_model_does_now():
     from pathlib import Path
     console = Console(file=io.StringIO(), width=80, record=True)
     display = Rich(console, quiet=True)  # tiger bench: nothing printed, only the box
-    display.session(Node(Path("tiger/demo/hamiltonian")), 0, "conversations/001-session.yaml")
+    display.session(Node(Path("tiger/demo/hamiltonian")), 0, "_tiger/.trace/conversations/001-session.yaml")
     display.turn(1, 40)
     display.result("write", "The draft has 5 lines. 1 of 2 examples pass.\n- forced: fail")
     display.turn(2, 40, 14210)

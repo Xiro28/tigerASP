@@ -128,7 +128,11 @@ def add(node: Node, name: str | None = None) -> Entry:
     path.mkdir(parents=True)
     doc = " ".join(node.title.split()).replace('"', "'")
     indented = "\n".join("    " + line if line.strip() else line for line in body.splitlines())
-    (path / TEMPLATE).write_text(f'__template__("lib/{candidate}").\n    __doc__("{doc}").\n{indented}\n__end__.\n')
+    from tiger import testblocks  # the examples travel with the template, as dumbo-asp's tests (applied by name)
+    blocks = testblocks.template_tests(node).replace(f'__apply_template__("{node.template_name}")',
+                                                     f'__apply_template__("lib/{candidate}")')
+    tested = "".join(f"\n    {line}" if line.strip() else "\n" for line in blocks.splitlines())
+    (path / TEMPLATE).write_text(f'__template__("lib/{candidate}").\n    __doc__("{doc}").\n{indented}{tested}\n__end__.\n')
     shutil.copy(node.path / PROBLEM, path / PROBLEM)
     (path / EXAMPLES).mkdir()
     for e in node.examples:
@@ -155,7 +159,8 @@ def _body_text(text: str) -> str:
 
 
 def _body(file: Path) -> str:
-    lines = [line for line in file.read_text().splitlines()
+    from tiger import testblocks
+    lines = [line for line in testblocks.strip(file.read_text()).splitlines()
              if not line.strip().startswith(("__template__(", "__doc__(", "__end__"))]
     return _body_text("\n".join(lines))
 

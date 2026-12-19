@@ -4,6 +4,9 @@ push: untested
 ---
 # Examples
 
+- Keep examples small and basic: one thing each, on the smallest input that shows it (2 or 3 items), its
+  expected output read at a glance. A wrong example costs more than a missing one; tiger leaves out one of more
+  than 15 input facts, or of more than 4 answer sets. Large inputs are the human's.
 - An example tests a constraint only when its expectation fails without it. `contains` never does (a program
   with fewer constraints has more answer sets, including those); `sat: false`, `rejects`, `all`, `models`,
   `never` and `cautious` do.
@@ -20,3 +23,9 @@ push: untested
   is derived there for a constraint to reject.
 - An output is facts, `"a(1). b(2)."`, on the output predicates only.
 - A constraint that no input can break follows from the others: no example is needed; say so and call done.
+- A quick check of the program itself can also sit in solution.lp, as a dumbo-asp test block: facts, then what
+  to expect (`__expect__(sat)` or `(unsat)`, `__expect_model__(...)`, `__expect_models__(N)` or `(MIN, MAX)`,
+  `__expect_answer_set__(...)`, `__expect_no_answer_set__(...)`, `__expect_true__(...)`, `__expect_false__(...)`,
+  `__expect_possible__(...)`, `__expect_cost__(...)`; `__timeout__(SECONDS)` to give it more time), between
+  `__test__("name").` and `__end_test__.`. `check` runs it with the program's rules, as `test NAME`; it is never
+  part of the program clingo runs on an input. The examples stay the human's contract: a test block adds to them.

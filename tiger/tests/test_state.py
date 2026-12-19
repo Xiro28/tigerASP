@@ -25,7 +25,7 @@ def test_once_written_the_log_is_not_read_back(tmp_path):
 
 def test_keys_no_longer_used_are_ignored(tmp_path):
     node = init(tmp_path / "n", "N", ["a/1"], ["b/1"])
-    (node.path / state.FILE).write_text('{"text_reviewed": true, "declined_at": 4, "reviewed": [1]}\n')
+    node.place(state.FILE).write_text('{"text_reviewed": true, "declined_at": 4, "reviewed": [1]}\n')
     assert state.load(node) == state.State(reviewed=[1])
 
 

@@ -42,7 +42,7 @@ def test_done_at_the_root_is_refused_once_by_the_reviews_disagreements(tmp_path)
     said = bench.done("solved")
     assert said.startswith("Not done: a reviewer who saw the whole tree") and "node(1..2). edge(1,2)." in said
     assert bench.done("the reviewer misread it") == "Done." and len(asked) == 1
-    assert "## Review of the whole tree" in (node.path / "attempts.md").read_text()
+    assert "## Review of the whole tree" in (node.path / "_tiger/.trace/attempts.md").read_text()
 
     node = guess(tmp_path / "good")
     bench = Workbench(node)

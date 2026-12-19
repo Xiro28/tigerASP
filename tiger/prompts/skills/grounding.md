@@ -10,11 +10,14 @@ A timeout has one of two causes.
   ground rules.
 - Search: the ground program is small, but the solver tries many guesses before a constraint rejects them.
 
-The timeout says which: "grounding did not end" or "grounding ended in Ns, the search did not". Then find where:
+The timeout says which: "grounding did not end" or "grounding ended in Ns, the search did not". With it comes a
+grounding profile: the ground rules per head predicate, next to its atoms. `p/3 1.2M rules for 800 atoms` says
+that the rules deriving `p` join values that do not depend on each other: each atom is derived a thousand times
+over. Rewrite those rules first. Then find where:
 `run` the draft on a smaller input (a smaller size, fewer items) and see how the time grows; run a part alone
 (`draft: false`, the part in `rules`) to see which rules are slow.
 - Grounding that never ends, even on a small input, is a recursion whose numbers grow: `d(Y,D+L) :- d(X,D),
-  road(X,Y,L).` derives longer and longer distances around a cycle. Bound it (`D+L <= M`, M from the input), or
+  link(X,Y,L).` derives longer and longer distances around a cycle. Bound it (`D+L <= M`, M from the input), or
   compute the minimum another way: a template (`find_templates`), or a guess checked by constraints.
 
 A smaller ground program:
