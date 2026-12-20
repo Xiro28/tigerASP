@@ -45,7 +45,7 @@ def test_a_plan_of_three_parts_is_written_one_step_at_a_time(bench):
     said = bench.plan(PARTS, [], False, "a guess, a start, a check")
     assert "written in 3 steps, one at a time" in said and "Step 1 of 3: choose edges" in said
     assert "It defines: cycle/2." in said and "next_step" in names(bench)
-    assert '__template__("choose edges").' in said and '__output__("cycle", 2, ' in said  # the step as a template
+    assert '__template__("choose edges").' in said and '__output__(cycle, 2, ' in said  # the step as a template
     said = bench.write(CHOOSE_T)
     assert "not complete before the last step" in said and "- cycle/2: cycle(1,2). cycle(2,3). cycle(3,1)." in said
     assert bench.flat == 0  # a partial program failing the examples is no stall

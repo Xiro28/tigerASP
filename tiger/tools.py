@@ -900,7 +900,8 @@ class Workbench:
         if name not in applied:
             doubts.append(("not applied", f'the template "{name}" is defined and never applied: add '
                                           f'`__apply_template__("{name}").`'))
-        declared = {(p, int(n)) for p, n in re.findall(r'__output__\(\s*"(\w+)"\s*,\s*(\d+)', block.group(1))}
+        declared = {(p, int(n)) for p, n in  # the name a constant (dumbo-asp 0.16) or a string
+                    re.findall(r'__output__\(\s*"?(\w+)"?\s*,\s*(\d+)', block.group(1))}
         missing = [sig for sig in st["defines"]  # by name: the arity the template declares is its interface
                    if not any(d[0] == _signature_of(sig)[0] for d in declared)]
         if missing:
@@ -2047,13 +2048,13 @@ def _step_skeleton(st: dict) -> str:
     outputs = []
     for sig in st["defines"]:
         pred, arity = _signature_of(sig)
-        outputs.append(f'    __output__("{pred}", {arity if arity is not None else "N"}, "what it holds").')
+        outputs.append(f'    __output__({pred}, {arity if arity is not None else "N"}, "what it holds").')
     doc = " ".join(str(st["does"]).replace('"', "'").split())
     return ("Write the step as a template of the program, with its interface, and apply it right after:\n"
             f'__template__("{name}").\n'
             f'    __doc__("{doc}").\n'
-            '    __input__("p", N, "what it reads: an input of the problem, or what an earlier step defines").\n'
-            + "\n".join(outputs or ['    __output__("q", N, "what it defines").']) + "\n"
+            '    __input__(p, N, "what it reads: an input of the problem, or what an earlier step defines").\n'
+            + "\n".join(outputs or ['    __output__(q, N, "what it defines").']) + "\n"
             "    % its rules; helpers only this step uses start with __\n"
             "__end__.\n"
             f'__apply_template__("{name}").\n'

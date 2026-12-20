@@ -195,7 +195,12 @@ HIDDEN_TOPICS = ("utilities",)  # dumbo-asp's topics hidden in every tree: one r
 
 @functools.cache
 def hidden_by_default() -> tuple[str, ...]:
-    return tuple(sorted({n for e in Template.catalogue_entries() if e.topic in HIDDEN_TOPICS for n in (e.name, *e.templates)}))
+    """The templates hidden in every tree: the topics of HIDDEN_TOPICS, and those that need an external theory
+    (clingo-dl, clingcon, clingo-lpx: tiger's solver runs plain clingo, and their values are no atoms of an answer
+    set, so no output of a node could come from them)."""
+    return tuple(sorted({n for e in Template.catalogue_entries()
+                         if e.topic in HIDDEN_TOPICS or getattr(e, "theories", ())
+                         for n in (e.name, *e.templates)}))
 
 
 def hidden_patterns(node: Node) -> list[str]:
