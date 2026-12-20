@@ -270,3 +270,18 @@ def test_the_same_error_after_changes_is_pointed_at_and_ends_the_round(tmp_path)
     assert "<system-reminder>" not in said[SAME_ERRORS - 2]
     assert f"The same error, {SAME_ERRORS} changes in a row" in said[SAME_ERRORS - 1]
     assert "The round ends: the same error after 6 changes in a row" in said[-1] and bench.ended == "round"
+
+
+def test_a_program_never_reads_files(tmp_path):
+    from tiger import asp
+    secret = tmp_path / "secret.lp"
+    secret.write_text("secret(42).\n")
+    result = asp.solve(f'#include "{secret}".\na.', 1, 10)
+    assert result.status == "ERROR" and "#include" in " ".join(result.messages)
+    bench = Workbench(guess(tmp_path))
+    said = bench.call("write", {"program": f'#include "{secret}".\n'})
+    assert said.startswith("Not made: #include") and "secret" not in bench.draft
+    said = bench.call("run", {"rules": "#script (python)\ndef f(): return 1\n#end."})
+    assert said.startswith("Not made")
+    assert not bench.call("plan", {"parts": [{"name": "a", "does": "no #include here", "defines": [],
+                                              "template": "none"}]}).startswith("Not made")

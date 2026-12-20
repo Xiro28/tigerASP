@@ -113,11 +113,28 @@ FOUND = "found"  # what the child sends with each answer set of a program that o
 # one found so far is not lost (a judge accepts an answer set that is not proven optimal)
 
 
+OUTSIDE = re.compile(r'#\s*(?:include\s*[<"]|script\s*\()')  # what reads files or runs code: clingo would
+# read any file of the machine (the judge's instances, a problem's official solutions) by an absolute path
+OUTSIDE_SAID = ("#include and #script are not allowed: a program has its own rules and the facts tiger gives it, "
+                "nothing read from files or computed by scripts")
+
+
+def outside(text: str) -> bool:
+    """Whether text has an #include or a #script directive."""
+    return bool(OUTSIDE.search(text))
+
+
+def _add(ctl: clingo.Control, program: str) -> None:
+    if outside(program):
+        raise RuntimeError(OUTSIDE_SAID)
+    ctl.add("base", [], program)
+
+
 def _child(program: str, options: list[str], conn) -> None:
     messages: list[str] = []
     try:
         ctl = clingo.Control(options, logger=lambda code, text: messages.append(text.strip()))
-        ctl.add("base", [], program)
+        _add(ctl, program)
         start = time.monotonic()
         ctl.ground([("base", [])])
         conn.send((GROUNDED, time.monotonic() - start))  # a timeout then says which of the two did not end
@@ -175,7 +192,7 @@ def _profile_child(program: str, conn) -> None:
         ctl = clingo.Control(logger=lambda code, text: None)
         counting = _Counting(conn)
         ctl.register_observer(counting)
-        ctl.add("base", [], program)
+        _add(ctl, program)
         ctl.ground([("base", [])])
         named, atoms = {}, {}
         for a in ctl.symbolic_atoms:
@@ -438,7 +455,7 @@ def _no_main():
 def _effort_child(program: str, options: list[str], conn) -> None:
     try:
         ctl = clingo.Control(options, logger=lambda code, text: None)
-        ctl.add("base", [], program)
+        _add(ctl, program)
         ctl.ground([("base", [])])
         ctl.solve()
         solvers = ctl.statistics["solving"]["solvers"]
@@ -507,7 +524,7 @@ def parse_atoms(text: str) -> list[str]:
     messages: list[str] = []
     ctl = clingo.Control(logger=lambda code, msg: messages.append(msg.strip()))
     try:
-        ctl.add("base", [], text)
+        _add(ctl, text)
         ctl.ground([("base", [])])
     except RuntimeError:
         raise ValueError("not a set of facts: " + " ".join(messages)) from None

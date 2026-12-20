@@ -660,6 +660,11 @@ class Workbench:
         arguments = {k: v for k, v in (arguments or {}).items() if not k.startswith("_")}
         if self.on_call:
             self.on_call(name, arguments)
+        if any(asp.outside(text) for text in _texts(arguments)):  # files out of the node's reach stay so
+            text = f"Not made: {asp.OUTSIDE_SAID}. Write the rules and the facts themselves."
+            if self.on_result:
+                self.on_result(name, text)
+            return text
         key = ((name, yaml.safe_dump(arguments, sort_keys=True)) if name in READING
                else ("unchanged", uncommented(self.draft)) if self._unchanged(name, arguments) else ())
         if key and key == self.last_call:
@@ -2225,3 +2230,14 @@ def run_program(node: Node, program: str, given: str, show: list[str] | None = N
             else f"{count} answer set{'s' if count != 1 else ''} (all of them)" if count > 1
             else "1 answer set")
     return head + ":\n" + "\n".join(shown) + note
+
+
+def _texts(value) -> list[str]:
+    """Every string in a tool's arguments, nested ones included."""
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, dict):
+        return [t for v in value.values() for t in _texts(v)]
+    if isinstance(value, (list, tuple)):
+        return [t for v in value for t in _texts(v)]
+    return []
