@@ -42,8 +42,8 @@ PASSING = re.compile(r"\b(?:(\d+) of (\d+)|All (\d+)) examples pass")  # in a re
 OUTCOME_COLOUR = {"done": "green", "ask": "yellow", "waiting": "yellow"}  # any other end: red
 TITLE_CHARS = 110  # of a call's line
 STATE_COLOUR = {"working": "cyan", "good": "green", "bad": "red", "warned": "yellow", "plain": "white"}
-HELP = ("click a call, a thought or a session to open or fold it · e open all · c fold all · "
-        "ctrl+c stop · q leave (when it ended) · ? this help")
+HELP = ("click a call, a thought or a session to open or fold it · drag to select, ctrl+c to copy · e open all · "
+        "c fold all · ctrl+c stop (nothing selected) · q leave (when it ended) · ? this help")
 
 
 def _style(line: str) -> str:
@@ -109,6 +109,26 @@ def _after(*parts) -> Padding:
     return Padding(Group(*parts), (0, 0, 0, 2))
 
 
+RENDER_WIDTH = 240  # the width a block's content is laid out at, as text: lines longer than the screen wrap
+
+
+def as_text(renderable) -> Text:
+    """A renderable (code, a diff, padding) as one Text with its colours: Textual selects text only (a drag of the
+    mouse, then ctrl+c to copy)."""
+    console = Console(width=RENDER_WIDTH, color_system="truecolor", file=io.StringIO(), legacy_windows=False)
+    shown = Text()
+    for line in console.render_lines(renderable, console.options, pad=False):
+        row = Text()
+        for segment in line:
+            if not segment.control:
+                row.append(segment.text, segment.style)
+        row.rstrip()
+        shown.append_text(row)
+        shown.append("\n")
+    shown.rstrip()
+    return shown
+
+
 class Item(Static):
     """A line that opens on a click: a call (its short form shown under it, the whole when open) or a thought (only
     its line, the reasoning when open)."""
@@ -117,9 +137,9 @@ class Item(Static):
         self.title, self.short, self.whole, self.opened = title, short, whole, opened
         super().__init__(self.content(), classes=("item " + classes).strip())  # built in the session's thread
 
-    def content(self):
+    def content(self) -> Text:
         shown = self.whole if self.opened and self.whole is not None else self.short
-        return Group(self.title, shown) if shown is not None else self.title
+        return as_text(Group(self.title, shown)) if shown is not None else self.title
 
     def refresh_content(self) -> None:
         self.update(self.content())
@@ -145,6 +165,8 @@ class Item(Static):
         self.refresh_content()
 
     def on_click(self) -> None:
+        if self.screen.selections:  # the end of a drag that selected text: not a click to open
+            return
         self.collapsed = not self.collapsed
 
 
@@ -342,6 +364,11 @@ class TigerApp(App):
         header.set_class(self.finished and not (self.ended_ok and self.error is None), "failed")
 
     def action_stop(self) -> None:
+        if selected := self.screen.get_selected_text():  # text selected with the mouse: ctrl+c copies it
+            self.copy_to_clipboard(selected)
+            self.screen.clear_selection()
+            self.notify(f"copied {_n(len(selected.splitlines()) or 1, 'line')}", timeout=2)
+            return
         if self.finished or self.thread is None:
             self.exit()
             return

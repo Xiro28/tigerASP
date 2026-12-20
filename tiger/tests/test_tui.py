@@ -278,3 +278,32 @@ def test_the_thinking_streams_in_its_block_and_folds_at_the_answer():
     live, done = asyncio.run(look())
     assert len(live) == 1 and "thinking…" in live[0][0] and "then the walls" in live[0][0] and not live[0][1]
     assert len(done) == 1 and "thought for 3s" in done[0][0] and "the walls" not in done[0][0] and done[0][1]
+
+
+def test_selected_text_is_copied_not_a_stop():
+    import threading
+    gate = threading.Event()
+
+    def work(display):
+        display.session(ROOT, 0, "c.yaml")
+        display.call("edit", {"old_text": "a(1).", "new_text": "a(2)."})
+        display.result("edit", "Edited. All 2 examples pass.")
+        gate.wait(5)
+        display.end(SimpleNamespace(ended="done", turns=1, reason=""))
+
+    async def select_and_copy():
+        app = TigerApp(work)
+        copied = []
+        app.copy_to_clipboard = copied.append
+        async with app.run_test() as pilot:
+            await pilot.pause(0.4)
+            app.screen.text_select_all()  # as a drag of the mouse selects some
+            await pilot.pause(0.1)
+            await pilot.press("ctrl+c")
+            await pilot.pause(0.1)
+            stopping = app.stopping
+            gate.set()
+        return copied, stopping
+
+    copied, stopping = asyncio.run(select_and_copy())
+    assert copied and "+ a(2)." in copied[0] and "Edited. All 2 examples pass." in copied[0] and stopping == 0
