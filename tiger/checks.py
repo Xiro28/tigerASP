@@ -26,6 +26,7 @@ rejected one may be an answer set that is not optimal, models/all/brave/cautious
 
 import os
 import re
+import time
 import shlex
 import subprocess
 import sys
@@ -81,6 +82,7 @@ class Outcome:
     reason: str = ""  # the first problem, in a line
     details: list[str] = field(default_factory=list)  # every problem, with what was found
     debug: list[str] = field(default_factory=list)  # the debug messages of its answer set (tiger/debug.py)
+    seconds: float = 0.0  # how long its check took (every clingo call of it)
 
     @property
     def ok(self) -> bool:
@@ -594,7 +596,9 @@ def check_all(node: Node, timeout: float | None = None, code: str | None = None,
         timeout = min(timeout or ENDLESS_TIMEOUT, ENDLESS_TIMEOUT)
     def one(e: Example) -> Outcome:
         tell("start", e.name)
+        began = time.monotonic()
         outcome = check(node, e, program, timeout)
+        outcome.seconds = time.monotonic() - began
         tell("done", e.name, outcome)
         return outcome
 
@@ -609,11 +613,55 @@ def check_all(node: Node, timeout: float | None = None, code: str | None = None,
         given = next(e for e in examples if e.name == slow.example)
         tell("profile", slow.example)
         seconds = min(asp.PROFILE_SECONDS, timeout or spec_of(given).timeout or asp.PROFILE_SECONDS)
-        slow.details += asp.profile(program + "\n" + given.input.read_text() + "\n", seconds).lines()
+        slow.details += asp.profile(program + "\n" + given.input.read_text() + "\n", seconds, code).lines()
+    elif not holdout and not endless:
+        _warn_slow(examples, outcomes, program, timeout, tell, code)
     if not holdout and not endless:  # the test blocks written in the solution, dumbo-asp's: checks too
         from tiger import testblocks
         outcomes += testblocks.run_written(node, code, timeout)
     return outcomes
+
+
+SLOW_SHARE = 0.25  # a passing example whose check takes this share of its time limit is a warning
+BLOWUP = 50  # ground rules per atom of a head predicate: the rules deriving it join values independent of each other
+BLOWUP_RULES = 100_000  # ... when they are this many at least
+SLOW = "slow:"  # the start of the warning, a detail of the passing example
+
+
+def _warn_slow(examples: list[Example], outcomes: list[Outcome], program: str, timeout: float | None, tell,
+               code: str = "") -> None:
+    """A passing example near its time limit: the instances a program is scored on can be larger, and time out
+    there. The slowest such example gets a warning: its grounding profile when some predicate has far more ground
+    rules than atoms, else the time alone (the search)."""
+    passed = [o for o in outcomes if o.ok and o.seconds > 0]
+    slowest = max(passed, key=lambda o: o.seconds, default=None)
+    if slowest is None:
+        return
+    given = next(e for e in examples if e.name == slowest.example)
+    limit = timeout or spec_of(given).timeout
+    if slowest.seconds < SLOW_SHARE * limit:
+        return
+    tell("profile", slowest.example)
+    found = asp.profile(program + "\n" + given.input.read_text() + "\n", min(asp.PROFILE_SECONDS, limit), code)
+    took = f"{SLOW} it passes, but its check took {slowest.seconds:.0f}s against a limit of {limit:g}s per clingo call"
+    if heavy := found.heavy(BLOWUP, BLOWUP_RULES):
+        slowest.details.append(
+            f"{took}, and its grounding blows up: {heavy}. The instances the program is scored on can be larger, "
+            f"and would time out: rewrite the rules that derive these predicates (a helper on fewer variables, a "
+            f"tighter domain, another representation) while the examples keep passing; the skill grounding")
+    elif found.ended and found.seconds >= slowest.seconds / 2:  # most of it grounding, with nothing far above
+        heads = found.lines()[0].split("; the most: ", 1)[-1].split(". A predicate with", 1)[0]
+        slowest.details.append(
+            f"{took} ({found.seconds:.1f}s of it grounding): the grounding is slow; the most: {heads}. The instances "
+            f"the program is scored on can be larger, and would time out: ground less (tighter domains, fewer "
+            f"variables in the rules above, another representation) while the examples keep passing; the skill "
+            f"grounding")
+    else:
+        slowest.details.append(
+            f"{took} ({found.seconds:.1f}s of it grounding): the search is slow. The instances the program is scored "
+            f"on can be larger, and would time out: prune the search (redundant constraints that cut the guesses "
+            f"early, symmetry breaking, tighter bounds) while the examples keep passing; the skills grounding and "
+            f"optimization")
 
 
 ENDLESS_TIMEOUT = 3.0  # seconds per example, for a program with a recursion whose numbers grow without bound

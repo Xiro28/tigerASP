@@ -25,3 +25,6 @@ Templates first (dumbo-asp, optimization): `@dumbo/minimize selected`, `@dumbo/m
   bound and often proves an optimum at once where the default (branch and bound, `bb`) goes on improving, mostly with
   several levels or many weak constraints. Keep it only if `run` is faster with it. Such lines take clingo's search
   options only (`--opt-strategy`, `--configuration`, `--heuristic`, ...); they never change the answer sets.
+- The weak constraints count guessed atoms (the skill choices: guess what the answer is made of). A cost on atoms
+  derived from another guess leaves the solver little to work on: core-guided
+  optimization finds its cores on the guessed atoms.

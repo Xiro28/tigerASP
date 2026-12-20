@@ -24,3 +24,7 @@ wrong, and everything else is derived.
 - Values given in advance: `:- given(I,V), not pick(I,V).`, or `pick(I,V) :- given(I,V).` before a choice with an
   upper bound, which then leaves no room for another value.
 - Guess as little as possible: whatever follows from the guess (a total, a flag, a neighbour's value) is a rule.
+- Guess what the answer is made of: the output predicates, and the atoms the cost counts. Derive the rest from
+  them by rules (what they enclose, what they reach, a total). A guess of something else, with the answer derived
+  from it, puts rules between the search and the answer: propagation and core-guided optimization (`usc`) work best
+  on the guessed atoms themselves.

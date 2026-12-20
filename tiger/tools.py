@@ -512,6 +512,8 @@ class Workbench:
     written: list = field(default_factory=list)  # the names of the examples written
     ran: list = field(default_factory=list)  # the inputs (facts) the session ran, the latest last
     apart_refused: bool = False  # done refused once for an input that tells an untested constraint apart
+    slow: str = ""  # the last check's warning of a passing example near its time limit (checks.SLOW)
+    slow_refused: bool = False  # done refused once for it
     compared: set = field(default_factory=set)  # (program, encoding, generator) done was refused for: once each
     compare_asked: bool = False  # done asked once for a comparison, with none kept
     runs: int = 0  # run calls since the draft or the examples last changed: a loop when they pile up
@@ -726,6 +728,7 @@ class Workbench:
             return ("No examples yet: nothing tests the draft. Write examples from the text first (add_examples), "
                     "then change the draft until they pass.")
         outcomes = checks.check_all(self.node, code=self.draft)
+        self.slow = next((d for o in outcomes for d in o.details if d.startswith(checks.SLOW)), "")
         errors = run_errors(self.node, self.draft, outcomes)
         if errors:  # a mistake to fix, not a sign that the approach is wrong: the count of flat changes waits
             text = "It does not run:\n" + "\n".join(f"- {e}" for e in errors)
@@ -1681,6 +1684,10 @@ class Workbench:
             return ("Not done: no example tests these constraints, and an input you ran tells each apart:\n"
                     + self._told_apart_text(pairs) + "\nAdd it as an example (add_examples, sat: false) if the text "
                     "rejects it; if the text accepts it, the constraint is wrong: remove it. Then call done again.")
+        if tree.solved(node) and self.task == "solve" and self.slow and not self.slow_refused:
+            self.slow_refused = True  # once: the instances scored may be no larger than the examples
+            return (f"Not done: the solution is too slow for larger instances. {self.slow[len(checks.SLOW):].strip()}"
+                    f"\nCall done again to finish with it as it is.")
         if tree.solved(node) and self.task == "solve" and (refused := self._not_compared() or self._reviewed()):
             return refused
         if tree.solved(node):
@@ -1956,7 +1963,7 @@ def run_program(node: Node, program: str, given: str, show: list[str] | None = N
     if result.status in ("ERROR", "TIMEOUT"):
         error = f"{result.status.lower()}: {result.error}"
         if result.status == "TIMEOUT" and not lint.unbounded_recursion(program):  # else lint says why already
-            error = "\n".join([error, *asp.profile(expanded + "\n" + facts + "\n", RUN_TIMEOUT).lines()])
+            error = "\n".join([error, *asp.profile(expanded + "\n" + facts + "\n", RUN_TIMEOUT, program).lines()])
         if result.status == "ERROR":
             explained = checks.error_lines(result.error, program, expanded + "\n" + facts)  # clingo ran both
             error = ("error:\n" + "\n".join(f"- {e}" if e.startswith("line ") else e for e in explained)

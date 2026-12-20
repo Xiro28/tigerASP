@@ -46,6 +46,13 @@ def turns_from_env() -> int:
     return int(value) if value.isdigit() and int(value) > 0 else TURNS
 
 
+def timeouts_only(node: Node) -> list[checks.Outcome]:
+    """The failing examples of the best attempt, when it fails only by timeouts (else [])."""
+    best = attempts.best(node)
+    failing = [o for o in best.outcomes if not o.ok and o.status != checks.SKIP] if best is not None else []
+    return failing if failing and all(o.status == checks.TIMEOUT for o in failing) else []
+
+
 def rounds_from_env() -> int:
     value = os.environ.get("TIGER_ROUNDS", "").strip()
     return max(int(value), 1) if value.isdigit() else ROUNDS
@@ -489,7 +496,11 @@ class Session:
         bench = self.workbench(node, level, task, name, resumed, run_child=child_session, on_result=told)
         start = ""
         if task == "solve" and not resumed and listen is None:  # a new round: from the best attempt
-            if bench.unsubmitted and node.solution is not None:
+            slow = timeouts_only(node) if round_ > 1 else []
+            if slow:  # the last round changed a program that is too slow, and none of it helped: another encoding
+                bench._set_draft("")
+                bench.plan_first, bench.planned = plan_from_env(), False  # a new plan before the new draft
+            elif bench.unsubmitted and node.solution is not None:
                 bench._set_draft(node.solution)
                 start = ("A new round, with a fresh context: the draft is the best attempt so far (the solution); "
                          "the last round's draft did no better and is set aside.")
@@ -498,6 +509,15 @@ class Session:
                 twice = bench._twice_unsplit()
                 start = "\n".join(x for x in (start, previous, summary) if x) + (
                     "" if round_ == 1 else
+                    ("\nThe last round changed a program that is too slow, and no change helped: the best attempt "
+                     "fails only by timeouts (" + ", ".join(o.example for o in slow) + "). This round starts from an "
+                     "empty draft: write the program again with another encoding, not a variation of the best "
+                     "attempt. Revise the plan first (plan): another representation of what grows (fewer variables "
+                     "in the atoms the profile names, another guess, the counts derived another way). `run` the "
+                     "first rules on the slowest example as soon as they are written, before the rest. The best "
+                     "attempt stays the solution until a draft passes more examples." + "".join(
+                         f"\nIts grounding on {o.example}: {d}" for o in slow[:1] for d in o.details
+                         if d.startswith("grounding profile"))) if slow else
                     ("\nThe last round stalled on one program. Your plan named logic this node needs more than "
                      "once: " + "; ".join(twice) + ". Split it now (decompose): that logic one subproblem, in "
                      "predicates of its own, tested alone on small examples of its own, applied once per use; the "

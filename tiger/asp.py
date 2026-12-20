@@ -4,6 +4,7 @@ import contextlib
 import multiprocessing
 import os
 import re
+import subprocess
 import sys
 import threading
 import time
@@ -136,6 +137,9 @@ def _child(program: str, options: list[str], conn) -> None:
 
 
 PROFILE_SECONDS = 20.0  # at most, for the profile of a grounding (after a timeout)
+TEXT_SECONDS = 10.0  # of clingo --text, to name what grows in a grounding that does not end
+UNNAMED = "(an aggregate or a choice)"  # a literal of clingo's own, with no atom
+LINES_SHOWN = 3  # rules of the program shown for a heavy predicate
 PROGRESS = "progress"  # what the profiling child sends now and then: the ground rules so far
 SHOWN_PREDICATES = 5
 
@@ -145,22 +149,25 @@ class _Counting:
 
     def __init__(self, conn):
         self.conn, self.rules, self.constraints, self.heads = conn, 0, 0, {}
+        self.firsts: dict[int, int] = {}  # constraints by the first literal of their body
         self.start = time.monotonic()
 
-    def _one(self, head) -> None:
+    def _one(self, head, body) -> None:
         self.rules += 1
         if not head:
             self.constraints += 1
+            first = abs(body[0]) if body else 0
+            self.firsts[first] = self.firsts.get(first, 0) + 1
         for h in set(head):
             self.heads[h] = self.heads.get(h, 0) + 1
         if self.rules % 100000 == 0:
             self.conn.send((PROGRESS, self.rules, self.constraints, time.monotonic() - self.start))
 
     def rule(self, choice, head, body) -> None:
-        self._one(head)
+        self._one(head, body)
 
     def weight_rule(self, choice, head, lower_bound, body) -> None:
-        self._one(head)
+        self._one(head, [lit for lit, _ in body])
 
 
 def _profile_child(program: str, conn) -> None:
@@ -177,7 +184,10 @@ def _profile_child(program: str, conn) -> None:
             atoms[p] = atoms.get(p, 0) + 1
         by_head: dict[str, int] = {}
         for literal, n in counting.heads.items():
-            p = named.get(literal, "(aggregates and choices, tiger's names)")
+            p = named.get(literal, UNNAMED)
+            by_head[p] = by_head.get(p, 0) + n
+        for literal, n in counting.firsts.items():  # constraints, as ":- p/2" by the first atom of their body
+            p = ":- " + named[literal] if literal in named else ":- " + UNNAMED
             by_head[p] = by_head.get(p, 0) + n
         conn.send(Profile(True, time.monotonic() - counting.start, counting.rules, counting.constraints,
                           sorted(by_head.items(), key=lambda x: -x[1]), sorted(atoms.items(), key=lambda x: -x[1])))
@@ -187,39 +197,175 @@ def _profile_child(program: str, conn) -> None:
         conn.close()
 
 
+def _first_atom(text: str, start: int = 0) -> str:
+    """The predicate (name/arity) of the first atom in text from start, skipping `not`, aggregates' functions and
+    numbers; '' when there is none."""
+    i = start
+    while (m := _NAME.search(text, i)) is not None:
+        name, i = m.group(1), m.end()
+        if name in ("not",) or (m.start() > 0 and text[m.start() - 1] == "#"):
+            continue
+        if i < len(text) and text[i] == "(":
+            depth, arity, j = 0, 1, i
+            while j < len(text):
+                ch = text[j]
+                depth += ch in "(["
+                depth -= ch in ")]"
+                if ch == "," and depth == 1:
+                    arity += 1
+                if depth == 0:
+                    break
+                j += 1
+            return f"{name}/{arity}"
+        return f"{name}/0"
+    return ""
+
+
+_NAME = re.compile(r"(?<![\w'\"])(-?_*[a-z][\w']*)")
+
+
+def _text_counts(program: str, seconds: float) -> tuple[list, int, int]:
+    """The ground rules clingo --text writes for program within seconds (it is stopped then), by the predicate of
+    their head, a constraint as ":- p/n" by the first atom of its body: what grows, also in a grounding that does
+    not end. Also the rules and the constraints counted."""
+    process = subprocess.Popen([sys.executable, "-m", "clingo", "--text", "-"], stdin=subprocess.PIPE,
+                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    counts: dict[str, int] = {}
+    totals = [0, 0]
+
+    def read() -> None:
+        for line in process.stdout:
+            if line.startswith(":~") or line.startswith("#"):
+                continue
+            totals[0] += 1
+            if line.startswith(":-"):
+                totals[1] += 1
+                key = ":- " + (_first_atom(line, 2) or UNNAMED)
+            else:
+                key = _first_atom(line) or UNNAMED
+            counts[key] = counts.get(key, 0) + 1
+
+    reader = threading.Thread(target=read, daemon=True)
+    reader.start()
+    try:
+        process.stdin.write(program)
+        process.stdin.close()
+    except BrokenPipeError:
+        pass
+    reader.join(seconds)
+    process.kill()
+    process.wait()
+    reader.join(1)
+    return sorted(counts.items(), key=lambda x: -x[1]), totals[0], totals[1]
+
+
+def rule_lines(code: str, key: str) -> list[tuple[int, str]]:
+    """The rules of code (line, text) behind a key of the profile: those with the predicate in their head, or for
+    ":- p/n" the constraints with it in their body."""
+    from clingo import ast
+    constraint, wanted = key.startswith(":- "), key.removeprefix(":- ")
+    found: list[tuple[int, str]] = []
+
+    def predicates(node) -> set[str]:
+        seen: set[str] = set()
+
+        class Visit(ast.Transformer):
+            def visit_SymbolicAtom(self, atom):
+                term = atom.symbol
+                if term.ast_type == ast.ASTType.Function:
+                    seen.add(f"{term.name}/{len(term.arguments)}")
+                elif term.ast_type == ast.ASTType.SymbolicTerm and term.symbol.type == clingo.SymbolType.Function:
+                    seen.add(f"{term.symbol.name}/{len(term.symbol.arguments)}")
+                return atom
+
+        for n in node if isinstance(node, (list, tuple)) else [node]:
+            Visit()(n)
+        return seen
+
+    def visit(statement) -> None:
+        if statement.ast_type != ast.ASTType.Rule:
+            return
+        head = statement.head
+        is_constraint = (head.ast_type == ast.ASTType.Literal and head.atom.ast_type == ast.ASTType.BooleanConstant
+                         and not head.atom.value)
+        if constraint and is_constraint and wanted in predicates(list(statement.body)):
+            found.append((statement.location.begin.line, " ".join(str(statement).split())))
+        elif not constraint and not is_constraint and wanted in predicates(head):
+            found.append((statement.location.begin.line, " ".join(str(statement).split())))
+
+    try:
+        ast.parse_string(code, visit)
+    except RuntimeError:
+        return []
+    return found
+
+
+def _count(n: int) -> str:
+    return f"{n / 1e6:.1f}M" if n >= 1e6 else f"{n / 1e3:.0f}k" if n >= 1e4 else str(n)
+
+
 @dataclass
 class Profile:
     ended: bool  # grounding ended within the time given
     seconds: float
     rules: int  # ground rules (so far, when it did not end)
     constraints: int
-    by_head: list = field(default_factory=list)  # (predicate, ground rules with it in the head), most first
+    by_head: list = field(default_factory=list)  # (predicate, ground rules with it in the head; ":- p/n" for the
+    # constraints whose body starts with it), most first; when the grounding did not end, from clingo --text
     atoms: list = field(default_factory=list)  # (predicate, ground atoms), most first
     error: str = ""
+    code: str = ""  # the program as the model wrote it: the rules behind each predicate, with their lines
+
+    def _described(self, key: str, n: int) -> str:
+        atoms = dict(self.atoms)
+        what = (f"constraints on {key[3:]} {_count(n)}" if key.startswith(":- ") else
+                f"{key} {_count(n)} rules" + (f" for {_count(atoms[key])} atoms" if key in atoms else ""))
+        if key.removeprefix(":- ").startswith("__"):
+            return what + " (a template's own)"
+        found = rule_lines(self.code, key) if self.code else []
+        shown = "; ".join(f"line {line}: `{text if len(text) <= 100 else text[:97] + '...'}`"
+                          for line, text in found[:LINES_SHOWN])
+        return what + (f" ({shown}{'; ...' if len(found) > LINES_SHOWN else ''})" if shown else "")
+
+    def heavy(self, ratio: float, least: int) -> str:
+        """The head predicates with at least least ground rules, and ratio times more rules than atoms, as text
+        (`p/3 1.2M rules for 800 atoms (line 4: ...)`); '' when none is, or the grounding did not end."""
+        if self.error or not self.ended:
+            return ""
+        atoms = dict(self.atoms)
+        return ", ".join(self._described(p, n) for p, n in self.by_head
+                         if n >= least and atoms.get(p) and n >= ratio * atoms[p])
 
     def lines(self) -> list[str]:
         """What the profile says, for the model."""
         if self.error:
             return []
-        count = lambda n: f"{n / 1e6:.1f}M" if n >= 1e6 else f"{n / 1e3:.0f}k" if n >= 1e4 else str(n)
+        heads = ", ".join(self._described(p, n) for p, n in self.by_head[:SHOWN_PREDICATES])
         if not self.ended:
-            return [f"grounding profile: {count(self.rules)} ground rules ({count(self.constraints)} constraints) "
+            return [f"grounding profile: {_count(self.rules)} ground rules ({_count(self.constraints)} constraints) "
                     f"after {self.seconds:.0f}s and growing: the program grounds too much (a domain larger than "
-                    f"needed, a rule that joins values independent of each other); `run` it on a smaller input "
-                    f"to see which predicates grow, and the skill grounding"]
-        atoms = dict(self.atoms)
-        heads = ", ".join(f"{p} {count(n)} rules" + (f" for {count(atoms[p])} atoms" if p in atoms else "")
-                          for p, n in self.by_head[:SHOWN_PREDICATES])
-        return [f"grounding profile: {count(self.rules)} ground rules in {self.seconds:.0f}s "
-                f"({count(self.constraints)} constraints); the most by head: {heads}. A predicate with many more "
+                    f"needed, a rule that joins values independent of each other)"
+                    + (f"; grounded again for {TEXT_SECONDS:g}s and counted, the most: {heads}" if heads else "")
+                    + ". Rewrite those rules first; `run` on a smaller input shows how they grow; the skill grounding"]
+        return [f"grounding profile: {_count(self.rules)} ground rules in {self.seconds:.0f}s "
+                f"({_count(self.constraints)} constraints); the most: {heads}. A predicate with many more "
                 f"rules than atoms is derived by rules that join values independent of each other (both ends of "
                 f"a relation, every count, every index): split such a rule through a helper on fewer variables, or "
                 f"bound its domains; the skill grounding"]
 
 
-def profile(program: str, seconds: float = PROFILE_SECONDS) -> Profile:
-    """Where the grounding of program goes: its ground rules per head predicate, within seconds (the totals so far,
-    when it does not end)."""
+def profile(program: str, seconds: float = PROFILE_SECONDS, code: str = "") -> Profile:
+    """Where the grounding of program goes: its ground rules per head predicate, within seconds; when it does not
+    end, the totals so far, and what grows by TEXT_SECONDS of clingo --text. code: the program as the model wrote it
+    (before its templates are expanded), for the lines of the rules behind each predicate."""
+    found = _profile(program, seconds)
+    found.code = code
+    if not found.ended and not found.error:
+        found.by_head = _text_counts(program, TEXT_SECONDS)[0]
+    return found
+
+
+def _profile(program: str, seconds: float) -> Profile:
     receive, send = _CONTEXT.Pipe(duplex=False)
     child = _CONTEXT.Process(target=_profile_child, args=(program, send), daemon=True)
     with _STARTING, _no_main():
