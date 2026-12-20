@@ -3,13 +3,14 @@
 Every message of the LLM is one JSON object (the classes below): a tool call or the answer, each with next_step,
 the step the model wants next. The steps of the encoding, always written directly:
     ANALYZE    read the folder, commands only; then PLAN
-    PLAN       the plan (notes/direct.md), which may name templates found with search_templates; never back to ANALYZE
-    WRITE      write the code
+    PLAN       the plan, a spec (core/spec.py, notes/direct.md): predicates and atomic requirements, each with the piece of
+               the library that does it, when one does; never back to ANALYZE
+    WRITE      write the code, one block for each requirement of the spec
     FIX        a clingo error: not an attempt (ERROR_FIXES in a row)
     DEBUG      wrong results: an attempt
-    GROUND     the solving takes too long (or the grounding, when no portion can be taken out): an attempt
-    DECOMPOSE  the grounding takes too long: the rules that ground most are taken out as a portion, rewritten alone and
-               put back, the rest of the encoding as it is (core/decomposition.py): an attempt
+    GROUND     the grounding or the solving takes too long: an attempt
+    DECOMPOSE  a requirement the evidence points to in two failed attempts in a row (core/blame.py): written again alone,
+               going on from the conversation of ANALYZE and PLAN; its rules take the place of its block: an attempt
     DONE       right
     STOP       out of attempts: the best encoding is kept
 Tables: MOVES (what the model may name in a conversation) and AFTER_RUN (where the state machine of core/fsm.py goes
@@ -30,7 +31,7 @@ from typing import Literal, get_args
 from pydantic import BaseModel, Field, ValidationError
 
 
-from core import decomposition
+from core import blame as blaming, spec as specs
 from core.fsm import FSM, State
 from support import progress, runner
 from core.asp import directive_error, run_limited, shorten, strip_think
@@ -47,7 +48,6 @@ RESULT_CHARS = int(env("RESULT_CHARS", "6000"))  # a tool result longer than thi
 CAT_CHARS = int(env("CAT_CHARS", "20000"))  # cat gives a file whole up to this
 TOOL_GROUND = int(env("TOOL_GROUND", "30"))  # seconds of grounding of a run of the tools
 TOOL_SOLVE = int(env("TOOL_SOLVE", "30"))  # seconds of solving of a run of the tools
-DECOMPOSE = env("DECOMPOSE", "on") != "off"  # "off": a grounding that takes too long goes to GROUND (the whole encoding), not DECOMPOSE
 # Every turn may reason (at THINK), as Claude Code's adaptive thinking, as much as the model wants (no limit of tokens);
 # ANALYZE and PLAN reason in plain words: a system prompt without ASP, no clingo; PLAN searches the templates as pieces of
 # code that solve parts of problems; ASP (tools, templates, code) comes in the task of a code step. (Until 2026-12-20 this
@@ -58,10 +58,11 @@ LIBRARY = ROOT / "core" / "library" / "templates.yaml"
 SUPPLEMENTARY = env("LIBRARY_SUPPLEMENTARY", "on") != "off"  # the supplementary templates (@lib/) too ("off": dumbo-asp's only)
 WORK = ("ANALYZE", "PLAN", "WRITE", "FIX", "DEBUG", "GROUND")  # the steps a tool call can move to
 CODE = ("WRITE", "FIX", "DEBUG", "GROUND", "DECOMPOSE")  # the steps that write code
-SHARED = ("WRITE", "FIX", "DEBUG", "GROUND")  # the code steps that share one history (DECOMPOSE has its own)
+SHARED = ("WRITE", "FIX", "DEBUG", "GROUND")  # the code steps that share one history since the plan (DECOMPOSE goes on from
+# the conversation of ANALYZE and PLAN)
 
 # The steps a message may name, from the step it is in; DEBUG and GROUND only after a failed attempt; DECOMPOSE is the
-# framework's (a grounding that takes too long), and its conversation stays in it.
+# framework's (core/blame.py), and its conversation stays in it.
 MOVES = {"ANALYZE": ("ANALYZE", "PLAN"),
          "PLAN": ("PLAN",),  # its answer ends it, and never back to ANALYZE
          "DECOMPOSE": ("DECOMPOSE", "DONE"),
@@ -74,10 +75,10 @@ ACT = {"WRITE": "Write the code now, following your plan",  # what each step ask
        "FIX": "Fix the error, changing only what it needs",
        "DEBUG": "Find the rule at fault and fix it: the code must be right on every case",
        "GROUND": "Make its grounding smaller and its solving faster, and fix what is wrong: it must be right, and in time, on every case",
-       "DECOMPOSE": "Rewrite only the rules of the portion above, so that they ground far less with the same meaning"}
+       "DECOMPOSE": "Write the rules of this requirement again, alone, so that the encoding is right on every case"}
 ENCODING = {"it": "your encoding", "whole": "the whole encoding"}  # the answer of a step that writes an encoding
-PORTION = {"it": "the new rules", "whole": "only the new rules of the portion (the framework puts them in the place of "
-                                         "the old ones, the rest of the encoding as it is)"}  # the answer of DECOMPOSE
+PART = {"it": "the new rules of the requirement", "whole": "only the rules of the block of the requirement (the framework "
+                                                           "puts them in the place of the old ones, the rest of the encoding as it is)"}  # DECOMPOSE's
 LAST = 'You reached the limit of tool calls: answer now, with "tool": "answer", with what you have.'
 UNREAD = "Your message could not be read as one JSON object (it was cut): nothing ran. Write it again, shorter."
 NO_CODE = "your answer has no code"
@@ -98,9 +99,8 @@ FILES = {  # what each kind of file of the folder holds, said in the list of the
             "the library, the encoding's own rules, the instance), and the rules of the encoding that make the most "
             "ground rules, with their lines",
     "failures.json": "the failed attempts (wrong results, or errors not fixed), and what they tried",
-    "portions": "the portions of the encodings taken out because their grounding took too long (P1.json: its lines, "
-                "its code, what it reads and defines, the rules that ground most)",
-    "notes": "your plan (direct.md), in sections: what the later steps on the code start from",
+    "notes": "your plan (direct.md, and spec.json as the framework read it): what the later steps on the code start from",
+    "parts": "the requirements written again alone (R3.lp: the rules of its block)",
 }
 INSTANCE = "the name of an instance (e.g. c1 for instances/c1.lp), or empty for none"
 
@@ -132,7 +132,7 @@ class Grep(Call):
 
 class Echo(Call):
     """Write a file in the folder (created or replaced): notes, facts to try. Never problem.md, instances/ or a file of
-    the framework (encodings/, runs/, portions/, failures.json)."""
+    the framework (encodings/, runs/, failures.json)."""
     tool: Literal["echo"]
     path: str = Field(description="its path in the folder")
     text: str = Field(description="the whole content")
@@ -161,13 +161,23 @@ class Answer(Call):
 
 
 class Planned(Answer):
-    """Your answer, which ends the step: the plan."""
-    plan: str = Field(description="your plan, in the sections the task asks for")
+    """Your answer, which ends the step: the plan, as a spec of the code."""
+    predicates: list[specs.Predicate] = Field(description="every predicate of the code: the inputs as the instances give "
+                                                          "them, the output the problem asks for, and those the code needs")
+    requirements: list[specs.Requirement] = Field(description="the problem as atomic requirements, one thing each")
+    notes: str = Field(description="how the solution is represented and bounded, and how the code will be checked")
 
 
 class Code(Answer):
     """Your answer, which ends the step: the code."""
     strategy: str = Field(description="what the code does, in one line")
+    code: str = Field(description="the whole code, as clingo reads it (without ``` marks)")
+
+
+class Debugged(Answer):
+    """Your answer, which ends the step: the requirement at fault and the code that fixes it."""
+    strategy: str = Field(description="what the code does, in one line")
+    requirement: str = Field(description="the requirement of your plan (R1, R2, ...) whose rules were wrong: the one this code fixes")
     code: str = Field(description="the whole code, as clingo reads it (without ``` marks)")
 
 
@@ -269,15 +279,17 @@ def listed(classes: list[type[Call]]) -> str:
 
 @dataclass
 class Agent:
-    """The agent on one folder: its LLM, the clingo errors in a row, the history of its code steps, the portions taken
-    out of its encodings."""
+    """The agent on one folder: its LLM, the clingo errors in a row, the history of its code steps, and the conversation
+    of ANALYZE and PLAN that wrote the plan."""
 
     folder: Folder
     llm: LLM
     errors: dict = field(default_factory=dict)
     since: dict = field(default_factory=dict)  # the failures before the last plan (not shown)
     histories: dict = field(default_factory=dict)  # the history the code steps share since the plan
-    portions: dict = field(default_factory=dict)  # encoding -> the portion taken out of it (None: none can be)
+    planning: dict = field(default_factory=dict)  # the conversation of ANALYZE and PLAN up to the plan (DECOMPOSE goes on from it)
+    start: dict = field(default_factory=dict)  # the last encoding before the plan
+    parts: dict = field(default_factory=dict)  # the requirement DECOMPOSE writes again
 
     @cached_property
     def hidden(self) -> list[str]:
@@ -355,22 +367,22 @@ class Agent:
         return end, last
 
     def encoded(self, where: str, state: str) -> tuple[int | None, dict | None, str]:
-        """One step on an encoding: the conversation, then its code saved and run. DECOMPOSE answers the new rules of the
-        portion of the last encoding: they take the place of its old ones, and new rules that cannot (they do not define
-        what the rest needs, or define what it has) are an error of that encoding. Each conversation has its own seed.
+        """One step on an encoding: the conversation, then its code saved and run. Each conversation has its own seed.
         The encoding, its run and the step the model proposed."""
         with seeded(self.llm, len(self.written(where))):
-            answer, state, path = self.step(where, state, self.subject(where, state), Code)
-        code, mismatch, portion = answer.code.strip() if answer else "", "", None
-        if state == "DECOMPOSE" and code:
-            last = self.last_run(where)["encoding"]
-            portion, whole = self.portion_of(last), self.folder.encoding(last)
-            mismatch = decomposition.mismatch(code, portion, whole)
-            mismatch = mismatch and f"portion {portion.id} (lines {spans_text(portion)} of encodings/encoding_{last}.lp): {mismatch}"
-            code = decomposition.assembled(whole, portion, code)
+            answer, state, path = self.step(where, state, self.subject(where, state), Debugged if state == "DEBUG" else Code)
+        code, mismatch, part = answer.code.strip() if answer else "", "", None
+        if state == "DECOMPOSE" and code:  # the new rules of the requirement in the place of its block
+            part, whole = self.parts[where], self.folder.encoding(self.last_run(where)["encoding"])
+            code = blaming.replaced(whole, part, code)
+            missing = [o for o in blaming.interface(whole, part)[1] if o not in blaming.interface(code, part)[1]]
+            mismatch = missing and (f"the new rules of {part} do not define {', '.join(missing)}, which the rest of the encoding "
+                                    "reads or shows")
+            self.folder.write(f"parts/{part}.lp", blaming.block_text(code, part) + "\n")
         info = {"step": "code" + ("_error" if state == "FIX" else ""), "phase": where, "state": state,
                 "strategy": answer.strategy if answer else "", "conversation": path, "templates": applied_templates(code)}
-        info |= {"portion": portion.id} if portion else {}
+        info |= {"part": part} if part else {}
+        info |= {"requirement": named} if (named := named_requirement(answer)) else {}
         k = self.folder.add_encoding(code or f"% {NO_CODE}", info)
         self.folder.event("encoding", f"encoding {k} ({state}): {info['strategy'] or '-'}", encoding=k, phase=where, state=state)
         if code and not mismatch:
@@ -382,21 +394,6 @@ class Agent:
         self.keep_best(k, result)
         return k, result, answer.next_step if answer else state
 
-    def portion_of(self, k: int) -> decomposition.Portion | None:
-        """The portion taken out of encoding k, whose grounding took too long (portions/P<n>.json); None when its run
-        names no rule of its own as heavy."""
-        if k not in self.portions:
-            run, n = self.folder.run(k), len(self.folder.portions()) + 1
-            expected = [self.folder.expected(name) for name in self.folder.instances()]
-            found = decomposition.portion_of(self.folder.encoding(k), run, expected, n) if run else None
-            if found:
-                self.folder.add_portion(decomposition.saved(found))
-                self.folder.event("portion", f"portion {found.id} of encoding {k} (lines {spans_text(found)}): reads "
-                                             f"{', '.join(found.inputs) or 'nothing'}; defines {', '.join(found.outputs) or 'nothing'}",
-                                  encoding=k, portion=found.id)
-            self.portions[k] = found
-        return self.portions[k]
-
     def keep_best(self, k: int, result: dict) -> None:
         """Keep k when it is right on as many instances as the encoding kept, or more."""
         kept = self.folder.kept()
@@ -405,8 +402,8 @@ class Agent:
 
     def corrected(self, where: str, proposed: str, k: int | None, result: dict | None) -> tuple[str, bool]:
         """The step after an answer, corrected by its run, and whether it is a failed attempt: right, DONE; a clingo
-        error, FIX (no code: WRITE), an attempt after ERROR_FIXES in a row; wrong, an attempt, DECOMPOSE, GROUND or
-        DEBUG."""
+        error, FIX (no code: WRITE), an attempt after ERROR_FIXES in a row; wrong, an attempt (with the requirements its
+        run points to, core/blame.py), DECOMPOSE, GROUND or DEBUG."""
         if result is None:
             return proposed, False
         if result["status"] == "correct":
@@ -419,41 +416,92 @@ class Agent:
                               " (not an attempt)", encoding=k)
             return ("WRITE" if no_code else "FIX"), False
         self.errors[where] = 0
-        return self.after(result), True
+        if result["status"] == "wrong":
+            result["blame"] = self.blamed(where, k, result)
+            self.folder.save_run(k, result)
+            if result["blame"]["requirements"]:
+                self.folder.event("blame", f"encoding {k} points to {', '.join(result['blame']['requirements'])} ({result['blame']['how']})",
+                                  encoding=k, **result["blame"])
+        return self.after(result, where), True
+
+    def blamed(self, where: str, k: int, result: dict) -> dict:
+        """The requirements a wrong run points to (core/blame.py); the blocks changed since the last wrong run count
+        only for an encoding written from it (not the first after the plan)."""
+        earlier = [j for j in self.written(where) if self.start.get(where, 0) < j < k and (self.folder.run(j) or {}).get("status") == "wrong"]
+        info = self.folder.encoding_info(k)
+        before = self.folder.encoding(earlier[-1]) if earlier and info.get("state") != "WRITE" else None
+        instances = self.folder.instances()
+        return blaming.suspects(self.folder.encoding(k), result, before, instances, {n: self.folder.expected(n) for n in instances},
+                                info.get("requirement"))
+
+    def to_decompose(self, where: str) -> str | None:
+        """The requirement to write again alone: one the last two wrong runs since the plan (and since the last
+        DECOMPOSE, its own run included) both point to, the first in the order of the encoding; None when there is
+        none."""
+        mine = [k for k in self.written(where) if k > self.start.get(where, 0)]
+        decomposed = [k for k in mine if self.folder.encoding_info(k).get("state") == "DECOMPOSE"]
+        wrong = [self.folder.run(k) or {} for k in mine if not decomposed or k >= decomposed[-1]]
+        wrong = [r for r in wrong if r.get("status") == "wrong"]
+        if len(wrong) < 2:
+            return None
+        both = set(wrong[-2].get("blame", {}).get("requirements", [])) & set(wrong[-1].get("blame", {}).get("requirements", []))
+        order = blaming.blocks(self.folder.encoding(wrong[-1]["encoding"]))
+        return next((r for r in order if r in both), None)
 
     def start_state(self, where: str) -> str:
         """The step the encoding starts in after its plan: the one after its last run when wrong, else WRITE."""
-        return self.after(self.last_run(where))
+        return self.after(self.last_run(where), where)
 
-    def after(self, run: dict | None) -> str:
-        """The step after a wrong run: DECOMPOSE when the grounding took too long on an instance and a portion of the
-        encoding can be taken out (DECOMPOSE on), else GROUND (too slow) or DEBUG (wrong); WRITE when it is not wrong."""
-        procedures = run_procedures(run)
-        if "decompose" in procedures and not (DECOMPOSE and self.portion_of(run["encoding"])):
-            procedures = ["ground"] + [p for p in procedures if p != "decompose"]
-        return state_of(procedures, "WRITE")
+    def after(self, run: dict | None, where: str = "direct") -> str:
+        """The step after a wrong run: DECOMPOSE when the last two wrong runs point to the same requirement, else
+        GROUND (the grounding or the solving too long) or DEBUG (wrong); WRITE when it is not wrong."""
+        if run and run.get("status") == "wrong" and (part := self.to_decompose(where)):
+            self.parts[where] = part
+            self.folder.event("decision", f"{where}: the last two wrong runs point to {part}: it is written again alone", part=part)
+            return "DECOMPOSE"
+        return state_of(run_procedures(run), "WRITE")
 
     def planned(self, where: str, subject: str) -> str:
-        """ANALYZE, then the plan, written in notes/<where>.md; an answer without a plan does not count (1 + ERROR_FIXES
-        tries, each with its seed). The failures shown from then on are those after it."""
+        """ANALYZE, then the plan, a spec, written in notes/<where>.md (and notes/spec.json). The framework checks the
+        spec (core/spec.py): its issues go back to PLAN in the same conversation, which answers again; an answer without
+        a plan starts again from the analysis. 1 + ERROR_FIXES tries in all, each with its seed; after them the last spec
+        is kept with its issues. The conversation that wrote it is kept (planning). The failures shown from then on are
+        those after it."""
         self.histories.pop(where, None)  # a new plan: its code steps start a new history
-        history, plan, n = self.analyzed(where, subject), "", 0
-        while not plan and n <= ERROR_FIXES:
+        self.start[where] = max(self.written(where), default=0)
+        history = self.analyzed(where, subject)
+        messages, kept, n = list(history), None, 0
+        while n <= ERROR_FIXES:
             n += 1
-            if n > 1:  # the first plan goes on in the PLAN the analysis moved to
+            if n > 1:
                 self.state(where, "PLAN", f"plan {n}")
-            messages = list(history)
             with seeded(self.llm, n - 1):
                 answer, _ = self.converse(where, "PLAN", messages, Planned)
             self.folder.save_conversation(f"{where}_plan_{n}", messages)
-            plan = answer.plan.strip() if answer else ""
-            if not plan:
+            if not isinstance(answer, Planned):
                 self.folder.event("error", f"{where}: plan {n} has no plan: another one is asked")
-        if plan:
+                messages = list(history)
+                continue
+            kept, found = answer, self.spec_issues(answer)
+            if not found:
+                break
+            self.folder.event("error", f"{where}: the spec of plan {n} has {len(found)} issues" +
+                              (": it is asked again" if n <= ERROR_FIXES else ": it is kept as it is"), issues=found)
+            messages.append({"role": "user", "content": prompt("agent", "spec_issues", issues="\n".join(f"- {i}" for i in found))})
+        plan = specs.text(kept, kept.notes) if kept else ""
+        if kept:
             self.folder.write(notes_of(where), plan)
+            self.folder.write("notes/spec.json", kept.model_dump_json(include={"predicates", "requirements", "notes"}, indent=1))
+            self.planning[where] = messages
         self.since[where] = len(self.folder.failures(where))
         self.folder.event("step", f"{where}: " + (f"the plan is written in {notes_of(where)}" if plan else "no plan"))
         return plan
+
+    def spec_issues(self, spec: Planned) -> list[str]:
+        """What is wrong in a spec, checked on the instances, what they must give and the library (core/spec.py)."""
+        instances = self.folder.instances()
+        return specs.issues(spec, list(instances.values()), [self.folder.expected(n) for n in instances],
+                            {t.call.lower() for t in self.library})
 
     def analyzed(self, where: str, subject: str) -> list[dict]:
         """ANALYZE: the conversation, up to the message that asks the plan."""
@@ -474,8 +522,8 @@ class Agent:
     # ------------------------------------------------------------ what the model does in a step
 
     def subject(self, where: str, state: str) -> str:
-        """What a step on an encoding is about: the error of the last one (FIX), the portion to rewrite (DECOMPOSE), else
-        the task of the encoding."""
+        """What a step on an encoding is about: the error of the last one (FIX), the requirement to write again
+        (DECOMPOSE), else the task of the encoding."""
         if state == "FIX" and (run := self.last_run(where)):
             k = run["encoding"]
             code = self.folder.encoding(k)
@@ -486,18 +534,29 @@ class Agent:
                           earlier=", ".join(f"encodings/encoding_{e}.lp" for e in earlier[-3:]),
                           lines="\n".join(error_lines(run["error"], code)) or "(the error names no line)")
         if state == "DECOMPOSE" and (run := self.last_run(where)):
-            return self.portion_text(run)
+            return self.part_text(where, run)
         return self.code_text(state)
 
-    def portion_text(self, run: dict) -> str:
-        """The task of DECOMPOSE: the portion of the last encoding, its interface, and what it grounds."""
-        k, portion = run["encoding"], self.portion_of(run["encoding"])
-        heavy = "\n".join(f"- {'constraints on ' + h['key'][2:] if h['key'].startswith(':-') else h['key']}: {h['ground']} ground rules"
-                          for h in portion.heaviest)
-        return prompt("agent", "subject_portion", id=portion.id, path=f"encodings/encoding_{k}.lp", run_path=f"runs/encoding_{k}.json",
-                      lines=spans_text(portion), instances=", ".join(portion.instances), heaviest=heavy, rules=portion.code,
-                      inputs=", ".join(portion.inputs) or "nothing", outputs=", ".join(portion.outputs) or "nothing (only constraints)",
-                      file=f"portions/{portion.id}.json", report=runner.report(run))
+    def part_text(self, where: str, run: dict) -> str:
+        """The subject of DECOMPOSE: the requirement, the evidence of the last two wrong runs, its block and interface."""
+        part, k = self.parts[where], run["encoding"]
+        code = self.folder.encoding(k)
+        inputs, outputs = blaming.interface(code, part)
+        spec = self.folder.read("notes/spec.json") or {}
+        text = next((r.get("text", "") for r in spec.get("requirements", []) if r.get("id") == part), "")
+        mine = [j for j in self.written(where) if j > self.start.get(where, 0) and (self.folder.run(j) or {}).get("status") == "wrong"][-2:]
+        evidence = []
+        for j in mine:
+            blame = (self.folder.run(j) or {}).get("blame", {})
+            evidence += [f"- encoding {j}: {e}" for e in blame.get("evidence", []) if e.startswith(part + ":")] or \
+                        ([f"- encoding {j}: DEBUG wrote it to fix {part} ({self.folder.encoding_info(j).get('strategy') or '-'}), "
+                          "and it is still wrong"] if blame.get("how") == "named" else
+                         [f"- encoding {j}: it was written to fix the one before, changing {part}, and it is still wrong"]
+                         if blame.get("how") == "changed" else [])
+        return prompt("agent", "subject_part", requirement=part, text=text or "(see your plan)", path=f"encodings/encoding_{k}.lp",
+                      run_path=f"runs/encoding_{k}.json", evidence="\n".join(evidence), block=blaming.block_text(code, part),
+                      inputs=", ".join(inputs) or "nothing", outputs=", ".join(outputs) or "nothing (only constraints)",
+                      report=runner.report(run))
 
     def decide(self, where: str, state: str) -> str:
         """What the model is asked in a step: ANALYZE and PLAN their own task; the other steps what they ask and their
@@ -509,7 +568,7 @@ class Agent:
         names = self.procedures_of(where, state)
         reminder = {"reminder": prompt("agent", "clingo_reminder") + "\n"} if state in REMINDED else {"reminder": ""}
         return prompt("agent", "task_code", act=ACT[state], asp_tools=listed(ASP_TOOLS), procedure=procedure_text(names), **reminder,
-                      **(PORTION if state == "DECOMPOSE" else ENCODING))
+                      requirement_field=state == "DEBUG", **(PART if state == "DECOMPOSE" else ENCODING))
 
     def procedures_of(self, where: str, state: str) -> list[str]:
         """The procedures of a step: WRITE write (and templates when the plan names a template of the library); DECOMPOSE
@@ -521,7 +580,7 @@ class Agent:
         run = self.last_run(where) or {}
         if state == "FIX":
             return error_procedures(run) if run.get("status") == "error" else ["fix"]
-        found = [p for p in run_procedures(run) if p != "decompose"]
+        found = run_procedures(run)
         return found or (["ground"] if state == "GROUND" else ["debug"])
 
     def code_text(self, state: str) -> str:
@@ -554,8 +613,9 @@ class Agent:
         run = self.last_run(where)
         if not run or run["status"] != "wrong":
             return {"last_wrong": False}
-        k = run["encoding"]
-        return {"last_wrong": True, "path": f"encodings/encoding_{k}.lp", "run_path": f"runs/encoding_{k}.json", "report": runner.report(run)}
+        k, evidence = run["encoding"], run.get("blame", {}).get("evidence", [])
+        return {"last_wrong": True, "path": f"encodings/encoding_{k}.lp", "run_path": f"runs/encoding_{k}.json", "report": runner.report(run),
+                "blamed": bool(evidence), "evidence": "\n".join(f"- {e}" for e in evidence)}
 
     def searched(self, where: str) -> list[str]:
         """The keywords searched in a phase, when none of its encodings applies a library template."""
@@ -574,11 +634,13 @@ class Agent:
 
     def step(self, where: str, state: str, subject: str, answer: type[Answer]) -> tuple[Answer | None, str, str]:
         """One conversation on the encoding (where), from a step. WRITE, FIX, DEBUG and GROUND share one history since
-        the plan; DECOMPOSE starts its own, on the portion alone. The answer (None when there is none), the step it ended
+        the plan; DECOMPOSE goes on from the conversation of ANALYZE and PLAN (planning), when there is one. The answer (None when there is none), the step it ended
         in, the path of the saved conversation."""
         self.state(where, state)
         before = self.histories.get(where) if state in SHARED else None
-        if before:  # a code step after another: the same history, then the files now, its subject and what it asks
+        if state == "DECOMPOSE" and self.planning.get(where):  # the analysis and the plan as they were: nothing read again
+            messages = list(self.planning[where]) + [{"role": "user", "content": self.told(where, state, subject, plan=False) + self.decide(where, state)}]
+        elif before:  # a code step after another: the same history, then the files now, its subject and what it asks
             messages = before + [{"role": "user", "content": self.told(where, state, subject, plan=False) + self.decide(where, state)}]
         else:
             messages = self.opening(where, state, subject)
@@ -677,12 +739,22 @@ class Agent:
     def turn(self, llm: LLM, messages: list[dict], classes: list[type[Call]], label: str, steps: tuple[str, ...],
              state: str) -> Call | None:
         """One message of the LLM under the schema, with reasoning at THINK, as much as the model wants (no limit of
-        tokens): its call (None when unreadable). state: the step it is in, the next step of a native tool call that
-        names none."""
+        tokens): its call (None when unreadable). An empty message (all reasoning, no answer: qwen3.8 after 10-20 thousand
+        tokens) is not kept: the same turn is asked again at once, with that reasoning in a message and without reasoning
+        again, and the answer keeps it as its reasoning; it counts as one turn. state:
+        the step it is in, the next step of a native tool call that names none."""
         progress.step("llm", f"turn {label}: waiting for the LLM", status="waiting", turn=label)
         progress.bind()  # the events of the streamed answer (core/llm.py) are of this run
         start, tokens = time.time(), getattr(llm, "tokens", 0)
-        message = native_call(llm.chat(messages, think=level_of(llm), schema=schema_of(classes, steps)), state)
+        schema = schema_of(classes, steps)
+        message = native_call(llm.chat(messages, think=level_of(llm), schema=schema), state)
+        if not (message.get("content") or "").strip():  # it reasoned and answered nothing: the answer from that reasoning
+            reasoning = (message.get("thinking") or message.get("reasoning_content") or "").strip()
+            self.folder.event("error", f"turn {label}: an empty answer, asked again from its reasoning, without reasoning again "
+                                       f"({len(reasoning)} characters of reasoning; not counted)")
+            told = [{"role": "user", "content": prompt("agent", "empty_answer", reasoning=reasoning)}] if reasoning else []
+            message = native_call(llm.chat(messages + told, think="false", schema=schema), state)
+            message |= {"thinking": reasoning} if reasoning else {}  # kept as the reasoning of the answer
         messages.append(message)
         call = read(message.get("content") or "", classes)
         progress.step("llm", f"turn {label}: answered ({call.tool if call else 'unreadable'}, next step {call.next_step if call else '-'})",
@@ -828,35 +900,34 @@ def error_key(error: str, code: str) -> str:
     return re.sub(r"line \d+(:\d+(-\d+)?)?", "line", error).strip() + "\n" + "\n".join(error_lines(error, code))
 
 
+def named_requirement(answer) -> str:
+    """The requirement a DEBUG answer names (R<n>), "" when it names none."""
+    found = re.search(r"\bR\d+\b", getattr(answer, "requirement", "") or "", re.IGNORECASE)
+    return found.group(0).upper() if found else ""
+
+
 def notes_of(where: str) -> str:
     """The file of the plan of a piece of code."""
     return f"notes/{where}.md"
 
 
 def state_of(procedures: list[str], otherwise: str) -> str:
-    """DECOMPOSE when the grounding takes too long, GROUND when the solving does, DEBUG when a run is wrong otherwise,
-    else otherwise."""
-    for name in ("decompose", "ground", "debug"):
+    """GROUND when the grounding or the solving takes too long, DEBUG when a run is wrong otherwise, else otherwise."""
+    for name in ("ground", "debug"):
         if name in procedures:
             return name.upper()
     return otherwise
 
 
 def run_procedures(run: dict | None) -> list[str]:
-    """The procedures of a wrong run: decompose (the grounding takes too long), ground (the solving does), debug
-    (wrong); none otherwise."""
+    """The procedures of a wrong run: ground (the grounding or the solving takes too long), debug (wrong); none
+    otherwise."""
     if not run or run.get("status") != "wrong":
         return []
     errors = [e for i in run.get("instances", {}).values() for e in i.get("errors", [])]
-    grounding = [e for e in errors if decomposition.GROUNDING in e]
-    solving = [e for e in errors if "takes more than" in e and e not in grounding]
-    return ((["decompose"] if grounding else []) + (["ground"] if solving else [])
-            + (["debug"] if len(grounding) + len(solving) < len(errors) else []))
+    slow = [e for e in errors if "takes more than" in e]
+    return (["ground"] if slow else []) + (["debug"] if len(slow) < len(errors) else [])
 
-
-def spans_text(portion: decomposition.Portion) -> str:
-    """The lines of a portion: 3-5, 9."""
-    return ", ".join(f"{a}-{b}" if b > a else str(a) for a, b in portion.spans)
 
 
 def error_procedures(result: dict) -> list[str]:

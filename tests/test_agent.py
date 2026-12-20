@@ -7,7 +7,6 @@ import pytest
 
 import agent as loop
 from agent import ASP_TOOLS, READ_TOOLS, Agent, Code, schema_of
-from core import decomposition as decomposing
 from core.folder import Folder
 from core.llm import LLM
 from support import runner, stats
@@ -21,7 +20,12 @@ RIGHT = "reach(X) :- start(X).\nreach(Y) :- reach(X), edge(X,Y)."
 WRONG = "reach(X) :- start(X)."
 BROKEN = "reach(X) :- start(X)"
 REACH = '__apply_template__("@lib/reachability", (link, edge), (start, start), (reach, reach)).'
-ANALYSIS = "## Input\nedge/2, start/1\n## Output\nreach/1\n## Choices\nnone\n## Derived\nreach\n## Conditions\nnone\n## Plan\nrecursion"
+SPEC = {"predicates": [{"name": "edge", "arguments": ["Node", "Node"], "role": "input", "meaning": "an edge", "defined_by": []},
+                       {"name": "start", "arguments": ["Node"], "role": "input", "meaning": "a start node", "defined_by": []},
+                       {"name": "reach", "arguments": ["Node"], "role": "output", "meaning": "a node reached", "defined_by": ["R1"]}],
+        "requirements": [{"id": "R1", "kind": "derived", "text": "reach holds for each start node and for the end of an edge from a node in reach"},
+                         {"id": "R2", "kind": "show", "text": "show reach"}],
+        "notes": "recursion"}
 
 
 def said(content: dict) -> dict:
@@ -37,8 +41,8 @@ def call(tool: str, next_step: str, **args) -> dict:
     return said({"tool": tool, "next_step": next_step, **args})
 
 
-MARKS = {"This is the step ANALYZE": "ANALYZE", "This is the step PLAN": "PLAN", "Write the code now": "WRITE", "Fix the error": "FIX",
-         "Find the rule at fault": "DEBUG", "Make its grounding smaller": "GROUND", "Rewrite only the rules of the portion": "DECOMPOSE"}
+MARKS = {"twice in a row the evidence points": "DECOMPOSE", "This is the step ANALYZE": "ANALYZE", "This is the step PLAN": "PLAN", "Write the code now": "WRITE", "Fix the error": "FIX",
+         "Find the rule at fault": "DEBUG", "Make its grounding smaller": "GROUND"}
 
 
 def current(messages: list[dict]) -> str:
@@ -47,7 +51,7 @@ def current(messages: list[dict]) -> str:
 
 
 class FakeLLM:
-    """Answers each step as scripted: codes (the encodings, in order); DECOMPOSE answers portion (the new rules)."""
+    """Answers each step as scripted: codes (the encodings, in order)."""
 
     model, temperature, seed, tokens, calls, base_url = "fake", 0.0, 0, 0, 0, "http://fake"
 
@@ -56,8 +60,8 @@ class FakeLLM:
 
     tagged, timed, note = LLM.tagged, LLM.timed, LLM.note  # the usage, as the real one (support/stats.py)
 
-    def __init__(self, codes=(RIGHT,), portion=""):
-        self.codes, self.asked, self.schemas, self.portion, self.turn_thinks = list(codes), [], [], portion, []
+    def __init__(self, codes=(RIGHT,), part=""):
+        self.codes, self.asked, self.schemas, self.turn_thinks, self.part = list(codes), [], [], [], part
         self.tag, self.usage = {}, []
 
     def chat(self, messages, think=None, schema=None):
@@ -72,18 +76,19 @@ class FakeLLM:
 
     def agent(self, messages, fields):
         """The agent's steps: ANALYZE reads problem.md and moves to PLAN, which answers the plan; the encoding runs clingo
-        once before answering; DECOMPOSE answers the new rules of the portion."""
+        once before answering."""
         task, last = messages[1]["content"], messages[-1]["content"]
-        if "Rewrite only the rules of the portion" in task:
-            return answer("DECOMPOSE", strategy="the portion again", code=self.portion)
+        if "twice in a row the evidence points" in last:
+            return answer("DECOMPOSE", strategy="the requirement again", code=self.part)
         if "This is the step ANALYZE" in last:
             return call("cat", "PLAN", path="problem.md")
         if "This is the step PLAN" in last:
-            return answer("PLAN", plan=ANALYSIS)
+            return answer("PLAN", **SPEC)
         if "This step writes the encoding of the problem" in task and not last.startswith("Result of clingo"):
             return call("clingo", current(messages), code=self.codes[0], instance="i1")
         if "This step writes the encoding of the problem" in task or "does not run" in task:
-            return answer(strategy="a try", code=self.codes.pop(0) if len(self.codes) > 1 or "does not run" not in task else RIGHT)
+            named = {"requirement": "R1"} if "requirement" in fields else {}  # DEBUG names the requirement it fixes
+            return answer(strategy="a try", **named, code=self.codes.pop(0) if len(self.codes) > 1 or "does not run" not in task else RIGHT)
         return answer(text="?")
 
 
@@ -120,7 +125,10 @@ def test_a_right_direct_encoding_ends_the_round(folder):
     assert any("status: SAT" in m for m in llm.asked)  # the clingo tool ran the code on the instance
     assert [e["text"] for e in events(folder, "state")] == ["direct: ANALYZE", "direct: PLAN (the model moved)", "direct: WRITE",
                                                             "direct: DONE"]
-    assert (folder.path / "notes" / "direct.md").read_text() == ANALYSIS  # the plan the model answered
+    plan = (folder.path / "notes" / "direct.md").read_text()  # the spec the model answered, as the later steps read it
+    assert plan.startswith("## Predicates\n- edge(Node, Node): input. an edge") and "- reach(Node): output, defined by R1. a node reached" in plan
+    assert "- R2 (show): show reach" in plan and plan.endswith("## Notes\nrecursion")
+    assert json.loads((folder.path / "notes" / "spec.json").read_text())["requirements"][0]["id"] == "R1"
     assert not (folder.path / "votes").exists() and not (folder.path / "portions").exists()  # no votes, nothing decomposed
 
 
@@ -131,7 +139,7 @@ def test_every_message_is_a_tool_or_the_answer_with_its_next_step(folder):
     tools = ["cat", "grep", "echo", "clingo", "search_templates"]
     assert [o["properties"]["tool"]["const"] for o in analyze] == tools[:3]  # ANALYZE: only reads
     assert analyze[0]["properties"]["next_step"]["enum"] == ["ANALYZE", "PLAN"]
-    assert plan[-1]["required"] == ["tool", "next_step", "plan"] and plan[0]["properties"]["next_step"]["enum"] == ["PLAN"]
+    assert plan[-1]["required"] == ["tool", "next_step", "predicates", "requirements", "notes"] and plan[0]["properties"]["next_step"]["enum"] == ["PLAN"]
     assert [o["properties"]["tool"]["const"] for o in write] == tools + ["answer"]
     assert all(o["required"][:2] == ["tool", "next_step"] for o in write)
     assert write[-1]["required"] == ["tool", "next_step", "strategy", "code"]
@@ -149,7 +157,7 @@ def test_once_the_plan_is_written_the_history_is_the_task_and_the_plan(folder):
     write = saved(folder, 1)  # after the plan: the history starts again from the task and the plan
     assert [m["role"] for m in write][:2] == ["system", "user"] and not any("Result of cat" in m["content"] for m in write)
     assert "This step writes the encoding" in write[1]["content"] and "Your plan (saved in" in write[1]["content"]
-    assert ANALYSIS in write[1]["content"] and "Write the code now" in write[1]["content"]
+    assert "- R1 (derived): reach holds" in write[1]["content"] and "Write the code now" in write[1]["content"]
     assert "Writing an encoding, step by step" in write[1]["content"] and folder.encoding_info(1)["state"] == "WRITE"
 
 
@@ -208,7 +216,7 @@ def test_after_wrong_results_debug_and_after_a_clingo_error_fix_with_their_proce
     assert [m["role"] for m in debug[:4]] == ["system", "user", "assistant", "user"] and debug[0]["role"] == "system"
     assert sum(m["role"] == "system" for m in debug) == 1
     written, answered, task = debug[1]["content"], json.loads(debug[2]["content"]), debug[3]["content"]
-    assert "Your plan (saved in" in written and ANALYSIS in written and "The files of the problem folder" not in written
+    assert "Your plan (saved in" in written and "## Requirements" in written and "The files of the problem folder" not in written
     assert "This is the step" not in written and answered["tool"] == "answer" and answered["code"] == WRONG  # WRITE: its task and its code
     assert "Result of" not in written + task  # not the tool calls of WRITE
     assert "The files of the problem folder" in task and "Finding why an encoding is wrong, step by step" in task
@@ -265,7 +273,7 @@ def test_every_turn_reasons_at_think_and_there_is_no_think_tool(folder, one_atte
         assert any("in plain words" in q for q in llm.asked if step in q)
     analyze = [json.dumps(s) for s in llm.schemas if '"ANALYZE"' in json.dumps(s)]
     assert analyze and not any('"clingo"' in s or '"search_templates"' in s for s in analyze)  # ANALYZE: read only
-    plan = [json.dumps(s) for s in llm.schemas if '"plan"' in json.dumps(s) and '"ANALYZE"' not in json.dumps(s)]
+    plan = [json.dumps(s) for s in llm.schemas if '"requirements"' in json.dumps(s) and '"ANALYZE"' not in json.dumps(s)]
     assert plan and all('"search_templates"' in s and '"clingo"' not in s for s in plan)  # PLAN: also the pieces of code
     asked = next(q for q in llm.asked if "This is the step PLAN" in q)
     assert "tested pieces of code" in asked and "search_templates" in asked and "ASP" not in asked and "__apply_template__" not in asked
@@ -469,7 +477,6 @@ def test_the_procedure_of_a_step_is_in_its_message_and_there_are_no_skills(folde
     assert "Applying a template, step by step" in agent.decide("direct", "WRITE")
     assert "Finding why an encoding is wrong" in agent.decide("direct", "DEBUG")
     assert "Shrinking the grounding" in agent.decide("direct", "GROUND")
-    assert "Rewriting a portion, step by step" in agent.decide("direct", "DECOMPOSE")
     assert "Fixing a clingo error" in agent.decide("direct", "FIX")
 
 
@@ -488,8 +495,8 @@ def test_the_templates_the_plan_names_come_with_their_interface_under_the_plan(f
 def test_the_procedures_of_a_step(folder):
     slow = {"status": "wrong", "instances": {"a": {"errors": ["the grounding takes more than 30 s: ..."]}, "b": {"errors": ["wrong"]},
                                              "c": {"errors": ["x", "the solving takes more than 30 s and is stopped"]}}}
-    assert loop.run_procedures(slow) == ["decompose", "ground", "debug"] and loop.run_procedures({"status": "error"}) == []
-    assert loop.state_of(loop.run_procedures(slow), "WRITE") == "DECOMPOSE" and loop.state_of(["ground", "debug"], "WRITE") == "GROUND"
+    assert loop.run_procedures(slow) == ["ground", "debug"] and loop.run_procedures({"status": "error"}) == []
+    assert loop.state_of(loop.run_procedures(slow), "WRITE") == "GROUND" and loop.state_of(["debug"], "WRITE") == "DEBUG"
     assert loop.state_of(["debug"], "WRITE") == "DEBUG"
     assert loop.state_of([], "WRITE") == "WRITE"
     assert loop.error_procedures({"error": "line 3: error: unsafe variables in: ..."}) == ["fix"]
@@ -625,61 +632,119 @@ def test_a_call_sent_as_a_native_tool_call_is_read_as_the_text():
     assert call.tool == "search_templates" and call.keywords == "stack, move" and call.next_step == "ANALYZE"
 
 
-# ---------------------------------------------------------------- DECOMPOSE: a portion whose grounding takes too long
+# ---------------------------------------------------------------- the plan as a spec
 
 
-TIMED_OUT = {"encoding": 3, "instances": {"big": {"errors": ["the grounding takes more than 20 s: the program grounds too many atoms"],
-             "heaviest": [{"key": "pair", "ground": 900000, "lines": [3], "rules": ["..."]},
-                          {"key": "sum", "ground": 50000, "lines": [4], "rules": ["..."]}]}, "small": {"errors": []}}}
-HEAVY = "num(1..300).\n% pairs\npair(X,Y,Z) :- num(X), num(Y), num(Z), X < Y.\nsum(X,Y) :- pair(X,Y,_).\n:- sum(X,Y), X+Y > 1000.\nout(X) :- sum(X,_).\n#show out/1.\n"
+def test_the_spec_is_checked_on_the_instances_what_they_must_give_and_the_library():
+    from core import spec as specs
+    good = loop.Planned(tool="answer", next_step="PLAN", **SPEC)
+    assert specs.issues(good, [FACTS], [EXPECTED], {"@lib/reachability"}) == []
+    none = json.loads(json.dumps(SPEC))
+    none["requirements"][0]["piece"] = "none"  # the model's way of saying there is none
+    assert specs.issues(loop.Planned(tool="answer", next_step="PLAN", **none), [FACTS], [EXPECTED], set()) == []
+    bad = json.loads(json.dumps(SPEC))
+    bad["predicates"][0]["name"] = "edges"  # not what the instances give
+    bad["predicates"][2]["defined_by"] = ["R2"]  # a show does not define
+    bad["requirements"][0]["piece"] = "@lib/no such piece"
+    bad["requirements"].pop()  # nothing shows reach
+    found = specs.issues(loop.Planned(tool="answer", next_step="PLAN", **bad), [FACTS], [EXPECTED], {"@lib/reachability"})
+    assert "input edges/2 is not in the instances, which give edge/2, start/1" in found
+    assert "the instances give edge/2, which is not an input of the spec" in found
+    assert "reach/1 is defined by R2, which is not a requirement" in found
+    assert "output reach/1 is shown by no requirement of kind show" in found
+    assert "R1: there is no piece @lib/no such piece in the library (search it, or leave piece empty)" in found
+    other = dict(SPEC, predicates=[p for p in SPEC["predicates"] if p["name"] != "reach"])  # the output the instances must give
+    assert "the instances must give reach/1 (their .expected files), which is not an output of the spec" in \
+        specs.issues(loop.Planned(tool="answer", next_step="PLAN", **other), [FACTS], [EXPECTED], set())
 
 
-def test_a_portion_is_the_heaviest_rules_and_those_that_read_them_with_what_the_rest_needs():
-    portion = decomposing.portion_of(HEAVY, TIMED_OUT, ["out(1) out(2)", None], 1)
-    assert portion.id == "P1" and portion.instances == ["big"] and portion.spans == [(3, 3), (4, 4)]  # pair makes 95%: alone
-    assert portion.code == "pair(X,Y,Z) :- num(X), num(Y), num(Z), X < Y.\nsum(X,Y) :- pair(X,Y,_)."  # and the rule that reads it
-    assert portion.inputs == ["num/1"] and portion.outputs == ["sum/2"]  # pair/3 is inside: it may change
-    assert decomposing.portion_of(HEAVY, {"encoding": 3, "instances": {"big": {"errors": ["wrong"]}}}, [], 1) is None
-    new = "pair2(X,Y) :- num(X), num(Y), X < Y.\nsum(X,Y) :- pair2(X,Y)."
-    assert decomposing.mismatch(new, portion, HEAVY) == ""
-    assert "do not define sum/2" in decomposing.mismatch("pair2(X,Y) :- num(X), num(Y).", portion, HEAVY)
-    assert "define out/1, which the rest of the encoding also has" in decomposing.mismatch(new + "\nout(1).", portion, HEAVY)
-    assert "do not parse" in decomposing.mismatch("sum(X,Y) :- ", portion, HEAVY)
-    whole = decomposing.assembled(HEAVY, portion, new)
-    assert whole.splitlines()[2:6] == ["% portion P1, rewritten to ground less: reads num/1; defines sum/2", *new.splitlines(), "% end of portion P1"]
-    assert "pair(X,Y,Z)" not in whole and whole.endswith(":- sum(X,Y), X+Y > 1000.\nout(X) :- sum(X,_).\n#show out/1.\n")
+def test_the_issues_of_the_spec_go_back_to_plan_in_the_same_conversation(folder):
+    class Sloppy(FakeLLM):
+        """Its first spec names an input the instances do not give."""
+        def agent(self, messages, fields):
+            if "This is the step PLAN" in messages[-1]["content"]:
+                wrong = json.loads(json.dumps(SPEC))
+                wrong["predicates"][0]["name"] = "edges"
+                return answer("PLAN", **wrong)
+            if "found these issues" in messages[-1]["content"]:
+                return answer("PLAN", **SPEC)
+            return super().agent(messages, fields)
+    agent = Agent(folder, Sloppy())
+    assert agent.solve() == 1
+    plan = folder.read(next(f"conversations/{f.name}" for f in (folder.path / "conversations").glob("*_plan_2.json")))
+    issues = next(m["content"] for m in plan if m["role"] == "user" and "found these issues" in m["content"])
+    assert "- input edges/2 is not in the instances" in issues and plan[-1]["role"] == "assistant"
+    assert "- edge(Node, Node): input" in agent.plan("direct")  # the corrected spec
+    assert agent.planning["direct"] == plan  # the conversation of ANALYZE and PLAN is kept
 
 
-def test_a_grounding_too_long_decomposes_a_portion_and_the_rest_of_the_encoding_stays(folder, monkeypatch):
-    monkeypatch.setattr(runner, "EXAMPLE_GROUND", 1)
-    monkeypatch.setattr(runner, "GROUND_COUNT", 1)
-    monkeypatch.setattr(loop, "TOOL_GROUND", 1)
-    heavy = RIGHT + "\nn(1..400).\nbig(X,Y,Z) :- n(X), n(Y), n(Z).\nfar(X) :- big(X,_,_), reach(a).\n:- far(X), X > 400.\n#show reach/1."
-    llm = FakeLLM(codes=[heavy], portion="far(X) :- n(X), reach(a).")
-    assert Agent(folder, llm).solve() == 2
-    assert folder.run(1)["status"] == "wrong" and "the grounding takes more than 1 s" in folder.run(1)["instances"]["i1"]["errors"][0]
-    portion = folder.read("portions/P1.json")
-    assert portion["encoding"] == 1 and portion["outputs"] == ["far/1"] and "n/1" in portion["inputs"] and "reach/1" in portion["inputs"]
-    assert portion["code"] == "big(X,Y,Z) :- n(X), n(Y), n(Z).\nfar(X) :- big(X,_,_), reach(a)."
-    info = folder.encoding_info(2)
-    assert info["state"] == "DECOMPOSE" and info["portion"] == "P1" and folder.run(2)["status"] == "correct"
-    code = folder.encoding(2)
-    assert code.startswith(RIGHT + "\nn(1..400).\n% portion P1") and "far(X) :- n(X), reach(a).\n% end of portion P1\n:- far(X)" in code
-    asked = saved(folder, 2)
-    assert len(asked) <= 4 and "portion P1, lines 4, 5" in asked[1]["content"] and "Rewriting a portion, step by step" in asked[1]["content"]
-    assert "defines far/1" in asked[1]["content"] and [f["id"] for f in folder.failures()] == ["F1"]  # the first encoding: an attempt
+# ---------------------------------------------------------------- DECOMPOSE: a requirement the evidence points to twice
 
 
-def test_without_a_portion_or_with_decompose_off_a_grounding_too_long_goes_to_ground(folder, monkeypatch):
-    agent = Agent(folder, FakeLLM())
-    k = folder.add_encoding(RIGHT, {"phase": "direct"})
-    slow = {"encoding": k, "status": "wrong", "instances": {"i1": {"errors": ["the grounding takes more than 1 s: ..."], "heaviest": []}}}
-    folder.save_run(k, slow)
-    assert agent.after(slow) == "GROUND" and not (folder.path / "portions").exists()  # no rule of its own is heavy
-    heavy = dict(slow, instances={"i1": slow["instances"]["i1"] | {"heaviest": [{"key": "reach", "ground": 9, "lines": [1, 2], "rules": []}]}})
-    folder.save_run(k, heavy)
-    agent.portions.clear()
-    monkeypatch.setattr(loop, "DECOMPOSE", False)
-    assert agent.after(heavy) == "GROUND"
-    monkeypatch.setattr(loop, "DECOMPOSE", True)
-    assert agent.after(heavy) == "DECOMPOSE" and folder.read("portions/P1.json")["spans"] == [[1, 1], [2, 2]]
+BLOCKED = "% R1: reach\nreach(X) :- start(X).\nreach(Y) :- reach(X), edge(X,Y).\n% R2: never c\n:- reach(c).\n% R3: show\n#show reach/1."
+
+
+def test_a_requirement_the_evidence_points_to_twice_is_written_again_alone_from_the_plan(folder):
+    llm = FakeLLM(codes=[BLOCKED, BLOCKED], part="% R2: never d\n:- reach(d).")
+    agent = Agent(folder, llm)
+    assert agent.solve() == 3
+    first, second = folder.run(1)["blame"], folder.run(2)["blame"]
+    assert first["requirements"] == second["requirements"] == ["R2"] and first["how"] == "unsat"
+    assert "R2: its constraint #false :- reach(c). (line 5) rejects every answer set on instance i1" in first["evidence"][0]
+    assert folder.encoding_info(2)["state"] == "DEBUG"  # the first fix is in the shared history, told where it goes wrong
+    assert any("The framework looked for the requirement at fault" in m["content"] for m in saved(folder, 2) if m["role"] == "user")
+    info = folder.encoding_info(3)
+    assert info["state"] == "DECOMPOSE" and info["part"] == "R2" and folder.run(3)["status"] == "correct"
+    code = folder.encoding(3)
+    assert ":- reach(d)." in code and ":- reach(c)." not in code and code.startswith("% R1: reach") and "% R3: show" in code
+    assert (folder.path / "parts" / "R2.lp").read_text().startswith("% R2: never c\n:- reach(d).")
+    asked = saved(folder, 3)
+    assert asked[:len(agent.planning["direct"])] == agent.planning["direct"]  # from the analysis and the plan, nothing read again
+    task = asked[len(agent.planning["direct"])]["content"]
+    assert "twice in a row the evidence points to requirement R2" in task and "Writing one requirement again" in task
+    assert "It reads reach/1" in task and "defines nothing (only constraints)" in task
+
+
+def test_the_blocks_of_an_encoding_and_what_changed():
+    from core import blame
+    assert blame.blocks(BLOCKED) == {"R1": (1, 3), "R2": (4, 5), "R3": (6, 7)}
+    assert blame.block_of(BLOCKED, 5) == "R2" and blame.interface(BLOCKED, "R1") == (["edge/2", "start/1"], ["reach/1"])
+    other = blame.replaced(BLOCKED, "R2", ":- reach(d).")
+    assert blame.changed(BLOCKED, other) == ["R2"] and blame.changed(BLOCKED, BLOCKED.replace("never c", "never c, ever")) == []
+    assert blame.forced("p(1) q(a,(1,2))").splitlines()[:2] == ["__expected(p(1)).", "__expected(q(a,(1,2)))."]
+
+
+def test_a_requirement_debug_names_twice_without_fixing_it_is_decomposed(folder):
+    weak = "% R1: reach\nreach(X) :- start(X).\n% R2: show\n#show reach/1."  # no constraint to blame: only DEBUG's word
+    llm = FakeLLM(codes=[weak, weak, weak], part="reach(X) :- start(X).\nreach(Y) :- reach(X), edge(X,Y).")
+    assert Agent(folder, llm).solve() == 4
+    assert folder.run(1)["blame"]["requirements"] == []  # the first encoding: nothing points anywhere yet
+    assert folder.encoding_info(2)["requirement"] == "R1" and folder.run(2)["blame"] == {"requirements": ["R1"], "how": "named", "evidence": []}
+    assert [folder.encoding_info(k)["state"] for k in (2, 3, 4)] == ["DEBUG", "DEBUG", "DECOMPOSE"]
+    assert folder.encoding_info(4)["part"] == "R1" and folder.run(4)["status"] == "correct"
+    task = next(m["content"] for m in saved(folder, 4) if m["role"] == "user" and "twice in a row" in m["content"])
+    assert "- encoding 2: DEBUG wrote it to fix R1 (a try), and it is still wrong" in task
+    debug = next(m["content"] for m in saved(folder, 2) if m["role"] == "user" and "Find the rule at fault" in m["content"])
+    assert '- "requirement": the requirement of your plan' in debug
+
+
+def test_an_empty_answer_is_asked_again_at_once_without_reasoning(folder):
+    class Empty(FakeLLM):
+        """Its first answer in WRITE is empty (all reasoning), unless it may not reason."""
+        def chat(self, messages, think=None, schema=None):
+            if schema and "Write the code now" in messages[-1]["content"] and think != "false" and not self.__dict__.get("emptied"):
+                self.emptied, self.calls = True, self.calls + 1
+                self.turn_thinks.append(think)
+                return {"role": "assistant", "content": "", "thinking": "the reach of the start, then along the edges"}
+            return super().chat(messages, think, schema)
+    llm = Empty()
+    assert Agent(folder, llm).solve() == 1 and folder.run(1)["status"] == "correct"
+    assert "false" in llm.turn_thinks  # the turn again, without reasoning again
+    asked = next(q for q in llm.asked if q.startswith("You reasoned as follows"))  # but from the reasoning it did
+    assert "the reach of the start, then along the edges" in asked and "without reasoning again" in asked
+    conversation = saved(folder, 1)
+    assert not any(m["role"] == "assistant" and not m["content"] for m in conversation)  # the empty one is not kept
+    assert not any(m["role"] == "user" and m["content"].startswith("You reasoned as follows") for m in conversation)
+    assert any(m.get("thinking") == "the reach of the start, then along the edges" for m in conversation)  # its reasoning, kept
+    assert any("an empty answer, asked again from its reasoning" in e["text"] for e in events(folder, "error"))
+    assert len(folder.encodings()) == 1 and not folder.failures()  # neither an encoding nor an attempt

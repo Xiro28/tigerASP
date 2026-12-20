@@ -373,6 +373,25 @@ This is the second turn of the analysis of ball_sort, 2026-12-09: the same error
 
 ## 4. Analysis
 
+**The plan as a spec (branch `decomposition`, 2026-12-20).** PLAN answers a spec under the JSON schema: `predicates` (name, the kind of object of each argument, role `input`/`output`/`aux`, meaning, `defined_by`), `requirements` (`R1`, `R2`, ..., kind `choice`/`derived`/`constraint`/`optimize`/`show`, text in plain words with the predicate names, and `piece`, the library template that does it whole, or empty) and `notes`. The format is that of the spec decomposer of the Agentic ASP Solver. The framework checks it without the LLM: the inputs are the predicates of the instances' facts (read with clingo) and only those; the outputs include those of the `.expected` files, when there are atoms; every output and aux is defined by a `choice` or `derived` requirement whose text names it; every output is shown; every aux is used by a requirement other than its definers; every `piece` is a template of the library. The issues go back to PLAN in the same conversation:
+
+```
+The framework checked your spec and found these issues:
+- input edges/2 is not in the instances, which give edge/2, start/1
+Answer again, with "tool": "answer", "next_step": "PLAN" and the whole spec, corrected.
+```
+
+up to 1 + `ERROR_FIXES` answers; then the last spec is kept with its issues. An empty message (reasoning and no answer, no tool call) is not kept: the same turn, under the same schema, is asked again at once with `think: false`, with the reasoning it did in a message ("You reasoned as follows, and then wrote no message: ... Write now the message that follows from this reasoning, as one JSON object, without reasoning again."), so that the answer follows from it and keeps it as its reasoning; it counts as one turn (not a tool call, not an attempt). Why: on 2026-12-20 two WRITE steps of ball_sort ended without code: the last, answer-only turn came back empty after 22 thousand tokens of reasoning, and in the second WRITE five turns in a row were empty. The plan is written as `notes/direct.md` (sections Predicates, Requirements, Notes) and `notes/spec.json`, and the conversation of ANALYZE and PLAN is kept in memory, so that a step on one part can go on from it without reading and planning again. WRITE writes one block per requirement, in the order of the spec, each opened by `% R<n>: <text>`; a requirement with a piece is that template's application. FIX, DEBUG and GROUND keep the blocks.
+
+**The requirement at fault, and DECOMPOSE (branch `decomposition`).** After every wrong run the framework looks for the requirement at fault, only with what it runs (never with examples the model makes up), and saves it in the run (`blame`: requirements, how, evidence). *unsat*: an instance must have an answer set and the encoding has none; the constraints without which it has one (the runner's UNSAT causes) are in the blocks to blame. *expected*: an instance whose output is known (atoms in its `.expected`) is wrong; with that output forced (`__expected(a).` for each atom, and for each output predicate `:- p(X), not __expected(p(X)).` and `:- __expected(p(X)), not p(X).`), the constraints without which there is an answer set. *named*: neither applies (a checker judges the answers, or the encoding accepts the right output and gives another) and DEBUG wrote the encoding: the requirement DEBUG says it fixes, in the field `requirement` of its answer ("the requirement of your plan (R1, R2, ...) whose rules were wrong: the one this code fixes"), still wrong. *changed*: none of these; the blocks changed since the last wrong run, when they are at most half of them. DEBUG sees the evidence of the first two kinds under the report:
+
+```
+The framework looked for the requirement at fault (with clingo, on the instances):
+- R2: its constraint #false :- reach(c). (line 5) rejects every answer set on instance i1; without it there is one
+```
+
+When the last two wrong runs since the plan (and since the last DECOMPOSE, its own run included) point to the same requirement, the code goes to DECOMPOSE on it: the in-context fix did not repair it. DECOMPOSE goes on from the conversation of ANALYZE and PLAN, kept in memory, so nothing is read or planned again; its message gives the evidence, the requirement, its block, what it reads and defines, and the report, and asks to write the requirement again alone ("Write the rules of this requirement again, alone, so that the encoding is right on every case"), trying it with clingo in the rest of the encoding on the instance of the evidence. The new rules take the place of the block (its mark line stays); rules that no longer define what the block defined are an error of that encoding. The part is saved in `parts/R<n>.lp`, the whole encoding runs again, and it is an attempt. Why: decomposing is useful to solve something simpler or to find a bug in something smaller, and only where the evidence points; a problem that is right at once, or after one DEBUG, is never decomposed.
+
 The first steps are ANALYZE and PLAN. The model reads the problem and the instances once, moves to PLAN when it knows enough, and writes one plan (§3). Then the encoding is written directly (§5). In version 2 the choice between writing directly and decomposing was a separate step with a JSON answer `{"decompose": bool, "why": ...}`; in version 3, the model's own `next_step` and later a vote; in version 4 until 2026-12-18, a vote on the difficulty of the plan and a bound on the wrong direct encodings. Now the whole problem is never decomposed (§6).
 
 ---
@@ -492,6 +511,8 @@ The task also shows the last wrong encoding with its run, and asks for a fix tha
 ---
 
 ## 6. DECOMPOSE: a portion whose grounding takes too long
+
+**Removed on branch `decomposition` (2026-12-20).** A grounding that takes too long goes to GROUND. Why: decomposing does not make an encoding faster (its runs take longer); it is useful to solve something simpler, or to find a bug by looking at something smaller. In v6 a rewritten portion grounded in time in 3 of 13 cases. What follows describes `main`.
 
 Since 2026-12-18 there is no decomposition of the whole problem. The encoding is always written directly, and DECOMPOSE works on one portion of it, only when its grounding takes too long on an instance (`the grounding takes more than 30 s: the program grounds too many atoms`). The rest of the encoding, which may be right, stays as it is.
 

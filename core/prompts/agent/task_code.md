@@ -9,6 +9,9 @@ shows their predicates). A template can be applied more than once. Never copy or
 around the call (for
 example rel((D,X),(D,Y)) :- contact(D,X,Y). to pass a pair).
 
+Blocks: the code has one block for each requirement of your plan, each opened by its line % R<n>: keep them, and
+put each rule in the block of its requirement.
+
 Code: ASCII only (!=, <=, >=). Never write facts of an instance in an encoding. Mind the size of the grounding: the
 seconds and the ground rules of every run are measured, and the largest instances must run in time.
 
@@ -19,5 +22,5 @@ Follow this procedure:
 {reminder}Run your code with the tool clingo before you answer. Then answer, with "tool": "answer" ("next_step": "DONE" when
 you think it is right):
 - "strategy": what {it} does, in one line;
-- "code": {whole}, as clingo reads it (without ``` marks);
+{requirement_field}- "code": {whole}, as clingo reads it (without ``` marks);
 
