@@ -81,3 +81,21 @@ def test_a_short_plan_or_stepwise_off_is_written_whole(bench, monkeypatch):
     other = Workbench(bench.node, plan_first=True)
     assert "steps" not in other.plan(PARTS, [], False, "r").split(".")[0]
     assert "next_step" not in names(other)
+
+
+def test_changes_that_leave_what_a_step_derives_as_it_was_are_a_stall(bench, monkeypatch):
+    from tiger import tools
+    monkeypatch.setenv("TIGER_ROUND", "0")
+    bench.plan(PARTS, [], False, "r")
+    bench.write(CHOOSE)
+    said = ""
+    for i in range(tools.FLAT):
+        said = bench.edit(CHOOSE if i % 2 == 0 else CHOOSE + "% same\n", CHOOSE + "% same\n" if i % 2 == 0 else CHOOSE)
+    assert bench.flat == tools.FLAT and "left what step 1 (choose edges) derives as it was" in said
+    other = CHOOSE + ":- cycle(1,2).\n"  # on the triangle: no answer set, something else
+    bench.write(other)
+    assert bench.flat == 0
+    monkeypatch.setenv("TIGER_ROUND", "3")
+    for i in range(3):
+        said = bench.edit(other + ("% x\n" if i % 2 else ""), other + ("" if i % 2 else "% x\n"))
+    assert bench.ended == "round" and "left what step 1 derives as it was" in bench.ending

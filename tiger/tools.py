@@ -555,6 +555,7 @@ class Workbench:
     steps: list = field(default_factory=list)  # the plan's parts, written one at a time (STEPWISE or more)
     step: int = -1  # the step open now (an index of steps); len(steps): all written; -1: no steps
     step_warned: set = field(default_factory=set)  # (step, what) next_step refused once for: a second call goes on
+    step_seen: str = ""  # what the open step derived after the last change (a change that leaves it: a stall)
     only: tuple[str, ...] | None = None  # the tools of the session, when not all (EXAMPLE_TOOLS)
 
     def __post_init__(self):
@@ -793,6 +794,28 @@ class Workbench:
             lines.append("- assertions that fire: " + "; ".join(fired[:3]))
         return "\n".join(lines)
 
+    def _step_stall(self, view: str) -> str:
+        """Changes of the draft in a step that leave what the step derives as it was: a stall, as changes that do no
+        better are on the whole program (FLAT a reminder, ROUND the end of the round)."""
+        self.flat = self.flat + 1 if view == self.step_seen else 0
+        self.step_seen = view
+        if not self.flat:
+            self.stuck = 0
+            return ""
+        if self.task == "solve" and (limit := round_from_env()) and self.flat >= limit and not self.ended:
+            self.ended, self.ending = "round", (f"{self.flat} changes of the draft in a row left what step "
+                                                f"{self.step + 1} derives as it was")
+            return "\n" + reminder(f"The round ends: {self.ending}. The next round starts from the best attempt, "
+                                    "with a fresh look at the plan.")
+        if self.flat % FLAT:
+            return ""
+        st = self.steps[self.step]
+        return "\n" + reminder(
+            f"{self.flat} changes of the draft in a row left what step {self.step + 1} ({st['name']}) derives as it "
+            "was: they do not touch what is wrong. Run the step's rules alone on a small input of your own (run, "
+            "draft false, show its predicates) and compare with what the step should give; or the step does "
+            "what it should already: call next_step (an example cannot pass before the last step).")
+
     def next_step(self, reason: str = "") -> str:
         if not self.stepping:
             return "No step is open: the plan is written whole (or there is no plan written step by step)."
@@ -830,6 +853,7 @@ class Workbench:
                     "to go on as it is (say why).\n" + self._step_view())
         self.node.log(f"## Step {self.step + 1} of {len(self.steps)} written: {st['name']}\n{str(reason).strip()}")
         self.step += 1
+        self.flat, self.stuck, self.step_seen = 0, 0, ""
         self._step_todo()
         if self.step == len(self.steps):
             return (f"All {len(self.steps)} steps are written. The draft on every example now: "
@@ -908,10 +932,13 @@ class Workbench:
             self.errors_seen, self.same_errors = (), 0
         passed = sum(o.ok for o in outcomes)
         if self.building and passed < len(outcomes):  # not the whole program yet: what the open step derives
+            view = self._step_view()
+            pushed = ""
             if record:
                 self._record(outcomes)
+                pushed = self._step_stall(view)
             return (f"It runs. ({passed} of {len(outcomes)} examples pass: they test the whole program, which is "
-                    f"not complete before the last step.)\n" + self._step_view())
+                    f"not complete before the last step.)\n" + view + pushed)
         head = (f"All {passed} examples pass." if passed == len(outcomes)
                 else f"{passed} of {len(outcomes)} examples pass.")
         recorded = self._record(outcomes) if record else None
