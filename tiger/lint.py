@@ -282,6 +282,12 @@ def _solution(node: Node, code: str | None, inputs: set, outputs: set, issues: l
                                                         + _other_arity(p, inputs | heads) + hint))
     for p in sorted(outputs - heads):
         issues.append(Issue(WARNING, "solution.lp", f"the output {_sig(p)} is never defined"))
+    for name, p in templates.undeclared_reads(code):
+        issues.append(Issue(WARNING, "solution.lp", f'the template "{name}" reads {_sig(p)} without declaring it '
+                                                    f"(__input__) or defining it: in a template that declares its "
+                                                    f"interface, every other predicate is its own, so nothing "
+                                                    f"defines it there. Declare it __input__ (what the program or "
+                                                    f"another step defines), or define it inside"))
     if node.parent is not None:
         _as_template(node, code, inputs, issues)
     _outputs_read(node, code, read_predicates(program), outputs, issues)

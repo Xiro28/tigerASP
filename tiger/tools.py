@@ -2053,12 +2053,15 @@ def _step_skeleton(st: dict) -> str:
     return ("Write the step as a template of the program, with its interface, and apply it right after:\n"
             f'__template__("{name}").\n'
             f'    __doc__("{doc}").\n'
-            '    __input__(p, N, "what it reads: an input of the problem, or what an earlier step defines").\n'
+            '    __input__(p, N, "what it reads: an input of the problem, or what another step defines").\n'
             + "\n".join(outputs or ['    __output__(q, N, "what it defines").']) + "\n"
-            "    % its rules; helpers only this step uses start with __\n"
+            "    % its rules\n"
             "__end__.\n"
             f'__apply_template__("{name}").\n'
-            "(A template that does the step instead: apply it, and no template of your own is needed.)")
+            "What it declares (__input__, __output__) is shared with the rest of the program, under the same names; "
+            "every other predicate in it is its own, as in a subproblem. What it reads from another step, earlier "
+            "or later, is an __input__. (A template that does the step instead: apply it, and no template of your "
+            "own is needed.)")
 
 
 def _signature_of(text: str) -> tuple[str, int | None]:

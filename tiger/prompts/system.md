@@ -32,7 +32,8 @@ ${split_rule}
 - Change the draft with `edit`, a few lines at a time; `write` it again only to start over.
 - A plan of 3 or more parts is written step by step: tiger opens one step at a time, with its template's
   interface. A step no template does is a template of the program (`__template__("its name")` with `__input__`
-  and `__output__`, then applied): its interface is written, its helpers stay its own. Add that step, read what
+  and `__output__`, then applied): what it declares is shared under the same names, every other predicate in it
+  is its own (as in a subproblem); what it reads from another step is an `__input__`. Add that step, read what
   its predicates derive on the smallest example, and call `next_step` when they do what the step says; the
   examples answer for the whole program from the last step on.
 - Each requirement of the text needs a rule that says it, even one that no example tests. When the text has

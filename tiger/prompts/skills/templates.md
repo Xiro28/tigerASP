@@ -46,6 +46,9 @@ each use's data in that shape and map it. A timetable whose every day obeys the 
 - Predicates whose name starts with `__` are the template's own: each application gets fresh ones, so two
   applications never clash. The others are its interface: mapped at a call, or read as they are (here `class/1`
   and `teacher/1`, the same for both days).
+- A template that declares its interface (`__input__(lesson, 3, "...")`, `__output__(...)`) shares only what it
+  declares: every other predicate in it is its own, as in a subproblem, whatever its name. One that declares
+  nothing (as above) shares every predicate not starting with `__`.
 - Two views of the same data (pairs read either way): say it once on generic predicates, and map one view as it
   is and the other with its arguments swapped (`swapped(B,A) :- pair(A,B).`).
 - Write the template before its first use, and decide it before the first draft: a block, then a copy of it with

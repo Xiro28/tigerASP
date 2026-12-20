@@ -15,14 +15,15 @@ CHOOSE = "{ cycle(X,Y) : edge(X,Y) } = 1 :- node(X).\n:- node(Y), #count { X : c
 FIRST = "first(X) :- X = #min { Y : node(Y) }.\n"
 REACH = ('__apply_template__("@dumbo/reachable nodes", (start, first), (link, cycle), (reach, reached)).\n'
          ":- node(X), not reached(X).\n")
-def as_template(name: str, outputs: str, rules: str) -> str:
-    return (f'__template__("{name}").\n' + "".join(f'    __output__("{o.split("/")[0]}", {o.split("/")[1]}, "x").\n'
-                                                     for o in outputs.split()) + rules + f'__end__.\n'
+def as_template(name: str, inputs: str, outputs: str, rules: str) -> str:
+    declare = [("input", i) for i in inputs.split()] + [("output", o) for o in outputs.split()]
+    return (f'__template__("{name}").\n' + "".join(f'    __{role}__("{p.split("/")[0]}", {p.split("/")[1]}, "x").\n'
+                                                     for role, p in declare) + rules + f'__end__.\n'
             f'__apply_template__("{name}").\n')
 
 
-CHOOSE_T = as_template("choose edges", "cycle/2", CHOOSE)
-FIRST_T = as_template("first node", "first/1", FIRST)
+CHOOSE_T = as_template("choose edges", "node/1 edge/2", "cycle/2", CHOOSE)
+FIRST_T = as_template("first node", "node/1", "first/1", FIRST)
 PARTS = [{"name": "choose edges", "does": "one edge out and one in per node", "defines": ["cycle/2"],
           "template": "none"},
          {"name": "first node", "does": "the smallest node", "defines": ["first/1"], "template": "none"},
@@ -121,3 +122,21 @@ def test_a_step_predicate_with_another_arity_than_planned_is_shown_and_counts(be
     said = bench.write(CHOOSE_T)
     assert "- cycle/3 (the draft defines cycle/2, not /3 as planned): cycle(1,2)." in said
     assert bench.next_step("one in, one out").startswith("Step 1 done.")  # no doubt: it is defined
+
+
+def test_a_template_of_the_program_shares_only_what_it_declares(bench):
+    from tiger import checks, lint, templates
+    own = ('__template__("choose edges").\n    __input__(node, 1, "x").\n    __input__(edge, 2, "x").\n'
+           '    __output__(cycle, 2, "x").\n'
+           "    { pick(X,Y) : edge(X,Y) } = 1 :- node(X).\n    cycle(X,Y) :- pick(X,Y).\n"
+           "    :- node(Y), #count { X : cycle(X,Y) } != 1.\n__end__.\n"
+           '__apply_template__("choose edges").\n' + FIRST + REACH)
+    assert "__pick(X,Y)" in templates.localized(own)  # a helper: its own
+    assert [o.status for o in checks.check_all(bench.node, code=own)] == ["pass"] * 3
+    assert not templates.undeclared_reads(own)
+    reads = own.replace('    __input__(edge, 2, "x").\n', "")  # edge/2 read, not declared: its own, so empty
+    assert templates.undeclared_reads(reads) == [("choose edges", ("edge", 2))]
+    said = [i.text for i in lint.lint(bench.node, reads)]
+    assert any('the template "choose edges" reads edge/2 without declaring it' in m for m in said)
+    plain = own.replace('    __input__(node, 1, "x").\n    __input__(edge, 2, "x").\n    __output__(cycle, 2, "x").\n', "")
+    assert templates.localized(plain) == plain  # no interface declared: dumbo-asp's sharing, as it is

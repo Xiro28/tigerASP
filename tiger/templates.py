@@ -176,6 +176,58 @@ def template_body(node: Node, code: str) -> str:
     return "\n".join(str(s) for s in body)
 
 
+OWN_TEMPLATE = re.compile(r'(__template__\s*\(\s*"((?:[^"\\]|\\.)*)"\s*\)\s*\.)(.*?)(__end__\s*\.)', re.DOTALL)
+DECLARED = re.compile(r'__(input|output)__\s*\(\s*"?([a-z_][A-Za-z0-9_\']*)"?\s*,\s*(\d+)')
+
+
+def declared(body: str) -> dict[str, set[tuple[str, int]]]:
+    """The interface a template of the program declares: {"input": {(name, arity)}, "output": {...}}."""
+    found: dict[str, set[tuple[str, int]]] = {"input": set(), "output": set()}
+    for role, name, arity in DECLARED.findall(body):
+        found[role].add((name, int(arity)))
+    return found
+
+
+def _own_helpers(body: str) -> tuple[set, set]:
+    """The predicates a template of the program uses outside its declared interface (none, when it declares none),
+    and those it reads with no rule of its own for them."""
+    interface = set().union(*declared(body).values())
+    if not interface:
+        return set(), set()
+    names = {name for name, _ in interface}
+    found = predicates(body)
+    helpers = {(n, a) for n, a in found if a is not None and (n, a) not in interface and not n.startswith("_")}
+    helpers |= {(n, 0) for n, a in found if a is None and n not in names and not n.startswith("_")}
+    from tiger import lint  # lint imports this module
+    heads, _ = lint.defined_and_used(body)
+    return helpers, {h for h in helpers if h not in heads and h[1] is not None}
+
+
+def localized(code: str) -> str:
+    """The templates of the program as tiger's own are: in one that declares its interface (__input__, __output__),
+    every other predicate is its own (__name), as in a subproblem's template; one that declares none is left as
+    dumbo-asp has it (every predicate not starting with __ shared)."""
+    def local(m: re.Match) -> str:
+        helpers, _ = _own_helpers(m.group(3))
+        if not helpers:
+            return m.group(0)
+        return m.group(1) + "\n" + renamed(m.group(3), {h: "__" + h[0] for h in helpers}) + m.group(4)
+    return OWN_TEMPLATE.sub(local, code)
+
+
+def undeclared_reads(code: str) -> list[tuple[str, tuple[str, int]]]:
+    """(template, predicate): what a template of the program that declares its interface reads without declaring
+    it and without a rule of its own for it: its own there (localized), so nothing defines it."""
+    found = []
+    for m in OWN_TEMPLATE.finditer(code):
+        try:
+            _, unread = _own_helpers(m.group(3))
+        except Exception:  # noqa: BLE001 - a block that does not parse: said elsewhere
+            continue
+        found += [(m.group(2), h) for h in sorted(unread)]
+    return found
+
+
 def library_templates(node: Node, shared: bool = True) -> dict[str, str]:
     """name -> definition, the templates of the shared library (tiger/library.py), when shared."""
     from tiger import library
@@ -266,6 +318,7 @@ def expand(node: Node, code: str | None = None) -> str:
         raise ValueError(f"{node.path} has no solution")
     from tiger import testblocks
     code = testblocks.strip(code)  # tests of the program: run by tiger check, not part of the program
+    code = localized(code)  # a template of the program with an interface: its other predicates its own
     head = clingo_head(node, code)
     if APPLY not in code:
         return asp.closed(head + code)
