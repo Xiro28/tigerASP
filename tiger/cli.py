@@ -744,11 +744,17 @@ def on_screen(plain: bool = False) -> bool:
             and os.environ.get("TIGER_SCREEN", "").strip().lower() not in ("0", "false", "no", "off"))
 
 
-def shown(work, verbose: bool, plain: bool = False):
+def screen_about(task: str, model: str | None) -> str:
+    """The screen's header: the command and the model."""
+    model = model or os.environ.get("TIGER_MODEL", "")
+    return f"{task} · {model}" if model else task
+
+
+def shown(work, verbose: bool, plain: bool = False, about: str = ""):
     """work(display), on the screen with collapsible blocks, or as lines in the terminal (display.Rich)."""
     if on_screen(plain):
         from tiger import tui
-        return tui.run(work, console, verbose)
+        return tui.run(work, console, verbose, about)
     from tiger.display import Rich
     with Rich(console, verbose) as display:
         return work(display)
@@ -806,7 +812,7 @@ def agent(path: Path, hint: str, model: str | None, turns: int | None, resume: b
             raise typer.Exit(1)
     after: list[str] = []  # said once the screen is gone
     try:
-        report = shown(work, verbose, plain)
+        report = shown(work, verbose, plain, about=screen_about(task, model))
     except KeyboardInterrupt:
         after.append("[yellow]stopped[/yellow]: the draft and the conversation are saved; `tiger solve --resume` "
                      "goes on with them (`tiger solve` starts a new session from the draft)")
@@ -904,7 +910,8 @@ def examples(path: PathArg = Path("."), hint: HintOpt = "", model: ModelOpt = No
     from tiger.llm import LLMError
     node = node_at(path)
     try:
-        report = shown(lambda display: session_for(model, display, turns).examples(node, hint, count), verbose, plain)
+        report = shown(lambda display: session_for(model, display, turns).examples(node, hint, count), verbose, plain,
+                       about=screen_about("examples", model))
     except LLMError as e:
         console.print(f"[red]examples: {e}[/red]")
         raise typer.Exit(1)

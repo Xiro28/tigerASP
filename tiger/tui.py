@@ -13,10 +13,12 @@ its scrollback keeps the record. Ctrl-C stops the session (KeyboardInterrupt in 
 """
 
 import ctypes
+import re
 import threading
 import time
 
 from rich.console import Console, Group
+from rich.table import Table
 from rich.text import Text
 from textual.app import App, ComposeResult
 from textual.binding import Binding
@@ -28,6 +30,8 @@ from tiger.display import (AGENT_TOOLS, PREVIEW_LINES, Display, Rich, _split_rem
                            fork as rich_fork)
 
 SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
+PASSING = re.compile(r"\b(?:(\d+) of (\d+)|All (\d+)) examples pass")  # in a result: how the draft does
+OUTCOME_COLOUR = {"done": "green", "ask": "yellow", "waiting": "yellow"}  # any other end: red
 TITLE_CHARS = 110  # of a block's title line
 
 
@@ -40,6 +44,23 @@ def _style(line: str) -> str:
     return ""
 
 
+def _klass(line: str) -> str:
+    """The CSS class of a call's block, by the first line of its result: some examples passing is a warning."""
+    m = PASSING.search(line)
+    if m and m[1] and m[1] != m[2]:
+        return "bad" if m[1] == "0" else "warned"
+    return {"red": "bad", "green": "good"}.get(_style(line), "plain")
+
+
+def _n(count: int, word: str) -> str:
+    return f"{count:,} {word}" + ("" if count == 1 else "s")
+
+
+def _clock(seconds: float) -> str:
+    minutes, seconds = divmod(int(seconds), 60)
+    return f"{minutes // 60}:{minutes % 60:02d}:{seconds:02d}" if minutes >= 60 else f"{minutes}:{seconds:02d}"
+
+
 def _short(text: str, room: int = TITLE_CHARS) -> str:
     text = " ".join(text.split())
     return text if len(text) <= room else text[:room - 1] + "…"
@@ -48,8 +69,21 @@ def _short(text: str, room: int = TITLE_CHARS) -> str:
 class TigerApp(App):
     """The screen: the blocks, what the model does now, the sessions' status lines."""
 
+    TITLE = "tiger"
+
     CSS = """
+    #header { dock: top; height: 1; background: $primary; color: $text; text-style: bold; padding: 0 1; }
+    #header.ended { background: $success; }
+    #header.failed { background: $error; }
     #log { height: 1fr; }
+    #summary { height: auto; border: round $success; padding: 0 1; margin: 1 0 0 0; }
+    #summary.failed { border: round $error; }
+    .session > CollapsibleTitle { color: $text; background: $boost; text-style: bold; }
+    .thought > CollapsibleTitle { color: $text-muted; text-style: italic; }
+    .good > CollapsibleTitle { color: $success; }
+    .bad > CollapsibleTitle { color: $error; }
+    .warned > CollapsibleTitle { color: $warning; }
+    .working > CollapsibleTitle { color: $secondary; }
     #live { height: auto; max-height: 10; border: round $panel; padding: 0 1; color: $text-muted; display: none; }
     #status { height: auto; color: $accent; }
     Collapsible { border: none; padding: 0; margin: 0; background: transparent; }
@@ -61,10 +95,17 @@ class TigerApp(App):
                 Binding("e", "expand", "open all"), Binding("c", "collapse", "fold all"),
                 Binding("q", "leave", "leave (when it ended)")]
 
-    def __init__(self, work, verbose: bool = False):
+    def __init__(self, work, verbose: bool = False, about: str = ""):
         super().__init__()
         self.work = work  # work(display): the session, run in a thread of its own
         self.verbose = verbose
+        self.about = about  # the command and the model, for the header
+        self.start = time.monotonic()
+        self.tally = {"turns": 0, "tokens": 0, "calls": 0, "sessions": 0}
+        self.passing = ""  # the latest "N of M examples pass" of the root's draft
+        self.root = None  # the root session's node
+        self.summary: Table | None = None
+        self.ended_ok = True
         self.outcome = None
         self.error: BaseException | None = None
         self.thread: threading.Thread | None = None
@@ -75,6 +116,7 @@ class TigerApp(App):
         self.frame = 0
 
     def compose(self) -> ComposeResult:
+        yield Static(id="header")
         yield VerticalScroll(id="log")
         yield Static(id="live")
         yield Static(id="status")
@@ -82,8 +124,6 @@ class TigerApp(App):
 
     def on_mount(self) -> None:
         log = self.query_one("#log", VerticalScroll)
-        if hasattr(log, "anchor"):
-            log.anchor()  # follows the bottom while the user has not scrolled up
         main = TextualDisplay(self, log, self.verbose)
         self.thread = threading.Thread(target=self._run, args=(main,), daemon=True)
         self.thread.start()
@@ -92,6 +132,7 @@ class TigerApp(App):
     def _run(self, display: "TextualDisplay") -> None:
         try:
             self.outcome = self.work(display)
+            self.summary = self._summary(self.outcome)  # here: the examples' status runs clingo
         except BaseException as e:  # KeyboardInterrupt (stop) included: the caller raises it again
             self.error = e
         finally:
@@ -106,14 +147,67 @@ class TigerApp(App):
             self.exit()
             return
         self.query_one("#live", Static).display = False
+        log = self.query_one("#log", VerticalScroll)
+        if self.summary is not None or self.error is not None:
+            box = Static(self.summary if self.summary is not None
+                         else Text(f"tiger stopped on an error: {self.error}", style="bold red"), id="summary")
+            if self.error is not None or not self.ended_ok:
+                box.add_class("failed")
+            log.mount(box)
+            self.follow(always=True)
         self._tick()
+
+    def follow(self, always: bool = False) -> None:
+        """The log scrolled to its end once the new block is laid out, unless the user scrolled up to read."""
+        log = self.query_one("#log", VerticalScroll)
+        if always or log.scroll_y >= log.max_scroll_y - 2:
+            self.call_after_refresh(log.scroll_end, animate=False)
+
+    def _summary(self, report) -> Table | None:
+        """The stats of the work at its end: how it ended, the examples, time, turns, tokens, calls."""
+        if not hasattr(report, "ended"):
+            return None
+        from tiger import checks
+        self.ended_ok = report.ended in OUTCOME_COLOUR
+        colour = OUTCOME_COLOUR.get(report.ended, "red")
+        table = Table.grid(padding=(0, 2))
+        table.add_column(style="bold")
+        table.add_column()
+        table.add_row(Text("ended", style=f"bold {colour}"), Text(report.ended or "?", style=f"bold {colour}")
+                      + (Text(f": {_short(report.reason, 200)}") if report.reason else Text("")))
+        try:
+            status = checks.status(report.node)
+        except Exception:  # noqa: BLE001 - the stats never fail the work
+            status = self.passing
+        if status:
+            table.add_row("examples", Text(status, style=_style(status) or "bold"))
+        children = _all_children(report)
+        table.add_row("time", f"{_clock(time.monotonic() - self.start)}"
+                      + (f" ({report.seconds / 60:.1f} min in the session)" if report.seconds else ""))
+        table.add_row("turns", f"{self.tally['turns']}"
+                      + (f" in {1 + len(children)} sessions" if children else ""))
+        table.add_row("tokens", f"{self.tally['tokens']:,} generated")
+        tools = sorted(report.tools.items(), key=lambda kv: -kv[1]) if report.tools else []
+        table.add_row("tool calls", f"{self.tally['calls']}" + (": " + ", ".join(f"{k} {v}" for k, v in tools[:8])
+                                                               + (", …" if len(tools) > 8 else "") if tools else ""))
+        if report.tried:
+            best = max(report.tried, key=lambda a: (a.passed, a.number))
+            table.add_row("attempts", f"{len(report.tried)} recorded; the best passed {best.passed}/{best.total}")
+        for child in children:
+            colour = OUTCOME_COLOUR.get(child.ended, "red")
+            table.add_row("subproblem", Text(f"{child.node.template_name} ") + Text(child.ended, style=colour)
+                          + Text(f" after {child.turns} turns", style="dim"))
+        if getattr(report, "examples", None):
+            table.add_row("examples written", ", ".join(report.examples))
+        return table
 
     def _tick(self) -> None:
         self.frame += 1
         status = self.query_one("#status", Static)
+        self._header()
         if self.finished:
-            status.update(Text("finished: q to leave (the record is printed in the terminal); e opens every "
-                               "block, c folds them", style="bold"))
+            status.update(Text("ended: browse the blocks; on leaving (q) the record is printed in the terminal",
+                               style="dim"))
             return
         lines = [d.status_line(SPINNER[self.frame % len(SPINNER)]) for d in self.displays if d.open]
         status.update(Text("\n").join(lines) if lines else Text("starting", style="dim"))
@@ -122,6 +216,18 @@ class TigerApp(App):
         live.display = preview is not None
         if preview is not None:
             live.update(preview)
+
+    def _header(self) -> None:
+        header = self.query_one("#header", Static)
+        name = Rich.name(self.root) if self.root is not None else ""
+        state = ("finished" if self.ended_ok and self.error is None else "ended") if self.finished else "working"
+        parts = [f"tiger {self.about}".strip(), name, state, _clock(time.monotonic() - self.start),
+                 _n(self.tally['turns'], "turn"), _n(self.tally['tokens'], "token"), _n(self.tally['calls'], "call")]
+        if self.passing:
+            parts.append(self.passing)
+        header.update(Text(" · ".join(p for p in parts if p)))
+        header.set_class(self.finished and self.ended_ok and self.error is None, "ended")
+        header.set_class(self.finished and not (self.ended_ok and self.error is None), "failed")
 
     def action_stop(self) -> None:
         if self.finished or self.thread is None:
@@ -217,6 +323,7 @@ class TextualDisplay(Display):
 
     def _mount(self, widget) -> None:
         self.inside.mount(widget)
+        self.app.follow()
 
     # ------------------------------------------------------------ the events
     def session(self, node, level, conversation, went_on=""):
@@ -225,13 +332,17 @@ class TextualDisplay(Display):
             went_on, "session")
         title = f"{how} on {Rich.name(node)}" + (" (the root)" if node.parent is None else "") + f"  {conversation}"
         inside = Vertical(classes="line")
-        block = Collapsible(inside, title=title, collapsed=False)
+        block = Collapsible(inside, title=title, collapsed=False, classes="session")
+        self.app.tally["sessions"] += 1
+        if self.app.root is None:
+            self.app.root = node
         self._ui(self._mount, block)
         self.stack.append((inside, block, node, time.monotonic()))
         self.status, self.since = "the first turn", time.monotonic()
 
     def turn(self, number, turns, context=0):
         self._keep("turn", number, turns, context)
+        self.app.tally["turns"] += 1
         self.thinking, self.text, self.tokens, self.kind = [], [], 0, ""
         self.status, self.since = f"turn {number} of {turns}, waiting for the model", time.monotonic()
 
@@ -242,10 +353,12 @@ class TextualDisplay(Display):
 
     def answer(self, message):
         self._keep("answer", message)
+        self.app.tally["tokens"] += self.tokens
         thought = (message.get("thinking") or "".join(self.thinking)).strip()
         if thought:
             self._ui(self._mount, Collapsible(Static(Text(thought, style="italic dim"), classes="line"),
-                                              title=f"✻ thought for {self.seconds:.0f}s, {self.tokens} tokens"))
+                                              title=f"✻ thought for {self.seconds:.0f}s, {self.tokens} tokens",
+                                              classes="thought"))
         text = (message.get("content") or "").strip()
         if text:
             self._ui(self._mount, Static(Text("● ", style="white") + Text(text), classes="line"))
@@ -253,13 +366,14 @@ class TextualDisplay(Display):
 
     def call(self, name, arguments):
         self._keep("call", name, arguments)
+        self.app.tally["calls"] += 1
         line = call_line(name, arguments)
         self.code = ""
         if name in ("write", "edit") and arguments:
             self.code = str(arguments.get("program") or arguments.get("new_text") or "").rstrip()
         body = Static(highlight.syntax(self.code, theme="ansi_dark") if self.code else Text("…", style="dim"),
                       classes="line")
-        block = Collapsible(body, title=f"● {_short(line)}", collapsed=False)
+        block = Collapsible(body, title=f"● {_short(line)}", collapsed=False, classes="working")
         previous = self.last_call
 
         def add():
@@ -283,10 +397,17 @@ class TextualDisplay(Display):
             shown += Text("\n⚑ " + r.strip(), style="yellow")
         parts = ([highlight.syntax(self.code, theme="ansi_dark"), Text("")] if self.code else []) + [shown]
         title = f"{block.title} · {_short(first, 70)}" + (" ⚑" if reminders else "")
+        klass = _klass(first)
+        if self.parent is None and len(self.stack) == 1 and (m := PASSING.search(content)):
+            self.app.passing = (f"{m[1]}/{m[2]} examples pass" if m[1] else f"{m[3]}/{m[3]} examples pass")
 
         def show():
             body.update(Group(*parts))
             block.title = title
+            block.remove_class("working")
+            block.add_class(klass)
+            if reminders and klass == "plain":
+                block.add_class("warned")
             if name in AGENT_TOOLS:
                 block.collapsed = False
         self._ui(show)
@@ -328,11 +449,15 @@ class TextualDisplay(Display):
             self._suspended = None
 
 
-def run(work, console: Console, verbose: bool = False):
+def _all_children(report) -> list:
+    return [c for child in getattr(report, "children", []) for c in (child, *_all_children(child))]
+
+
+def run(work, console: Console, verbose: bool = False, about: str = ""):
     """work(display) on the screen; then the record printed on console. Its result, or its exception again."""
     from tiger import asp
     asp.solve("a.", 1, 30)  # clingo's process server starts now, with the real stderr (the screen replaces it)
-    app = TigerApp(work, verbose)
+    app = TigerApp(work, verbose, about)
     app.run()
     app.record(console)
     if app.error is not None:

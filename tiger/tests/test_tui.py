@@ -16,7 +16,7 @@ ROOT = SimpleNamespace(parent=None, template_name="root", path=Path("/x/puzzle")
 PART = SimpleNamespace(parent=ROOT, template_name="@tiger/part", path=Path("/x/puzzle/sub/part"))
 
 
-def session(display):
+def session(display):  # noqa: D103
     display.session(ROOT, 0, "001-session.yaml")
     display.turn(1, 10)
     display.stream("thinking", "the cells first", 4, 1.0)
@@ -87,3 +87,27 @@ def test_a_stop_reaches_the_session_as_at_the_terminal():
 
     app = asyncio.run(stop())
     assert isinstance(app.error, KeyboardInterrupt)
+
+
+def test_the_screen_ends_with_the_stats():
+    def work(display):
+        session(display)
+        return SimpleNamespace(node=ROOT, ended="done", reason="all pass", tools={"write": 1, "edit": 1}, tried=[],
+                               children=[], turns=2, seconds=60.0, examples=[])
+
+    async def drive_to_end():
+        app = TigerApp(work, about="solve · m")
+        async with app.run_test() as pilot:
+            for _ in range(100):
+                await pilot.pause(0.05)
+                if app.finished:
+                    break
+            await pilot.pause(0.1)
+            header = str(app.query_one("#header").render())
+            summary = app.query_one("#summary")
+        return app, header, summary
+
+    app, header, summary = asyncio.run(drive_to_end())
+    assert "tiger solve · m" in header and "finished" in header and "2/2 examples pass" in header
+    assert "1 turn ·" in header.replace("  ", " ") and "3 calls" in header  # the subproblem's call too and "4 tokens" in header
+    assert app.summary is not None and not summary.has_class("failed")
