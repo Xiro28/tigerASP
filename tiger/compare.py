@@ -19,7 +19,7 @@ makes it among its first.
 
 from dataclasses import dataclass, field
 
-from tiger import asp, checks, templates
+from tiger import asp, checks, state, templates
 from tiger.node import ORACLE, Node
 
 FOLDER = ORACLE
@@ -52,14 +52,27 @@ class Comparison:
     skipped: int = 0  # inputs where either program timed out
     differences: list[Difference] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)  # what kept the comparison from being made
+    contested: dict[str, str] = field(default_factory=dict)  # the model's examples the program passes and the
+    # encoding fails: example -> why the encoding fails it
 
     @property
     def agree(self) -> bool:
-        return not self.problems and not self.differences and self.inputs > 0
+        return not self.problems and not self.differences and not self.contested and self.inputs > 0
 
     def text(self) -> str:
         if self.problems:
             return "Not compared:\n" + "\n".join(f"- {p}" for p in self.problems)
+        return self._generated() + self._contested()
+
+    def _contested(self) -> str:
+        if not self.contested:
+            return ""
+        return ("\nThe encoding fails examples you wrote that the program passes: the program may fit a wrong "
+                "example. Decide each by the text: the example wrong, correct it (add_examples, same name: it may "
+                "be written again now) and fix the program; the encoding wrong, fix it.\n"
+                + "\n".join(f"- {name}, the encoding on it: {why}" for name, why in self.contested.items()))
+
+    def _generated(self) -> str:
         head = (f"{self.inputs} inputs generated" + (f" ({self.skipped} skipped: a timeout)" if self.skipped else ""))
         if not self.differences:
             return f"{head}: the program and the encoding agree on all of them." + (
@@ -184,4 +197,23 @@ def compare(node: Node, code: str, encoding: str, generator: str) -> Comparison:
             result.differences.append(Difference(facts, _said(node, mine), _said(node, theirs)))
     # the smallest inputs first: the easiest to decide by the text
     result.differences.sort(key=lambda d: (len(d.facts), d.facts))
+    result.contested = contested(node, code, encoding)
+    if result.contested:
+        state.update(node, lambda s: setattr(s, "contested", sorted(set(s.contested) | set(result.contested))))
     return result
+
+
+def contested(node: Node, code: str, encoding: str) -> dict[str, str]:
+    """The examples the model wrote that code passes and the encoding fails (not by a timeout): the program may have
+    been made to fit a wrong example, which then cannot be told by running the program. {example: why it fails}."""
+    mine = state.model_written(node)
+    if not mine:
+        return {}
+    passed = {o.example for o in checks.check_all(node, code=code) if o.ok and o.example in mine}
+    if not passed:
+        return {}
+    found = {}
+    for o in checks.check_all(node, code=encoding):
+        if o.example in passed and o.status == checks.FAIL:
+            found[o.example] = " ".join([o.reason, *o.details[:1]]).strip()[:300] or "fails it"
+    return found

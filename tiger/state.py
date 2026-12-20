@@ -5,6 +5,10 @@
       "model_written": ["loop", "big"],   examples the model wrote at the root (a subproblem's are all the model's)
       "disputed": ["loop"],               examples kept against a solution that passed all the others
       "counterexamples": {"deg": ["from_parent_1"]}   examples a parent's failure gave to its subproblems
+      "derived": ["parent_example"]      a subproblem's examples taken from its parent's examples (no LLM): they
+                                          count first, as the human's do at the root
+      "contested": ["two_loops"]         examples the model wrote that the program passes and the independent
+                                          encoding fails: they may be written again (the program may fit a wrong one)
       "shared": {"name": "lib/deg", "attempt": 3}    the attempt put in the shared library (TIGER_LIBRARY)
       "accepted": 2,                      the attempt chosen as done although it fails only examples the model wrote
                                           and kept against it (it passes every example of the human)
@@ -38,6 +42,8 @@ class State:
     splits_checked: dict[str, str] = field(default_factory=dict)  # split attempt -> its subproblems, when compared
     unused: list[str] = field(default_factory=list)  # subproblems set aside at done: not applied (tree.set_aside)
     twice: list[str] = field(default_factory=list)  # the logic needed more than once, as the node's plan said it
+    derived: list[str] = field(default_factory=list)  # a subproblem's examples taken from its parent's (trusted)
+    contested: list[str] = field(default_factory=list)  # the model's examples the independent encoding fails
 
 
 def load(node: Node) -> State:
@@ -62,16 +68,22 @@ def update(node: Node, change) -> State:
 
 
 def model_written(node: Node) -> set[str]:
-    """The examples the model wrote: all of a subproblem's (its decomposition wrote them), and those it added at the
-    root. They may be wrong; the others are the human's."""
+    """The examples the model wrote: those of a subproblem not taken from its parent's examples (derived), and those
+    it added at the root. They may be wrong; the others are the human's (at the root) or derived (in a subproblem)."""
     if node.parent is not None:
-        return {e.name for e in node.examples}
+        return {e.name for e in node.examples} - set(load(node).derived)
     return set(load(node).model_written)
 
 
 def human(node: Node) -> set[str]:
-    """The examples a human gave (none in a subproblem): they count first."""
+    """The examples that count first: at the root, those a human gave; in a subproblem, those taken from its
+    parent's examples by tiger (derived, no LLM)."""
     return {e.name for e in node.examples} - model_written(node)
+
+
+def trusted_words(node: Node) -> str:
+    """How the examples of human() are said to the model, after "example" ("every example of the human")."""
+    return "of the human" if node.parent is None else "taken from the parent's examples"
 
 
 def unused(node: Node) -> bool:

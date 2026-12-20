@@ -173,7 +173,7 @@ def status_line(node: Node) -> str:
     return text + f"; {examples} examples; {tried} attempts so far"
 
 
-def _meaning(expect: str, by_model: bool = False) -> str:
+def _meaning(expect: str, by_model: bool = False, derived: bool = False) -> str:
     """The count an expectation fixes, said in words: the model then has no reason to work it out by hand."""
     try:
         data = yaml.safe_load(expect) or {}
@@ -195,14 +195,18 @@ def _meaning(expect: str, by_model: bool = False) -> str:
     if by_model:  # the model wrote it: it may be wrong, and it may be corrected
         return f" ({'; '.join(said) + ': ' if said else ''}written by the model, may be wrong: if it contradicts the " \
                f"text, correct it with add_examples, same name)"
+    if derived:  # taken from the parent's examples by tiger
+        return (f" ({'; '.join(said) + ': ' if said else ''}taken by tiger from the parent's examples (what the "
+                f"parent gives this part there, and needs back): it counts first. Write small examples of your own "
+                f"for the cases it does not show)")
     return f" ({'; '.join(said)}: a fact, checked by tiger)" if said else ""
 
 
 def _examples(node: Node) -> str:
-    found, by_model = [], state.model_written(node)
+    found, by_model, derived = [], state.model_written(node), set(state.load(node).derived)
     for e in node.examples:
         expect = e.expect.read_text() if e.expect else "(no expectations)"
-        meaning = _meaning(expect, e.name in by_model) if e.expect else ""
+        meaning = _meaning(expect, e.name in by_model, e.name in derived) if e.expect else ""
         found.append(f"### {e.name}\n\nInput:\n{fenced(cut(e.input.read_text()), 'asp')}\n\n"
                      f"Expected{meaning}:\n{fenced(cut(expect), 'yaml')}")
     return "\n\n".join(found)

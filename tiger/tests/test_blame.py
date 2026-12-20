@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from tiger import blame, checks, context, examples, tree as tree_
+from tiger import blame, checks, context, examples, state, tree as tree_
 from tiger.node import Node
 
 DEMO = Path(__file__).parent.parent / "demo" / "hamiltonian"
@@ -71,3 +71,31 @@ def test_blame_is_kept_with_the_attempt(tree):
     assert [f["verdict"] for f in saved["findings"]] == [f.verdict for f in first] == ["child"]
     connected.write_solution((DEMO / "sub" / "connected" / "solution.lp").read_text())  # fixed: computed again
     assert blame.blame_cached(tree) == []
+
+
+def test_a_subproblem_gets_examples_taken_from_the_parents(tree):
+    """With the subproblems stubbed and the expected answer set forced, what each application gets and gives is fixed:
+    an example of it, with no LLM, that counts first there (as the human's do at the root)."""
+    found = blame.derive(tree, tree.solution, {"square", "triangle", "no_way_back"})
+    square = "cycle(1,2). cycle(2,3). cycle(3,4). cycle(4,1)."
+    guess = {e["name"]: e for e in found["guess"]}
+    assert guess["parent_square"]["expect"] == {"contains": [square]}
+    assert "edge(1,2)." in guess["parent_square"]["input"] and "node(4)." in guess["parent_square"]["input"]
+    assert {e["name"]: e["expect"] for e in found["connected"]} == {"parent_square": {"sat": True},
+                                                                    "parent_triangle": {"sat": True}}
+    assert "no_way_back" not in str(found)  # sat: false says nothing a part must give
+    lines = examples.write_derived(tree, tree.solution)
+    assert sorted(line.split(":")[0] for line in lines) == ["@tiger/connected", "@tiger/guess"]
+    assert "2 examples taken from this node's examples (parent_square, parent_triangle)" in lines[0]
+    connected = Node(tree.path / "sub" / "connected")
+    assert {"parent_square", "parent_triangle"} <= state.human(connected)
+    assert "parent_square" not in state.model_written(connected) and "one_loop" in state.model_written(connected)
+    assert checks.status(Node(tree.path / "sub" / "guess")) == "solved"  # the right program passes them
+    assert examples.write_derived(tree, tree.solution) == []  # the same again: nothing written
+
+
+def test_a_subproblem_that_passes_the_derived_examples_may_dispute_its_own(tree):
+    examples.write_derived(tree, tree.solution)
+    connected = Node(tree.path / "sub" / "connected")
+    (connected.path / "examples" / "one_loop.expect.yaml").write_text("sat: false\n")  # wrong by its text
+    assert context.failing_only_own(connected) == {"one_loop"}

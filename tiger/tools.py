@@ -1058,9 +1058,9 @@ class Workbench:
             seen.add(skills.STUCK)
             found.append(text)
         if context.failing_only_own(self.node):
-            found.append("It fails only examples you wrote, and passes every example of the human: if those "
-                         "examples are wrong by the text, correct them (add_examples, same names), or call done to "
-                         "keep them as disputed.")
+            found.append(f"It fails only examples you wrote, and passes every example "
+                         f"{state.trusted_words(self.node)}: if those examples are wrong by the text, correct them "
+                         "(add_examples, same names), or call done to keep them as disputed.")
         return found + skills.pushed(seen, self.skills_given)
 
     def add_examples(self, examples: list | None = None, reason: str = "") -> str:
@@ -1068,7 +1068,7 @@ class Workbench:
         if not given:
             return "No examples given."
         self.runs = 0
-        big = ex.too_big(given)
+        big = ex.too_big(given) + (ex.by_hand(given) if self.node.parent is not None else [])
         given = [e for e in given if not any(b.startswith(f"example {e['name']}:") for b in big)]
         solved_before = checks.status(self.node) == "solved"
         lines = [f"- {p}" for p in big + ex.problems(given, self.node.inputs, self.node.outputs)]
@@ -1238,7 +1238,7 @@ class Workbench:
             if str(sub.get("brief") or "").strip():
                 child.place(BRIEF).write_text(str(sub["brief"]).strip() + "\n")
             mine = [e for e in sub["examples"] if isinstance(e, dict)]
-            big = [] if extract else ex.too_big(mine)  # split_program's are the parent's, taken as they are
+            big = [] if extract else ex.too_big(mine) + ex.by_hand(mine)  # split_program's: the parent's, as they are
             written = ex.write(child, [e for e in mine if not splits.bad_example(sub["name"], e, problems)
                                        and not any(b.startswith(f"example {e.get('name', '')}:") for b in big)])
             children.append(child)
@@ -1273,6 +1273,8 @@ class Workbench:
             lines.append("This node's code was not recorded" + (": a subproblem it may apply was not written" if
                          rejected else "") + ":\n" + "\n".join(f"- {p}" for p in code_wrong)
                          + "\nWrite it (write) once the subproblems are solved.")
+        if children and answer["code"].strip() and not code_wrong and not rejected:
+            lines += ex.write_derived(node, answer["code"])  # before their sessions: they count first there
         wanted = spec.requirements(node)
         kept = [r for r in wanted if r not in {i for sub in sound for i in spec.ids(sub.get("covers"))}
                 and spec.owner(node, r) is None]
@@ -1440,6 +1442,8 @@ class Workbench:
             return (f"There is no subproblem {name!r}: they are "
                     f"{', '.join(c.path.name for c in self.node.children) or '(none)'}.")
         written = [line for line in ex.write_counterexamples(self.node) if line.startswith(child.template_name)]
+        code = self.draft if self.draft.strip() else (self.node.solution or "")
+        written += [line for line in ex.write_derived(self.node, code) if line.startswith(child.template_name)]
         files = _files_of(child)
         shown = (f"Its interface: {', '.join(child.inputs) or '-'} -> {', '.join(child.outputs) or '-'}\n"
                  f"Its program:\n{child.solution or ''}")
@@ -1682,7 +1686,7 @@ class Workbench:
         if key in self.compared:
             return ""
         result = comparing.compare(node, node.solution, *kept)
-        if not result.differences:
+        if not result.differences and not result.contested:
             return ""
         self.compared.add(key)
         node.log(f"## Compared with an independent encoding, at done\n{result.text()}")
@@ -1750,9 +1754,11 @@ class Workbench:
             human = state.human(node)
             mine = [e for e in failing if e not in human]
             why = "its solution fails " + "; ".join(x for x in (
-                f"examples of the human: {', '.join(e for e in failing if e in human)}" if set(failing) & human else "",
+                f"examples {state.trusted_words(node)}: {', '.join(e for e in failing if e in human)}"
+                if set(failing) & human else "",
                 f"examples you wrote: {', '.join(mine)} (when one is wrong by the text, correct it with add_examples, "
-                f"same name; a solution that passes the human's examples may then end with it disputed)" if mine
+                f"same name; a solution that passes every example {state.trusted_words(node)} may then end with it "
+                f"disputed)" if mine
                 else "") if x)
         return f"Not done: {why}. Fix the draft or the examples, or ask a human."
 

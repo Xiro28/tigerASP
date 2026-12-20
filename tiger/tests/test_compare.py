@@ -68,3 +68,37 @@ def test_few_generated_inputs_are_said_to_be_little_evidence():
     from tiger.compare import Comparison
     assert "little evidence" in Comparison(inputs=1).text()
     assert "little evidence" not in Comparison(inputs=30).text()
+
+
+def test_an_example_the_program_was_made_to_fit_is_contested(tmp_path):
+    """A wrong example and a program made to fit it agree: the independent encoding tells them apart, and the
+    example may then be written again (it is no longer kept as one the solution passes)."""
+    import shutil
+    from tiger import examples, state
+    from tiger.node import Node
+    from tiger.tests.test_blame import DEMO
+    shutil.copytree(DEMO, tmp_path / "h", ignore=shutil.ignore_patterns("attempts*", "conversations"))
+    node = Node(tmp_path / "h" / "sub" / "guess")
+    right = node.solution
+    (node.path / "examples" / "pair.in.lp").write_text("node(1..2). edge(1,2). edge(2,1).\n")
+    (node.path / "examples" / "pair.expect.yaml").write_text("sat: false\n")  # wrong: 1 -> 2 -> 1 is one
+    fitted = right + ":- #count { X : node(X) } = 2.\n"
+    node.write_solution(fitted)
+    found = compare.compare(node, fitted, right, "node(1..3).\n{ edge(X,Y) : node(X), node(Y), X != Y }.\n")
+    assert list(found.contested) == ["pair"] and not found.agree
+    assert "The encoding fails examples you wrote that the program passes" in found.text()
+    assert state.load(node).contested == ["pair"]
+    fixed = {"name": "pair", "input": "node(1..2). edge(1,2). edge(2,1).",
+             "expect": {"contains": ["cycle(1,2). cycle(2,1)."]}}
+    assert examples.write(node, [fixed]) == 1 and state.load(node).contested == []
+    assert compare.contested(node, right, right) == {}
+
+
+def test_examples_of_a_subproblem_worked_out_by_hand_are_small():
+    from tiger import examples
+    many = " ".join(f"edge({i},{i + 1})." for i in range(1, 8))
+    found = examples.by_hand([{"name": "a", "input": many, "expect": {"models": 2}},
+                              {"name": "b", "input": many, "expect": {"contains": ["x."]}},
+                              {"name": "c", "input": "node(1..2). edge(1,2).", "expect": {"all": ["x."]}},
+                              {"name": "d", "input": "node(1..8).", "expect": {"optimum": [3]}}])  # 8 facts
+    assert [f.split(":")[0] for f in found] == ["example a", "example d"] and "contains (an answer set it must have)" in found[0]

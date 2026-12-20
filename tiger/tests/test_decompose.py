@@ -321,3 +321,22 @@ def test_an_interface_written_as_an_atom_with_its_meaning_is_read_as_a_signature
     assert not wrong and given[0]["input"] == ["line_filled/2", "clue/3"]
     _, wrong = arguments.validate(arguments.Subproblem, [{"name": "v", "description": "d", "input": ["a thing"]}])
     assert not wrong  # the signature check of decompose says what is wrong with it
+
+
+def test_a_split_with_code_gives_its_parts_examples_from_the_nodes(tmp_path):
+    """The parts' examples taken from the node's (no LLM) count first there; one the model works out by hand (every
+    answer set, a count, the optimum) on a larger input is left out."""
+    from tiger import state
+    from tiger import context
+    root = root_with_examples(tmp_path)
+    (root.path / "examples" / "tri.expect.yaml").write_text("all: [\"cycle(1,2). cycle(2,3). cycle(3,1).\"]\n")
+    composed = '__apply_template__("@tiger/choose").\n__apply_template__("@tiger/degree").\n'
+    many = "node(1..4). edge(1,2). edge(2,3). edge(3,4). edge(4,1)."  # 8 facts
+    parts = [dict(TWO_PARTS[0], examples=[{"name": "count", "input": many, "expect": {"models": 3}}]), TWO_PARTS[1]]
+    text = Workbench(root).decompose(parts, composed, "a guess and a check")
+    assert "left out: example count: it expects models on 8 input facts" in text
+    assert "@tiger/choose: " in text and "examples taken from this node's examples" in text
+    choose = next(c for c in root.children if c.path.name == "choose")
+    assert state.human(choose) and all(n.startswith("parent_") for n in state.human(choose))
+    assert "count" not in {e.name for e in choose.examples}
+    assert "taken by tiger from the parent's examples" in context._examples(choose)

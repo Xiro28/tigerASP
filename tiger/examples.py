@@ -138,6 +138,31 @@ def too_big(examples: list[dict]) -> list[str]:
     return found
 
 
+BY_HAND = 6  # input facts at most of a subproblem's example that expects every answer set, a count or an optimum
+HAND = ("all", "models", "optimum")  # expectations worked out by enumerating or optimizing by hand
+
+
+def by_hand(examples: list[dict]) -> list[str]:
+    """Why each example of a subproblem expects what is worked out by hand on more than BY_HAND facts: every answer
+    set (all), how many (models) or the optimum. That is running the problem in one's head, and easily wrong; an
+    answer set it must have (contains), one it must not (rejects) or whether there is one (sat) is checked one
+    answer at a time."""
+    found = []
+    for e in examples:
+        try:
+            facts = len(asp.parse_atoms(str(e.get("input", ""))))
+        except ValueError:
+            continue  # problems() says what is wrong with it
+        expect = expectations(e.get("expect", {}))
+        keys = [k for k in HAND if k in expect]
+        if keys and facts > BY_HAND:
+            found.append(f"example {e.get('name', '')}: it expects {', '.join(keys)} on {facts} input facts: every "
+                         f"answer set, their number or the optimum worked out by hand is easily wrong (at most "
+                         f"{BY_HAND} facts for that). Say what is checked one answer at a time: contains (an answer "
+                         f"set it must have), rejects (one it must not have), sat; or take a smaller input")
+    return found
+
+
 def broken(node: Node) -> set[str]:
     """The examples of node with errors (lint): the only ones an action may write again."""
     return {i.where.split("/", 1)[1].split(".")[0].split(" ")[0] for i in lint.lint(node)
@@ -158,7 +183,8 @@ def kept(node: Node, examples: list[dict]) -> list[str]:
         if stored == str(e.get("input", "")).strip() and (folder / f"{name}.expect.yaml").read_text() == \
                 yaml.safe_dump(expectations(e.get("expect")), sort_keys=False):
             continue
-        why = ("it is the human's" if name not in state.model_written(node) else
+        trusted = "it is the human's" if node.parent is None else "it is taken from the parent's examples"
+        why = (trusted if name not in state.model_written(node) else
                "the solution passes it, and an example is not changed to fit a draft")
         shown = stored if len(stored) <= 300 else stored[:300] + " ..."
         lines.append(f"- {name}: not written again ({why}); it stays: {shown}\n  To test other facts, add them "
@@ -172,7 +198,7 @@ def write(node: Node, examples: list[dict]) -> int:
     may be the wrong one). The human's examples are never replaced. Returns how many; the names are logged."""
     folder = node.path / EXAMPLES
     folder.mkdir(exist_ok=True)
-    again = broken(node) | disputed_names(node)
+    again = broken(node) | disputed_names(node) | set(state.load(node).contested)
     failing = None  # computed only if needed: it runs the examples
     by_model = state.model_written(node)
     names = []
@@ -193,6 +219,8 @@ def write(node: Node, examples: list[dict]) -> int:
     if names and node.parent is None:
         node.log(MODEL_WRITTEN + ", ".join(names))
         state.update(node, lambda s: setattr(s, "model_written", sorted(set(s.model_written) | set(names))))
+    if names and set(names) & set(state.load(node).contested):  # written again: decided
+        state.update(node, lambda s: setattr(s, "contested", [n for n in s.contested if n not in names]))
     return len(names)
 
 
@@ -222,6 +250,37 @@ def counterexamples(node: Node) -> list[blame.Finding]:
         if not (child.path / EXAMPLES / f"{f.counterexample['name']}.in.lp").exists():
             found.append(f)
     return found
+
+
+def write_derived(node: Node, code: str) -> list[str]:
+    """Writes into node's subproblems the examples taken from node's trusted examples through code (blame.derive, no
+    LLM): they count first in the subproblem (state.derived), as the human's do at the root. One derived again with
+    other contents (the code changed) replaces it. Returns what was written."""
+    lines = []
+    for name, found in blame.derive(node, code, state.human(node)).items():
+        child = Node(node.path / SUB / name)
+        derived = set(state.load(child).derived)
+        folder = child.path / EXAMPLES
+        folder.mkdir(exist_ok=True)
+        written = []
+        for e in found:
+            file = folder / f"{e['name']}.in.lp"
+            if file.exists() and e["name"] not in derived:
+                continue  # a name the model took
+            text = str(e["input"]).strip() + "\n"
+            expect = yaml.safe_dump(expectations(e["expect"]), sort_keys=False)
+            same = file.exists() and file.read_text() == text
+            if same and (folder / f"{e['name']}.expect.yaml").read_text() == expect:
+                continue
+            file.write_text(text)
+            (folder / f"{e['name']}.expect.yaml").write_text(expect)
+            written.append(e["name"])
+        if written:
+            state.update(child, lambda s: setattr(s, "derived", sorted(set(s.derived) | set(written))))
+            child.log(f"## Examples taken from {node.template_name}'s examples (no LLM): {', '.join(written)}")
+            lines.append(f"{child.template_name}: {len(written)} examples taken from this node's examples "
+                         f"({', '.join(written)}): they count first there")
+    return lines
 
 
 def write_counterexamples(node: Node) -> list[str]:

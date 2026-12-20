@@ -275,3 +275,55 @@ def blame_cached(node: Node) -> list[Finding]:
     found = blame(node)
     file.write_text(json.dumps({"key": key, "findings": [asdict(f) for f in found]}, indent=1))
     return found
+
+
+DERIVE_EXAMPLES = 3  # examples of the parent looked at, at most
+DERIVED_FACTS = 200  # facts at most of a derived example (its input and expected output)
+DERIVED = "parent_"  # the prefix of a derived example's name: parent_<the parent's example>
+
+
+def derive(node: Node, code: str, trusted: set[str]) -> dict[str, list[dict]]:
+    """Examples for node's subproblems, taken from node's examples of trusted (no LLM): with every application in code
+    replaced by a free choice of its outputs (a stub), and the example's expected answer set forced, an application
+    whose input and output are then the same in every answer set gets them as an example (contains that output; for
+    a check, sat true). They hold when node's own rules (how code maps and connects the subproblems) are right:
+    {subproblem's folder name: [{"name", "input", "expect"}]}."""
+    try:
+        calls = applications(node, code)[:CALLS]
+    except ValueError:
+        return {}
+    found: dict[str, list[dict]] = {}
+    if not calls:
+        return found
+    rest = _without(code, {c.index for c in calls})
+    for example in [e for e in node.examples if e.name in trusted][:DERIVE_EXAMPLES]:
+        output, usable = _target(example)
+        if output is None:
+            continue
+        facts = example.input.read_text()
+        try:
+            terms = domain(asp.parse_atoms(facts), output)
+        except ValueError:
+            continue
+        stubs = [stub(c, terms) for c in calls]
+        if any(s is None for s in stubs):
+            continue
+        wanted = checks.forcing(output, node.outputs) + "".join(stubs)
+        for call in calls:
+            child = call.child
+            shown = [f"{call.mapping.get(n, n)}/{a}" for n, a in _sigs(child.inputs) + _sigs(child.outputs)]
+            projection = "".join(f"#project {s}.\n" for s in shown)
+            result = _solve(node, rest, facts, wanted + projection, 2, ("--project",))
+            if result.status != "SAT" or len(result.optimal or result.models) != 1:
+                continue  # none (this node's rules cannot give it), or not one input and output
+            [m] = result.optimal or result.models
+            given, out = _back(m.atoms, call, child.inputs), _back(m.atoms, call, child.outputs)
+            if not given or len(given) + len(out) > DERIVED_FACTS:
+                continue
+            expect = {"contains": [" ".join(f"{a}." for a in out)]} if child.outputs else {"sat": True}
+            mine = found.setdefault(child.path.name, [])
+            name = DERIVED + example.name + (f"_{len(mine) + 1}" if any(
+                e["name"].startswith(DERIVED + example.name) for e in mine) else "")
+            if not any(e["input"] == " ".join(f"{a}." for a in given) and e["expect"] == expect for e in mine):
+                mine.append({"name": name, "input": " ".join(f"{a}." for a in given), "expect": expect})
+    return found
