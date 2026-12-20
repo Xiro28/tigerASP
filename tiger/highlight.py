@@ -1,14 +1,29 @@
-"""Colours for ASP programs on a terminal: a Pygments lexer for clingo's syntax with dumbo-asp's constructs, the
-categories of dumbo-asp's own TextMate grammar (editors/dumbo-asp in its repository, for VS Code and PyCharm), so
-that tiger shows a program as the editor does. Rich draws it (`syntax`)."""
+"""Colours for ASP programs on a terminal, as dumbo-asp's editors show them: a Pygments lexer with the rules of
+dumbo-asp's TextMate grammar (editors/dumbo-asp/syntaxes/dumbo-asp.tmLanguage.json in its repository, for VS Code and
+PyCharm), in the same order, and each of its scopes coloured as VS Code's default dark theme colours it. Rich draws
+it (`syntax`), the same in every view of tiger."""
 
 from pygments.lexer import RegexLexer, bygroups
-from pygments.token import (Comment, Keyword, Name, Number, Operator, Punctuation, String, Text, Whitespace)
-from pygments.styles.monokai import MonokaiStyle
-from rich.style import Style
-from rich.syntax import ANSI_DARK, ANSISyntaxTheme, PygmentsSyntaxTheme, Syntax
+from pygments.style import Style as PygmentsStyle
+from pygments.token import (Comment, Keyword, Name, Number, Operator, Punctuation, String, Text, Token, Whitespace)
+from rich.syntax import PygmentsSyntaxTheme, Syntax
 
-LOCAL = Name.Decorator  # a template's own predicate, __name (Metadata in the editor)
+# the grammar's scopes, as Pygments tokens
+BLOCK = Name.Tag  # keyword.control.block: __template__, __end__, __example__, __test__, their ends
+APPLY = Keyword.Reserved  # keyword.other.apply (__apply_template__) and keyword.other.debug (__debug__)
+METADATA = Name.Attribute  # storage.type.metadata: __doc__, __topic__, __input__, __output__, ...
+EXPECTATION = Name.Builtin.Pseudo  # support.function.expectation: __expect...__ and a test block's settings
+LOCAL = Name.Decorator  # variable.other.local: a template's own predicate, __name
+DIRECTIVE = Keyword.Namespace  # keyword.control.directive: #show, #const, #program, ...
+AGGREGATE = Name.Builtin  # support.function.aggregate (#count, ...) and support.function.theory (&diff, ...)
+LANGUAGE = Keyword.Constant  # constant.language: #true, #inf, ...
+NOT = Operator.Word  # keyword.operator.logical: not
+TEMPLATE = Name.Class  # the name of a template, "@dumbo/transitive closure"
+RAW = String.Backtick  # markup.inline.raw: `code` in a string
+
+EXPECTATIONS = ("expect|expect_model|expect_models|expect_true|expect_false|expect_possible|expect_cost|"
+                "expect_answer_set|expect_no_answer_set|expect_horizon|expect_value|project|timeout|input_file|"
+                "max_steps|const")
 
 
 class AspLexer(RegexLexer):
@@ -23,20 +38,20 @@ class AspLexer(RegexLexer):
             (r"\s+", Whitespace),
             (r"%\*", Comment.Multiline, "block_comment"),
             (r"%.*?$", Comment.Single),
-            (r'(")(@[^"\\/]+/)([^"\\]*)(")', bygroups(String, Name.Namespace, Name.Class, String)),  # "@dumbo/..."
+            (r'(")(@[^"\\/]+/)([^"\\]*)(")', bygroups(String, TEMPLATE, TEMPLATE, String)),  # "@dumbo/..."
             (r'"', String, "string"),
-            (r"\b__(template|end|test|end_test|example|end_example)__\b", Name.Tag),
-            (r"\b__apply_template__\b", Keyword),
-            (r"\b__(doc|topic|input|output|shared_costs)__\b", Name.Attribute),
-            (r"\b__(expect|expect_model|expect_models|expect_true|expect_false|expect_possible|expect_cost|"
-             r"project)__\b", Name.Builtin),
-            (r"\b__debug(_off)?__\b", Keyword),
+            (r"\b__(template|end|test|end_test|example|end_example)__\b", BLOCK),
+            (r"\b__apply_template__\b", APPLY),
+            (r"\b__(doc|topic|input|output|variable|theory|shared_costs)__\b", METADATA),
+            (rf"\b__({EXPECTATIONS})__\b", EXPECTATION),
+            (r"\b__debug(_off)?__\b", APPLY),
             (r"\b__[a-z][A-Za-z0-9_']*", LOCAL),
             (r"#(show|const|minimize|minimise|maximize|maximise|program|include|external|heuristic|project|defined|"
-             r"edge|script|end|theory)\b", Keyword),
-            (r"#(count|sum\+?|min|max)\b", Name.Builtin),
-            (r"#(true|false|inf|sup|infimum|supremum)\b", Keyword.Constant),
-            (r"\bnot\b", Keyword),
+             r"edge|script|end|theory)\b", DIRECTIVE),
+            (r"#(count|sum\+?|min|max)\b", AGGREGATE),
+            (r"&[a-z][A-Za-z0-9_]*\b", AGGREGATE),
+            (r"#(true|false|inf|sup|infimum|supremum)\b", LANGUAGE),
+            (r"\bnot\b", NOT),
             (r":-|:~", Operator),
             (r"\.\.", Operator),
             (r"<=|>=|!=|==|<|>|=", Operator),
@@ -58,33 +73,44 @@ class AspLexer(RegexLexer):
         ],
         "string": [
             (r'\\.', String.Escape),
-            (r"`[^`\"]*`", String.Backtick),
+            (r"`[^`\"]*`", RAW),
             (r'"', String, "#pop"),
             (r'[^"\\`]+|`', String),
         ],
     }
 
 
-class TigerStyle(MonokaiStyle):
-    """Monokai, with dumbo-asp's constructs apart: a template's own predicates, its blocks, its metadata."""
-    styles = {**MonokaiStyle.styles,
-              LOCAL: "italic #fd971f",  # __name: a template's own, renamed at each application
-              Name.Tag: "bold #f92672",  # __template__ ... __end__
-              Name.Attribute: "#a6e22e",  # __doc__, __input__, ...
-              Name.Builtin: "#66d9ef",  # #count ..., __expect...__
-              Name.Class: "bold #e6db74",  # the name of a template, "@dumbo/transitive closure"
-              Name.Namespace: "#e6db74",
-              Name.Constant: "#ae81ff",
-              String.Backtick: "#fd971f"}
+class DumboStyle(PygmentsStyle):
+    """The grammar's scopes as VS Code's default dark theme (Dark+) colours them."""
+    background_color = "default"
+    styles = {
+        Token: "#d4d4d4",  # constant.other.symbol, operators, punctuation: the default foreground
+        Comment: "#6a9955",
+        String: "#ce9178",
+        String.Escape: "#d7ba7d",
+        RAW: "#d7ba7d",
+        TEMPLATE: "#4ec9b0",  # as entity.name.type, a class name
+        BLOCK: "#c586c0",  # keyword.control
+        DIRECTIVE: "#c586c0",
+        APPLY: "#569cd6",  # keyword
+        NOT: "#569cd6",
+        METADATA: "#569cd6",  # storage.type
+        LANGUAGE: "#569cd6",
+        EXPECTATION: "#dcdcaa",  # support.function
+        AGGREGATE: "#dcdcaa",
+        Name.Function: "#dcdcaa",  # entity.name.function: a predicate
+        Name.Variable: "#9cdcfe",  # variable
+        LOCAL: "#9cdcfe",  # variable.other.local
+        Name.Constant: "#d4d4d4",
+        Number: "#b5cea8",
+    }
 
 
-ANSI = ANSISyntaxTheme({**ANSI_DARK, LOCAL: Style(color="yellow", italic=True), Name.Tag: Style(color="red", bold=True),
-                        Name.Class: Style(color="yellow", bold=True), Name.Namespace: Style(color="yellow"),
-                        Name.Constant: Style(color="magenta"), Name.Variable: Style(color="bright_white")})
+THEME = PygmentsSyntaxTheme(DumboStyle)
 
 
-def syntax(code: str, theme: str = "tiger", **options) -> Syntax:
-    """A program for Rich, coloured as ASP with dumbo-asp's constructs (options: Rich's, as line_numbers); theme
-    "ansi_dark" keeps to the terminal's 16 colours (the live display)."""
-    chosen = ANSI if theme == "ansi_dark" else PygmentsSyntaxTheme(TigerStyle) if theme == "tiger" else theme
-    return Syntax(code, AspLexer(), theme=chosen, **options)
+def syntax(code: str, theme: str = "dumbo", **options) -> Syntax:
+    """A program for Rich, coloured as dumbo-asp's editors show it (options: Rich's, as line_numbers). theme: another
+    of Rich's (the older names "tiger" and "ansi_dark" are dumbo-asp's colours too)."""
+    chosen = THEME if theme in ("dumbo", "tiger", "ansi_dark") else theme
+    return Syntax(code, AspLexer(), theme=chosen, background_color="default", **options)

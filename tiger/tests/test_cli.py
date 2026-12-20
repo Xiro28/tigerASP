@@ -339,3 +339,8 @@ def test_programs_are_coloured_as_asp_with_dumbo_constructs():
     kinds = dict((v, t) for t, v in tokens)
     assert kinds["__s"] is LOCAL and kinds["p"] is Name.Function and kinds["X"] is Name.Variable
     assert kinds["__template__"] is Name.Tag and kinds["transitive closure"] is Name.Class
+    more = dict((v, t) for t, v in AspLexer().get_tokens(
+        '__expect_horizon__(2). __max_steps__(9). __variable__(s, 1, "x"). &diff{ s(a) - 0 } <= 3.\n') if v.strip())
+    from tiger.highlight import AGGREGATE, EXPECTATION, METADATA
+    assert more["__expect_horizon__"] is EXPECTATION and more["__max_steps__"] is EXPECTATION
+    assert more["__variable__"] is METADATA and more["&diff"] is AGGREGATE  # as dumbo-asp's grammar has them
