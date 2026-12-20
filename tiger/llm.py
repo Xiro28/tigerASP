@@ -94,6 +94,7 @@ class ServerError(LLMError):
 
 
 SERVER_WAITS = (10, 30, 60)  # seconds before asking again a turn the server failed, each time
+WAITING = "waiting"  # the kind of a progress event that is no text of the model: why the turn waits
 
 
 class TimeUp(LLMError):
@@ -504,10 +505,14 @@ class Client:
             try:
                 return await self._turn(agent, conversation, text, deps, progress, answered, penalty, think,
                                         watch=not retried)
-            except ServerError:  # the conversation is kept only when an answer completes: the turn is asked again
+            except ServerError as e:  # the conversation is kept only when an answer completes: asked again
                 failed += 1
                 if failed > len(SERVER_WAITS):
                     raise
+                if progress is not None:
+                    said = " ".join(str(e).split())[:120]
+                    progress(WAITING, f"the server failed ({said}): asking again in {SERVER_WAITS[failed - 1]}s, "
+                                      f"try {failed + 1} of {len(SERVER_WAITS) + 1}", 0, 0.0)
                 await asyncio.sleep(SERVER_WAITS[failed - 1])
             except Repeating:
                 if retried:

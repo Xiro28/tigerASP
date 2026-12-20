@@ -189,9 +189,9 @@ class TigerApp(App):
     TITLE = "tiger"
 
     CSS = """
-    #header { dock: top; height: 1; color: $text-muted; padding: 0 1; }
-    #header.ended { color: $success; text-style: bold; }
-    #header.failed { color: $error; text-style: bold; }
+    #header { dock: top; height: 1; background: $primary; color: $text; text-style: bold; padding: 0 1; }
+    #header.ended { background: $success; }
+    #header.failed { background: $error; }
     #log { height: 1fr; padding: 0 1; }
     #summary { height: auto; border: round $success; padding: 0 1; margin: 1 0 0 0; }
     #summary.failed { border: round $error; }
@@ -327,14 +327,14 @@ class TigerApp(App):
     def _header(self) -> None:
         header = self.query_one("#header", Static)
         name = Rich.name(self.root) if self.root is not None else ""
-        state = ("finished" if self.ended_ok and self.error is None else "ended") if self.finished else ""
+        state = ("finished" if self.ended_ok and self.error is None else "ended") if self.finished else "working"
         streaming = sum(d.tokens for d in self.displays if d.kind)
         parts = [f"tiger {self.about}".strip(), name, state, _clock(time.monotonic() - self.start),
                  _n(self.tally['turns'], "turn"), _n(self.tally['tokens'] + streaming, "token"),
                  _n(self.tally['calls'], "call")]
         if self.passing:
             parts.append(self.passing)
-        header.update(Text(" · ".join(p for p in parts if p)) + Text("   ? help", style="dim"))
+        header.update(Text(" · ".join(p for p in parts if p)) + Text("   ? help", style="not bold"))
         header.set_class(self.finished and self.ended_ok and self.error is None, "ended")
         header.set_class(self.finished and not (self.ended_ok and self.error is None), "failed")
 
@@ -396,6 +396,10 @@ class TextualDisplay(Display):
         self.text: list[str] = []
         self.kind, self.tokens, self.seconds = "", 0, 0.0
         self.status, self.since = "starting", time.monotonic()
+        self.waiting = False  # a turn asked, no token of its answer yet
+        self.context = 0  # the tokens of the conversation the model reads this turn (as of the last answer)
+        self.first_token: float | None = None  # how long the last turn waited for its first token
+        self.after = ""  # what the model was sent last: the call and the first line of its result
         self.lock = threading.Lock()  # the checks report from threads of their own
         self.tool = ""  # the call running
         self.total = 0  # the examples of the node, when the call started
@@ -451,6 +455,8 @@ class TextualDisplay(Display):
         if self.kind:
             head += Text(f"{'thinking' if self.kind == 'thinking' else 'writing'}… ", style="bold") + Text(
                 f"({self.seconds:.0f}s · ↓ {_tokens(self.tokens)} tokens)", style="dim")
+        elif self.waiting:
+            head += self.wait_line()
         else:
             head += Text(f"{self.status} ", style="bold") + Text(f"({time.monotonic() - self.since:.0f}s)",
                                                                   style="dim")
@@ -465,6 +471,22 @@ class TextualDisplay(Display):
                                style="" if text else "italic dim")
         last = next((line for line in reversed(latest.splitlines()) if line.strip()), "")
         return head + Text("  " + _short(last, 90), style="italic dim")
+
+    def wait_line(self) -> Text:
+        """A turn asked and no token yet: the server reads the conversation (the longer it is, the longer before
+        the first token), or it is slow; with how long the last turn waited, to tell which."""
+        waited = time.monotonic() - self.since
+        shown = Text(f"{self.status}: ", style="bold")
+        reading = f"reading ~{_tokens(self.context)} tokens" if self.context else "reading the prompt"
+        shown += Text(reading + " ", style="bold") + Text(f"({waited:.0f}s", style="dim")
+        if self.first_token is not None:
+            shown += Text(f"; last turn: first token after {self.first_token:.0f}s", style="dim")
+        shown += Text(")", style="dim")
+        if self.first_token is not None and waited > max(30.0, 3 * self.first_token):
+            shown += Text(" · slower than before: a busy server?", style="yellow")
+        if self.after:
+            shown += Text(f" · after {_short(self.after, 50)}", style="dim")
+        return shown
 
     # ------------------------------------------------------------ on the screen's thread
     def _ui(self, function, *arguments) -> None:
@@ -507,10 +529,16 @@ class TextualDisplay(Display):
         with self.lock:
             self.running, self.checked, self.profiling = {}, [], ""
         self.thinking, self.text, self.tokens, self.kind = [], [], 0, ""
-        self.status, self.since = f"turn {number} of {turns}: waiting for the model", time.monotonic()
+        self.status, self.since = f"turn {number} of {turns}", time.monotonic()
+        self.waiting, self.context = True, context
 
     def stream(self, kind, delta, tokens, seconds):
         self._keep("stream", kind, delta, tokens, seconds)
+        if kind == "waiting":  # llm.WAITING: the server failed, the turn is asked again after a while
+            self.status, self.since, self.waiting = delta, time.monotonic(), False
+            return
+        if self.waiting:
+            self.waiting, self.first_token = False, time.monotonic() - self.since
         (self.thinking if kind == "thinking" else self.text).append(delta)
         self.tokens, self.seconds, self.kind = tokens, seconds, kind
 
@@ -581,6 +609,7 @@ class TextualDisplay(Display):
         whole = [Text.assemble(("⎿ ", "dim"), every)] + [_after(Text("⚑ " + r.strip(), style="yellow"))
                                                         for r in reminders] + (
             [_after(*self.call_whole)] if self.call_whole else [])
+        self.after = f"{name}: {_short(first, 60)}"
         klass = _klass(first)
         if reminders and klass == "plain":
             klass = "warned"

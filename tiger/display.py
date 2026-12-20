@@ -72,6 +72,9 @@ class Status(Display):
         self._show(f"turn {number}")
 
     def stream(self, kind, delta, tokens, seconds):
+        if kind == "waiting":  # llm.WAITING: why the turn waits
+            self._show(delta)
+            return
         self._show(f"{'thinking' if kind == 'thinking' else 'writing'}, {tokens} tokens, {seconds:.0f}s")
 
     def call(self, name, arguments):
@@ -244,6 +247,9 @@ class Rich(Display):
         self._refresh()
 
     def stream(self, kind, delta, tokens, seconds):
+        if kind == "waiting":  # llm.WAITING: why the turn waits
+            self.print(Text(f"{self.pad}◦ {delta}", style="yellow"))
+            return
         (self.thinking if kind == "thinking" else self.text).append(delta)
         self.tokens, self.seconds, self.kind = tokens, seconds, kind
         self._refresh()

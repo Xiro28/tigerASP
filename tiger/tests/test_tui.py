@@ -205,3 +205,43 @@ def test_a_click_opens_a_call_whole():
     short, whole = asyncio.run(click())
     assert "p(3)." in short and "p(9)." not in short and "+6 lines" in short and "(+6 lines)" in short
     assert "p(9)." in whole and "line 5" in whole
+
+
+def test_a_turn_waiting_says_what_it_waits_for():
+    import threading
+    gate, second = threading.Event(), threading.Event()
+
+    def work(display):
+        display.session(ROOT, 0, "c.yaml")
+        display.turn(1, 10, 0)
+        display.stream("thinking", "x", 1, 0.1)
+        display.answer({"thinking": "x"})
+        display.call("check", {})
+        display.result("check", "2 of 3 examples pass.")
+        display.turn(2, 10, 38_000)
+        second.set()
+        gate.wait(5)
+        display.stream("waiting", "the server failed (502): asking again in 10s, try 2 of 4", 0, 0.0)
+        gate.clear()
+        second.set()
+        gate.wait(5)
+        display.end(SimpleNamespace(ended="done", turns=2, reason=""))
+
+    async def look():
+        app = TigerApp(work)
+        async with app.run_test() as pilot:
+            second.wait(5)
+            second.clear()
+            await pilot.pause(0.4)
+            reading = str(app.query_one("#status").render())
+            gate.set()
+            second.wait(5)
+            await pilot.pause(0.4)
+            failed = str(app.query_one("#status").render())
+            gate.set()
+        return reading, failed
+
+    reading, failed = asyncio.run(look())
+    assert "turn 2 of 10: reading ~38.0k tokens" in reading and "last turn: first token after" in reading
+    assert "after check: 2 of 3 examples pass." in reading
+    assert "the server failed (502)" in failed
