@@ -13,6 +13,7 @@ solution.
 """
 
 import json
+import os
 from dataclasses import asdict, dataclass, fields
 from datetime import datetime
 from functools import cached_property
@@ -50,11 +51,8 @@ class Attempt:
 
     @property
     def outcomes(self) -> list[checks.Outcome]:
-        file = self.path / "result.json"
-        if not file.exists():
-            return []
         known = {f.name for f in fields(checks.Outcome)}
-        return [checks.Outcome(**{k: v for k, v in o.items() if k in known}) for o in json.loads(file.read_text())]
+        return [checks.Outcome(**{k: v for k, v in o.items() if k in known}) for o in _read_result(self.path) or []]
 
     @property
     def passed(self) -> int:
@@ -146,7 +144,18 @@ def record(node: Node, code: str, action: str, outcomes: list[checks.Outcome] | 
 
 
 def _write_result(path: Path, outcomes: list[checks.Outcome]) -> None:
-    (path / "result.json").write_text(json.dumps([asdict(o) for o in outcomes], indent=1))
+    """Written aside, then renamed: a write cut short (Ctrl-C, two checks at once) never leaves a broken file."""
+    aside = path / f".result.json.{os.getpid()}"
+    aside.write_text(json.dumps([asdict(o) for o in outcomes], indent=1))
+    os.replace(aside, path / "result.json")
+
+
+def _read_result(path: Path) -> list | None:
+    """The outcomes recorded, as JSON; None when there are none, or the file is broken (written again then)."""
+    try:
+        return json.loads((path / "result.json").read_text())
+    except (FileNotFoundError, json.JSONDecodeError):
+        return None
 
 
 def _summary(attempt: Attempt, outcomes: list[checks.Outcome], solution: bool) -> str:
@@ -170,8 +179,7 @@ def sync(node: Node, outcomes: list[checks.Outcome] | None = None) -> Attempt | 
     if attempt is None:
         return record(node, code, "manual", outcomes, reason="solution.lp written outside tiger")
     outcomes = checks.check_all(node) if outcomes is None else outcomes
-    file = attempt.path / "result.json"
-    if not file.exists() or json.loads(file.read_text()) != [asdict(o) for o in outcomes]:
+    if _read_result(attempt.path) != [asdict(o) for o in outcomes]:
         _write_result(attempt.path, outcomes)
         info = attempt.info | {"passed": sum(o.ok for o in outcomes), "total": len(outcomes)}
         (attempt.path / "info.md").write_text(f"---\n{yaml.safe_dump(info, sort_keys=False)}---\n{attempt.reason}\n")

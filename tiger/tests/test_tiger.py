@@ -84,6 +84,15 @@ def test_manual_solution_becomes_an_attempt(tree):
     assert "## Attempt 1: manual, 2/2 passed" in guess.attempts
 
 
+def test_a_result_cut_short_is_written_again(tree):
+    from tiger import attempts
+    guess = Node(tree.path / "sub" / "guess")
+    first = attempts.sync(guess)
+    (first.path / "result.json").write_text("")  # a write cut short (Ctrl-C), before results were written aside
+    assert first.outcomes == [] and attempts.sync(guess).passed == 2
+    assert len(first.outcomes) == 2 and not list(first.path.glob(".result.json.*"))
+
+
 def test_a_worse_attempt_does_not_replace_the_solution(tree):
     from tiger import attempts
     good = tree.solution
