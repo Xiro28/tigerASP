@@ -156,3 +156,21 @@ def test_the_same_check_is_not_run_twice(bench, monkeypatch):
     assert len(runs) == 6
     found = checks.check_all(bench.node, code=code + ":- node(X).\n", until_failure=True)
     assert not found[-1].ok and all(o.ok for o in found[:-1]) and len(found) < 3  # it stops at the first failure
+
+
+def test_the_holdout_runs_ahead_and_is_kept_with_the_attempt(bench, monkeypatch):
+    import json
+    from tiger import attempts, checks
+    if not bench.node.holdout:
+        pytest.skip("no holdout")
+    code = CHOOSE + FIRST + REACH
+    (bench.node.path / "solution.lp").write_text(code)
+    attempts.sync(bench.node)
+    checks.holdout_ahead(bench.node, code)
+    first = checks.check_all(bench.node, holdout=True)  # waits for the one ahead, or runs it
+    kept = list(bench.node.path.rglob(checks.HOLDOUT_KEPT))
+    assert kept and set(json.loads(kept[0].read_text()).popitem()[1][0]) == {"example", "status", "seconds"}
+    checks.forget_checks()
+    runs = []
+    monkeypatch.setattr(checks, "check", lambda *a, **k: runs.append(1))
+    assert [o.status for o in checks.check_all(bench.node, holdout=True)] == [o.status for o in first] and not runs

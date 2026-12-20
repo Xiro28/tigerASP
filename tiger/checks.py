@@ -27,6 +27,7 @@ rejected one may be an answer set that is not optimal, models/all/brave/cautious
 import contextvars
 import copy
 import hashlib
+import json
 import os
 import threading
 from collections import OrderedDict
@@ -624,7 +625,12 @@ def _check_key(node: Node, examples: list[Example], program: str, code: str, tim
                until_failure: bool) -> str:
     """What a check's outcomes depend on: the program as run, the examples (inputs and expectations), the problem
     text (its defaults), the time limit and the largest horizon."""
-    digest = hashlib.sha256(repr((str(node.path), timeout, holdout, until_failure, asp.max_steps())).encode())
+    digest = hashlib.sha256(repr((str(node.path), timeout, holdout, until_failure, asp.max_steps(),
+                                  os.environ.get(JUDGE_ROOT_ENV))).encode())
+    root = Path(os.environ.get(JUDGE_ROOT_ENV) or node.root.path)  # a judge changed: its outcomes too
+    for judge in [root / "judge.py", *sorted((root / ".judge").glob("*.py"))]:
+        if judge.is_file():
+            digest.update(judge.name.encode() + judge.read_bytes())
     digest.update(program.encode() + b"\0" + code.encode() + b"\0")
     problem = node.path / "problem.md"
     if problem.exists():
@@ -638,6 +644,54 @@ def _check_key(node: Node, examples: list[Example], program: str, code: str, tim
 def forget_checks() -> None:
     with _remembered_lock:
         _remembered.clear()
+
+
+HOLDOUT_KEPT = "holdout.json"  # in an attempt's folder: the holdout's outcomes on its code, status and time only
+
+
+def _attempt_of(node: Node, code: str):
+    from tiger import attempts  # attempts imports this module
+    return next((a for a in reversed(attempts.all_of(node)) if attempts.same(a.code, code)), None)
+
+
+def _kept(node: Node, code: str, key: str) -> list["Outcome"] | None:
+    attempt = _attempt_of(node, code)
+    file = attempt.path / HOLDOUT_KEPT if attempt is not None else None
+    try:
+        data = json.loads(file.read_text()) if file is not None and file.exists() else {}
+    except (OSError, ValueError):
+        return None
+    found = data.get(key)
+    return [Outcome(o["example"], o["status"], seconds=o.get("seconds", 0.0)) for o in found] if found else None
+
+
+def _keep(node: Node, code: str, key: str, outcomes: list["Outcome"]) -> None:
+    """The holdout's outcomes, kept with the attempt of code: status and time only (a failure's details may say
+    what an instance expects, and the holdout is never shown to the agent)."""
+    attempt = _attempt_of(node, code)
+    if attempt is None:
+        return
+    file = attempt.path / HOLDOUT_KEPT
+    try:
+        data = json.loads(file.read_text()) if file.exists() else {}
+    except (OSError, ValueError):
+        data = {}
+    data[key] = [{"example": o.example, "status": o.status, "seconds": round(o.seconds, 3)} for o in outcomes]
+    temporary = file.with_name(f".{file.name}.{os.getpid()}.{threading.get_ident()}")
+    temporary.write_text(json.dumps(data))
+    os.replace(temporary, file)
+
+
+_running: dict[str, threading.Event] = {}  # the checks running now, by key: the same one asked waits for it
+
+
+def holdout_ahead(node: Node, code: str) -> None:
+    """The holdout checked on code in the background, now that it passes every example: kept for the end of the
+    session and for tiger status, so that they need not wait for it. Nothing of it reaches the agent."""
+    if not node.holdout:
+        return
+    threading.Thread(target=lambda: check_all(node, code=code, holdout=True, progress=lambda *args: None),
+                     name="holdout ahead", daemon=True).start()
 
 
 def check_all(node: Node, timeout: float | None = None, code: str | None = None, holdout: bool = False,
@@ -659,20 +713,39 @@ def check_all(node: Node, timeout: float | None = None, code: str | None = None,
     from tiger import debug  # at check time only: an input of a template call with no facts
     program += "\n" + debug.call_checks(node, code)
     key = _check_key(node, examples, program, code, timeout, holdout, until_failure)
-    with _remembered_lock:
-        known = _remembered.get(key)
-        if known is not None:
-            _remembered.move_to_end(key)
+    while True:
+        with _remembered_lock:
+            known = _remembered.get(key)
+            if known is not None:
+                _remembered.move_to_end(key)
+                break
+            running = _running.get(key)
+            if running is None:
+                _running[key] = threading.Event()
+                break
+        running.wait()  # the same check, running in another thread: its outcomes
+    if known is None and holdout and (known := _kept(node, code, key)) is not None:
+        with _remembered_lock:
+            _remembered[key] = copy.deepcopy(known)
+            _running.pop(key).set()
     if known is not None:
         for o in known:
             tell("start", o.example)
             tell("done", o.example, o)
         return copy.deepcopy(known)
-    outcomes = _check_all(node, examples, program, code, timeout, holdout, tell, until_failure)
+    try:
+        outcomes = _check_all(node, examples, program, code, timeout, holdout, tell, until_failure)
+    except BaseException:
+        with _remembered_lock:
+            _running.pop(key).set()
+        raise
+    if holdout:
+        _keep(node, code, key, outcomes)
     with _remembered_lock:
         _remembered[key] = copy.deepcopy(outcomes)
         while len(_remembered) > REMEMBERED:
             _remembered.popitem(last=False)
+        _running.pop(key).set()
     return outcomes
 
 

@@ -1039,6 +1039,8 @@ class Workbench:
         attempt = attempts.record(self.node, self.draft, "draft", outcomes, reason=reason, model=self.model,
                                   conversation=self.conversation)
         self.tried.append(attempt)
+        if outcomes and all(o.ok or o.status == checks.SKIP for o in outcomes):
+            checks.holdout_ahead(self.node, self.draft)  # for the end and tiger status: never shown here
         trusted = state.human(self.node)
         if self.node.children and any(o.ok and o.example in trusted for o in outcomes):
             ex.write_derived(self.node, self.draft)  # its parts' examples, from the trusted ones it passes now
