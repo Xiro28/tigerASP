@@ -23,12 +23,14 @@ import re
 
 import clingo
 from clingo import ast
-from dumbo_asp.primitives.programs import SymbolicProgram
-from dumbo_asp.primitives.templates import Template
 
 from tiger import asp, state
 from tiger.asp import signature
 from tiger.node import Node, current_names
+from tiger.lazy import Lazy
+
+SymbolicProgram = Lazy("dumbo_asp.primitives.programs", "SymbolicProgram")  # imported when first used
+Template = Lazy("dumbo_asp.primitives.templates", "Template")  # imported when first used
 
 APPLY = "__apply_template__"
 

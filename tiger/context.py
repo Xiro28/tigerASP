@@ -5,10 +5,12 @@ from string import Template as Text
 from pathlib import Path
 
 import yaml
-from dumbo_asp.primitives.templates import Template
 
 from tiger import attempts, blame, checks, library, lint, semantic, spec, state, templates
 from tiger.node import ANSWERS, BRIEF, REPORT, Node
+from tiger.lazy import Lazy
+
+Template = Lazy("dumbo_asp.primitives.templates", "Template")  # imported when first used
 
 PROMPTS = Path(__file__).parent / "prompts"
 EXAMPLE_CHARS = 1500  # an input or an expectation longer than this is cut
