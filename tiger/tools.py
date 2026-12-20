@@ -112,6 +112,16 @@ def split_levels_from_env() -> int:
     return int(value) if value.isdigit() else SPLIT_LEVELS
 
 
+STEPWISE = 3  # parts of a plan (one program) from which they are written one step at a time (TIGER_STEPWISE)
+STEP_ATOMS = 12  # atoms of each predicate a step defines, shown on the smallest example
+
+
+def stepwise_from_env() -> int:
+    """The parts a plan needs to be written step by step: TIGER_STEPWISE (0: never), else STEPWISE."""
+    value = os.environ.get("TIGER_STEPWISE", "").strip()
+    return int(value) if value.isdigit() else STEPWISE
+
+
 def plan_from_env() -> bool:
     """A node with no program is planned (plan) before its first draft: TIGER_PLAN (0, false, no, off: not)."""
     return os.environ.get("TIGER_PLAN", "").strip().lower() not in ("0", "false", "no", "off")
@@ -184,8 +194,12 @@ def _tool(name: str, description: str, properties: dict, required: list[str]) ->
 
 
 SUBPROBLEM = arguments.schema(arguments.Subproblem, examples=arguments.EXAMPLE)
-PLAN_PART = {"type": "object", "required": ["name", "does"],
-             "properties": {"name": _string("a few words"), "does": _string("what it computes or checks")}}
+PLAN_PART = {"type": "object", "required": ["name", "does", "defines", "template"],
+             "properties": {"name": _string("a few words"), "does": _string("what it computes or checks"),
+                            "defines": {"type": "array", "items": {"type": "string"}, "description": (
+                                "the predicates its rules define (name/arity); none for a check that only rejects")},
+                            "template": _string("the template that does its step (\"@dumbo/...\", from the list of "
+                                                "templates), or \"none\": rules of your own")}}
 TERM = arguments.schema(arguments.Term)
 REQUIREMENT = arguments.schema(arguments.Requirement)
 EXPECTATIONS = """- The expectation comes from the text: never from what the draft gives, never from atoms worked out in your
@@ -202,12 +216,14 @@ answer sets (["a(1). b(2)."] is one, ["a(1).", "b(2)."] two). Atoms alone: cauti
 
 
 def definitions(node: Node, only: tuple[str, ...] | None = None, split: bool = True,
-                delegate: bool = True, plan: bool = False) -> list[dict]:
+                delegate: bool = True, plan: bool = False, steps: bool = False) -> list[dict]:
     """The tools offered on node (subproblem only when it has some; specify at the root); no decompose without
     split (decomposition off, or too deep), no delegate without delegate, plan only with plan (a node with no
-    program, before its first draft); with only, just those."""
+    program, before its first draft), next_step only with steps (a plan written step by step, a step open); with
+    only, just those."""
     found = [d for d in _definitions(node) if (split or d["function"]["name"] != "decompose")
              and (plan or d["function"]["name"] != "plan")
+             and (steps or d["function"]["name"] != "next_step")
              and (delegate or d["function"]["name"] != "delegate")
              and (node.parent is None or d["function"]["name"] != "specify")]
     return [d for d in found if d["function"]["name"] in only] if only else found
@@ -238,6 +254,12 @@ def _definitions(node: Node) -> list[dict]:
                    "limits on every day: a template of the program, applied per day\"); empty when none")},
                "split": {"type": "boolean", "description": "true: the parts become subproblems (decompose next)"},
                "reason": _string("why this split, or why one program")}, ["parts", "twice", "split", "reason"]),
+        _tool("next_step", """Close the step of the plan that is open and open the next one, when the step's rules
+              are in the draft and do what the step says. tiger checks the step first: the draft runs, each predicate
+              the step defines has atoms on some example, the template the step planned is applied, no assertion
+              fires; it refuses once for each, and a second call goes on (say why in reason).
+              - After the last step, the draft answers to every example.""",
+              {"reason": _string("what the step's rules do now, in a few words")}, ["reason"]),
         _tool("write", """Write the whole draft of this node's program. The draft is then run on every example, as
               a solution is tested, and you get the results: for each example pass or fail, and for a failure the
               constraint that rejects the expected answer set, or what the rules force instead; for an error, the
@@ -444,7 +466,7 @@ def _definitions(node: Node) -> list[dict]:
     return found
 
 
-TOOL_NAMES = ("plan", "write", "edit", "read", "check", "compare", "run", "template", "find_templates", "skill", "specify", "todo", "remember",
+TOOL_NAMES = ("plan", "next_step", "write", "edit", "read", "check", "compare", "run", "template", "find_templates", "skill", "specify", "todo", "remember",
               "add_examples", "decompose", "delegate", "subproblem", "interface", "ask", "done")
 
 
@@ -530,6 +552,9 @@ class Workbench:
     plan_first: bool = False  # the node has no program: plan before its first draft (write, edit refused till then)
     planned: bool = False  # plan was called (or a split made)
     split_planned: bool = False  # the plan splits the node: decompose before writing
+    steps: list = field(default_factory=list)  # the plan's parts, written one at a time (STEPWISE or more)
+    step: int = -1  # the step open now (an index of steps); len(steps): all written; -1: no steps
+    step_warned: set = field(default_factory=set)  # (step, what) next_step refused once for: a second call goes on
     only: tuple[str, ...] | None = None  # the tools of the session, when not all (EXAMPLE_TOOLS)
 
     def __post_init__(self):
@@ -540,6 +565,16 @@ class Workbench:
     def unsubmitted(self) -> bool:
         """The draft is not the solution: an earlier session changed it, and it did no better."""
         return bool(self.draft.strip()) and self.draft.strip() != (self.node.solution or "").strip()
+
+    @property
+    def stepping(self) -> bool:
+        """A plan written step by step, with a step open."""
+        return 0 <= self.step < len(self.steps)
+
+    @property
+    def building(self) -> bool:
+        """A step open before the last: the draft is not the whole program yet."""
+        return 0 <= self.step < len(self.steps) - 1
 
     @property
     def may_split(self) -> bool:
@@ -555,7 +590,8 @@ class Workbench:
         """The tools offered now: decompose when the node may be split now."""
         return definitions(self.node, only, split=self.may_split or self.split_planned,
                            delegate=self.can_split and self.task == "solve" and self.run_child is not None,
-                           plan=self.plan_first and (not self.planned or (self.split_planned and not self.created)))
+                           plan=self.plan_first and (not self.planned or (self.split_planned and not self.created)),
+                           steps=self.stepping)
 
     def _split_first(self) -> str:
         """Why write and edit are refused: a session asked to decompose writes nothing before the split."""
@@ -685,8 +721,120 @@ class Workbench:
         if split:
             return ("Planned: a split. Call decompose now, each part a subproblem (a piece of logic needed twice is "
                     "one subproblem, applied twice)." + ("" if not twice else once.replace(" Write each", " Or write each")))
+        if 0 < stepwise_from_env() <= len(given):
+            self.steps = [_step(p) for p in given]
+            self.step = 0
+            self._step_todo()
+            return (f"Planned: one program for this node, written in {len(self.steps)} steps, one at a time: "
+                    + "; ".join(f"{i}. {st['name']}" for i, st in enumerate(self.steps, 1)) + "." + once + "\n\n"
+                    + self._step_brief())
         return ("Planned: one program for this node" + (", its parts in the to-do list" if len(items) > 1 else "")
                 + "." + once + self._templates_for(given) + " Write the draft now.")
+
+    # ------------------------------------------------------------ a plan, step by step
+    def _step_todo(self) -> None:
+        """The to-do list: the steps, those before the open one done, the open one in progress."""
+        self.todo([{"text": f"step {i}: {st['name']}", "status": "done" if i - 1 < self.step else
+                    "in_progress" if i - 1 == self.step else "pending"} for i, st in enumerate(self.steps, 1)])
+
+    def _step_brief(self) -> str:
+        """The step open now: what it does, what it defines, and its template's interface (or the templates that may
+        do it, when it planned none)."""
+        st, n = self.steps[self.step], len(self.steps)
+        lines = [f"Step {self.step + 1} of {n}: {st['name']}. {st['does']}"]
+        if st["defines"]:
+            lines.append("It defines: " + ", ".join(st["defines"]) + ".")
+        name = st["template"]
+        if name:
+            doc = context.template_doc(self.node, name)
+            if doc.startswith("There is no template"):
+                lines.append(doc + " Write its rules, or apply a template that does the step.")
+            else:
+                lines.append(f"It applies {name}:\n{context.cut(doc, 2000)}")
+        elif found := context.matching(self.node, f"{st['name']}: {st['does']}", PLAN_FOUND, context.SIMILAR_PLAN):
+            lines.append("No template planned; these may do it (tested: `template` NAME shows the interface): "
+                         + "; ".join(f"{t} ({' '.join(summary.split())[:90]})" for t, summary in found) + ".")
+        first = not self.draft.strip()
+        lines.append(f"{'Write the draft with its rules' if first else 'Add its rules to the draft (edit: below the '
+                     'earlier steps)'}, under a comment `% step: {st['name']}`. tiger shows what the step's "
+                     f"predicates derive on the smallest example; when they do what the step says, call next_step."
+                     + (" The examples test the whole program: they are for the last step." if self.building else
+                        " This is the last step: the draft now answers to every example."))
+        return "\n".join(lines)
+
+    def _step_view(self) -> str:
+        """What the step open now derives on the smallest example: the atoms of each predicate it defines (some),
+        the assertions that fire. The draft before the last step is not the whole program: this is what tells."""
+        st = self.steps[self.step]
+        if not self.node.examples:
+            return ""
+        example = min(self.node.examples, key=lambda e: e.input.stat().st_size)
+        try:
+            program = templates.expand(self.node, self.draft)
+        except ValueError as e:
+            return f"Step {self.step + 1} ({st['name']}): the draft does not expand: {e}"
+        result = asp.solve(program + "\n" + example.input.read_text(), 1, RUN_TIMEOUT)
+        head = f"Step {self.step + 1} of {len(self.steps)} ({st['name']}), on the smallest example ({example.name}):"
+        if result.status == "UNSAT":
+            return (head + " no answer set: the rules so far reject every answer there. Find the constraint (run, "
+                    "with show) before going on.")
+        if result.status != "SAT" or not result.models:
+            return head + f" {result.status.lower()}: " + result.error[:300]
+        atoms = result.models[0].atoms
+        lines = [head]
+        for sig in st["defines"]:
+            name, arity = _signature_of(sig)
+            found = sorted(a for a in atoms if asp.predicate(a)[0] == name
+                           and (arity is None or asp.predicate(a)[1] == arity))
+            shown = " ".join(f"{a}." for a in found[:STEP_ATOMS]) + (f" ... ({len(found)} atoms)"
+                                                                      if len(found) > STEP_ATOMS else "")
+            lines.append(f"- {sig}: {shown or 'none'}")
+        if fired := [a for a in atoms if a.startswith("__debug__(")]:
+            lines.append("- assertions that fire: " + "; ".join(fired[:3]))
+        return "\n".join(lines)
+
+    def next_step(self, reason: str = "") -> str:
+        if not self.stepping:
+            return "No step is open: the plan is written whole (or there is no plan written step by step)."
+        st = self.steps[self.step]
+        if not self.draft.strip():
+            return f"Not done: the draft is empty: write the rules of step {self.step + 1} ({st['name']}) first."
+        outcomes = checks.check_all(self.node, code=self.draft)
+        if errors := run_errors(self.node, self.draft, outcomes):
+            return "Not done: the draft does not run:\n" + "\n".join(f"- {e}" for e in errors)
+        doubts = []
+        everywhere = set()
+        for e in self.node.examples:
+            try:
+                result = asp.solve(templates.expand(self.node, self.draft) + "\n" + e.input.read_text(), 1,
+                                   RUN_TIMEOUT)
+            except ValueError:
+                continue
+            if result.models:
+                everywhere |= set(result.models[0].atoms)
+        for sig in st["defines"]:
+            name, arity = _signature_of(sig)
+            if not any(asp.predicate(a)[0] == name and (arity is None or asp.predicate(a)[1] == arity)
+                       for a in everywhere):
+                doubts.append(("empty " + sig, f"{sig}, which the step defines, has no atom in the first answer set "
+                               "of any example: is the rule missing, or does it never fire?"))
+        if st["template"] and not context.template_doc(self.node, st["template"]).startswith("There is no") \
+                and st["template"] not in templates.CALLED.findall(self.draft):
+            doubts.append(("template", f"the step planned {st['template']}, and the draft does not apply it"))
+        if any(a.startswith("__debug__(") for a in everywhere):
+            doubts.append(("debug", "an assertion fires on an example (check shows which)"))
+        new = [(k, text) for k, text in doubts if (self.step, k) not in self.step_warned]
+        if new:
+            self.step_warned |= {(self.step, k) for k, _ in new}
+            return ("Not done yet: " + "; ".join(text for _, text in new) + ". Fix it, or call next_step again "
+                    "to go on as it is (say why).\n" + self._step_view())
+        self.node.log(f"## Step {self.step + 1} of {len(self.steps)} written: {st['name']}\n{str(reason).strip()}")
+        self.step += 1
+        self._step_todo()
+        if self.step == len(self.steps):
+            return (f"All {len(self.steps)} steps are written. The draft on every example now: "
+                    + self.results(record=True))
+        return f"Step {self.step} done.\n\n" + self._step_brief()
 
     def _templates_for(self, parts: list[dict]) -> str:
         """The templates whose words or meaning match each part of a plan (context.matching), at most PLAN_FOUND each,
@@ -759,6 +907,11 @@ class Workbench:
         if record:
             self.errors_seen, self.same_errors = (), 0
         passed = sum(o.ok for o in outcomes)
+        if self.building and passed < len(outcomes):  # not the whole program yet: what the open step derives
+            if record:
+                self._record(outcomes)
+            return (f"It runs. ({passed} of {len(outcomes)} examples pass: they test the whole program, which is "
+                    f"not complete before the last step.)\n" + self._step_view())
         head = (f"All {passed} examples pass." if passed == len(outcomes)
                 else f"{passed} of {len(outcomes)} examples pass.")
         recorded = self._record(outcomes) if record else None
@@ -1794,6 +1947,23 @@ ALIKE = 0.5  # the share of words two texts have in common, at least, to say the
 FIX_IT = ("If it is wrong (an input where it gives what its text forbids), fix it instead of writing another: call "
           "subproblem with its name and a note that gives that input and what its text expects there: its session "
           "adds it as an example and corrects it.")
+
+
+def _step(part: dict) -> dict:
+    """A part of a plan as a step: its name, what it does, the predicates it defines, its template ("" for none)."""
+    defines = part.get("defines") or []
+    defines = [defines] if isinstance(defines, str) else defines
+    template = " ".join(str(part.get("template") or "").split()).strip('"')
+    return {"name": " ".join(str(part["name"]).split()), "does": " ".join(str(part.get("does", "")).split()),
+            "defines": [" ".join(str(d).split()) for d in defines if str(d).strip()],
+            "template": "" if template.lower() in ("", "none", "no", "-") or template.lower().startswith("none")
+            else template}
+
+
+def _signature_of(text: str) -> tuple[str, int | None]:
+    """name/arity, or a bare name (any arity)."""
+    name, _, arity = text.strip().partition("/")
+    return name.strip(), int(arity) if arity.strip().isdigit() else None
 
 
 def head_of(written: list[str]) -> str:

@@ -1,0 +1,83 @@
+"""A plan of STEPWISE or more parts, written one step at a time in the same session: tiger opens each step with its
+template's interface, shows what the step's predicates derive while the program is partial, and checks the step
+before opening the next."""
+
+import shutil
+from pathlib import Path
+
+import pytest
+
+from tiger.node import Node
+from tiger.tools import Workbench
+
+DEMO = Path(__file__).parent.parent / "demo" / "hamiltonian"
+CHOOSE = "{ cycle(X,Y) : edge(X,Y) } = 1 :- node(X).\n:- node(Y), #count { X : cycle(X,Y) } != 1.\n"
+FIRST = "first(X) :- X = #min { Y : node(Y) }.\n"
+REACH = ('__apply_template__("@dumbo/reachable nodes", (start, first), (link, cycle), (reach, reached)).\n'
+         ":- node(X), not reached(X).\n")
+PARTS = [{"name": "choose edges", "does": "one edge out and one in per node", "defines": ["cycle/2"],
+          "template": "none"},
+         {"name": "first node", "does": "the smallest node", "defines": ["first/1"], "template": "none"},
+         {"name": "connected", "does": "every node reached from the first", "defines": ["reached/1"],
+          "template": "@dumbo/reachable nodes"}]
+
+
+@pytest.fixture
+def bench(tmp_path) -> Workbench:
+    shutil.copytree(DEMO, tmp_path / "h", ignore=shutil.ignore_patterns("attempts*", "conversations", "sub",
+                                                                         "solution.lp"))
+    return Workbench(Node(tmp_path / "h"), plan_first=True)
+
+
+def names(bench: Workbench) -> list[str]:
+    return [t["function"]["name"] for t in bench.offered()]
+
+
+def test_a_plan_of_three_parts_is_written_one_step_at_a_time(bench):
+    said = bench.plan(PARTS, [], False, "a guess, a start, a check")
+    assert "written in 3 steps, one at a time" in said and "Step 1 of 3: choose edges" in said
+    assert "It defines: cycle/2." in said and "next_step" in names(bench)
+    said = bench.write(CHOOSE)
+    assert "not complete before the last step" in said and "- cycle/2: cycle(1,2). cycle(2,3). cycle(3,1)." in said
+    assert bench.flat == 0  # a partial program failing the examples is no stall
+    said = bench.next_step("one in, one out")
+    assert said.startswith("Step 1 done.") and "Step 2 of 3: first node" in said
+    bench.edit(CHOOSE, CHOOSE + FIRST)
+    said = bench.next_step("the smallest")
+    assert "Step 3 of 3: connected" in said and '__apply_template__("@dumbo/reachable nodes"' in said  # its interface
+    assert "This is the last step" in said
+    said = bench.edit(FIRST, FIRST + REACH)
+    assert "All 3 examples pass" in said
+    said = bench.next_step("reached from the first")
+    assert said.startswith("All 3 steps are written") and "next_step" not in names(bench)
+    assert [i["status"] for i in __import__("yaml").safe_load(
+        (bench.node.path / "_tiger/.trace/conversations/todo.yaml").read_text())] == ["done"] * 3
+
+
+def test_a_step_is_checked_before_the_next_one_opens(bench):
+    bench.plan(PARTS, [], False, "r")
+    assert "the draft is empty" in bench.next_step("nothing yet")
+    bench.write("{ chosen(X,Y) : edge(X,Y) }.\n")  # not cycle/2, which the step defines
+    said = bench.next_step("guessed")
+    assert said.startswith("Not done yet") and "cycle/2, which the step defines, has no atom" in said
+    assert bench.next_step("I meant it").startswith("Step 1 done.")  # refused once: a second call goes on
+    bench.edit("{ chosen(X,Y) : edge(X,Y) }.\n", CHOOSE + FIRST)
+    bench.next_step("first")
+    bench.edit(FIRST, FIRST + "reached(X) :- first(X).\nreached(Y) :- reached(X), cycle(X,Y).\n")
+    said = bench.next_step("my own")
+    assert "planned @dumbo/reachable nodes, and the draft does not apply it" in said
+
+
+def test_a_step_whose_rules_reject_everything_says_so(bench):
+    bench.plan(PARTS, [], False, "r")
+    said = bench.write(CHOOSE + ":- cycle(1,2).\n:- cycle(1,3).\n")
+    assert "no answer set: the rules so far reject every answer there" in said
+
+
+def test_a_short_plan_or_stepwise_off_is_written_whole(bench, monkeypatch):
+    said = bench.plan(PARTS[:2], [], False, "r")
+    assert "Write the draft now." in said and "next_step" not in names(bench)
+    monkeypatch.setenv("TIGER_STEPWISE", "0")
+    other = Workbench(bench.node, plan_first=True)
+    assert "steps" not in other.plan(PARTS, [], False, "r").split(".")[0]
+    assert "next_step" not in names(other)

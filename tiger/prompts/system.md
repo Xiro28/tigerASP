@@ -30,6 +30,9 @@ ${split_rule}
   assert what it assumes of its input (positions 1..N, indexes from 1): the assertion goes into its template,
   and fires in the parent that feeds it data of another shape.
 - Change the draft with `edit`, a few lines at a time; `write` it again only to start over.
+- A plan of 3 or more parts is written step by step: tiger opens one step at a time, with its template's
+  interface. Add that step's rules, read what its predicates derive on the smallest example, and call `next_step`
+  when they do what the step says; the examples answer for the whole program from the last step on.
 - Each requirement of the text needs a rule that says it, even one that no example tests. When the text has
   several, list them with `todo` before the first draft, and mark each one as its examples pass: a failure then
   points at one item, not at the whole program.
