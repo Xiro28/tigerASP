@@ -15,6 +15,14 @@ CHOOSE = "{ cycle(X,Y) : edge(X,Y) } = 1 :- node(X).\n:- node(Y), #count { X : c
 FIRST = "first(X) :- X = #min { Y : node(Y) }.\n"
 REACH = ('__apply_template__("@dumbo/reachable nodes", (start, first), (link, cycle), (reach, reached)).\n'
          ":- node(X), not reached(X).\n")
+def as_template(name: str, outputs: str, rules: str) -> str:
+    return (f'__template__("{name}").\n' + "".join(f'    __output__("{o.split("/")[0]}", {o.split("/")[1]}, "x").\n'
+                                                     for o in outputs.split()) + rules + f'__end__.\n'
+            f'__apply_template__("{name}").\n')
+
+
+CHOOSE_T = as_template("choose edges", "cycle/2", CHOOSE)
+FIRST_T = as_template("first node", "first/1", FIRST)
 PARTS = [{"name": "choose edges", "does": "one edge out and one in per node", "defines": ["cycle/2"],
           "template": "none"},
          {"name": "first node", "does": "the smallest node", "defines": ["first/1"], "template": "none"},
@@ -37,16 +45,17 @@ def test_a_plan_of_three_parts_is_written_one_step_at_a_time(bench):
     said = bench.plan(PARTS, [], False, "a guess, a start, a check")
     assert "written in 3 steps, one at a time" in said and "Step 1 of 3: choose edges" in said
     assert "It defines: cycle/2." in said and "next_step" in names(bench)
-    said = bench.write(CHOOSE)
+    assert '__template__("choose edges").' in said and '__output__("cycle", 2, ' in said  # the step as a template
+    said = bench.write(CHOOSE_T)
     assert "not complete before the last step" in said and "- cycle/2: cycle(1,2). cycle(2,3). cycle(3,1)." in said
     assert bench.flat == 0  # a partial program failing the examples is no stall
     said = bench.next_step("one in, one out")
     assert said.startswith("Step 1 done.") and "Step 2 of 3: first node" in said
-    bench.edit(CHOOSE, CHOOSE + FIRST)
+    bench.edit(CHOOSE_T, CHOOSE_T + FIRST_T)
     said = bench.next_step("the smallest")
     assert "Step 3 of 3: connected" in said and '__apply_template__("@dumbo/reachable nodes"' in said  # its interface
     assert "This is the last step" in said
-    said = bench.edit(FIRST, FIRST + REACH)
+    said = bench.edit(FIRST_T, FIRST_T + REACH)
     assert "All 3 examples pass" in said
     said = bench.next_step("reached from the first")
     assert said.startswith("All 3 steps are written") and "next_step" not in names(bench)
@@ -60,9 +69,13 @@ def test_a_step_is_checked_before_the_next_one_opens(bench):
     bench.write("{ chosen(X,Y) : edge(X,Y) }.\n")  # not cycle/2, which the step defines
     said = bench.next_step("guessed")
     assert said.startswith("Not done yet") and "cycle/2, which the step defines, has no atom" in said
+    assert "the step is not a template of the program" in said
     assert bench.next_step("I meant it").startswith("Step 1 done.")  # refused once: a second call goes on
-    bench.edit("{ chosen(X,Y) : edge(X,Y) }.\n", CHOOSE + FIRST)
-    bench.next_step("first")
+    bench.edit("{ chosen(X,Y) : edge(X,Y) }.\n", CHOOSE + FIRST_T.replace('__apply_template__("first node").\n', ""))
+    said = bench.next_step("first")
+    assert 'the template "first node" is defined and never applied' in said
+    bench.edit("__end__.\n", '__end__.\n__apply_template__("first node").\n')
+    assert bench.next_step("first").startswith("Step 2 done.")
     bench.edit(FIRST, FIRST + "reached(X) :- first(X).\nreached(Y) :- reached(X), cycle(X,Y).\n")
     said = bench.next_step("my own")
     assert "planned @dumbo/reachable nodes, and the draft does not apply it" in said
@@ -105,6 +118,6 @@ def test_changes_that_leave_what_a_step_derives_as_it_was_are_a_stall(bench, mon
 def test_a_step_predicate_with_another_arity_than_planned_is_shown_and_counts(bench):
     parts = [dict(PARTS[0], defines=["cycle/3"]), *PARTS[1:]]  # planned with an arity the draft does not use
     bench.plan(parts, [], False, "r")
-    said = bench.write(CHOOSE)
+    said = bench.write(CHOOSE_T)
     assert "- cycle/3 (the draft defines cycle/2, not /3 as planned): cycle(1,2)." in said
     assert bench.next_step("one in, one out").startswith("Step 1 done.")  # no doubt: it is defined

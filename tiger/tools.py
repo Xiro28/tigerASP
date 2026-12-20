@@ -557,6 +557,7 @@ class Workbench:
     step: int = -1  # the step open now (an index of steps); len(steps): all written; -1: no steps
     step_warned: set = field(default_factory=set)  # (step, what) next_step refused once for: a second call goes on
     step_seen: str = ""  # what the open step derived after the last change (a change that leaves it: a stall)
+    step_calls: set = field(default_factory=set)  # the templates the draft applied when the open step began
     only: tuple[str, ...] | None = None  # the tools of the session, when not all (EXAMPLE_TOOLS)
 
     def __post_init__(self):
@@ -733,6 +734,7 @@ class Workbench:
         if 0 < stepwise_from_env() <= len(given):
             self.steps = [_step(p) for p in given]
             self.step = 0
+            self.step_calls = set(templates.CALLED.findall(self.draft or ""))
             self._step_todo()
             return (f"Planned: one program for this node, written in {len(self.steps)} steps, one at a time: "
                     + "; ".join(f"{i}. {st['name']}" for i, st in enumerate(self.steps, 1)) + "." + once + "\n\n"
@@ -760,13 +762,20 @@ class Workbench:
                 lines.append(doc + " Write its rules, or apply a template that does the step.")
             else:
                 lines.append(f"It applies {name}:\n{context.cut(doc, 2000)}")
-        elif found := context.matching(self.node, f"{st['name']}: {st['does']}", PLAN_FOUND, context.SIMILAR_PLAN):
-            lines.append("No template planned; these may do it (tested: `template` NAME shows the interface): "
-                         + "; ".join(f"{t} ({' '.join(summary.split())[:90]})" for t, summary in found) + ".")
+        else:
+            query = f"{st['name']}: {st['does']}"
+            if found := context.matching(self.node, query, PLAN_FOUND, context.SIMILAR_PLAN):
+                lines.append("No template planned; these may do it (tested: `template` NAME shows the interface): "
+                             + "; ".join(f"{t} ({' '.join(summary.split())[:90]})" for t, summary in found) + ".")
+            elif found := context.matching(self.node, query, PLAN_FOUND):
+                lines.append("No template planned, and none matches it well; the closest (weak matches: apply one "
+                             "only if `template` NAME shows that it does the step): "
+                             + "; ".join(f"{t} ({' '.join(summary.split())[:90]})" for t, summary in found) + ".")
+            lines.append(_step_skeleton(st))
         first = not self.draft.strip()
-        lines.append(f"{'Write the draft with its rules' if first else 'Add its rules to the draft (edit: below the '
-                     'earlier steps)'}, under a comment `% step: {st['name']}`. tiger shows what the step's "
-                     f"predicates derive on the smallest example; when they do what the step says, call next_step."
+        lines.append(f"{'Write the draft with it' if first else 'Add it to the draft (edit: below the earlier steps)'}"
+                     f". tiger shows what the step's predicates derive on the smallest example; when they do what the "
+                     f"step says, call next_step."
                      + (" The examples test the whole program: they are for the last step." if self.building else
                         " This is the last step: the draft now answers to every example."))
         return "\n".join(lines)
@@ -856,6 +865,8 @@ class Workbench:
         if st["template"] and not context.template_doc(self.node, st["template"]).startswith("There is no") \
                 and st["template"] not in templates.CALLED.findall(self.draft):
             doubts.append(("template", f"the step planned {st['template']}, and the draft does not apply it"))
+        if not st["template"]:
+            doubts += self._step_template_doubts(st)
         if any(a.startswith("__debug__(") for a in everywhere):
             doubts.append(("debug", "an assertion fires on an example (check shows which)"))
         new = [(k, text) for k, text in doubts if (self.step, k) not in self.step_warned]
@@ -866,11 +877,36 @@ class Workbench:
         self.node.log(f"## Step {self.step + 1} of {len(self.steps)} written: {st['name']}\n{str(reason).strip()}")
         self.step += 1
         self.flat, self.stuck, self.step_seen = 0, 0, ""
+        self.step_calls = set(templates.CALLED.findall(self.draft))
         self._step_todo()
         if self.step == len(self.steps):
             return (f"All {len(self.steps)} steps are written. The draft on every example now: "
                     + self.results(record=True))
         return f"Step {self.step} done.\n\n" + self._step_brief()
+
+    def _step_template_doubts(self, st: dict) -> list[tuple[str, str]]:
+        """A step with no planned template is a template of the program (or applies one it found): defined, applied,
+        its outputs those the plan says it defines."""
+        name = _step_template(st)
+        applied = set(templates.CALLED.findall(self.draft))
+        block = re.search(r'__template__\(\s*"' + re.escape(name) + r'"\s*\)\s*\.(.*?)__end__\s*\.', self.draft,
+                          re.DOTALL)
+        if block is None:
+            if applied - self.step_calls:  # it applies a template of its own choice: the step is that
+                return []
+            return [("local template", f'the step is not a template of the program: write its rules inside '
+                                       f'`__template__("{name}"). ... __end__.` with its interface, and apply it')]
+        doubts = []
+        if name not in applied:
+            doubts.append(("not applied", f'the template "{name}" is defined and never applied: add '
+                                          f'`__apply_template__("{name}").`'))
+        declared = {(p, int(n)) for p, n in re.findall(r'__output__\(\s*"(\w+)"\s*,\s*(\d+)', block.group(1))}
+        missing = [sig for sig in st["defines"]  # by name: the arity the template declares is its interface
+                   if not any(d[0] == _signature_of(sig)[0] for d in declared)]
+        if missing:
+            doubts.append(("outputs", f'the template "{name}" declares no `__output__` for {", ".join(missing)}, '
+                                      f"which the step defines"))
+        return doubts
 
     def _templates_for(self, parts: list[dict]) -> str:
         """The templates whose words or meaning match each part of a plan (context.matching), at most PLAN_FOUND each,
@@ -1997,6 +2033,31 @@ def _step(part: dict) -> dict:
             "defines": [" ".join(str(d).split()) for d in defines if str(d).strip()],
             "template": "" if template.lower() in ("", "none", "no", "-") or template.lower().startswith("none")
             else template}
+
+
+def _step_template(st: dict) -> str:
+    """The name of the template of the program a step with no planned template is written as: the step's name."""
+    return " ".join(str(st["name"]).replace('"', "").replace("\\", "").split()).lower() or "step"
+
+
+def _step_skeleton(st: dict) -> str:
+    """How a step with no planned template is written: a template of the program, with its interface, applied once
+    (dumbo-asp's syntax); its predicates stay global, the helpers only it uses start with __."""
+    name = _step_template(st)
+    outputs = []
+    for sig in st["defines"]:
+        pred, arity = _signature_of(sig)
+        outputs.append(f'    __output__("{pred}", {arity if arity is not None else "N"}, "what it holds").')
+    doc = " ".join(str(st["does"]).replace('"', "'").split())
+    return ("Write the step as a template of the program, with its interface, and apply it right after:\n"
+            f'__template__("{name}").\n'
+            f'    __doc__("{doc}").\n'
+            '    __input__("p", N, "what it reads: an input of the problem, or what an earlier step defines").\n'
+            + "\n".join(outputs or ['    __output__("q", N, "what it defines").']) + "\n"
+            "    % its rules; helpers only this step uses start with __\n"
+            "__end__.\n"
+            f'__apply_template__("{name}").\n'
+            "(A template that does the step instead: apply it, and no template of your own is needed.)")
 
 
 def _signature_of(text: str) -> tuple[str, int | None]:
