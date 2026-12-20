@@ -203,7 +203,8 @@ def commented_rules(code: str) -> list[tuple[str, bool]]:
         if ":-" not in text:
             return False
         try:
-            clingo.Control(logger=lambda code, message: None).add("base", [], text)
+            ast.parse_string(text, lambda statement: None, logger=lambda code, message: None)  # parsed
+            # only: a Control would run the top-level code of a #script in it, in this process
             return True
         except RuntimeError:
             return False

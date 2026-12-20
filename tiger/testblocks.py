@@ -62,8 +62,8 @@ def run_written(node: Node, code: str | None = None, timeout: float | None = Non
     try:
         program = templates.expand(node, code)
         tests = "\n".join(m.group(0) for m in BLOCK.finditer(code))
-        if asp.outside(tests):  # a test block reads no file: the judge's instances are on the same disk
-            return [checks.Outcome(f"test {b.name}", checks.ERROR, asp.OUTSIDE_SAID) for b in blocks]
+        if said := asp.outside_said(program + "\n" + tests):  # a test block reads no file: the judge's instances are on the same disk
+            return [checks.Outcome(f"test {b.name}", checks.ERROR, said) for b in blocks]
         with asp._STARTING, asp._no_main():  # dumbo-asp's workers are spawned: see asp._no_main
             results = Template.test_program(SymbolicProgram.parse(program + "\n" + tests), lint=False,
                                             timeout=timeout or asp.TIMEOUT, base_path=node.path,

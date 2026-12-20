@@ -179,21 +179,51 @@ FOUND = "found"  # what the child sends with each answer set of a program that o
 # one found so far is not lost (a judge accepts an answer set that is not proven optimal)
 
 
-OUTSIDE = re.compile(r'#\s*(?:include\s*[<"]|script\s*\()|__input_file__\s*\(')  # what reads files or runs
-# code: clingo would read any file of the machine (the judge's instances, a problem's official solutions) by an
-# absolute path, and so would dumbo-asp's test blocks (__input_file__), which tiger check runs
-OUTSIDE_SAID = ("#include, #script and __input_file__ are not allowed: a program and its test blocks have their own "
-                "rules and the facts tiger gives them, nothing read from files or computed by scripts")
+OUTSIDE = re.compile(r'#\s*include\s*[<"]|__input_file\w*__\s*\(')  # what reads files: clingo would read any
+# file of the machine (the judge's instances, a problem's official solutions) by an absolute path, and so would
+# dumbo-asp's test blocks (__input_file__), which tiger check runs
+OUTSIDE_SAID = ("#include and __input_file__ are not allowed: a program and its test blocks have their own rules and "
+                "the facts tiger gives them, nothing read from files")
+SCRIPT = re.compile(r'#\s*script\b')
+SCRIPT_SAID = ("a #script (python) may only compute on numbers, strings and symbols, for the functions of @f(...) "
+               "terms (imports `from M import name` of clingo, math, itertools, functools, fractions; common "
+               "built-in functions; no name starting with _), and this one does not: ")
+
+
+def unsafe_scripts(text: str) -> list[str]:
+    """Why the scripts of text are not harmless, by dumbo-asp's check (an allow list of Python: no files, no
+    imports but a few, no attribute but a few); empty if it has none, or they are."""
+    if not SCRIPT.search(text):
+        return []
+    from dumbo_asp.primitives.scripts import unsafe_scripts as unsafe
+    return unsafe(text)
+
+
+def outside_said(text: str) -> str | None:
+    """Why text may not run: it reads files (#include, __input_file__), or has a script that is not harmless."""
+    if OUTSIDE.search(text):
+        return OUTSIDE_SAID
+    if reasons := unsafe_scripts(text):
+        return SCRIPT_SAID + "; ".join(reasons)
+    return None
 
 
 def outside(text: str) -> bool:
-    """Whether text has an #include or a #script directive."""
-    return bool(OUTSIDE.search(text))
+    return outside_said(text) is not None
+
+
+def _sandboxed() -> None:
+    """The Python scripts clingo runs in this process: in dumbo-asp's sandbox (a namespace of their own, with only
+    the harmless built-in functions and imports), not in __main__ with every built-in, as clingo would."""
+    from dumbo_asp.primitives.scripts import SandboxedPython
+    SandboxedPython.install(trusted=False)
 
 
 def _add(ctl: clingo.Control, program: str) -> None:
-    if outside(program):
-        raise RuntimeError(OUTSIDE_SAID)
+    if said := outside_said(program):
+        raise RuntimeError(said)
+    if SCRIPT.search(program):
+        _sandboxed()
     ctl.add("base", [], program)
 
 
@@ -610,6 +640,8 @@ def parse_atoms(text: str) -> list[str]:
     """The ground atoms of a text of facts (`a(1). b.`), via clingo itself; ValueError when it is not that."""
     messages: list[str] = []
     ctl = clingo.Control(logger=lambda code, msg: messages.append(msg.strip()))
+    if SCRIPT.search(text):  # facts only; and no script runs in this process
+        raise ValueError("a text of facts has no #script")
     try:
         _add(ctl, text)
         ctl.ground([("base", [])])

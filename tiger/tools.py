@@ -662,8 +662,9 @@ class Workbench:
         arguments = {k: v for k, v in (arguments or {}).items() if not k.startswith("_")}
         if self.on_call:
             self.on_call(name, arguments)
-        if any(asp.outside(text) for text in _texts(arguments)):  # files out of the node's reach stay so
-            text = f"Not made: {asp.OUTSIDE_SAID}. Write the rules and the facts themselves."
+        if said := next((s for text in _texts(arguments) if (s := asp.outside_said(text))), None):  # files out of
+            # the node's reach stay so, and a script runs only if it is harmless
+            text = f"Not made: {said}. Write the rules and the facts themselves."
             if self.on_result:
                 self.on_result(name, text)
             return text

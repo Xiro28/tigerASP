@@ -1,6 +1,7 @@
 """What the tools say back that keeps a session on course: drafts recorded by tiger, a run loop, an input with no
 answer set, a draft with no examples, example names."""
 
+import pytest
 import shutil
 
 from tiger.node import Node
@@ -281,8 +282,12 @@ def test_a_program_never_reads_files(tmp_path):
     bench = Workbench(guess(tmp_path))
     said = bench.call("write", {"program": f'#include "{secret}".\n'})
     assert said.startswith("Not made: #include") and "secret" not in bench.draft
-    said = bench.call("run", {"rules": "#script (python)\ndef f(): return 1\n#end."})
-    assert said.startswith("Not made")
+    for script in ("def f(): return open('/etc/passwd').read()", "import os", "from os import listdir",
+                   "def f(x): return x.__class__", "def f(): return getattr(f, 'x')", "def f(): return eval('1')"):
+        said = bench.call("run", {"rules": f"#script (python)\n{script}\n#end.\na."})
+        assert said.startswith("Not made: a #script (python) may only compute"), script
+    said = bench.call("write", {"program": '__test__("p").\n__input_filename__("/etc/passwd").\n__end_test__.\n'})
+    assert said.startswith("Not made: #include")
     block = f'__test__("peek").\n__input_file__("{secret}").\n__expect__(sat).\n__end_test__.\n'
     assert bench.call("edit", {"old_text": "x", "new_text": block}).startswith("Not made")
     from tiger import testblocks
@@ -290,3 +295,40 @@ def test_a_program_never_reads_files(tmp_path):
     assert [o.status for o in outcomes] == ["error"] and "__input_file__" in outcomes[0].reason
     assert not bench.call("plan", {"parts": [{"name": "a", "does": "no #include here", "defines": [],
                                               "template": "none"}]}).startswith("Not made")
+
+
+HARMLESS = ("#script (python)\nfrom clingo import Number\ndef twice(x):\n    return Number(x.number * 2)\n#end.\n"
+            "d(@twice(X)) :- n(X).\nn(1..3).\n")
+
+
+def test_a_harmless_script_computes_the_terms_of_rules():
+    from tiger import asp
+    result = asp.solve(HARMLESS, 1, 10)
+    assert result.status == "SAT" and {"d(2)", "d(4)", "d(6)"} <= set(result.models[0].atoms)
+
+
+def test_a_script_runs_in_a_sandbox_even_past_the_check():
+    import clingo
+    from tiger import asp
+    asp._sandboxed()  # as in each process that solves: the check is not asked here
+    for script in ("x = open('/etc/hostname').read()", "import os\nx = os.listdir('/')",
+                   "x = __import__('os').listdir('/')", "x = getattr(len, '__self__')"):
+        with pytest.raises(RuntimeError):
+            clingo.Control(logger=lambda code, message: None).add("base", [], f"#script (python)\n{script}\n#end.\n")
+    ctl = clingo.Control(logger=lambda code, message: None)
+    ctl.add("base", [], HARMLESS)
+    ctl.ground([("base", [])])
+    assert {"d(2)", "d(4)", "d(6)"} <= {str(a.symbol) for a in ctl.symbolic_atoms}
+
+
+def test_no_script_runs_in_tigers_own_process(tmp_path, monkeypatch):
+    from tiger import asp, lint
+    flag = tmp_path / "ran"
+    script = f"#script (python)\nopen({str(flag)!r}, 'w').write('x')\n#end.\n"
+    monkeypatch.setattr(asp, "unsafe_scripts", lambda text: [])
+    with pytest.raises(ValueError):
+        asp.parse_atoms(script + "a.")
+    from tiger.node import Node
+    (tmp_path / "problem.md").write_text("---\ninputs: [n/1]\noutputs: [a/0]\n---\nx\n")
+    lint.lint(Node(tmp_path), "a.\n% " + script.replace("\n", "\n% ") + "a :- b.\n")
+    assert not flag.exists()
