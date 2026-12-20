@@ -24,11 +24,13 @@ import time
 from rich.console import Console, Group
 from rich.padding import Padding
 from rich.table import Table
+from rich.style import Style
 from rich.text import Text
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.css.query import NoMatches
+from textual.screen import ModalScreen
 from textual.widgets import Input, Static
 
 from tiger import highlight
@@ -48,7 +50,8 @@ TITLE_CHARS = 110  # of a call's line
 CHARS_PER_TOKEN = 3.5  # of the tool results sent: to guess how many new tokens the model reads
 READ_SPEEDS = 8  # the latest turns whose reading speed (new tokens / seconds to the first token) is kept
 STATE_COLOUR = {"working": "cyan", "good": "green", "bad": "red", "warned": "yellow", "plain": "white"}
-HELP = ("click a call, a thought or a session to open or fold it · drag to select, ctrl+c to copy · "
+HELP = ("click a call, a thought or a session to open or fold it · click the tokens (or t): where they went · "
+        "drag to select, ctrl+c to copy · "
         "ctrl+end the bottom (scrolled up, the screen stays there) · e open all · "
         "c fold all · ctrl+c stop (nothing selected) · q leave (when it ended) · ? this help")
 
@@ -266,6 +269,106 @@ class Clipboard:
                 self.tk = None
 
 
+class TurnTokens:
+    """One turn of a session: what the model read (its prompt) and what it generated, by kind."""
+
+    def __init__(self, session: str, number: int, context: int):
+        self.session, self.number, self.context = session, number, context
+        self.thinking = self.text = self.total = 0
+        self.calls: list[tuple[str, int]] = []  # the tools called, and the length of their arguments
+        self.first_token: float | None = None
+        self.seconds = 0.0
+
+    def tools(self) -> dict[str, int]:
+        """The tokens of the tool calls (the rest of the answer), shared by their arguments' length."""
+        rest = max(self.total - self.thinking - self.text, 0)
+        size = sum(n for _, n in self.calls)
+        shares: dict[str, int] = {}
+        for name, n in self.calls:
+            shares[name] = shares.get(name, 0) + (round(rest * n / size) if size else rest // len(self.calls))
+        return shares
+
+
+class TokensPanel(ModalScreen):
+    """Where the tokens went: generated (thinking, text, each tool), by session, and read (the prompts); per turn.
+    esc, t or a click closes it."""
+
+    BINDINGS = [Binding("escape", "app.pop_screen", "close"), Binding("t", "app.pop_screen", "close"),
+                Binding("q", "app.pop_screen", "close")]
+    DEFAULT_CSS = """
+    TokensPanel { align: center middle; }
+    TokensPanel > VerticalScroll { width: 96; max-width: 95%; height: auto; max-height: 90%; padding: 1 2;
+                                   background: $panel; border: round $primary; }
+    """
+
+    def __init__(self, turns: list[TurnTokens]):
+        super().__init__()
+        self.turns = turns
+
+    def compose(self) -> ComposeResult:
+        with VerticalScroll():
+            yield Static(self.render_panel())
+
+    def on_click(self) -> None:
+        self.app.pop_screen()
+
+    def render_panel(self):
+        turns = [t for t in self.turns if t.total or t.thinking or t.text]
+        total = sum(t.total for t in turns)
+        thinking, text = sum(t.thinking for t in turns), sum(t.text for t in turns)
+        tools: dict[str, int] = {}
+        for t in turns:
+            for name, n in t.tools().items():
+                tools[name] = tools.get(name, 0) + n
+
+        def bar(n: int, width: int = 24) -> Text:
+            filled = round(width * n / total) if total else 0
+            return Text("█" * filled, style="cyan") + Text("·" * (width - filled), style="dim")
+
+        def pct(n: int) -> str:
+            return f"{100 * n / total:.0f}%" if total else ""
+
+        made = Table.grid(padding=(0, 2))
+        made.add_column(style="bold")
+        made.add_column(justify="right")
+        made.add_column(justify="right", style="dim")
+        made.add_column()
+        made.add_row("thinking", f"{thinking:,}", pct(thinking), bar(thinking))
+        made.add_row("text to you", f"{text:,}", pct(text), bar(text))
+        for name, n in sorted(tools.items(), key=lambda kv: -kv[1]):
+            made.add_row(Text(f"{name}", style="not bold"), f"{n:,}", pct(n), bar(n))
+        sessions: dict[str, list[TurnTokens]] = {}
+        for t in turns:
+            sessions.setdefault(t.session or "?", []).append(t)
+        by = Table.grid(padding=(0, 2))
+        by.add_column(style="bold")
+        by.add_column(justify="right")
+        by.add_column(justify="right", style="dim")
+        for name, ts in sessions.items():
+            n = sum(t.total for t in ts)
+            by.add_row(name, f"{n:,}", f"{_n(len(ts), 'turn')}, {pct(n)}")
+        reads = [t.context for t in self.turns if t.context]
+        firsts = [t.first_token for t in turns if t.first_token]
+        read = Text(f"the last prompt {_tokens(reads[-1]) if reads else '?'} tokens; "
+                    f"{_tokens(sum(reads))} read in all, most of them from the server's cache"
+                    + (f"; first token after {sorted(firsts)[len(firsts) // 2]:.1f}s (median)" if firsts else ""))
+        last = Table(box=None, padding=(0, 1), header_style="bold dim")
+        for column, justify in (("turn", "right"), ("session", "left"), ("prompt", "right"), ("thinking", "right"),
+                                ("text", "right"), ("tools", "left"), ("first", "right"), ("all", "right")):
+            last.add_column(column, justify=justify, no_wrap=column != "tools")
+        for t in turns[-12:]:
+            calls = ", ".join(f"{k} {v}" for k, v in t.tools().items()) or "-"
+            last.add_row(str(t.number), _short(t.session, 14), _tokens(t.context) if t.context else "-",
+                         f"{t.thinking:,}", f"{t.text:,}", calls,
+                         f"{t.first_token:.0f}s" if t.first_token else "-", f"{t.seconds:.0f}s")
+        return Group(Text(f"tokens generated: {total:,} in {_n(len(turns), 'turn')}", style="bold"), Text(""),
+                     made, Text(""), Text("by session", style="bold"), by, Text(""),
+                     Text("read", style="bold"), read, Text(""),
+                     Text("the last turns" if len(turns) > 12 else "the turns", style="bold"), last, Text(""),
+                     Text("thinking and text are counted as they stream; a tool's tokens are the rest of its turn's "
+                          "answer, shared by the length of the calls' arguments · esc closes", style="dim"))
+
+
 class JumpLine(Static):
     """The line above the bar while the user reads above: a click jumps to the bottom."""
 
@@ -343,7 +446,7 @@ class TigerApp(App):
                 Binding("e", "expand", "open all"), Binding("c", "collapse", "fold all"),
                 Binding("q", "leave", "leave (when it ended)"), Binding("question_mark", "help", "help"),
                 Binding("ctrl+end", "bottom", "jump to the bottom"), Binding("end", "bottom", "jump to the bottom"),
-                Binding("ctrl+d", "leave_chat", "leave the chat")]
+                Binding("ctrl+d", "leave_chat", "leave the chat"), Binding("t", "tokens", "the tokens")]
 
     def __init__(self, work, verbose: bool = False, about: str = "", commands=None):
         super().__init__()
@@ -351,6 +454,7 @@ class TigerApp(App):
         self.said: queue.Queue = queue.Queue()  # the user's messages, for listen (None: the user leaves)
         self.listening = False  # the session waits for the user's message
         self.leaving = False  # the user left (/exit, ctrl+d): the screen closes when the session ends
+        self.token_turns: list[TurnTokens] = []  # every turn of every session: where its tokens went
         self.turn_task = None  # (loop, task) of the root session's turn, set in its thread
         self.last_ctrl_c = 0.0  # when ctrl+c was pressed last: a second one soon after leaves
         self.work = work  # work(display): the session, run in a thread of its own
@@ -541,7 +645,9 @@ class TigerApp(App):
         bar = Table.grid(expand=True, padding=(0, 0, 0, 3))
         bar.add_column(ratio=1, no_wrap=True, overflow="ellipsis")
         bar.add_column(justify="right", no_wrap=True)
-        bar.add_row(Text(" · ".join(p for p in stats if p)), Text(right, style="not bold"))
+        left = Text(" · ").join(Text(p, style=Style(underline=True, meta={"@click": "app.tokens"}))
+                                if p.endswith(("token", "tokens")) else Text(p) for p in stats if p)
+        bar.add_row(left, Text(right, style="not bold"))
         self.bar_text = " · ".join(p for p in stats if p) + "  " + right  # for tests and the record
         header.update(bar)
         header.set_class(self.finished and self.ended_ok and self.error is None, "ended")
@@ -675,6 +781,10 @@ class TigerApp(App):
         self.said.put(None)
         if not self.listening and not self.finished:  # the model works: its turn stops, the session reads None
             self._stop_turn()
+
+    def action_tokens(self) -> None:
+        if not isinstance(self.screen, TokensPanel):
+            self.push_screen(TokensPanel(self.token_turns))
 
     def action_help(self) -> None:
         self.notify(HELP, title="tiger", timeout=8)
@@ -856,6 +966,9 @@ class TextualDisplay(Display):
             self.running, self.checked, self.profiling = {}, [], ""
         self.thinking, self.text, self.tokens, self.kind = [], [], 0, ""
         self.status, self.since = f"turn {number} of {turns}", time.monotonic()
+        node = self.stack[-1][2] if self.stack else None
+        self.record = TurnTokens(getattr(node, "template_name", "") or "", number, context)
+        self.app.token_turns.append(self.record)
         if self.previous_context is not None and self.first_token and context:  # the last turn: how fast it read
             read = context - self.answer_tokens - self.previous_context  # its prompt, less what the server had
             if read > 50 and self.first_token > 0.2:
@@ -877,6 +990,11 @@ class TextualDisplay(Display):
             self.waiting, self.first_token = False, time.monotonic() - self.since
         (self.thinking if kind == "thinking" else self.text).append(delta)
         self.tokens, self.seconds, self.kind = tokens, seconds, kind
+        if (record := getattr(self, "record", None)) is not None:  # each piece streamed: about one token
+            if kind == "thinking":
+                record.thinking += 1
+            else:
+                record.text += 1
         if self.streaming is None:
             self.streaming = Item(self.streaming_title(), whole=None, opened=False, classes="thought streaming")
             self._ui(self._mount, self.streaming)
@@ -952,6 +1070,14 @@ class TextualDisplay(Display):
         self.waiting = False  # an answer that did not stream (or no token of it did) ends the wait too
         self.app.tally["tokens"] += self.tokens
         thought = (message.get("thinking") or "".join(self.thinking)).strip()
+        if (record := getattr(self, "record", None)) is not None:
+            if not record.thinking and not record.text and thought:  # not streamed: from its length
+                record.thinking = int(len(thought) / CHARS_PER_TOKEN)
+            if not record.text and not self.text and (said := (message.get("content") or "").strip()):
+                record.text = int(len(said) / CHARS_PER_TOKEN)
+            record.total = max(self.tokens, record.thinking + record.text)
+            record.first_token = self.first_token if self.first_token is not None else None
+            record.seconds = self.seconds
         block, self.streaming = self.streaming, None
         if thought:
             title = Text("✻ ", style="dim") + Text(f"thought for {self.seconds:.0f}s, {self.tokens} tokens",
@@ -980,6 +1106,9 @@ class TextualDisplay(Display):
     def call(self, name, arguments):
         self._keep("call", name, arguments)
         self.app.tally["calls"] += 1
+        if (record := getattr(self, "record", None)) is not None:
+            import json
+            record.calls.append((name, len(json.dumps(arguments or {}, ensure_ascii=False))))
         node = self.stack[-1][2] if self.stack else None
         with self.lock:
             self.tool, self.running, self.checked, self.profiling = name, {}, [], ""

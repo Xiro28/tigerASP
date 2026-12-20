@@ -579,3 +579,49 @@ def test_in_a_chat_exit_while_the_model_works_leaves_at_once():
 
     seconds, outcome = asyncio.run(look())
     assert seconds < 1.5 and outcome == "report"
+
+
+def test_the_tokens_open_a_panel_of_where_they_went():
+    from tiger.tui import TokensPanel
+    gate = __import__("threading").Event()
+
+    def work(display):
+        display.session(ROOT, 0, "c.yaml")
+        display.turn(1, 10, 5000)
+        for i in range(30):
+            display.stream("thinking", "x", i + 1, 1.0)
+        for i in range(5):
+            display.stream("text", "y", 31 + i, 1.5)
+        display.answer({"content": "yyyyy"})
+        display.tokens = 75  # 40 more: the tool calls' arguments
+        display.app.token_turns[-1].total = 75
+        display.call("edit", {"old_text": "a" * 30, "new_text": "b" * 30})
+        display.call("run", {"input": "c1"})
+        display.result("edit", "Edited.")
+        gate.wait(5)
+        display.end(SimpleNamespace(ended="done", turns=1, reason=""))
+
+    async def look():
+        app = TigerApp(work)
+        async with app.run_test(size=(140, 30)) as pilot:
+            await pilot.pause(0.5)
+            record = app.token_turns[0]
+            split = (record.thinking, record.text, record.tools())
+            where = app.bar_text.index("token")
+            start = app.bar_text.rfind("· ", 0, where) + 2
+            await pilot.click("#header", offset=(start + 1, 0))
+            await pilot.pause(0.3)
+            opened = isinstance(app.screen, TokensPanel)
+            from rich.console import Console
+            console = Console(width=120, record=True, file=io.StringIO())
+            console.print(app.screen.render_panel()) if opened else None
+            await pilot.press("escape")
+            await pilot.pause(0.1)
+            closed = not isinstance(app.screen, TokensPanel)
+            gate.set()
+        return split, opened, console.export_text(), closed
+
+    split, opened, panel, closed = asyncio.run(look())
+    thinking, text, tools = split
+    assert thinking == 30 and text == 5 and set(tools) == {"edit", "run"} and tools["edit"] > tools["run"]
+    assert opened and closed and "thinking" in panel and "edit" in panel and "by session" in panel
