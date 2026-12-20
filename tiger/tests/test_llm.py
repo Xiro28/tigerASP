@@ -427,3 +427,25 @@ def test_embeddings_from_a_server_of_their_own(monkeypatch):
     monkeypatch.setattr(httpx, "post", post)
     assert semantic._embed("m", ["a"]) == [[1.0, 0.0]]
     assert asked == {"url": "https://embed.example/lb/api/embed", "headers": {"Authorization": "Bearer k2"}}
+
+
+def test_a_turn_the_server_fails_is_asked_again_a_few_times(monkeypatch):
+    from tiger import llm
+    monkeypatch.setattr(llm, "SERVER_WAITS", (0, 0))
+    asked = []
+
+    async def failing(self, *args, **kwargs):
+        asked.append(1)
+        if len(asked) <= failures:
+            raise llm.ServerError("the server at x: status_code: 500")
+        return "answered"
+
+    monkeypatch.setattr(llm.Client, "_turn", failing)
+    client = llm.Client.__new__(llm.Client)
+    failures = 2
+    assert asyncio.run(client.turn(None, llm.Conversation(), "hi", None)) == "answered" and len(asked) == 3
+    asked.clear()
+    failures = 5
+    with pytest.raises(llm.ServerError):
+        asyncio.run(client.turn(None, llm.Conversation(), "hi", None))
+    assert len(asked) == 3  # the first time, and once for each wait

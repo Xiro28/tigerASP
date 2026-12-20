@@ -58,7 +58,7 @@ import yaml
 from dotenv import find_dotenv, load_dotenv
 
 from pydantic_ai import Agent
-from pydantic_ai.exceptions import AgentRunError, ModelAPIError, UnexpectedModelBehavior, UserError
+from pydantic_ai.exceptions import AgentRunError, ModelAPIError, ModelHTTPError, UnexpectedModelBehavior, UserError
 from pydantic_ai.messages import (ModelMessage, ModelMessagesTypeAdapter, ModelRequest, ModelResponse,
                                   PartDeltaEvent, PartStartEvent, TextPart, TextPartDelta, ThinkingPart,
                                   ThinkingPartDelta, ToolCallPart, ToolCallPartDelta, ToolReturnPart)
@@ -87,6 +87,13 @@ def _think(value: str):
 
 class LLMError(RuntimeError):
     pass
+
+
+class ServerError(LLMError):
+    """The server failed for a while (a 5xx status, or too many requests): the turn is asked again after a wait."""
+
+
+SERVER_WAITS = (10, 30, 60)  # seconds before asking again a turn the server failed, each time
 
 
 class TimeUp(LLMError):
@@ -492,11 +499,16 @@ class Client:
         caught looping is asked again once, with a penalty against repetition; one that reasoned until it was cut
         (at the cap, or past the budget on reasoning, with no tool call), once, without reasoning and with a
         reminder to act. A stopped answer is kept in conversation.stopped, never sent."""
-        penalty, think, retried = None, None, False
+        penalty, think, retried, failed = None, None, False, 0
         while True:
             try:
                 return await self._turn(agent, conversation, text, deps, progress, answered, penalty, think,
                                         watch=not retried)
+            except ServerError:  # the conversation is kept only when an answer completes: the turn is asked again
+                failed += 1
+                if failed > len(SERVER_WAITS):
+                    raise
+                await asyncio.sleep(SERVER_WAITS[failed - 1])
             except Repeating:
                 if retried:
                     raise
@@ -601,6 +613,9 @@ class Client:
                     messages.append(after.request)
                 conversation.messages = messages
                 return Turn(response, text_only=Agent.is_end_node(after))
+        except ModelHTTPError as e:
+            error = ServerError if e.status_code >= 500 or e.status_code == 429 else LLMError
+            raise error(f"the server at {s.url}: {e}") from None
         except (ModelAPIError, UnexpectedModelBehavior, UserError, AgentRunError) as e:
             raise LLMError(f"the server at {s.url}: {e}") from None
 

@@ -304,6 +304,22 @@ def _count(n: int) -> str:
     return f"{n / 1e6:.1f}M" if n >= 1e6 else f"{n / 1e3:.0f}k" if n >= 1e4 else str(n)
 
 
+_APPLY = re.compile(r'__apply_template__\(\s*"([^"]+)"')
+_APPLICATION = re.compile(r"_tiger\w*?_(\d+)(?:_|/|$)")  # the expansion's suffix: _<prefix>_<n>, n counted from 1
+
+
+def _applied(code: str, key: str) -> str:
+    """Whose a template's own predicate is: `a template's own: @dumbo/x, applied at line 4`, when the n-th application
+    of code (in the order dumbo-asp numbers them) is known; else `a template's own`."""
+    found = _APPLICATION.search(key)
+    applications = [(number, m.group(1)) for number, line in enumerate(code.splitlines(), 1)
+                    for m in _APPLY.finditer(line.split("%", 1)[0])]
+    if not found or not 0 < int(found.group(1)) <= len(applications):
+        return "a template's own"
+    line, name = applications[int(found.group(1)) - 1]
+    return f"a template's own: {name}, applied at line {line}"
+
+
 @dataclass
 class Profile:
     ended: bool  # grounding ended within the time given
@@ -321,7 +337,7 @@ class Profile:
         what = (f"constraints on {key[3:]} {_count(n)}" if key.startswith(":- ") else
                 f"{key} {_count(n)} rules" + (f" for {_count(atoms[key])} atoms" if key in atoms else ""))
         if key.removeprefix(":- ").startswith("__"):
-            return what + " (a template's own)"
+            return what + f" ({_applied(self.code, key)})"
         found = rule_lines(self.code, key) if self.code else []
         shown = "; ".join(f"line {line}: `{text if len(text) <= 100 else text[:97] + '...'}`"
                           for line, text in found[:LINES_SHOWN])

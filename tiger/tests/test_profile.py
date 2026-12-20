@@ -33,3 +33,14 @@ def test_the_first_atom_of_a_ground_rule():
     assert asp._first_atom("q(1,f(2,3)):-p(1).") == "q/2"
     assert asp._first_atom(":-2<#count{1:p(1);2:p(2)}.", 2) == "p/1"
     assert asp._first_atom(":-not r,p(1).", 2) == "r/0"
+
+
+def test_a_template_s_own_predicate_names_the_application():
+    from tiger.asp import _applied
+    code = ('x(1).\n__apply_template__("@dumbo/reachable nodes", (start, x)).\n'
+            '% __apply_template__("@dumbo/commented", (a, b)).\n'
+            '__apply_template__("@dumbo/strongly connected components", (scc, s)).\n')
+    assert _applied(code, "__same_scc_tiger_2/2") == "a template's own: @dumbo/strongly connected components, applied at line 4"
+    assert _applied(code, ":- __reach_tiger_line_1/2") == "a template's own: @dumbo/reachable nodes, applied at line 2"
+    assert _applied(code, "__dist_tiger_2_tiger_7/2").endswith("applied at line 4")  # nested: the outer one
+    assert _applied(code, "__other_tiger_9/2") == "a template's own"
