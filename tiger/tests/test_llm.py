@@ -410,3 +410,20 @@ def test_embeddings_from_an_openai_compatible_endpoint(monkeypatch):
     assert semantic.model_from_env() == semantic.EMBED_MODEL  # an endpoint of our own: the usual model
     monkeypatch.setenv("TIGER_BASE_URL", "https://api.openai.com/v1")
     assert semantic.model_from_env() == semantic.OPENAI_EMBED_MODEL
+
+
+def test_embeddings_from_a_server_of_their_own(monkeypatch):
+    import httpx
+    from tiger import semantic
+    asked = {}
+
+    def post(url, headers=None, timeout=None, json=None):
+        asked.update(url=url, headers=headers)
+        return httpx.Response(200, json={"embeddings": [[1.0, 0.0]] * len(json["input"])},
+                              request=httpx.Request("POST", url))
+
+    monkeypatch.setenv("TIGER_EMBED_URL", "https://embed.example/lb")
+    monkeypatch.setenv("TIGER_EMBED_KEY", "k2")
+    monkeypatch.setattr(httpx, "post", post)
+    assert semantic._embed("m", ["a"]) == [[1.0, 0.0]]
+    assert asked == {"url": "https://embed.example/lb/api/embed", "headers": {"Authorization": "Bearer k2"}}

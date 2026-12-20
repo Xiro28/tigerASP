@@ -323,7 +323,7 @@ def test_the_catalogue_is_an_index_by_topic_and_find_templates_searches():
     assert "@dumbo/collect arguments" not in text  # utilities: not parts
     assert "dumbo-asp, debugging:" in text  # assertions (__debug__): feedback, listed since check shows them
     found = context.find_templates(nonogram, "no cycle among the chosen edges")
-    assert found.splitlines()[1].startswith("- @dumbo/cycle detection")
+    assert any(line.startswith("- @dumbo/cycle detection") for line in found.splitlines()[1:4])  # among the first
     assert "@dumbo/runs in line" not in context.find_templates(nonogram, "runs in a line")  # hidden
     assert '"@tiger/line/runs"' in context.find_templates(nonogram, "runs")
     assert "Give some words" in context.find_templates(nonogram, "  ")

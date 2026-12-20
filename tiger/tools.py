@@ -481,6 +481,9 @@ def reminder(text: str) -> str:
     return f"<system-reminder>\n{text.strip()}\n</system-reminder>"
 
 
+PLAN_FOUND = 2  # templates suggested for each part of a plan, at most
+
+
 @dataclass
 class Workbench:
     """The tools on one node. run_child solves a subproblem in a session of its own and says how it went (None:
@@ -683,7 +686,25 @@ class Workbench:
             return ("Planned: a split. Call decompose now, each part a subproblem (a piece of logic needed twice is "
                     "one subproblem, applied twice)." + ("" if not twice else once.replace(" Write each", " Or write each")))
         return ("Planned: one program for this node" + (", its parts in the to-do list" if len(items) > 1 else "")
-                + "." + once + " Write the draft now.")
+                + "." + once + self._templates_for(given) + " Write the draft now.")
+
+    def _templates_for(self, parts: list[dict]) -> str:
+        """The templates whose words or meaning match each part of a plan (context.matching), at most PLAN_FOUND each,
+        none twice: tested logic the draft may apply instead of writing it (v6 searches templates in its plan too)."""
+        seen, lines = set(), []
+        for part in parts:
+            query = f"{part['name']}: {' '.join(str(part.get('does', '')).split())}"
+            found = [(n, summary) for n, summary in context.matching(self.node, query, PLAN_FOUND, context.SIMILAR_PLAN)
+                     if n not in seen][:PLAN_FOUND]
+            seen |= {n for n, _ in found}
+            if found:
+                lines.append(f"- {part['name']}: " + "; ".join(f"{n} ({' '.join(summary.split())[:90]})"
+                                                                for n, summary in found))
+        if not lines:
+            return ""
+        return ("\nTemplates that may do a part (tested: apply one with `__apply_template__` instead of writing its "
+                "rules, after `template` NAME shows its interface; a part none of them fits stays rules of yours):\n"
+                + "\n".join(lines) + "\n")
 
     # ------------------------------------------------------------ the draft
     def write(self, program: str = "") -> str:

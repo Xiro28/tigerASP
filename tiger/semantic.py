@@ -3,7 +3,7 @@
 dumbo-asp's own search counts the words of a query found in a template's name, topic and description: "rows and
 columns as lines" finds `line of sight in grid` before `lines of grid`, and "no two queens share a row" no template
 of groups at all. Here every text is embedded by an embedding model of the server tiger talks to (Ollama's
-/api/embed: TIGER_EMBED_MODEL, default qwen3-embedding:8b), and a query is compared with them by cosine similarity.
+/api/embed: TIGER_EMBED_MODEL, default qwen3-embedding:8b; TIGER_EMBED_URL for a server of its own), and a query is compared with them by cosine similarity.
 
 The embeddings of the texts are cached on disk (TIGER_CACHE, default ~/.cache/tiger: embeddings/MODEL.json, keyed by
 a hash of the model and the text), so the catalogue is embedded once (some 15 s), and a query costs one call. When
@@ -39,12 +39,16 @@ _failed: dict[str, float] = {}  # model -> when it last failed
 
 
 OPENAI_EMBED_MODEL = "text-embedding-3-small"  # the default on OpenAI itself
+EMBED_URL_ENV = "TIGER_EMBED_URL"  # the embedding server, when not the model's: Ollama (no /v1) or OpenAI-style (/v1)
+EMBED_KEY_ENV = "TIGER_EMBED_KEY"  # its key, if it needs one (the model's key is never sent there)
 
 
 def model_from_env() -> str:
     """The embedding model: TIGER_EMBED_MODEL, "" when it is off (0, off, no, none, false), else EMBED_MODEL (on
     OpenAI itself, OPENAI_EMBED_MODEL)."""
     value = os.environ.get("TIGER_EMBED_MODEL")
+    if value is None and os.environ.get(EMBED_URL_ENV, "").strip():
+        return EMBED_MODEL
     if value is None:
         from tiger.llm import OPENAI_HOST, Settings
         settings = Settings.from_env()
@@ -104,12 +108,15 @@ def _embed(model: str, texts: list[str]) -> list[list[float]]:
     """The embeddings of texts, from the server of tiger's model: Ollama's /api/embed, or /v1/embeddings of an
     OpenAI-compatible one (TIGER_PROVIDER=openai)."""
     from tiger.llm import Settings
-    settings = Settings.from_env()
-    headers = {"Authorization": f"Bearer {settings.key}"} if settings.key else {}
-    url = settings.url.rstrip("/")
+    if own := os.environ.get(EMBED_URL_ENV, "").strip():  # a server of its own: Ollama, or OpenAI-style with /v1
+        key, url, openai = os.environ.get(EMBED_KEY_ENV, "").strip(), own.rstrip("/"), own.rstrip("/").endswith("/v1")
+    else:
+        settings = Settings.from_env()
+        key, url, openai = settings.key, settings.url.rstrip("/"), settings.provider == "openai"
+    headers = {"Authorization": f"Bearer {key}"} if key else {}
     found = []
     for i in range(0, len(texts), BATCH):
-        if settings.provider == "openai":
+        if openai:
             reply = httpx.post(f"{url}/embeddings", headers=headers, timeout=TIMEOUT,
                                json={"model": model, "input": texts[i:i + BATCH]})
             reply.raise_for_status()

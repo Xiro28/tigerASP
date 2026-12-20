@@ -245,6 +245,7 @@ LIBRARY_LISTED = 5  # the shared library is listed whole up to this many templat
 INDEX_CHARS = 180  # a template's first sentence in the index: whole but for a few (it names the predicates)
 FOUND = 6  # templates find_templates gives, at most (by words: from each source)
 WORDS_TOO = 2  # the best by words that the semantic search ranked lower, added by find_templates
+SIMILAR_PLAN = 0.6  # with semantic search, a template this similar to a part of a plan is suggested for it
 
 
 def _line(name: str, summary: str) -> str:

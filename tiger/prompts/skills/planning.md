@@ -6,8 +6,9 @@ description: "Planning over time steps: states, one action per step, preconditio
 Templates first (dumbo-asp, planning): `@dumbo/one action per step`, `@dumbo/action preconditions`,
 `@dumbo/action effects`, `@dumbo/inertia`, `@dumbo/goal at horizon`; `@dumbo/actions without gaps` with
 `@dumbo/minimize plan length` for the shortest plan under a bound, `@dumbo/parallel actions` when actions that do not
-conflict may share a step. Their effects are fluents added and deleted by the chosen action alone, which grounds
-little. Write by hand what none does, as below.
+conflict may share a step; `@dumbo/STRIPS state transition` for init, effects, inertia and preconditions in one
+call, `@dumbo/earliest goal time` when the goals must hold together at the earliest step. Their effects are fluents
+added and deleted by the chosen action alone, which grounds little. Write by hand what none does, as below.
 
 - Steps from a bound: `step(1..H) :- horizon(H).` The state at step 0 comes from the input; the state at T from
   the state at T-1 and the action at T.

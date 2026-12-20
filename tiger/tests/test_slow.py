@@ -62,3 +62,17 @@ def test_a_slow_grounding_with_no_blowup_says_so(tmp_path, monkeypatch):
         True, 1e9, 10, 0, [("reach/1", 10)], [("reach/1", 10)], code=code))
     [warning] = [d for o in checks.check_all(node, code=RIGHT) for d in o.details if d.startswith(checks.SLOW)]
     assert "the grounding is slow; the most: reach/1 10 rules for 10 atoms (line" in warning
+
+
+def test_a_plan_says_the_templates_that_may_do_its_parts(tmp_path, monkeypatch):
+    from tiger import context, tools
+    node = problem(tmp_path)
+    found = {"reach": [("@dumbo/reachable nodes", "Compute the nodes reached from the node(s) in `start/1`.")],
+             "far": [("@dumbo/reachable nodes", "same"), ("@dumbo/shortest distance", "Compute the length.")]}
+    monkeypatch.setattr(context, "matching", lambda n, q, limit, similar=None: found[q.split(":")[0]])
+    monkeypatch.setattr(tools, "plan_from_env", lambda: True)
+    bench = Workbench(node, task="solve")
+    bench.plan_first = True
+    said = bench.plan([{"name": "reach", "does": "the nodes reached"}, {"name": "far", "does": "not the start"}])
+    assert "- reach: @dumbo/reachable nodes (Compute the nodes reached" in said
+    assert "- far: @dumbo/shortest distance" in said and said.count("@dumbo/reachable nodes") == 1
