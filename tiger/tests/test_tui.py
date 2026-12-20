@@ -70,8 +70,8 @@ def test_the_screen_shows_each_call_as_a_block_and_prints_the_record():
     assert "- 3" in edit[0] and "+ 4" in edit[0]  # an edit's change, as a diff
     assert "⎿ Edited. All 2 examples pass." in edit[0] and "⚑ 1 reminder" in edit[0]
     assert sessions["session on @tiger/part"][1]  # a session beside, folded once it ended
-    assert items["✻ thought for 1s, 4 tokens"][1]  # the reasoning, folded
-    assert "the cells first" not in items["✻ thought for 1s, 4 tokens"][0]
+    assert items["✻ thought for 1s, 4 tokens · 1 line"][1]  # the reasoning, folded
+    assert "the cells first" not in items["✻ thought for 1s, 4 tokens · 1 line"][0]
     assert "done after 2 turns" in sessions["session on puzzle (the root)"][0] and opened
     out = io.StringIO()
     app.record(Console(file=out, width=100, color_system=None))
@@ -306,7 +306,7 @@ def test_selected_text_is_copied_not_a_stop():
     async def select_and_copy():
         app = TigerApp(work)
         copied = []
-        app.copy_to_clipboard = copied.append
+        app.copier.copy = lambda app_, text: copied.append(text) or ["the clipboard"]  # not the user's
         async with app.run_test() as pilot:
             await pilot.pause(0.4)
             app.screen.text_select_all()  # as a drag of the mouse selects some
@@ -416,10 +416,10 @@ def test_scrolled_up_the_screen_stays_and_counts_the_new_blocks():
             more.set()
             await pilot.pause(1.0)
             stayed, jump = log.scroll_y, app.query_one("#jump")
-            shown, said = jump.has_class("shown"), str(jump.render())
+            shown, said = app.query_one("#jumprow").has_class("shown"), str(jump.render())
             await pilot.press("ctrl+end")
             await pilot.pause(0.5)
-            back = log.scroll_y >= log.max_scroll_y - 1 and not jump.has_class("shown")
+            back = log.scroll_y >= log.max_scroll_y - 1 and not app.query_one("#jumprow").has_class("shown")
             gate.set()
         return at_end, stayed, shown, said, back
 
@@ -443,3 +443,34 @@ def test_the_wait_is_estimated_from_the_reading_speed_of_the_last_turns():
     d.turn(3, 10, 12_100)  # the last turn read 12100 - 100 - 10000 = 2000 tokens in 2s: 1000 per second
     assert d.new_tokens == 2000 and round(d.expected_wait()) == 2
     assert "of ~2s: ~2.0k new tokens" in d.wait_line().plain
+
+
+def test_a_folded_session_running_moves():
+    import threading
+    gate, started = threading.Event(), threading.Event()
+
+    def work(display):
+        display.session(ROOT, 0, "c.yaml")
+        inner = displays.fork(display)
+        inner.session(PART, 1, "c.yaml")
+        started.set()
+        gate.wait(5)
+        inner.end(SimpleNamespace(ended="done", turns=1, reason=""))
+        display.end(SimpleNamespace(ended="done", turns=1, reason=""))
+
+    async def look():
+        app = TigerApp(work)
+        async with app.run_test() as pilot:
+            await until(pilot, started)
+            await pilot.pause(0.3)
+            part = [s for s in app.query(Session) if "@tiger/part" in s.title_text][0]
+            part.collapsed = True
+            await pilot.pause(0.5)
+            first = str(part.heading.render())
+            await pilot.pause(0.5)
+            second = str(part.heading.render())
+            gate.set()
+        return first, second
+
+    first, second = asyncio.run(look())
+    assert "running" in first and first != second  # its spinner turns

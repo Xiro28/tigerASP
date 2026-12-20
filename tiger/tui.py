@@ -26,7 +26,7 @@ from rich.table import Table
 from rich.text import Text
 from textual.app import App, ComposeResult
 from textual.binding import Binding
-from textual.containers import Vertical, VerticalScroll
+from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.css.query import NoMatches
 from textual.widgets import Static
 
@@ -205,6 +205,66 @@ class Para(Static):
         self.update(self.content())
 
 
+class Clipboard:
+    """Text copied to every clipboard within reach: the terminal's (OSC 52, which tmux or the terminal may drop), a
+    tool of the system (wl-copy, xclip, xsel, pbcopy), else X's through tkinter (served while tiger runs), and tmux's
+    paste buffer."""
+
+    TOOLS = (("WAYLAND_DISPLAY", ["wl-copy"]), ("DISPLAY", ["xclip", "-selection", "clipboard"]),
+             ("DISPLAY", ["xsel", "--clipboard", "--input"]), ("", ["pbcopy"]))
+
+    def __init__(self):
+        self.tk = None  # the hidden window that owns X's clipboard: kept, as X asks its owner for the text
+
+    def copy(self, app: App, text: str) -> list[str]:
+        import os
+        import shutil
+        import subprocess
+        app.copy_to_clipboard(text)  # the terminal's: no word back on whether it took it
+        reached = []
+        for env, command in self.TOOLS:
+            if (not env or os.environ.get(env)) and shutil.which(command[0]):
+                try:
+                    subprocess.run(command, input=text, text=True, timeout=3, check=True,
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    reached.append("the clipboard")
+                    break
+                except (OSError, subprocess.SubprocessError):
+                    continue
+        if not reached and os.environ.get("DISPLAY") and self._tk(text):
+            reached.append("the clipboard")
+        if os.environ.get("TMUX") and shutil.which("tmux"):
+            try:
+                subprocess.run(["tmux", "load-buffer", "-w", "-"], input=text, text=True, timeout=3, check=True,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                reached.append("tmux's buffer")
+            except (OSError, subprocess.SubprocessError):
+                pass
+        return reached
+
+    def _tk(self, text: str) -> bool:
+        try:
+            if self.tk is None:
+                import tkinter
+                self.tk = tkinter.Tk()
+                self.tk.withdraw()
+            self.tk.clipboard_clear()
+            self.tk.clipboard_append(text)
+            self.tk.update()
+            return True
+        except Exception:  # noqa: BLE001 - no tkinter, no X server reachable
+            self.tk = None
+            return False
+
+    def serve(self) -> None:
+        """X asks the owner of the clipboard for its text: answered on the screen's timer."""
+        if self.tk is not None:
+            try:
+                self.tk.update()
+            except Exception:  # noqa: BLE001
+                self.tk = None
+
+
 class JumpLine(Static):
     """The line above the bar while the user reads above: a click jumps to the bottom."""
 
@@ -222,11 +282,16 @@ class Session(Vertical):
 
     def __init__(self, title: str):
         self.title_text, self.ended, self._collapsed = title, "", False
+        self.started = time.monotonic()
         self.heading = SessionTitle(self.heading_text(), classes="session-title")  # built in the session's thread
         self.body = Vertical(classes="session-body")
         super().__init__(self.heading, self.body, classes="session")
 
-    def heading_text(self) -> Text:
+    def heading_text(self, spin: str = "") -> Text:
+        """Its title; folded while it runs, a spinner for its mark and how long it has run."""
+        if spin and self._collapsed and not self.ended:
+            return Text.assemble((f"{spin} ", "bold cyan"), (self.title_text, "bold"),
+                                 (f"  running, {_clock(time.monotonic() - self.started)}", "dim"))
         mark = "▸" if self._collapsed else "▾"
         return Text(f"{mark} {self.title_text}", style="bold") + Text(self.ended, style="dim")
 
@@ -261,9 +326,9 @@ class TigerApp(App):
     #log { height: 1fr; padding: 0 1; }
     #summary { height: auto; border: round $success; padding: 0 1; margin: 1 0 0 0; }
     #summary.failed { border: round $error; }
-    #jump { height: 1; width: auto; display: none; background: $warning; color: $background;
-            text-style: bold; padding: 0 2; margin: 0 0 0 2; }
-    #jump.shown { display: block; }
+    #jumprow { height: 1; width: 100%; align: center middle; display: none; }
+    #jumprow.shown { display: block; }
+    #jump { height: 1; width: auto; background: $warning; color: $background; text-style: bold; padding: 0 2; }
     .session { height: auto; }
     .session-title { height: auto; }
     .session-body { height: auto; padding: 0 0 0 2; }
@@ -298,10 +363,12 @@ class TigerApp(App):
         self.following = True  # the log scrolls to each new block: until the user scrolls up
         self.unseen = 0  # the new blocks since the user scrolled up
         self.step = ""  # the step of the plan the root's session writes now
+        self.copier = Clipboard()
 
     def compose(self) -> ComposeResult:
         with Vertical(id="bottom"):  # docked together: docked one by one, they would overlap
-            yield JumpLine(id="jump")  # when the user scrolled up: the new blocks below
+            with Horizontal(id="jumprow"):  # when the user scrolled up, centred: the new blocks below
+                yield JumpLine(id="jump")
             yield Static(id="header")  # the bar: the stats; at its right, the step and what runs
         yield VerticalScroll(id="log")
 
@@ -369,7 +436,7 @@ class TigerApp(App):
 
     def _jump_line(self) -> None:
         jump = self.query_one("#jump", JumpLine)
-        jump.set_class(not self.following, "shown")
+        self.query_one("#jumprow").set_class(not self.following, "shown")
         what = (f"↓ {self.unseen} new below" if self.unseen else "↓ more below") + " · jump to the bottom (ctrl+end)"
         jump.update(Text(what))
 
@@ -424,11 +491,15 @@ class TigerApp(App):
 
     def _tick_now(self) -> None:
         self.frame += 1
+        self.copier.serve()
         spin = SPINNER[self.frame % len(SPINNER)]
         if not self.finished and not self.stopping:
             for display in self.displays:
                 display.show_streaming(spin)
                 display.show_running(spin)
+            for session in self.query(Session):  # one folded while it runs: its line moves
+                if session.collapsed and not session.ended:
+                    session.heading.update(session.heading_text(spin))
         main = self.displays[0] if self.displays else None
         if self.finished:
             doing = "q leaves and prints the record"
@@ -463,9 +534,12 @@ class TigerApp(App):
 
     def action_stop(self) -> None:
         if selected := self.screen.get_selected_text():  # text selected with the mouse: ctrl+c copies it
-            self.copy_to_clipboard(selected)
+            reached = self.copier.copy(self, selected)
             self.screen.clear_selection()
-            self.notify(f"copied {_n(len(selected.splitlines()) or 1, 'line')}", timeout=2)
+            lines = _n(len(selected.splitlines()) or 1, "line")
+            self.notify(f"copied {lines} to {' and '.join(reached)}" if reached else
+                        f"{lines} sent to the terminal's clipboard (if it stays empty: install xclip or wl-copy)",
+                        timeout=3)
             return
         if self.finished or self.thread is None:
             self.exit()
@@ -735,7 +809,11 @@ class TextualDisplay(Display):
                               + "\n".join(kept[-(lines if not text else 3):]), style="italic dim"))
         if text:
             parts.append(Text("\n".join(text.splitlines()[-lines:])))
-        block.set(Text.assemble((f"{spin} ", "cyan"), self.streaming_title()[2:]),
+        total = len(thought.splitlines()) + len(text.splitlines())
+        shown = min(total, lines if not (thought and text) else 3 + lines)
+        scope = (f" · all {_n(total, 'line')}" if block.opened or shown >= total else
+                 f" · its last {shown} of {total} lines")
+        block.set(Text.assemble((f"{spin} ", "cyan"), self.streaming_title()[2:], (scope, "dim")),
                   short=_under(*parts) if parts else None, whole=_under(*every) if every else None)
         self.app.follow()
 
@@ -748,7 +826,8 @@ class TextualDisplay(Display):
         block, self.streaming = self.streaming, None
         if thought:
             title = Text("✻ ", style="dim") + Text(f"thought for {self.seconds:.0f}s, {self.tokens} tokens",
-                                                     style="italic dim")
+                                                     style="italic dim") + Text(
+                f" · {_n(len(thought.splitlines()), 'line')}", style="dim")
             whole = _under(Text(thought, style="italic dim"))
             if block is not None:  # the block it streamed in: folded, the whole thought when opened
                 def fold():
