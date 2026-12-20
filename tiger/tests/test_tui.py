@@ -134,7 +134,8 @@ def test_each_session_shows_what_it_does_now_at_its_end():
         app = TigerApp(work)
         async with app.run_test() as pilot:
             await pilot.pause(0.6)
-            during = str(app.query_one("#status").render())
+            during = str(app.query_one("#status").render()) + " ".join(
+                i.plain() for i in app.query(".streaming").results(Item))
             gate.set()
             for _ in range(60):
                 await pilot.pause(0.05)
@@ -145,7 +146,7 @@ def test_each_session_shows_what_it_does_now_at_its_end():
         return during, after
 
     during, after = asyncio.run(look())
-    assert "the part first" in during and "the root waits" in during  # a line per session running
+    assert "the part first" in during and "the root waits" in during  # each streams in its block
     assert "part: thinking" in during and "ended" in after
 
 
@@ -245,3 +246,35 @@ def test_a_turn_waiting_says_what_it_waits_for():
     assert "turn 2 of 10: reading ~38.0k tokens" in reading and "last turn: first token after" in reading
     assert "after check: 2 of 3 examples pass." in reading
     assert "the server failed (502)" in failed
+
+
+def test_the_thinking_streams_in_its_block_and_folds_at_the_answer():
+    import threading
+    gate, streamed = threading.Event(), threading.Event()
+
+    def work(display):
+        display.session(ROOT, 0, "c.yaml")
+        display.turn(1, 10)
+        display.stream("thinking", "first the cells\nthen the walls\n", 9, 3.0)
+        streamed.set()
+        gate.wait(5)
+        display.answer({"thinking": "first the cells\nthen the walls", "content": "Writing it."})
+        display.end(SimpleNamespace(ended="done", turns=1, reason=""))
+
+    async def look():
+        app = TigerApp(work)
+        async with app.run_test() as pilot:
+            streamed.wait(5)
+            await pilot.pause(0.5)
+            live = [(i.plain(), i.collapsed) for i in app.query(".thought").results(Item)]
+            gate.set()
+            for _ in range(60):
+                await pilot.pause(0.05)
+                if app.finished:
+                    break
+            done = [(i.plain(), i.collapsed) for i in app.query(".thought").results(Item)]
+        return live, done
+
+    live, done = asyncio.run(look())
+    assert len(live) == 1 and "thinking…" in live[0][0] and "then the walls" in live[0][0] and not live[0][1]
+    assert len(done) == 1 and "thought for 3s" in done[0][0] and "the walls" not in done[0][0] and done[0][1]

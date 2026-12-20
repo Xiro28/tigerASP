@@ -34,7 +34,8 @@ from tiger.display import (AGENT_TOOLS, Display, Rich, _split_reminders, call_li
                            fork as rich_fork)
 
 SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
-LIVE_LINES = 12  # with --verbose: the last lines the model thinks or writes, in the status at the bottom
+LIVE_LINES = 12  # the last lines the model thinks or writes, in its block while it does (3 times as many with
+# --verbose)
 PREVIEW = 4  # lines of a program written, shown under its call before it is opened
 DIFF_LINES = 10  # lines of an edit's change, shown under its call before it is opened
 PASSING = re.compile(r"\b(?:(\d+) of (\d+)|All (\d+)) examples pass")  # in a result: how the draft does
@@ -321,6 +322,8 @@ class TigerApp(App):
                                "printed in the terminal", style="dim"))
             return
         spin = SPINNER[self.frame % len(SPINNER)]
+        for display in self.displays:
+            display.show_streaming()
         lines = [display.live(spin) for display in self.displays if display.open]
         status.update(Text("\n").join(lines) if lines else Text(f"{spin} starting", style="dim"))
 
@@ -400,6 +403,7 @@ class TextualDisplay(Display):
         self.context = 0  # the tokens of the conversation the model reads this turn (as of the last answer)
         self.first_token: float | None = None  # how long the last turn waited for its first token
         self.after = ""  # what the model was sent last: the call and the first line of its result
+        self.streaming: Item | None = None  # the block of what the model thinks or writes now, open while it does
         self.lock = threading.Lock()  # the checks report from threads of their own
         self.tool = ""  # the call running
         self.total = 0  # the examples of the node, when the call started
@@ -462,15 +466,7 @@ class TextualDisplay(Display):
                                                                   style="dim")
             if (checking := self.checking()) is not None:
                 head += Text(" · ") + checking
-        text, thought = "".join(self.text).strip(), "".join(self.thinking).strip()
-        latest = text or thought
-        if not latest:
-            return head
-        if self.verbose:
-            return head + Text("\n" + "\n".join(latest.splitlines()[-LIVE_LINES:]),
-                               style="" if text else "italic dim")
-        last = next((line for line in reversed(latest.splitlines()) if line.strip()), "")
-        return head + Text("  " + _short(last, 90), style="italic dim")
+        return head  # what it thinks or writes: in its block, above
 
     def wait_line(self) -> Text:
         """A turn asked and no token yet: the server reads the conversation (the longer it is, the longer before
@@ -541,16 +537,52 @@ class TextualDisplay(Display):
             self.waiting, self.first_token = False, time.monotonic() - self.since
         (self.thinking if kind == "thinking" else self.text).append(delta)
         self.tokens, self.seconds, self.kind = tokens, seconds, kind
+        if self.streaming is None:
+            self.streaming = Item(self.streaming_title(), whole=None, opened=True, classes="thought streaming")
+            self._ui(self._mount, self.streaming)
+
+    def streaming_title(self) -> Text:
+        doing = "thinking" if self.kind == "thinking" else "writing"
+        return Text.assemble(("✻ ", "cyan"), (f"{doing}… ", "italic"),
+                             (f"({self.seconds:.0f}s · ↓ {_tokens(self.tokens)} tokens)", "dim"))
+
+    def show_streaming(self) -> None:
+        """The block of what the model thinks or writes now: its last lines (on the screen's timer)."""
+        block = self.streaming
+        if block is None or not self.kind:
+            return
+        text, thought = "".join(self.text).strip(), "".join(self.thinking).strip()
+        lines = LIVE_LINES * (3 if self.verbose else 1)
+        parts = []
+        if thought:
+            kept = thought.splitlines()
+            parts.append(Text(("…\n" if len(kept) > lines and not text else "")
+                              + "\n".join(kept[-(lines if not text else 3):]), style="italic dim"))
+        if text:
+            parts.append(Text("\n".join(text.splitlines()[-lines:])))
+        block.set(self.streaming_title(), short=_under(*parts) if parts else None)
+        self.app.follow()
 
     def answer(self, message):
         self._keep("answer", message)
         self.app.tally["tokens"] += self.tokens
         thought = (message.get("thinking") or "".join(self.thinking)).strip()
+        block, self.streaming = self.streaming, None
         if thought:
             title = Text("✻ ", style="dim") + Text(f"thought for {self.seconds:.0f}s, {self.tokens} tokens",
                                                      style="italic dim")
             whole = _under(Text(thought, style="italic dim"))
-            self._ui(self._mount, Item(title, whole=whole, classes="thought"))
+            if block is not None:  # the block it streamed in: folded, the whole thought when opened
+                def fold():
+                    block.short, block.whole = None, whole
+                    block.title = title
+                    block.collapsed = True
+                    block.remove_class("streaming")
+                self._ui(fold)
+            else:
+                self._ui(self._mount, Item(title, whole=whole, classes="thought"))
+        elif block is not None:  # only the text streamed: it is the line below
+            self._ui(block.remove)
         text = (message.get("content") or "").strip()
         if text:
             self._ui(self._mount, Static(Text("● ", style="white") + Text(text), classes="line"))
