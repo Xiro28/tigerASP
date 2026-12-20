@@ -398,7 +398,10 @@ def _definitions(node: Node) -> list[dict]:
               current program is split as it is (each part's "code" is its rules, "code" is this node's program
               applying them, and the split must behave as the program on the examples): the part that fails its
               own examples is the wrong one.
-              - Not for a step that a template does: apply the template, with rules of this node around it.""",
+              - Not for a step that a template does: apply the template, with rules of this node around it.
+              - Not for a part of a few easy rules applied once (a domain, a guess): it stays in this node's program.
+              A subproblem costs a session of its own; it pays for logic applied more than once, or hard enough to
+              be tested alone. With split_program too: such a part stays in this node's code.""",
               {"subproblems": {"type": "array", "items": SUBPROBLEM, "description": "usually 2 or 3"},
                "code": _string("optional (required with split_program): the whole program of this node, applying "
                                "the subproblems' templates and adding the rules that connect them"),
@@ -885,6 +888,17 @@ class Workbench:
                     + self.results(record=True))
         return f"Step {self.step} done.\n\n" + self._step_brief()
 
+    def _close_last_step(self) -> str:
+        """The plan's last step, closed by the change that makes every example pass."""
+        st = self.steps[self.step]
+        self.node.log(f"## Step {self.step + 1} of {len(self.steps)} written: {st['name']}\n"
+                      "closed by the change that made every example pass")
+        self.step += 1
+        self.flat, self.stuck, self.step_seen = 0, 0, ""
+        self.step_calls = set(templates.CALLED.findall(self.draft))
+        self._step_todo()
+        return f"All {len(self.steps)} steps are written: the last one ({st['name']}) is closed with this change."
+
     def _step_template_doubts(self, st: dict) -> list[tuple[str, str]]:
         """A step with no planned template is a template of the program (or applies one it found): defined, applied,
         its outputs those the plan says it defines."""
@@ -991,6 +1005,8 @@ class Workbench:
                     f"not complete before the last step.)\n" + view + pushed)
         head = (f"All {passed} examples pass." if passed == len(outcomes)
                 else f"{passed} of {len(outcomes)} examples pass.")
+        if record and passed == len(outcomes) and self.stepping and self.step == len(self.steps) - 1:
+            head += " " + self._close_last_step()  # no turn spent on next_step: the whole program passes
         recorded = self._record(outcomes) if record else None
         if record:
             self.flat = 0 if recorded is not None or passed == len(outcomes) else self.flat + 1
@@ -1285,7 +1301,8 @@ class Workbench:
                 found.append("The examples pass also without these constraints, but each cuts the search (the other "
                              "rules imply it on the examples; it prunes what the solver tries): keep them, no example "
                              "is needed:\n" + "\n".join(f"- `{c}` ({how})" for c, how in cuts.items()))
-            found.append("The node passes all its examples: call done, unless something above needs an example.")
+            found.append("The node passes all its examples: call done, unless something above needs an example "
+                         "(done closes the to-do list and the plan: no need to update them first).")
             return found + skills.pushed(seen, self.skills_given)
         if text := context.blame_text(self.node):
             found.append(text)

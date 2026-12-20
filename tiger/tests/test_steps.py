@@ -56,10 +56,9 @@ def test_a_plan_of_three_parts_is_written_one_step_at_a_time(bench):
     said = bench.next_step("the smallest")
     assert "Step 3 of 3: connected" in said and '__apply_template__("@dumbo/reachable nodes"' in said  # its interface
     assert "This is the last step" in said
-    said = bench.edit(FIRST_T, FIRST_T + REACH)
-    assert "All 3 examples pass" in said
-    said = bench.next_step("reached from the first")
-    assert said.startswith("All 3 steps are written") and "next_step" not in names(bench)
+    said = bench.edit(FIRST_T, FIRST_T + REACH)  # the whole program passes: the last step closes with it
+    assert "All 3 examples pass. All 3 steps are written: the last one (connected) is closed" in said
+    assert "next_step" not in names(bench) and bench.next_step("again").startswith("No step is open")
     assert [i["status"] for i in __import__("yaml").safe_load(
         (bench.node.path / "_tiger/.trace/conversations/todo.yaml").read_text())] == ["done"] * 3
 

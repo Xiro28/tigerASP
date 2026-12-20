@@ -267,6 +267,11 @@ def _solution(node: Node, code: str | None, inputs: set, outputs: set, issues: l
                                                     f"{distinct(element)} }}`: after the weight, the variables of the "
                                                     f"condition that tell the elements apart (never a variable that "
                                                     f"is not in the condition: it would be unsafe)"))
+    for rule, p, q in copies(code):
+        if p not in outputs:  # an output may have to be a copy
+            issues.append(Issue(WARNING, "solution.lp", f"`{rule}` only copies {_sig(q)} into {_sig(p)}: read "
+                                                        f"{_sig(q)} where {_sig(p)} is read (in a template call, map "
+                                                        f"it directly), and remove the rule"))
     for p in sorted(heads & inputs):
         issues.append(Issue(ERROR, "solution.lp", f"defines {_sig(p)}, an input: the examples give it"))
     above = _inputs_above(node) - outputs
@@ -427,6 +432,36 @@ def sums_of_one_term(code: str) -> list[str]:
             terms = element.split(":")[0].strip()
             if terms and "," not in terms and (e := " ".join(element.split())) not in found:
                 found.append(e)
+    return found
+
+
+def copies(code: str) -> list[tuple[str, tuple[str, int], tuple[str, int]]]:
+    """The rules that only copy one predicate into another, `p(X,Y) :- q(X,Y).` (the same distinct variables in the
+    same order), for a p no other rule defines: (the rule, p, q). p adds nothing: read q where p is read."""
+    found, defined = [], {}
+    rules = [s for s in templates.statements(code) if s.ast_type == ast.ASTType.Rule]
+    for rule in rules:
+        for p in filter(None, map(_predicate, _head_atoms(rule.head))):
+            defined[p] = defined.get(p, 0) + 1
+    for rule in rules:
+        head = rule.head
+        if head.ast_type != ast.ASTType.Literal or head.atom.ast_type != ast.ASTType.SymbolicAtom \
+                or len(rule.body) != 1:
+            continue
+        body = rule.body[0]
+        if body.ast_type != ast.ASTType.Literal or body.sign != ast.Sign.NoSign \
+                or body.atom.ast_type != ast.ASTType.SymbolicAtom:
+            continue
+        h, b = head.atom.symbol, body.atom.symbol
+        if h.ast_type != ast.ASTType.Function or b.ast_type != ast.ASTType.Function or not h.arguments:
+            continue
+        names = [a.name if a.ast_type == ast.ASTType.Variable else None for a in h.arguments]
+        if None in names or "_" in names or len(set(names)) != len(names) \
+                or [a.name if a.ast_type == ast.ASTType.Variable else None for a in b.arguments] != names:
+            continue
+        p, q = (h.name, len(h.arguments)), (b.name, len(b.arguments))
+        if p != q and defined.get(p) == 1 and not p[0].startswith("__"):
+            found.append((str(rule), p, q))
     return found
 
 

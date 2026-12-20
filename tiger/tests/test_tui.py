@@ -154,7 +154,7 @@ def test_the_screen_ends_with_the_stats():
 
     app, header, summary = asyncio.run(drive_to_end())
     assert "tiger solve · m" in header and "finished" in header and "2/2 examples pass" in header
-    assert "1 turn ·" in header.replace("  ", " ") and "3 calls" in header  # the subproblem's call too and "4 tokens" in header
+    assert " turn " not in header.split("  ")[0] and "3 calls" in header  # the subproblem's call too and "4 tokens" in header
     assert app.summary is not None and not summary.has_class("failed")
 
 
@@ -757,3 +757,37 @@ def test_the_clock_opens_a_panel_of_where_the_time_went():
     opened, panel, model, ran = asyncio.run(look())
     assert opened and "reading the prompt" in panel and "check" in panel and "tiger" in panel
     assert 0.25 < model["reading the prompt"] < 0.6 and ran[0][0] == "check" and ran[0][1] >= 0.35
+
+
+def test_the_calls_open_a_panel_of_each_tool():
+    from tiger.tui import CallsPanel
+    gate = __import__("threading").Event()
+
+    def work(display):
+        display.session(ROOT, 0, "c.yaml")
+        display.turn(1, 10, 0)
+        display.answer({"content": "", "tokens": 40})
+        display.call("edit", {"old_text": "a", "new_text": "b"})
+        display.result("edit", "Edited. All 2 examples pass.")
+        display.call("run", {"input": "c1"})
+        display.result("run", "It does not run: unsafe variables")
+        gate.wait(5)
+        display.end(SimpleNamespace(ended="done", turns=1, reason=""))
+
+    async def look():
+        app = TigerApp(work)
+        async with app.run_test(size=(140, 30)) as pilot:
+            await pilot.pause(0.5)
+            bar = app.bar_text
+            where = bar.index("2 calls")
+            await pilot.click("#header", offset=(where + 1, 0))
+            await pilot.pause(0.3)
+            opened = isinstance(app.screen, CallsPanel)
+            console = Console(width=130, record=True, file=io.StringIO())
+            console.print(app.screen.render_panel()) if opened else None
+            gate.set()
+        return bar, opened, console.export_text()
+
+    bar, opened, panel = asyncio.run(look())
+    assert " turn " not in bar.split("  ")[0]  # the turns: at the bar's right only
+    assert opened and "tool calls: 2" in panel and "edit" in panel and "1 ✓" in panel and "1 ✗" in panel

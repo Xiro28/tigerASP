@@ -131,3 +131,13 @@ def test_a_subproblem_whose_outputs_the_program_never_reads_is_an_error(tmp_path
     root.write_solution('{ pick(X) } :- item(X).\n__apply_template__("@tiger/check", (thing, pick), (ok, good)).\n'
                         ':- pick(X), not good(X).\n')
     assert not [i for i in lint.lint(Node(root.path)) if "never reads" in i.text]
+
+
+def test_a_rule_that_only_copies_a_predicate_is_found():
+    from tiger import lint
+    code = ("a_on(R,C) :- on(R,C).\n"            # a copy: found
+            "b_on(C,R) :- on(R,C).\n"            # the arguments swapped: a real rule
+            "c(X) :- d(X), e(X).\n"              # two literals
+            "f(X) :- g(X).\nf(X) :- h(X).\n"     # f has two rules: a union, not a copy
+            "k(X,X) :- m(X,X).\n")               # a repeated variable
+    assert [(p, q) for _, p, q in lint.copies(code)] == [(("a_on", 2), ("on", 2))]
