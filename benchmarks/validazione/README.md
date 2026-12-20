@@ -37,17 +37,19 @@ statement is also the first instance.
 
 ## How they were checked
 
-- The reference encodings (`benchmarks/unseen_reference/<problem>.lp`, kept out of the problem folders so that an
+The reference encodings and the scripts named here are in `benchmarks/tools/validazione/`.
+
+- The reference encodings (`reference/<problem>.lp`, kept out of the problem folders so that an
   agent given a folder never finds them) are correct on every instance when scored by `bench.load_problem` and
-  `bench.score`, as `tiger bench` scores them (`unseen_tools/score_unseen.py`).
+  `bench.score`, as `tiger bench` scores them (`score_reference.py`).
 - 2020: every instance and the example have one answer set, and its contest output has the SHA-1 published in the
-  contest README (`unseen_tools/verify2020.py`).
-- 2024: the answer set of the reference is the official solution (`unseen_tools/verify2024.py`); the optimal
+  contest README (`verify2020.py`).
+- 2024: the answer set of the reference is the official solution (`verify2024.py`); the optimal
   profits of fence_for_fans are the official ones.
-- Every `check.py` accepts the example output of the contest README (`unseen_tools/readme_check.py`), and rejects
-  200 broken answers (one atom removed or one number changed, 20 per problem) made from correct ones (`unseen_tools/negative.py`).
-- Where the optimum is required, `check.py` rejects valid but non-optimal answers (`unseen_tools/suboptimal.py`).
-  The maxima of city_lifelines were also found by an independent brute force (`unseen_tools/brute_city.py`).
+- Every `check.py` accepts the example output of the contest README (`readme_check.py`), and rejects
+  200 broken answers (one atom removed or one number changed, 20 per problem) made from correct ones (`negative.py`).
+- Where the optimum is required, `check.py` rejects valid but non-optimal answers (`suboptimal.py`).
+  The maxima of city_lifelines were also found by an independent brute force (`brute_city.py`).
 - No `problem.md` holds instance facts or expected outputs; the `.in` files of fence_for_fans no longer hold the
   official solutions that the contest left in comments.
 
@@ -78,5 +80,18 @@ statement is also the first instance.
 ## Rebuilding
 
 The contest repositories: `git clone --depth 1 https://github.com/lpcp-contest/lpcp-contest-<year>`. Then
-`unseen_tools/verify2020.py`, `verify2024.py` and `build_checked.py` (2023, 2025) write the instances of a problem
+`benchmarks/tools/validazione/verify2020.py`, `verify2024.py` and `build_checked.py` (2023, 2025) write the instances of a problem
 from its `convert.py`; the docstring of each script gives its arguments.
+
+## Checking again
+
+From the repository's folder (with clingo and the dependencies of `tiger bench` installed):
+
+```bash
+python benchmarks/tools/validazione/score_reference.py      # every reference encoding right on every instance
+python benchmarks/tools/validazione/negative.py             # the checkers reject 200 broken answers
+python benchmarks/tools/validazione/suboptimal.py           # and the valid answers that are not optimal
+python benchmarks/tools/validazione/brute_city.py benchmarks/validazione/city_lifelines/instances/c*.in   # the maxima of optimum.txt
+```
+
+`verify2020.py`, `verify2024.py` and `readme_check.py` also need the contest repositories (above).

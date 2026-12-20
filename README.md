@@ -1,8 +1,10 @@
 # tigerASP
 
-tigerASP writes ASP encodings for clingo from the text of a combinatorial problem. Version 4 (branch `main`; the first v4 in branch `v4`) is version 3 on a state machine: the encoding is always written directly, and when its grounding takes too long only the portion of it that grounds most is decomposed and rewritten, the rest staying as it is; the best encoding is kept. Version 3 (branch `v3`) is **one agent** in one loop (`agent.py`): an LLM with tools that works in the folder of a problem, every message a JSON call with the step it wants next. The folder is its only state. Version 2, the same steps without the loop, is in branch `v2`; version 1, the fixed pipeline of decomposer, writers and composer, in branch `v1`.
-
-The implementation, step by step with real excerpts, is [docs/pipeline.md](docs/pipeline.md); the same in Italian, for the web page, is [docs/come_funziona.md](docs/come_funziona.md).
+tigerASP writes ASP encodings for clingo from the text of a combinatorial problem and a few instances. One LLM agent
+works in the folder of the problem, driven by a small state machine; every run of its code on the seen instances
+decides the next step. The design, its corrections and the results are in [docs/v6.md](docs/v6.md); the
+implementation step by step, with real excerpts, in [docs/pipeline.md](docs/pipeline.md) (in Italian, for the web
+page: [docs/come_funziona.md](docs/come_funziona.md)).
 
 ```
 ANALYZE ─► PLAN (may name templates found with search_templates) ─► WRITE ─► run on the instances
@@ -10,35 +12,35 @@ ANALYZE ─► PLAN (may name templates found with search_templates) ─► WRIT
    clingo error: FIX at once (ERROR_FIXES=3 in a row), not an attempt
    wrong: attempt F<n> ─► DEBUG (wrong results)
                        ─► GROUND (solving too long; or grounding too long with no portion of its own)
-                       ─► DECOMPOSE (grounding too long): the heaviest rules of the run, and those that read
-                          what they define, are taken out as portion P<n> (portions/P<n>.json) with what it reads
-                          and what the rest needs of it; the agent rewrites that portion alone; its new rules take
-                          the place of the old ones (between two comment lines) and the whole encoding runs again
+                       ─► DECOMPOSE (grounding too long): only the portion of the encoding that grounds most
+                          is rewritten, the rest stays as it is, and the whole encoding runs again
    after MAX_ATTEMPTS=10: STOP, with the best encoding (most seen instances right)
 ```
 
-The moves are two tables run by a small state machine (`core/fsm.py`): what the model may name in a conversation
-(`MOVES`) and where the code goes after a run (`AFTER_RUN`: WRITE, FIX, DEBUG, GROUND, DECOMPOSE, or an end, DONE,
-STOP). There is no decomposition of the whole problem and no vote: one plan, then the code.
+- **Messages.** Each message of the agent is one JSON object under a schema the server enforces as a grammar: a tool
+  call (`{"tool": "cat", "next_step": "ANALYZE", "path": ...}`) or the answer (`{"tool": "answer", "next_step": ...,
+  "strategy": ..., "code": ...}`). The schema of each turn has only the steps that can follow.
+- **Steps.** ANALYZE reads the folder; PLAN writes the plan in `notes/direct.md` and finds templates with
+  `search_templates`; WRITE, FIX, DEBUG and GROUND write code and share one compact history until a new plan;
+  DECOMPOSE has its own, on the portion alone. The task of a step holds its procedure.
+- **Runs.** The framework runs every encoding on the seen instances and checks the answers: the expected atoms must
+  be the only answer set on the output (optimal, when the encoding optimizes), an expected UNSAT must be UNSAT, and an
+  instance with many answers is judged by the problem's checker. The best encoding is kept.
 
-Each message of the agent is one JSON object under a schema the server enforces as a grammar: a tool call,
-`{"tool": "cat", "next_step": "ANALYZE", "path": ...}`, or the answer, `{"tool": "answer", "next_step": ..., "strategy":
-..., "code": ...}` (the server's own tool calls are not used). `next_step` is the step the model wants next: ANALYZE,
-PLAN, WRITE, FIX, DEBUG, GROUND, DECOMPOSE, DONE. A tool call moves the conversation to its step; the run of an
-answer's code corrects it (does not run: FIX; right: DONE; wrong: DEBUG, GROUND or DECOMPOSE, an attempt). The task of
-a step holds its procedure (no skills, no `read_skill`). In ANALYZE the model reads (commands only, no `think`,
-next_step ANALYZE or PLAN) and moves to PLAN when it wants; the plan is written in `notes/direct.md` (an answer
-without a plan is asked again, up to `ERROR_FIXES` times). PLAN finds templates with `search_templates`: with
-`ADAPTIVE=on` the tool is described in plain words, as tested pieces of code that solve parts of many problems, and
-the plan names the pieces it will use; a plan that names a template brings the procedure for applying one into
-WRITE. Every conversation on the code has its own seed (the seed + the number of the earlier ones), so every fix is
-sampled anew. The code steps WRITE, FIX, DEBUG and GROUND share one compact history (the system prompt once, then each
-finished step's subject and code, without its instructions and tool calls), until a new plan; DECOMPOSE has its own,
-on the portion alone. PLAN sees the templates its searches found and the `PLAN_TEMPLATES` (8) closest to the problem
-(without `ADAPTIVE`), not the whole library. Never back to ANALYZE (the schema of each turn has only the steps that
-can follow; DEBUG and GROUND only after a failed attempt). The text fields of a message have no length bound (the
-system prompt only asks to be brief); every LLM call is at most `MAX_TOKENS` (8192) tokens, reasoning included (a cut
-`think` returns the end of its reasoning). The failures stay in the task until the new plan.
+Older versions are in branches: `v1` (the fixed pipeline of decomposer, writers and composer), `v2` (the same steps
+without the loop), `v3` (one agent in one loop), `v4` (the first state machine), `v4c` (tag `v4c-freeze`).
+
+## Repository
+
+| folder | what it holds |
+|---|---|
+| `benchmarks/test/` | the 18 problems used while building tigerASP |
+| `benchmarks/validazione/` | 18 problems never used while building it (LPCP 2020, 2023, 2024, 2025); its README says how they were made and checked |
+| `benchmarks/tools/` | the scripts that built the test set (`test/`); the reference encodings of the validation set and the scripts that check it (`validazione/`) |
+| `core/`, `support/`, the files at the top | the code (below) |
+| `docs/` | the documentation |
+| `tests/` | the tests |
+| `results/` | the runs (not in git) |
 
 ## Code
 
@@ -141,19 +143,23 @@ The screen has two panes. Every line stays on one row; what does not fit is cut.
 ## Benchmark
 
 ```bash
-tiger bench -p hashi -c agent --label smoke        # one problem, the agent
-tiger bench -n 3 --workers workers.json
-tiger bench --list
+tiger bench --list                                   # the problems of both sets, and the configurations
+tiger bench -p hashi -c agent --label smoke          # one problem
+tiger bench --workers workers.json --label test      # every problem of the test set
+tiger bench --workers workers.json --label validazione \
+  -p aquarium,area_fifty_won,campus_fence,city_lifelines,difference_game,discrete_tomography,exercise_grid,fence_for_fans,gates_to_truth,leaper_tours,masyu,nine_cells,remote_lights,shingoki,stitches,street_builder,tapa,tile_them_all
 ```
 
-The current benchmarks: gpt-oss:120b on laia-1 with its advised sampling (the code defaults are Qwen's), and qwen3.5:122b with `THINK=low` on laia-3's own Ollama (`PROVIDER_BASE_URL=http://127.0.0.1:11430`):
+Without `--problems` the bench runs the test set; problems of the validation set run when they are named. The runs of
+docs/v6.md used `ADAPTIVE=on THINK=low TEMPERATURE=0.6 SEED=0 MAX_ATTEMPTS=10` with `--model qwen3.8:27b`.
 
-```bash
-MODEL_NAME=gpt-oss:120b TEMPERATURE=1.0 TOP_P=1.0 TOP_K=0 tiger bench -c agent --label v2-gptoss120 \
-  -p ball_sort,buttons_and_scissors,centered_door,crazy_frog,slant,strawberry_vanilla,hot_pots,minizinc_derby,water_sort
-```
-
-`workers.example.json` shows the workers file. A token written `"$LAIA_API_KEY"` is read from the environment. Results go to `results/bench/<time>-<label>/`: `summary.md`, `runs.jsonl`, and the folder of every run, which the page opens like any other. Each run folder has `usage.jsonl`: one record per LLM call, tool and run of code, tagged with its piece of code and step. `summary.md` ends with "Statistics": tokens read and generated, the largest prompt against the context window, the seconds of each step, and the portions decomposed (and how many of the encodings DECOMPOSE wrote ground in time). Never run two benchmarks on the same server: they slow each other down and the times are no longer comparable.
+Every run gets a folder with the problem text, the example and the seen instances; the hidden instances score it at
+the end. `workers.example.json` shows the workers file (a token written `"$LAIA_API_KEY"` is read from the
+environment). Results go to `results/bench/<time>-<label>/`: `summary.md`, `runs.jsonl`, and the folder of every run,
+which the page opens like any other. Each run folder has `usage.jsonl`: one record per LLM call, tool and run of code,
+tagged with its piece of code and step. `summary.md` ends with "Statistics": tokens read and generated, the largest
+prompt against the context window, the seconds of each step, and the portions decomposed. Never run two benchmarks on
+the same server: they slow each other down and the times are no longer comparable.
 
 ## Web page
 

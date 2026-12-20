@@ -20,9 +20,6 @@ from core.folder import Folder
 from core.llm import LLM, ROOT
 from support import workers as workers_of
 
-COMMANDS = ("solve", "code", "run")
-
-
 @dataclass
 class Options:
     """The settings every command shares (tiger COMMAND --help)."""

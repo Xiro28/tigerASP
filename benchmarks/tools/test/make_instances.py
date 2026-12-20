@@ -11,7 +11,7 @@ from pathlib import Path
 
 import clingo
 
-PROBLEMS = Path(__file__).resolve().parent / "test"
+PROBLEMS = Path(__file__).resolve().parents[2] / "test"
 
 
 def solutions(program: str, limit: int, seed: int = 0) -> list[list[clingo.Symbol]]:

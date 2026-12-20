@@ -1,4 +1,4 @@
-"""clingo helpers: run a program, read which predicates some code defines, uses and gives as facts, rename predicates."""
+"""clingo helpers: run a program, read which predicates some code defines, uses and gives as facts, rename the predicate of an atom."""
 
 import multiprocessing
 import multiprocessing.connection
@@ -289,25 +289,6 @@ def forms(code: str) -> dict[str, str]:
     return atoms.forms
 
 
-def _dropped_in_sums(rule) -> list[tuple[str, list[str], list[str]]]:
-    """The elements of the #sum aggregates in the body of a rule with the variables of their condition that are
-    neither in their tuple nor elsewhere in the rule."""
-    found = []
-    body = list(rule.body)
-    for i, literal in enumerate(body):
-        aggregate = getattr(literal, "atom", None)
-        if aggregate is None or aggregate.ast_type != ast.ASTType.BodyAggregate:
-            continue
-        if aggregate.function not in (ast.AggregateFunction.Sum, ast.AggregateFunction.SumPlus):
-            continue
-        outside = variables(rule.head, body[:i] + body[i + 1:], aggregate.left_guard, aggregate.right_guard)
-        for element in aggregate.elements:
-            text = "#sum{ " + ",".join(map(str, element.terms)) + " : " + ", ".join(map(str, element.condition)) + " }"
-            dropped = sorted(variables(element.condition) - outside - variables(element.terms))
-            found.append((text, [str(t) for t in element.terms], dropped))
-    return found
-
-
 class _Variables(ast.Transformer):
     """Collects the names of the variables of the visited nodes."""
 
@@ -339,14 +320,6 @@ def signature(term) -> str | None:
     if term.ast_type == ast.ASTType.SymbolicTerm and term.symbol.type == clingo.SymbolType.Function:
         return f"{term.symbol.name}/{len(term.symbol.arguments)}"
     return None
-
-
-def rename(code: str, mapping: dict[str, str]) -> str:
-    """The code with its predicates renamed (old name -> new name); comments are dropped."""
-    statements: list = []
-    ast.parse_string(code, statements.append)
-    renamer = _Renamer(mapping)
-    return "\n".join(str(renamer(s)) for s in statements if s.ast_type != ast.ASTType.Program)
 
 
 def atoms_of(text: str) -> list[str]:
@@ -382,22 +355,3 @@ def rename_atom(atom: str, mapping: dict[str, str]) -> str:
     """An atom with its predicate renamed (old name -> new name); its arguments unchanged."""
     s = symbol_of(atom)
     return str(clingo.Function(mapping.get(s.name, s.name), s.arguments, s.positive))
-
-
-class _Renamer(ast.Transformer):
-    """Renames the predicates of atoms, never function terms."""
-
-    def __init__(self, mapping: dict[str, str]):
-        """Old name -> new name."""
-        self.mapping = mapping
-
-    def visit_SymbolicAtom(self, atom):
-        """Rename the predicate of an atom."""
-        term = atom.symbol
-        if term.ast_type == ast.ASTType.Function:
-            return atom.update(symbol=term.update(name=self.mapping.get(term.name, term.name)))
-        if term.ast_type == ast.ASTType.SymbolicTerm and term.symbol.type == clingo.SymbolType.Function:
-            symbol = term.symbol
-            name = self.mapping.get(symbol.name, symbol.name)
-            return atom.update(symbol=term.update(symbol=clingo.Function(name, symbol.arguments, symbol.positive)))
-        return atom
