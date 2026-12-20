@@ -26,6 +26,7 @@ rejected one may be an answer set that is not optimal, models/all/brave/cautious
 
 import contextvars
 import copy
+import functools
 import hashlib
 import json
 import os
@@ -36,7 +37,7 @@ import time
 import shlex
 import subprocess
 import sys
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 import yaml
@@ -626,7 +627,7 @@ def _check_key(node: Node, examples: list[Example], program: str, code: str, tim
     """What a check's outcomes depend on: the program as run, the examples (inputs and expectations), the problem
     text (its defaults), the time limit and the largest horizon."""
     digest = hashlib.sha256(repr((str(node.path), timeout, holdout, until_failure, asp.max_steps(),
-                                  os.environ.get(JUDGE_ROOT_ENV))).encode())
+                                  os.environ.get(JUDGE_ROOT_ENV), _checker_version())).encode())
     root = Path(os.environ.get(JUDGE_ROOT_ENV) or node.root.path)  # a judge changed: its outcomes too
     for judge in [root / "judge.py", *sorted((root / ".judge").glob("*.py"))]:
         if judge.is_file():
@@ -647,6 +648,20 @@ def forget_checks() -> None:
 
 
 HOLDOUT_KEPT = "holdout.json"  # in an attempt's folder: the holdout's outcomes on its code, status and time only
+EXAMPLES_KEPT = "checks.json"  # in an attempt's folder: the examples' outcomes on its code, whole
+
+
+@functools.cache
+def _checker_version() -> str:
+    """What checks with the same program and examples depend on besides: clingo, dumbo-asp and tiger's own code
+    that checks (a check kept on disk by another version is run again)."""
+    from importlib.metadata import version
+    digest = hashlib.sha256(f"{version('clingo')} {version('dumbo-asp')}".encode())
+    here = Path(__file__).parent
+    for name in ("checks.py", "asp.py", "templates.py", "testblocks.py", "debug.py", "lint.py"):
+        if (here / name).exists():
+            digest.update((here / name).read_bytes())
+    return digest.hexdigest()[:16]
 
 
 def _attempt_of(node: Node, code: str):
@@ -654,29 +669,38 @@ def _attempt_of(node: Node, code: str):
     return next((a for a in reversed(attempts.all_of(node)) if attempts.same(a.code, code)), None)
 
 
-def _kept(node: Node, code: str, key: str) -> list["Outcome"] | None:
+def _kept(node: Node, code: str, key: str, holdout: bool = True) -> list["Outcome"] | None:
     attempt = _attempt_of(node, code)
-    file = attempt.path / HOLDOUT_KEPT if attempt is not None else None
+    file = attempt.path / (HOLDOUT_KEPT if holdout else EXAMPLES_KEPT) if attempt is not None else None
     try:
         data = json.loads(file.read_text()) if file is not None and file.exists() else {}
     except (OSError, ValueError):
         return None
     found = data.get(key)
-    return [Outcome(o["example"], o["status"], seconds=o.get("seconds", 0.0)) for o in found] if found else None
+    if not found:
+        return None
+    try:
+        return [Outcome(**o) for o in found] if not holdout else \
+            [Outcome(o["example"], o["status"], seconds=o.get("seconds", 0.0)) for o in found]
+    except TypeError:  # kept by a version whose outcomes had other fields
+        return None
 
 
-def _keep(node: Node, code: str, key: str, outcomes: list["Outcome"]) -> None:
-    """The holdout's outcomes, kept with the attempt of code: status and time only (a failure's details may say
-    what an instance expects, and the holdout is never shown to the agent)."""
+def _keep(node: Node, code: str, key: str, outcomes: list["Outcome"], holdout: bool = True) -> None:
+    """The outcomes, kept with the attempt of code (a run of tiger later reads them): the examples' whole; the
+    holdout's status and time only (a failure's details may say what an instance expects, and the holdout is never
+    shown to the agent)."""
     attempt = _attempt_of(node, code)
     if attempt is None:
         return
-    file = attempt.path / HOLDOUT_KEPT
+    file = attempt.path / (HOLDOUT_KEPT if holdout else EXAMPLES_KEPT)
     try:
         data = json.loads(file.read_text()) if file.exists() else {}
     except (OSError, ValueError):
         data = {}
-    data[key] = [{"example": o.example, "status": o.status, "seconds": round(o.seconds, 3)} for o in outcomes]
+    data = {k: v for k, v in data.items() if k == key or len(data) < 8}  # a few keys: the latest kept
+    data[key] = [{"example": o.example, "status": o.status, "seconds": round(o.seconds, 3)} if holdout else asdict(o)
+                 for o in outcomes]
     temporary = file.with_name(f".{file.name}.{os.getpid()}.{threading.get_ident()}")
     temporary.write_text(json.dumps(data))
     os.replace(temporary, file)
@@ -724,7 +748,7 @@ def check_all(node: Node, timeout: float | None = None, code: str | None = None,
                 _running[key] = threading.Event()
                 break
         running.wait()  # the same check, running in another thread: its outcomes
-    if known is None and holdout and (known := _kept(node, code, key)) is not None:
+    if known is None and not until_failure and (known := _kept(node, code, key, holdout)) is not None:
         with _remembered_lock:
             _remembered[key] = copy.deepcopy(known)
             _running.pop(key).set()
@@ -739,8 +763,8 @@ def check_all(node: Node, timeout: float | None = None, code: str | None = None,
         with _remembered_lock:
             _running.pop(key).set()
         raise
-    if holdout:
-        _keep(node, code, key, outcomes)
+    if not until_failure and not any(o.status == TIMEOUT for o in outcomes):  # a timeout: maybe the machine's load
+        _keep(node, code, key, outcomes, holdout)
     with _remembered_lock:
         _remembered[key] = copy.deepcopy(outcomes)
         while len(_remembered) > REMEMBERED:

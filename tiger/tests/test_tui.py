@@ -1,5 +1,5 @@
-"""The Textual screen (tiger/tui.py), run headless with a fake session: its blocks, which stay open, and the record
-printed at the end."""
+"""The Textual screen (tiger/tui.py), run headless with a fake session: a line per call that opens on a click, the
+status line at the bottom, and the record printed at the end."""
 
 import asyncio
 import io
@@ -7,10 +7,9 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from rich.console import Console
-from textual.widgets import Collapsible
 
 from tiger import display as displays
-from tiger.tui import TigerApp
+from tiger.tui import Item, Session, TigerApp, diff_lines
 
 ROOT = SimpleNamespace(parent=None, template_name="root", path=Path("/x/puzzle"))
 PART = SimpleNamespace(parent=ROOT, template_name="@tiger/part", path=Path("/x/puzzle/sub/part"))
@@ -41,23 +40,26 @@ async def drive():
             await pilot.pause(0.05)
             if app.finished:
                 break
-        titles = {b.title.split("  ")[0].split(" ·")[0]: (b.title, b.collapsed) for b in app.query(Collapsible)}
+        items = {i.title.plain: (i.plain(), i.collapsed) for i in app.query(Item)}
+        sessions = {s.title_text.split("  ")[0]: (s.title, s.collapsed) for s in app.query(Session)}
         await pilot.press("e")
-        opened = all(not b.collapsed for b in app.query(Collapsible))
+        opened = all(not i.collapsed for i in app.query(Item))
         await pilot.press("q")
-    return app, titles, opened
+    return app, items, sessions, opened
 
 
 def test_the_screen_shows_each_call_as_a_block_and_prints_the_record():
-    app, titles, opened = asyncio.run(drive())
+    app, items, sessions, opened = asyncio.run(drive())
     assert app.outcome == "the report" and app.error is None
-    write, edit = titles["● write 1 line"], titles["● edit 1 line → 1 line"]
-    assert write[1] and not edit[1]  # the latest call stays open, the earlier ones fold
-    assert edit[0].endswith("All 2 examples pass. ⚑")  # a reminder came with it
-    assert "1 of 2 examples pass" in write[0]  # the first line of its result
-    assert titles["session on @tiger/part"][1]  # a session beside, folded once it ended
-    assert titles["✻ thought for 1s, 4 tokens"][1]  # the reasoning, folded
-    assert "done after 2 turns" in titles["session on puzzle (the root)"][0] and opened
+    write, edit = items["● write(1 line)"], items["● edit(1 line → 1 line)"]
+    assert write[1] and edit[1]  # a line each, with its short form under it
+    assert "⎿ The draft has 1 lines. 1 of 2 examples pass.  (+2 lines)" in write[0]
+    assert "- 3" in edit[0] and "+ 4" in edit[0]  # an edit's change, as a diff
+    assert "⎿ Edited. All 2 examples pass." in edit[0] and "⚑ 1 reminder" in edit[0]
+    assert sessions["session on @tiger/part"][1]  # a session beside, folded once it ended
+    assert items["✻ thought for 1s, 4 tokens"][1]  # the reasoning, folded
+    assert "the cells first" not in items["✻ thought for 1s, 4 tokens"][0]
+    assert "done after 2 turns" in sessions["session on puzzle (the root)"][0] and opened
     out = io.StringIO()
     app.record(Console(file=out, width=100, color_system=None))
     text = out.getvalue()
@@ -132,19 +134,19 @@ def test_each_session_shows_what_it_does_now_at_its_end():
         app = TigerApp(work)
         async with app.run_test() as pilot:
             await pilot.pause(0.6)
-            lives = [str(w.render()) for w in app.query(".live")]
-            last = [list(c.children)[-1].has_class("live") for c in app.query(".session Contents Vertical")]
+            during = str(app.query_one("#status").render())
             gate.set()
             for _ in range(60):
                 await pilot.pause(0.05)
                 if app.finished:
                     break
-            left = len(app.query(".live"))
-        return lives, last, left
+            await pilot.pause(0.3)
+            after = str(app.query_one("#status").render())
+        return during, after
 
-    lives, last, left = asyncio.run(look())
-    assert any("the part first" in t for t in lives) and any("the root waits" in t for t in lives)
-    assert all(last) and left == 0  # each live area last in its session; gone when the session ends
+    during, after = asyncio.run(look())
+    assert "the part first" in during and "the root waits" in during  # a line per session running
+    assert "part: thinking" in during and "ended" in after
 
 
 def test_a_call_shows_the_examples_it_checks():
@@ -165,10 +167,41 @@ def test_a_call_shows_the_examples_it_checks():
         app = TigerApp(work)
         async with app.run_test() as pilot:
             await pilot.pause(0.6)
-            text = " ".join(str(w.render()) for w in app.query(".live"))
+            text = str(app.query_one("#status").render())
             gate.set()
             await pilot.pause(0.3)
         return text
 
     text = asyncio.run(look())
     assert "edit…" in text and "1 checked" in text and "1 pass" in text and "running c2" in text
+
+
+def test_an_edit_is_shown_as_a_diff():
+    shown = [t.plain for t in diff_lines("a.\nb.\nc.\n", "a.\nB.\nc.\nd.\n")]
+    assert shown == ["  a.", "- b.", "+ B.", "  c.", "+ d."]
+
+
+def test_a_click_opens_a_call_whole():
+    def work(display):
+        display.session(ROOT, 0, "c.yaml")
+        display.call("write", {"program": "\n".join(f"p({i})." for i in range(10))})
+        display.result("write", "The draft has 10 lines.\n" + "\n".join(f"line {i}" for i in range(6)))
+        display.end(SimpleNamespace(ended="done", turns=1, reason=""))
+
+    async def click():
+        app = TigerApp(work)
+        async with app.run_test(size=(120, 60)) as pilot:
+            for _ in range(60):
+                await pilot.pause(0.05)
+                if app.finished:
+                    break
+            item = app.query_one(".call", Item)
+            short = item.plain()
+            await pilot.click(".call")
+            await pilot.pause(0.1)
+            whole = item.plain()
+        return short, whole
+
+    short, whole = asyncio.run(click())
+    assert "p(3)." in short and "p(9)." not in short and "+6 lines" in short and "(+6 lines)" in short
+    assert "p(9)." in whole and "line 5" in whole

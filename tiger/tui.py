@@ -1,11 +1,12 @@
-"""tiger's work in a Textual screen (tiger solve, tiger examples, at a terminal): the display of display.Rich, with
-every block collapsible, as Claude Code shows its own work.
+"""tiger's work in a Textual screen (tiger solve, tiger examples, at a terminal), as Claude Code shows its own work.
 
-Each session is a block that holds its turns; a session inside it (a subproblem) is a block inside. Each tool call
-is a block: its line (the tool, what it was given, the first line of what came back), and inside the arguments
-(the program, for write and edit) and the whole result with tiger's reminders. The latest call stays open, the
-earlier ones fold; the model's reasoning is a folded block. Under the blocks, what the model thinks or writes now
-and a status line for each session running.
+Each tool call is a line, `● edit(1 line → 1 line)`, coloured by how it went, with its short form under it: an
+edit's lines removed and added, the first lines of a program written, the first line of what came back and how many
+more (`⎿ 1 of 2 examples pass` ... `+3 lines`). A click on it (or e, for all) shows it whole: the program, every line
+of the result, tiger's reminders. The model's reasoning is a line, `✻ thought for 12s`, opened the same way. A
+session is a title line with its work indented under it; a session inside it (a subproblem) is indented under the
+call that started it, and folds once it ended (a click on its title opens it). At the bottom, one line per session
+running says what it does now: the model thinking or writing, or the call running and the examples it checks.
 
 The session runs in a thread of its own and reports to the screen through call_from_thread. When it ends, the
 screen stays for browsing until q; then the same lines display.Rich prints are printed to the terminal, so that
@@ -13,27 +14,35 @@ its scrollback keeps the record. Ctrl-C stops the session (KeyboardInterrupt in 
 """
 
 import ctypes
+import io
+import difflib
 import re
 import threading
 import time
 
 from rich.console import Console, Group
+from rich.padding import Padding
 from rich.table import Table
 from rich.text import Text
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Vertical, VerticalScroll
-from textual.widgets import Collapsible, Footer, Static
+from textual.widgets import Static
 
 from tiger import highlight
 from tiger.display import (AGENT_TOOLS, Display, Rich, _split_reminders, call_line,
                            fork as rich_fork)
 
 SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
-LIVE_LINES = 12  # of what the model thinks or writes now, under its session (3 times as many with --verbose)
+LIVE_LINES = 12  # with --verbose: the last lines the model thinks or writes, in the status at the bottom
+PREVIEW = 4  # lines of a program written, shown under its call before it is opened
+DIFF_LINES = 10  # lines of an edit's change, shown under its call before it is opened
 PASSING = re.compile(r"\b(?:(\d+) of (\d+)|All (\d+)) examples pass")  # in a result: how the draft does
 OUTCOME_COLOUR = {"done": "green", "ask": "yellow", "waiting": "yellow"}  # any other end: red
-TITLE_CHARS = 110  # of a block's title line
+TITLE_CHARS = 110  # of a call's line
+STATE_COLOUR = {"working": "cyan", "good": "green", "bad": "red", "warned": "yellow", "plain": "white"}
+HELP = ("click a call, a thought or a session to open or fold it · e open all · c fold all · "
+        "ctrl+c stop · q leave (when it ended) · ? this help")
 
 
 def _style(line: str) -> str:
@@ -46,7 +55,7 @@ def _style(line: str) -> str:
 
 
 def _klass(line: str) -> str:
-    """The CSS class of a call's block, by the first line of its result: some examples passing is a warning."""
+    """How a call went, by the first line of its result: some examples passing is a warning."""
     m = PASSING.search(line)
     if m and m[1] and m[1] != m[2]:
         return "bad" if m[1] == "0" else "warned"
@@ -67,34 +76,136 @@ def _short(text: str, room: int = TITLE_CHARS) -> str:
     return text if len(text) <= room else text[:room - 1] + "…"
 
 
+def _tokens(count: int) -> str:
+    return f"{count / 1000:.1f}k" if count >= 1000 else str(count)
+
+
+def diff_lines(old: str, new: str) -> list[Text]:
+    """An edit as Claude Code shows it: the lines removed (red, -) and added (green, +), with the lines kept
+    between them (dim)."""
+    a, b = old.rstrip("\n").splitlines(), new.rstrip("\n").splitlines()
+    shown: list[Text] = []
+    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+        if tag == "equal":
+            shown += [Text(f"  {line}", style="dim") for line in a[i1:i2]]
+            continue
+        shown += [Text(f"- {line}", style="red") for line in a[i1:i2]]
+        shown += [Text(f"+ {line}", style="green") for line in b[j1:j2]]
+    return shown
+
+
+def _more(count: int) -> Text:
+    return Text(f"… +{count} line{'s' if count != 1 else ''}", style="dim")  # under a program or a change
+
+
+def _under(*parts) -> Padding:
+    """What goes under a call's line, indented."""
+    return Padding(Group(*parts), (0, 0, 0, 2))
+
+
+def _after(*parts) -> Padding:
+    """What goes under the ⎿ line, as far in as its text."""
+    return Padding(Group(*parts), (0, 0, 0, 2))
+
+
+class Item(Static):
+    """A line that opens on a click: a call (its short form shown under it, the whole when open) or a thought (only
+    its line, the reasoning when open)."""
+
+    def __init__(self, title: Text, short=None, whole=None, opened: bool = False, classes: str = ""):
+        self.title, self.short, self.whole, self.opened = title, short, whole, opened
+        super().__init__(self.content(), classes=("item " + classes).strip())  # built in the session's thread
+
+    def content(self):
+        shown = self.whole if self.opened and self.whole is not None else self.short
+        return Group(self.title, shown) if shown is not None else self.title
+
+    def refresh_content(self) -> None:
+        self.update(self.content())
+
+    def plain(self, width: int = 160) -> str:
+        """What it shows, as text."""
+        console = Console(width=width, color_system=None, record=True, file=io.StringIO())
+        console.print(self.content())
+        return console.export_text()
+
+    def set(self, title: Text | None = None, short=None, whole=None) -> None:
+        self.title = title if title is not None else self.title
+        self.short, self.whole = short if short is not None else self.short, whole if whole is not None else self.whole
+        self.refresh_content()
+
+    @property
+    def collapsed(self) -> bool:
+        return not self.opened
+
+    @collapsed.setter
+    def collapsed(self, value: bool) -> None:
+        self.opened = not value
+        self.refresh_content()
+
+    def on_click(self) -> None:
+        self.collapsed = not self.collapsed
+
+
+class SessionTitle(Static):
+    def on_click(self) -> None:
+        self.parent.collapsed = not self.parent.collapsed
+
+
+class Session(Vertical):
+    """A session: its title line, and its work indented under it."""
+
+    def __init__(self, title: str):
+        self.title_text, self.ended, self._collapsed = title, "", False
+        self.heading = SessionTitle(self.heading_text(), classes="session-title")  # built in the session's thread
+        self.body = Vertical(classes="session-body")
+        super().__init__(self.heading, self.body, classes="session")
+
+    def heading_text(self) -> Text:
+        mark = "▸" if self._collapsed else "▾"
+        return Text(f"{mark} {self.title_text}", style="bold") + Text(self.ended, style="dim")
+
+    def show_title(self) -> None:
+        self.heading.update(self.heading_text())
+
+    @property
+    def title(self) -> str:
+        return self.title_text + self.ended
+
+    @property
+    def collapsed(self) -> bool:
+        return self._collapsed
+
+    @collapsed.setter
+    def collapsed(self, value: bool) -> None:
+        self._collapsed = value
+        self.body.display = not value
+        self.show_title()
+
+
 class TigerApp(App):
-    """The screen: the blocks, what the model does now, the sessions' status lines."""
+    """The screen: a dim line of stats, the work, a status line per session running."""
 
     TITLE = "tiger"
 
     CSS = """
-    #header { dock: top; height: 1; background: $primary; color: $text; text-style: bold; padding: 0 1; }
-    #header.ended { background: $success; }
-    #header.failed { background: $error; }
-    #log { height: 1fr; }
+    #header { dock: top; height: 1; color: $text-muted; padding: 0 1; }
+    #header.ended { color: $success; text-style: bold; }
+    #header.failed { color: $error; text-style: bold; }
+    #log { height: 1fr; padding: 0 1; }
     #summary { height: auto; border: round $success; padding: 0 1; margin: 1 0 0 0; }
     #summary.failed { border: round $error; }
-    .session > CollapsibleTitle { color: $text; background: $boost; text-style: bold; }
-    .thought > CollapsibleTitle { color: $text-muted; text-style: italic; }
-    .good > CollapsibleTitle { color: $success; }
-    .bad > CollapsibleTitle { color: $error; }
-    .warned > CollapsibleTitle { color: $warning; }
-    .working > CollapsibleTitle { color: $secondary; }
-    #status { height: auto; display: none; }
-    .live { height: auto; border-left: solid $accent 60%; padding: 0 0 0 1; margin: 0 0 0 1; }
-    Collapsible { border: none; padding: 0; margin: 0; background: transparent; }
-    Collapsible > Contents { padding: 0 0 0 2; height: auto; }
-    CollapsibleTitle { padding: 0; }
-    .line { height: auto; }
+    #status { dock: bottom; height: auto; max-height: 50%; padding: 0 1; border-top: solid $panel-lighten-2; }
+    .session { height: auto; }
+    .session-title { height: auto; }
+    .session-body { height: auto; padding: 0 0 0 2; }
+    .nested { padding: 0 0 0 2; }
+    .item { height: auto; margin: 1 0 0 0; }
+    .line { height: auto; margin: 1 0 0 0; }
     """
     BINDINGS = [Binding("ctrl+c", "stop", "stop the session", priority=True),
                 Binding("e", "expand", "open all"), Binding("c", "collapse", "fold all"),
-                Binding("q", "leave", "leave (when it ended)")]
+                Binding("q", "leave", "leave (when it ended)"), Binding("question_mark", "help", "help")]
 
     def __init__(self, work, verbose: bool = False, about: str = ""):
         super().__init__()
@@ -120,7 +231,6 @@ class TigerApp(App):
         yield Static(id="header")
         yield VerticalScroll(id="log")
         yield Static(id="status")
-        yield Footer()
 
     def on_mount(self) -> None:
         log = self.query_one("#log", VerticalScroll)
@@ -204,25 +314,27 @@ class TigerApp(App):
         self.frame += 1
         status = self.query_one("#status", Static)
         self._header()
+        if self.stopping and not self.finished:
+            return
         if self.finished:
-            status.update(Text("ended: browse the blocks; on leaving (q) the record is printed in the terminal",
-                               style="dim"))
-            status.display = True
+            status.update(Text("ended: browse the work (click a line to open it); on leaving (q) the record is "
+                               "printed in the terminal", style="dim"))
             return
         spin = SPINNER[self.frame % len(SPINNER)]
-        for display in self.displays:
-            if display.open:
-                display.stack[-1][4].update(display.live(spin))
+        lines = [display.live(spin) for display in self.displays if display.open]
+        status.update(Text("\n").join(lines) if lines else Text(f"{spin} starting", style="dim"))
 
     def _header(self) -> None:
         header = self.query_one("#header", Static)
         name = Rich.name(self.root) if self.root is not None else ""
-        state = ("finished" if self.ended_ok and self.error is None else "ended") if self.finished else "working"
+        state = ("finished" if self.ended_ok and self.error is None else "ended") if self.finished else ""
+        streaming = sum(d.tokens for d in self.displays if d.kind)
         parts = [f"tiger {self.about}".strip(), name, state, _clock(time.monotonic() - self.start),
-                 _n(self.tally['turns'], "turn"), _n(self.tally['tokens'] + sum(d.tokens for d in self.displays if d.kind), "token"), _n(self.tally['calls'], "call")]
+                 _n(self.tally['turns'], "turn"), _n(self.tally['tokens'] + streaming, "token"),
+                 _n(self.tally['calls'], "call")]
         if self.passing:
             parts.append(self.passing)
-        header.update(Text(" · ".join(p for p in parts if p)))
+        header.update(Text(" · ".join(p for p in parts if p)) + Text("   ? help", style="dim"))
         header.set_class(self.finished and self.ended_ok and self.error is None, "ended")
         header.set_class(self.finished and not (self.ended_ok and self.error is None), "failed")
 
@@ -237,21 +349,22 @@ class TigerApp(App):
             return
         ctypes.pythonapi.PyThreadState_SetAsyncExc(ctypes.c_ulong(self.thread.ident),
                                                    ctypes.py_object(KeyboardInterrupt))
-        status = self.query_one("#status", Static)
-        status.update(Text("stopping (Ctrl-C again to leave at once)", style="yellow"))
-        status.display = True
+        self.query_one("#status", Static).update(Text("stopping (Ctrl-C again to leave at once)", style="yellow"))
 
     def action_leave(self) -> None:
         if self.finished:
             self.exit()
 
+    def action_help(self) -> None:
+        self.notify(HELP, title="tiger", timeout=8)
+
     def action_expand(self) -> None:
-        for block in self.query(Collapsible):
-            block.collapsed = False
+        for item in self.query(Item):
+            item.collapsed = False
 
     def action_collapse(self) -> None:
-        for block in self.query(Collapsible):
-            block.collapsed = True
+        for item in self.query(Item):
+            item.collapsed = True
 
     # ------------------------------------------------------------ the record, at the end
     def record(self, console: Console) -> None:
@@ -268,21 +381,21 @@ class TigerApp(App):
 
 
 class TextualDisplay(Display):
-    """A session's events on the screen. A session beside others (fork) has a display of its own, whose blocks go
-    into the parent's session block."""
+    """A session's events on the screen. A session beside others (fork) has a display of its own, whose work goes
+    under the call of the parent's session that started it."""
 
     def __init__(self, app: TigerApp, where, verbose: bool, parent: "TextualDisplay | None" = None):
         self.app, self.verbose, self.parent = app, verbose, parent
         self.base = where  # the container its sessions go into
-        self.stack: list[tuple[Vertical, Collapsible, object, float, Static]] = []  # (inside, block, node, start,
-        # live: at the end of the session's block, what it does now)
-        self.last_call: Collapsible | None = None
-        self.last_body: Static | None = None
+        self.stack: list[tuple[Vertical, Session, object, float]] = []  # (inside, block, node, start)
+        self.last_call: Item | None = None
+        self.call_line: Text | None = None
+        self.call_short: list = []  # what goes under the call's line before its result: an edit's change, ...
+        self.call_whole: list = []
         self.thinking: list[str] = []
         self.text: list[str] = []
         self.kind, self.tokens, self.seconds = "", 0, 0.0
         self.status, self.since = "starting", time.monotonic()
-        self.code = ""  # the program a write or edit sent, shown in its block
         self.lock = threading.Lock()  # the checks report from threads of their own
         self.tool = ""  # the call running
         self.total = 0  # the examples of the node, when the call started
@@ -316,36 +429,42 @@ class TextualDisplay(Display):
             now = time.monotonic()
             done, total = len(self.checked), self.total
             ok = sum(1 for o in self.checked if getattr(o, "ok", False))
-            shown = Text(f"  examples: {done}" + (f" of {total}" if total >= done + len(self.running) else "")
-                         + " checked")
+            shown = Text(f"{done}" + (f" of {total}" if total >= done + len(self.running) else "") + " checked")
             if done:
                 shown += Text(" · ") + Text(f"{ok} pass", style="green")
                 if done > ok:
                     shown += Text(" · ") + Text(f"{done - ok} not", style="red")
             if self.running:
-                slow = sorted(self.running.items(), key=lambda kv: kv[1])[:6]
+                slow = sorted(self.running.items(), key=lambda kv: kv[1])[:4]
                 shown += Text(" · running ") + Text(", ".join(f"{n} {now - t:.0f}s" for n, t in slow),
                                                     style="yellow")
                 if len(self.running) > len(slow):
                     shown += Text(f" and {len(self.running) - len(slow)} more")
             if self.profiling:
-                shown += Text(f"\n  {self.profiling}: timed out, its grounding is being profiled", style="yellow")
+                shown += Text(f" · {self.profiling} timed out: profiling its grounding", style="yellow")
             return shown
 
     def live(self, spin: str) -> Text:
-        """What the session does now: a status line, and the last lines the model thinks or writes."""
-        what = (f"{'thinking' if self.kind == 'thinking' else 'writing'} · {self.tokens:,} tokens · "
-                f"{self.seconds:.0f}s" if self.kind else f"{self.status} · {time.monotonic() - self.since:.0f}s")
-        shown = Text(f"{spin} {what}", style="bold")
-        if not self.kind and (checking := self.checking()) is not None:
-            shown += Text("\n") + checking
+        """What the session does now, in a line (with --verbose, the last lines the model thinks or writes too)."""
+        who = Rich.name(self.stack[-1][2]) if self.stack and (self.parent is not None or len(self.stack) > 1) else ""
+        head = Text(f"{spin} ", style="bold cyan") + (Text(f"{who}: ", style="bold") if who else Text(""))
+        if self.kind:
+            head += Text(f"{'thinking' if self.kind == 'thinking' else 'writing'}… ", style="bold") + Text(
+                f"({self.seconds:.0f}s · ↓ {_tokens(self.tokens)} tokens)", style="dim")
+        else:
+            head += Text(f"{self.status} ", style="bold") + Text(f"({time.monotonic() - self.since:.0f}s)",
+                                                                  style="dim")
+            if (checking := self.checking()) is not None:
+                head += Text(" · ") + checking
         text, thought = "".join(self.text).strip(), "".join(self.thinking).strip()
-        lines = LIVE_LINES * (3 if self.verbose else 1)
-        if text:
-            shown += Text("\n" + "\n".join(text.splitlines()[-lines:]))
-        elif thought:
-            shown += Text("\n" + "\n".join(thought.splitlines()[-lines:]), style="italic dim")
-        return shown
+        latest = text or thought
+        if not latest:
+            return head
+        if self.verbose:
+            return head + Text("\n" + "\n".join(latest.splitlines()[-LIVE_LINES:]),
+                               style="" if text else "italic dim")
+        last = next((line for line in reversed(latest.splitlines()) if line.strip()), "")
+        return head + Text("  " + _short(last, 90), style="italic dim")
 
     # ------------------------------------------------------------ on the screen's thread
     def _ui(self, function, *arguments) -> None:
@@ -361,8 +480,8 @@ class TextualDisplay(Display):
     def inside(self):
         return self.stack[-1][0] if self.stack else self.base
 
-    def _mount(self, widget) -> None:
-        _put(self.inside, widget)
+    def _mount(self, widget, where=None) -> None:
+        (where or self.inside).mount(widget)
         self.app.follow()
 
     # ------------------------------------------------------------ the events
@@ -371,14 +490,15 @@ class TextualDisplay(Display):
         how = {"": "session", "stopped": "session resumed", "chat ": "chat", "chat stopped": "chat resumed"}.get(
             went_on, "session")
         title = f"{how} on {Rich.name(node)}" + (" (the root)" if node.parent is None else "") + f"  {conversation}"
-        live = Static(classes="live")
-        inside = Vertical(live, classes="line")
-        block = Collapsible(inside, title=title, collapsed=False, classes="session")
+        block = Session(title)
+        if self.parent is not None or self.stack:  # a subproblem's: under the call that started it
+            block.add_class("nested")
         self.app.tally["sessions"] += 1
         if self.app.root is None:
             self.app.root = node
-        self._ui(self._mount, block)
-        self.stack.append((inside, block, node, time.monotonic(), live))
+        where = self.inside
+        self._ui(self._mount, block, where)
+        self.stack.append((block.body, block, node, time.monotonic()))
         self.status, self.since = "the first turn", time.monotonic()
 
     def turn(self, number, turns, context=0):
@@ -387,7 +507,7 @@ class TextualDisplay(Display):
         with self.lock:
             self.running, self.checked, self.profiling = {}, [], ""
         self.thinking, self.text, self.tokens, self.kind = [], [], 0, ""
-        self.status, self.since = f"turn {number} of {turns}, waiting for the model", time.monotonic()
+        self.status, self.since = f"turn {number} of {turns}: waiting for the model", time.monotonic()
 
     def stream(self, kind, delta, tokens, seconds):
         self._keep("stream", kind, delta, tokens, seconds)
@@ -399,13 +519,17 @@ class TextualDisplay(Display):
         self.app.tally["tokens"] += self.tokens
         thought = (message.get("thinking") or "".join(self.thinking)).strip()
         if thought:
-            self._ui(self._mount, Collapsible(Static(Text(thought, style="italic dim"), classes="line"),
-                                              title=f"✻ thought for {self.seconds:.0f}s, {self.tokens} tokens",
-                                              classes="thought"))
+            title = Text("✻ ", style="dim") + Text(f"thought for {self.seconds:.0f}s, {self.tokens} tokens",
+                                                     style="italic dim")
+            whole = _under(Text(thought, style="italic dim"))
+            self._ui(self._mount, Item(title, whole=whole, classes="thought"))
         text = (message.get("content") or "").strip()
         if text:
             self._ui(self._mount, Static(Text("● ", style="white") + Text(text), classes="line"))
         self.thinking, self.text, self.kind = [], [], ""
+
+    def _call_title(self, state: str) -> Text:
+        return Text.assemble(("● ", f"bold {STATE_COLOUR[state]}"), self.call_line)
 
     def call(self, name, arguments):
         self._keep("call", name, arguments)
@@ -417,48 +541,56 @@ class TextualDisplay(Display):
                 self.total = len(node.examples) if node is not None else 0
             except Exception:  # noqa: BLE001 - only for the count shown
                 self.total = 0
+        a = arguments or {}
         line = call_line(name, arguments)
-        self.code = ""
-        if name in ("write", "edit") and arguments:
-            self.code = str(arguments.get("program") or arguments.get("new_text") or "").rstrip()
-        body = Static(highlight.syntax(self.code, theme="ansi_dark") if self.code else Text("…", style="dim"),
-                      classes="line")
-        block = Collapsible(body, title=f"● {_short(line)}", collapsed=False, classes="working")
-        previous = self.last_call
-
-        def add():
-            if previous is not None:
-                previous.collapsed = True  # the latest stays open
-            self._mount(block)
-        self._ui(add)
-        self.last_call, self.last_body = block, body
+        rest = line[len(name):].strip()
+        self.call_line = Text.assemble((name, "bold"), f"({_short(rest, TITLE_CHARS - len(name))})" if rest else "")
+        self.call_short, self.call_whole = [], []
+        if name == "edit" and ("old_text" in a or "new_text" in a):
+            change = diff_lines(str(a.get("old_text", "")), str(a.get("new_text", "")))
+            self.call_short = change[:DIFF_LINES] + ([_more(len(change) - DIFF_LINES)] if len(change) > DIFF_LINES
+                                                     else [])
+            self.call_whole = change
+        elif name == "write" and a.get("program"):
+            code = str(a["program"]).rstrip()
+            lines = code.splitlines()
+            self.call_short = [highlight.syntax("\n".join(lines[:PREVIEW]), theme="ansi_dark")] + (
+                [_more(len(lines) - PREVIEW)] if len(lines) > PREVIEW else [])
+            self.call_whole = [highlight.syntax(code, theme="ansi_dark")]
+        block = Item(self._call_title("working"), short=_under(*self.call_short) if self.call_short else None,
+                     opened=False, classes="call")
+        self._ui(self._mount, block)
+        self.last_call = block
         self.status, self.since = f"{name}…", time.monotonic()
 
     def result(self, name, text):
         self._keep("result", name, text)
-        block, body = self.last_call, self.last_body
-        if block is None or body is None:
+        block = self.last_call
+        if block is None:
             return
         content, reminders = _split_reminders(text)
         lines = [line for line in content.strip().splitlines() if line.strip()]
         first = lines[0] if lines else "(nothing)"
-        shown = Text("\n").join(Text(line, style=_style(line)) for line in lines)
-        for r in reminders:
-            shown += Text("\n⚑ " + r.strip(), style="yellow")
-        parts = ([highlight.syntax(self.code, theme="ansi_dark"), Text("")] if self.code else []) + [shown]
-        title = f"{block.title} · {_short(first, 70)}" + (" ⚑" if reminders else "")
+        said = Text.assemble(("⎿ ", "dim"), (_short(first, 140), _style(first)))
+        if len(lines) > 1:
+            said.append(f"  (+{len(lines) - 1} line{'s' if len(lines) != 2 else ''})", style="dim")
+        if reminders:
+            said.append(f"  ⚑ {len(reminders)} reminder{'s' if len(reminders) != 1 else ''}", style="yellow")
+        short = [said] + ([_after(*self.call_short)] if self.call_short else [])
+        every = Text("\n").join(Text(line, style=_style(line)) for line in lines)
+        whole = [Text.assemble(("⎿ ", "dim"), every)] + [_after(Text("⚑ " + r.strip(), style="yellow"))
+                                                        for r in reminders] + (
+            [_after(*self.call_whole)] if self.call_whole else [])
         klass = _klass(first)
+        if reminders and klass == "plain":
+            klass = "warned"
         if self.parent is None and len(self.stack) == 1 and (m := PASSING.search(content)):
             self.app.passing = (f"{m[1]}/{m[2]} examples pass" if m[1] else f"{m[3]}/{m[3]} examples pass")
+        title = self._call_title(klass)
 
         def show():
-            body.update(Group(*parts))
-            block.title = title
-            block.remove_class("working")
-            block.add_class(klass)
-            if reminders and klass == "plain":
-                block.add_class("warned")
-            if name in AGENT_TOOLS:
+            block.set(title, _under(*short), _under(*whole))
+            if name in AGENT_TOOLS:  # a decision of the model's (decompose, ask, done): seen whole
                 block.collapsed = False
         self._ui(show)
 
@@ -471,21 +603,20 @@ class TextualDisplay(Display):
         self._keep("end", report)
         if not self.stack:
             return
-        _, block, node, start, live = self.stack.pop()
+        _, block, node, start = self.stack.pop()
         ended = report.ended or "ended"
         said = (f" · {ended} after {report.turns} turns, {(time.monotonic() - start) / 60:.1f} min"
                 + (f": {_short(report.reason, 80)}" if report.reason else ""))
 
         def close():
-            live.remove()
-            block.title = block.title + said
-            if self.stack or self.parent is not None:  # a session inside another: folded once it ended
-                block.collapsed = True
+            block.ended = said
+            block.collapsed = bool(self.stack or self.parent is not None)  # a session inside another: folded
+            block.show_title()
         self._ui(close)
-        self.last_call = self.last_body = None
+        self.last_call = None
 
     def forked(self) -> "TextualDisplay":
-        """The display of a session beside others (display.fork): its blocks go into this session's block."""
+        """The display of a session beside others (display.fork): its work goes under this session's work."""
         return TextualDisplay(self.app, self.inside, self.verbose, parent=self)
 
     # ------------------------------------------------------------ the human, at the terminal
@@ -498,15 +629,6 @@ class TextualDisplay(Display):
         if getattr(self, "_suspended", None) is not None:
             self._ui(self._suspended.__exit__, None, None, None)
             self._suspended = None
-
-
-def _put(container, widget) -> None:
-    """A block into a session's container: before its live area, which stays last."""
-    live = next((child for child in container.children if child.has_class("live")), None)
-    if live is not None:
-        container.mount(widget, before=live)
-    else:
-        container.mount(widget)
 
 
 def _all_children(report) -> list:
