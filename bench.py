@@ -160,6 +160,8 @@ def prepare_folder(problem: dict, path: Path) -> Folder:
             (path / ".checker").write_text(str(Path(problem["folder"]).resolve()), encoding="utf-8")
         elif expected:
             (path / "instances" / f"{file.stem}.expected").write_text(expected, encoding="utf-8")
+    if criterion_of(problem) == "official":  # one answer set, the official solution: the run checks that it is the only one
+        (path / ".unique").write_text("", encoding="utf-8")
     return Folder(path)
 
 

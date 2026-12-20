@@ -413,7 +413,7 @@ Why: in the runs of 2026-12-07 and 2026-12-08, the answer that should hold the c
 
 1. It saves the code as the next encoding, with its strategy and the templates it applies.
 2. It expands the templates and runs the encoding on every instance of the folder: 30 s of grounding and 120 s of solving. A program that optimizes enumerates its optimal answer sets; any other enumerates up to 3.
-3. It compares each answer with the expected output: `UNSAT`, the expected atoms projected on the output predicates, or the contest's checker on the first answer set.
+3. It compares each answer with the expected output: `UNSAT`, the expected atoms projected on the output predicates, or the contest's checker on the first answer set. On a problem scored on its official solution (one solution per instance; the benchmark marks its folder `.unique`), the expected output must also be the only answer set on the output predicates: the run asks clingo for two, projected on them, as the score does, and an encoding with another one is wrong, with the atoms it has more and less ("the instance has one solution, but the program has more than one answer set on the output: ...: a condition of the problem is missing or too weak"). Why (2026-12-19): on area_fifty_won (v6, a never-seen problem) the first encoding had the official solution among other answer sets; the run found it right on both seen instances and the score 0/5.
 4. It counts the ground rules by origin (§7), ties the counts of the encoding's own rules to those rules (below), and saves the run.
 
 The report the agent reads later is the same text the run prints:

@@ -40,9 +40,11 @@ def is_unsat(expected: str) -> bool:
     return expected.strip().upper().rstrip(".") in ("UNSAT", "UNSATISFIABLE", "NO SOLUTION")
 
 
-def example_errors(code: str, expected: str, output: list[str], result: dict, report: dict, optimize: bool) -> list[str]:
+def example_errors(code: str, expected: str, output: list[str], result: dict, report: dict, optimize: bool,
+                   unique: bool = False) -> list[str]:
     """Errors of a run on the example against the expected output (UNSAT, or atoms, or a judge of the answer sets);
-    sets report["match"]."""
+    sets report["match"]. unique: the instance has one solution, so the expected output must be the only answer set
+    on the output predicates."""
     if callable(expected):
         return judged(expected, result, report)
     if is_unsat(expected):
@@ -51,8 +53,29 @@ def example_errors(code: str, expected: str, output: list[str], result: dict, re
     if result["status"] != "SAT":
         return [f"the program is {result['status']}, it must have an answer set"]
     if constraints := expected_constraints(output, expected):
-        return expected_errors(code + "\n" + constraints, expected, result, report, optimize)
+        errors = expected_errors(code + "\n" + constraints, expected, result, report, optimize)
+        return errors or (other_answer(code, expected, output, report) if unique and report["match"] else [])
     return []
+
+
+def other_answer(code: str, expected: str, output: list[str], report: dict) -> list[str]:
+    """Errors when the program has an answer set other than the expected output on the output predicates, as the
+    benchmark scores a problem with one solution (two answer sets asked, projected on the output); sets report["match"].
+    Since 2026-12-19: before, an encoding with the expected output among other answer sets was right on the seen
+    instances and wrong on every scored one (area_fifty_won, v6)."""
+    names = {o.split("/")[0] for o in output}
+    found = run_limited(code + "".join(f"\n#show {o}." for o in output), models=2, timeout=SOLVE_EXAMPLE,
+                        ground_limit=EXAMPLE_GROUND, project=True)
+    answers = {frozenset(a for a in answer if a.split("(")[0] in names) for answer in found["answers"]}
+    wanted = frozenset(a for a in _ATOM.findall(re.sub(r"\s+", "", expected)) if a.split("(")[0] in names)
+    others = [a for a in answers if a != wanted]
+    if found["status"] == "UNKNOWN" or not others:
+        return []
+    report["match"] = False
+    extra, missing = sorted(others[0] - wanted), sorted(wanted - others[0])
+    return [f"the instance has one solution, but the program has more than one answer set on the output: the expected "
+            f"output and another one, which has {' '.join(extra[:12]) or 'nothing more'} and lacks "
+            f"{' '.join(missing[:12]) or 'nothing'}: a condition of the problem is missing or too weak"]
 
 
 def judged(judge, result: dict, report: dict) -> list[str]:
