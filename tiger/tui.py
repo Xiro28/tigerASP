@@ -27,6 +27,7 @@ from rich.text import Text
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Vertical, VerticalScroll
+from textual.css.query import NoMatches
 from textual.widgets import Static
 
 from tiger import highlight
@@ -38,11 +39,16 @@ LIVE_LINES = 12  # the last lines the model thinks or writes, in its block while
 # --verbose)
 PREVIEW = 4  # lines of a program written, shown under its call before it is opened
 DIFF_LINES = 10  # lines of an edit's change, shown under its call before it is opened
+STEP = re.compile(r"\bStep (\d+) of (\d+): ([^.\n]+)")  # in a result: the step of the plan written now
+ALL_STEPS = re.compile(r"\bAll (\d+) steps are written")
 PASSING = re.compile(r"\b(?:(\d+) of (\d+)|All (\d+)) examples pass")  # in a result: how the draft does
 OUTCOME_COLOUR = {"done": "green", "ask": "yellow", "waiting": "yellow"}  # any other end: red
 TITLE_CHARS = 110  # of a call's line
+CHARS_PER_TOKEN = 3.5  # of the tool results sent: to guess how many new tokens the model reads
+READ_SPEEDS = 8  # the latest turns whose reading speed (new tokens / seconds to the first token) is kept
 STATE_COLOUR = {"working": "cyan", "good": "green", "bad": "red", "warned": "yellow", "plain": "white"}
-HELP = ("click a call, a thought or a session to open or fold it · drag to select, ctrl+c to copy · e open all · "
+HELP = ("click a call, a thought or a session to open or fold it · drag to select, ctrl+c to copy · "
+        "ctrl+end the bottom (scrolled up, the screen stays there) · e open all · "
         "c fold all · ctrl+c stop (nothing selected) · q leave (when it ended) · ? this help")
 
 
@@ -109,13 +115,13 @@ def _after(*parts) -> Padding:
     return Padding(Group(*parts), (0, 0, 0, 2))
 
 
-RENDER_WIDTH = 240  # the width a block's content is laid out at, as text: lines longer than the screen wrap
+RENDER_WIDTH = 100  # the width a block is laid out at before it is on the screen (then: its own, on each resize)
 
 
-def as_text(renderable) -> Text:
-    """A renderable (code, a diff, padding) as one Text with its colours: Textual selects text only (a drag of the
-    mouse, then ctrl+c to copy)."""
-    console = Console(width=RENDER_WIDTH, color_system="truecolor", file=io.StringIO(), legacy_windows=False)
+def as_text(renderable, width: int = RENDER_WIDTH) -> Text:
+    """A renderable (code, a diff, padding) as one Text with its colours, laid out at width (so that a long line
+    wraps under its own indent): Textual selects text only (a drag of the mouse, then ctrl+c to copy)."""
+    console = Console(width=max(width, 20), color_system="truecolor", file=io.StringIO(), legacy_windows=False)
     shown = Text()
     for line in console.render_lines(renderable, console.options, pad=False):
         row = Text()
@@ -139,7 +145,10 @@ class Item(Static):
 
     def content(self) -> Text:
         shown = self.whole if self.opened and self.whole is not None else self.short
-        return as_text(Group(self.title, shown)) if shown is not None else self.title
+        return as_text(Group(self.title, shown) if shown is not None else self.title, _width(self))
+
+    def on_resize(self) -> None:
+        self.refresh_content()
 
     def refresh_content(self) -> None:
         self.update(self.content())
@@ -168,6 +177,39 @@ class Item(Static):
         if self.screen.selections:  # the end of a drag that selected text: not a click to open
             return
         self.collapsed = not self.collapsed
+
+
+def _width(widget) -> int:
+    """The columns a widget's content has: its own once laid out, else the default."""
+    try:
+        return widget.content_region.width or RENDER_WIDTH
+    except Exception:  # noqa: BLE001 - not on a screen yet (built in the session's thread)
+        return RENDER_WIDTH
+
+
+class Para(Static):
+    """A line of text after a mark (● what the model says, ◦ a note): wrapped under its own start."""
+
+    def __init__(self, mark: Text, text: Text, classes: str = "line"):
+        self.mark, self.text = mark, text
+        super().__init__(self.content(), classes=classes)
+
+    def content(self) -> Text:
+        grid = Table.grid()
+        grid.add_column(width=len(self.mark.plain), no_wrap=True)
+        grid.add_column(ratio=1)
+        grid.add_row(self.mark, self.text)
+        return as_text(grid, _width(self))
+
+    def on_resize(self) -> None:
+        self.update(self.content())
+
+
+class JumpLine(Static):
+    """The line above the bar while the user reads above: a click jumps to the bottom."""
+
+    def on_click(self) -> None:
+        self.app.action_bottom()
 
 
 class SessionTitle(Static):
@@ -212,13 +254,15 @@ class TigerApp(App):
     TITLE = "tiger"
 
     CSS = """
-    #header { dock: top; height: 1; background: $primary; color: $text; text-style: bold; padding: 0 1; }
+    #header { dock: bottom; height: 1; background: $primary; color: $text; text-style: bold; padding: 0 1; }
     #header.ended { background: $success; }
     #header.failed { background: $error; }
     #log { height: 1fr; padding: 0 1; }
     #summary { height: auto; border: round $success; padding: 0 1; margin: 1 0 0 0; }
     #summary.failed { border: round $error; }
-    #status { dock: bottom; height: auto; max-height: 50%; padding: 0 1; border-top: solid $panel-lighten-2; }
+    #jump { dock: bottom; height: 1; width: auto; display: none; background: $warning; color: $background;
+            text-style: bold; padding: 0 2; margin: 0 0 0 2; }
+    #jump.shown { display: block; }
     .session { height: auto; }
     .session-title { height: auto; }
     .session-body { height: auto; padding: 0 0 0 2; }
@@ -228,7 +272,8 @@ class TigerApp(App):
     """
     BINDINGS = [Binding("ctrl+c", "stop", "stop the session", priority=True),
                 Binding("e", "expand", "open all"), Binding("c", "collapse", "fold all"),
-                Binding("q", "leave", "leave (when it ended)"), Binding("question_mark", "help", "help")]
+                Binding("q", "leave", "leave (when it ended)"), Binding("question_mark", "help", "help"),
+                Binding("ctrl+end", "bottom", "jump to the bottom"), Binding("end", "bottom", "jump to the bottom")]
 
     def __init__(self, work, verbose: bool = False, about: str = ""):
         super().__init__()
@@ -249,15 +294,19 @@ class TigerApp(App):
         self.displays: list["TextualDisplay"] = []  # every display, the main one first: their status lines
         self.events: list[tuple[int, str, tuple]] = []  # (display, event, arguments), for the record at the end
         self.frame = 0
+        self.following = True  # the log scrolls to each new block: until the user scrolls up
+        self.unseen = 0  # the new blocks since the user scrolled up
+        self.step = ""  # the step of the plan the root's session writes now
 
     def compose(self) -> ComposeResult:
-        yield Static(id="header")
+        yield Static(id="header")  # the bar at the bottom: the stats; at its right, the step and what runs
+        yield JumpLine(id="jump")  # above it, when the user scrolled up: the new blocks below
         yield VerticalScroll(id="log")
-        yield Static(id="status")
 
     def on_mount(self) -> None:
         log = self.query_one("#log", VerticalScroll)
         main = TextualDisplay(self, log, self.verbose)
+        self.watch(log, "scroll_y", self._scrolled, init=False)
         self.thread = threading.Thread(target=self._run, args=(main,), daemon=True)
         self.thread.start()
         self.set_interval(0.2, self._tick)
@@ -289,11 +338,43 @@ class TigerApp(App):
             self.follow(always=True)
         self._tick()
 
-    def follow(self, always: bool = False) -> None:
-        """The log scrolled to its end once the new block is laid out, unless the user scrolled up to read."""
+    def follow(self, always: bool = False, new: bool = False) -> None:
+        """The log scrolled to its end once the new block (new) or the growing one is laid out, while the user
+        follows it; scrolled up to read, it stays there, and the line above the bar counts the new blocks."""
+        if always:
+            self.following = True
+        if not self.following:
+            if new:
+                self.unseen += 1
+                self._jump_line()
+            return
         log = self.query_one("#log", VerticalScroll)
-        if always or log.scroll_y >= log.max_scroll_y - 2:
-            self.call_after_refresh(log.scroll_end, animate=False)
+
+        def scroll() -> None:
+            if self.following:  # asked before the user scrolled up: not now
+                log.scroll_end(animate=False)
+        self.call_after_refresh(scroll)
+
+    def _scrolled(self, y: float) -> None:
+        """The log scrolled (by the user, or to its end by follow): at its end, it follows the new blocks again."""
+        log = self.query_one("#log", VerticalScroll)
+        at_end = y >= log.max_scroll_y - 1
+        if at_end != self.following:
+            self.following = at_end
+            if at_end:
+                self.unseen = 0
+            self._jump_line()
+
+    def _jump_line(self) -> None:
+        jump = self.query_one("#jump", JumpLine)
+        jump.set_class(not self.following, "shown")
+        what = (f"↓ {self.unseen} new below" if self.unseen else "↓ more below") + " · jump to the bottom (ctrl+end)"
+        jump.update(Text(what))
+
+    def action_bottom(self) -> None:
+        self.unseen = 0
+        self.follow(always=True)
+        self._jump_line()
 
     def _summary(self, report) -> Table | None:
         """The stats of the work at its end: how it ended, the examples, time, turns, tokens, calls."""
@@ -334,32 +415,47 @@ class TigerApp(App):
         return table
 
     def _tick(self) -> None:
-        self.frame += 1
-        status = self.query_one("#status", Static)
-        self._header()
-        if self.stopping and not self.finished:
-            return
-        if self.finished:
-            status.update(Text("ended: browse the work (click a line to open it); on leaving (q) the record is "
-                               "printed in the terminal", style="dim"))
-            return
-        spin = SPINNER[self.frame % len(SPINNER)]
-        for display in self.displays:
-            display.show_streaming()
-        lines = [display.live(spin) for display in self.displays if display.open]
-        status.update(Text("\n").join(lines) if lines else Text(f"{spin} starting", style="dim"))
+        try:
+            self._tick_now()
+        except NoMatches:  # the screen is closing: its widgets are gone
+            pass
 
-    def _header(self) -> None:
+    def _tick_now(self) -> None:
+        self.frame += 1
+        spin = SPINNER[self.frame % len(SPINNER)]
+        if not self.finished and not self.stopping:
+            for display in self.displays:
+                display.show_streaming(spin)
+                display.show_running(spin)
+        main = self.displays[0] if self.displays else None
+        if self.finished:
+            doing = "q leaves and prints the record"
+        elif self.stopping:
+            doing = "stopping: ctrl+c again to leave at once"
+        else:
+            doing = main.action() if main is not None and main.open else "starting"
+            beside = sum(1 for d in self.displays[1:] if d.open)
+            if beside:
+                doing += f" · {_n(beside, 'subproblem')} beside"
+        self._header(doing)
+
+    def _header(self, doing: str = "") -> None:
+        """The bar at the bottom: the stats; at its right, the step of the plan and what the session does now
+        (the log shows how)."""
         header = self.query_one("#header", Static)
         name = Rich.name(self.root) if self.root is not None else ""
-        state = ("finished" if self.ended_ok and self.error is None else "ended") if self.finished else "working"
+        state = ("finished" if self.ended_ok and self.error is None else "ended") if self.finished else ""
         streaming = sum(d.tokens for d in self.displays if d.kind)
-        parts = [f"tiger {self.about}".strip(), name, state, _clock(time.monotonic() - self.start),
-                 _n(self.tally['turns'], "turn"), _n(self.tally['tokens'] + streaming, "token"),
-                 _n(self.tally['calls'], "call")]
-        if self.passing:
-            parts.append(self.passing)
-        header.update(Text(" · ".join(p for p in parts if p)) + Text("   ? help", style="not bold"))
+        stats = [state, self.passing, _clock(time.monotonic() - self.start), _n(self.tally['turns'], "turn"),
+                 _n(self.tally['tokens'] + streaming, "token"), _n(self.tally['calls'], "call"), name,
+                 f"tiger {self.about}".strip()]  # the most telling first: the end is cut on a narrow screen
+        right = " · ".join(x for x in (self.step, doing) if x) + "   ? help"
+        bar = Table.grid(expand=True, padding=(0, 0, 0, 3))
+        bar.add_column(ratio=1, no_wrap=True, overflow="ellipsis")
+        bar.add_column(justify="right", no_wrap=True)
+        bar.add_row(Text(" · ".join(p for p in stats if p)), Text(right, style="not bold"))
+        self.bar_text = " · ".join(p for p in stats if p) + "  " + right  # for tests and the record
+        header.update(bar)
         header.set_class(self.finished and self.ended_ok and self.error is None, "ended")
         header.set_class(self.finished and not (self.ended_ok and self.error is None), "failed")
 
@@ -379,7 +475,7 @@ class TigerApp(App):
             return
         ctypes.pythonapi.PyThreadState_SetAsyncExc(ctypes.c_ulong(self.thread.ident),
                                                    ctypes.py_object(KeyboardInterrupt))
-        self.query_one("#status", Static).update(Text("stopping (Ctrl-C again to leave at once)", style="yellow"))
+        self._tick()
 
     def action_leave(self) -> None:
         if self.finished:
@@ -430,7 +526,13 @@ class TextualDisplay(Display):
         self.context = 0  # the tokens of the conversation the model reads this turn (as of the last answer)
         self.first_token: float | None = None  # how long the last turn waited for its first token
         self.after = ""  # what the model was sent last: the call and the first line of its result
+        self.previous_context: int | None = None  # the context at the last turn's start (the server has it read)
+        self.answer_tokens = 0  # the tokens of the last answer
+        self.sent_chars = 0  # of the tool results since the last answer: what the model reads anew this turn
+        self.new_tokens = 0  # the guess of them, at this turn's start
+        self.speeds: list[float] = []  # new tokens read per second, in the latest turns
         self.streaming: Item | None = None  # the block of what the model thinks or writes now, open while it does
+        self.running_call = False  # the last call has no result yet: its line is animated
         self.lock = threading.Lock()  # the checks report from threads of their own
         self.tool = ""  # the call running
         self.total = 0  # the examples of the node, when the call started
@@ -479,21 +581,13 @@ class TextualDisplay(Display):
                 shown += Text(f" · {self.profiling} timed out: profiling its grounding", style="yellow")
             return shown
 
-    def live(self, spin: str) -> Text:
-        """What the session does now, in a line (with --verbose, the last lines the model thinks or writes too)."""
-        who = Rich.name(self.stack[-1][2]) if self.stack and (self.parent is not None or len(self.stack) > 1) else ""
-        head = Text(f"{spin} ", style="bold cyan") + (Text(f"{who}: ", style="bold") if who else Text(""))
-        if self.kind:
-            head += Text(f"{'thinking' if self.kind == 'thinking' else 'writing'}… ", style="bold") + Text(
-                f"({self.seconds:.0f}s · ↓ {_tokens(self.tokens)} tokens)", style="dim")
-        elif self.waiting:
-            head += self.wait_line()
-        else:
-            head += Text(f"{self.status} ", style="bold") + Text(f"({time.monotonic() - self.since:.0f}s)",
-                                                                  style="dim")
-            if (checking := self.checking()) is not None:
-                head += Text(" · ") + checking
-        return head  # what it thinks or writes: in its block, above
+    def expected_wait(self) -> float | None:
+        """The seconds the server should take before the first token: the new tokens it reads (the tool results
+        since the last answer: the rest it has read already) at the speed of the latest turns; None before any."""
+        if not self.speeds or not self.new_tokens:
+            return None
+        speed = sorted(self.speeds)[len(self.speeds) // 2]
+        return max(1.0, self.new_tokens / speed)
 
     def wait_line(self) -> Text:
         """A turn asked and no token yet: the server reads the conversation (the longer it is, the longer before
@@ -501,11 +595,19 @@ class TextualDisplay(Display):
         waited = time.monotonic() - self.since
         shown = Text(f"{self.status}: ", style="bold")
         reading = f"reading ~{_tokens(self.context)} tokens" if self.context else "reading the prompt"
-        shown += Text(reading + " ", style="bold") + Text(f"({waited:.0f}s", style="dim")
-        if self.first_token is not None:
-            shown += Text(f"; last turn: first token after {self.first_token:.0f}s", style="dim")
-        shown += Text(")", style="dim")
-        if self.first_token is not None and waited > max(30.0, 3 * self.first_token):
+        shown += Text(reading + " ", style="bold")
+        expected = self.expected_wait()
+        if expected is not None:
+            shown += Text(f"({waited:.0f}s of ~{expected:.0f}s: ~{_tokens(self.new_tokens)} new tokens)", style="dim")
+        else:
+            shown += Text(f"({waited:.0f}s", style="dim")
+            if self.first_token is not None:
+                shown += Text(f"; last turn: first token after {self.first_token:.0f}s", style="dim")
+            shown += Text(")", style="dim")
+        expected = self.expected_wait()
+        if expected is not None and waited > max(20.0, 3 * expected):
+            shown += Text(" · slower than expected: a busy server, or the conversation read again?", style="yellow")
+        elif expected is None and self.first_token is not None and waited > max(30.0, 3 * self.first_token):
             shown += Text(" · slower than before: a busy server?", style="yellow")
         if self.after:
             shown += Text(f" · after {_short(self.after, 50)}", style="dim")
@@ -527,7 +629,7 @@ class TextualDisplay(Display):
 
     def _mount(self, widget, where=None) -> None:
         (where or self.inside).mount(widget)
-        self.app.follow()
+        self.app.follow(new=True)
 
     # ------------------------------------------------------------ the events
     def session(self, node, level, conversation, went_on=""):
@@ -553,7 +655,17 @@ class TextualDisplay(Display):
             self.running, self.checked, self.profiling = {}, [], ""
         self.thinking, self.text, self.tokens, self.kind = [], [], 0, ""
         self.status, self.since = f"turn {number} of {turns}", time.monotonic()
-        self.waiting, self.context = True, context
+        if self.previous_context is not None and self.first_token and context:  # the last turn: how fast it read
+            read = context - self.answer_tokens - self.previous_context  # its prompt, less what the server had
+            if read > 50 and self.first_token > 0.2:
+                self.speeds = (self.speeds + [read / self.first_token])[-READ_SPEEDS:]
+        self.previous_context = context or None
+        self.new_tokens, self.sent_chars = int(self.sent_chars / CHARS_PER_TOKEN), 0
+        self.waiting, self.context, self.turn_line = True, context, f"turn {number}/{turns}"
+        if self.streaming is None:  # the block of the answer: the wait first, then what the model thinks
+            self.streaming = Item(Text(f"{SPINNER[0]} {self.status}", style="cyan"), opened=False,
+                                  classes="thought streaming")
+            self._ui(self._mount, self.streaming)
 
     def stream(self, kind, delta, tokens, seconds):
         self._keep("stream", kind, delta, tokens, seconds)
@@ -565,21 +677,55 @@ class TextualDisplay(Display):
         (self.thinking if kind == "thinking" else self.text).append(delta)
         self.tokens, self.seconds, self.kind = tokens, seconds, kind
         if self.streaming is None:
-            self.streaming = Item(self.streaming_title(), whole=None, opened=True, classes="thought streaming")
+            self.streaming = Item(self.streaming_title(), whole=None, opened=False, classes="thought streaming")
             self._ui(self._mount, self.streaming)
+
+    def action(self) -> str:
+        """What the session does now, in a few words, for the bar."""
+        turn = getattr(self, "turn_line", "")
+        if self.running_call:
+            doing = self.tool
+        elif self.kind:
+            doing = "thinking" if self.kind == "thinking" else "writing"
+        elif self.waiting:
+            doing = "waiting for the model"
+        else:
+            doing = self.status
+        return " · ".join(x for x in (turn, doing) if x)
 
     def streaming_title(self) -> Text:
         doing = "thinking" if self.kind == "thinking" else "writing"
         return Text.assemble(("✻ ", "cyan"), (f"{doing}… ", "italic"),
                              (f"({self.seconds:.0f}s · ↓ {_tokens(self.tokens)} tokens)", "dim"))
 
-    def show_streaming(self) -> None:
-        """The block of what the model thinks or writes now: its last lines (on the screen's timer)."""
+    def show_running(self, spin: str) -> None:
+        """The line of the call running, animated (on the screen's timer): a spinner for its bullet, its time, and
+        under it what it does now (the examples it checks)."""
+        block = self.last_call
+        if not self.running_call or block is None or self.call_line is None:
+            return
+        title = Text.assemble((f"{spin} ", "bold cyan"), self.call_line,
+                              (f"  {time.monotonic() - self.since:.0f}s", "dim"))
+        under = list(self.call_short)
+        if (checking := self.checking()) is not None:
+            under.append(Text.assemble(("⎿ ", "dim"), checking))
+        block.set(title, short=_under(*under) if under else None)
+
+    def show_streaming(self, spin: str = SPINNER[0]) -> None:
+        """The block of the answer coming (on the screen's timer): what the turn waits for, then the last lines of
+        what the model thinks or writes (opened: all of it so far)."""
         block = self.streaming
-        if block is None or not self.kind:
+        if block is None:
+            return
+        if not self.kind:
+            what = self.wait_line() if self.waiting else Text.assemble(
+                (f"{self.status} ", "bold"), (f"({time.monotonic() - self.since:.0f}s)", "dim"))
+            block.set(Text.assemble((f"{spin} ", "cyan"), what))
             return
         text, thought = "".join(self.text).strip(), "".join(self.thinking).strip()
         lines = LIVE_LINES * (3 if self.verbose else 1)
+        every = [Text(thought, style="italic dim")] if thought else []
+        every += [Text(text)] if text else []
         parts = []
         if thought:
             kept = thought.splitlines()
@@ -587,11 +733,14 @@ class TextualDisplay(Display):
                               + "\n".join(kept[-(lines if not text else 3):]), style="italic dim"))
         if text:
             parts.append(Text("\n".join(text.splitlines()[-lines:])))
-        block.set(self.streaming_title(), short=_under(*parts) if parts else None)
+        block.set(Text.assemble((f"{spin} ", "cyan"), self.streaming_title()[2:]),
+                  short=_under(*parts) if parts else None, whole=_under(*every) if every else None)
         self.app.follow()
 
     def answer(self, message):
         self._keep("answer", message)
+        self.answer_tokens, self.sent_chars = self.tokens, 0
+        self.waiting = False  # an answer that did not stream (or no token of it did) ends the wait too
         self.app.tally["tokens"] += self.tokens
         thought = (message.get("thinking") or "".join(self.thinking)).strip()
         block, self.streaming = self.streaming, None
@@ -612,7 +761,7 @@ class TextualDisplay(Display):
             self._ui(block.remove)
         text = (message.get("content") or "").strip()
         if text:
-            self._ui(self._mount, Static(Text("● ", style="white") + Text(text), classes="line"))
+            self._ui(self._mount, Para(Text("● ", style="white"), Text(text)))
         self.thinking, self.text, self.kind = [], [], ""
 
     def _call_title(self, state: str) -> Text:
@@ -649,9 +798,12 @@ class TextualDisplay(Display):
         self._ui(self._mount, block)
         self.last_call = block
         self.status, self.since = f"{name}…", time.monotonic()
+        self.running_call, self.waiting = True, False
 
     def result(self, name, text):
         self._keep("result", name, text)
+        self.running_call = False  # before its line is set: the timer no longer animates it
+        self.sent_chars += len(text)
         block = self.last_call
         if block is None:
             return
@@ -672,6 +824,11 @@ class TextualDisplay(Display):
         klass = _klass(first)
         if reminders and klass == "plain":
             klass = "warned"
+        if self.parent is None and len(self.stack) == 1:  # the root's plan: the step it writes now
+            if m := STEP.search(content):
+                self.app.step = f"step {m[1]}/{m[2]}: {_short(m[3], 40)}"
+            elif m := ALL_STEPS.search(content):
+                self.app.step = f"all {m[1]} steps written"
         if self.parent is None and len(self.stack) == 1 and (m := PASSING.search(content)):
             self.app.passing = (f"{m[1]}/{m[2]} examples pass" if m[1] else f"{m[3]}/{m[3]} examples pass")
         title = self._call_title(klass)
@@ -684,7 +841,7 @@ class TextualDisplay(Display):
 
     def note(self, text):
         self._keep("note", text)
-        self._ui(self._mount, Static(Text(f"◦ {text}", style="dim"), classes="line"))
+        self._ui(self._mount, Para(Text("◦ ", style="dim"), Text(text, style="dim")))
         self.status, self.since = text, time.monotonic()
 
     def end(self, report):

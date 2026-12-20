@@ -11,6 +11,19 @@ from rich.console import Console
 from tiger import display as displays
 from tiger.tui import Item, Session, TigerApp, diff_lines
 
+def bottom(app) -> str:
+    """What the bar at the bottom shows, and the blocks of the answers coming (the wait, the thinking)."""
+    return getattr(app, "bar_text", "") + "\n" + " ".join(i.plain() for i in app.query(".streaming").results(Item))
+
+
+async def until(pilot, event, seconds: float = 5.0) -> None:
+    """Wait for the session's thread without blocking the screen's loop (which the thread waits on)."""
+    for _ in range(int(seconds / 0.02)):
+        if event.is_set():
+            return
+        await pilot.pause(0.02)
+
+
 ROOT = SimpleNamespace(parent=None, template_name="root", path=Path("/x/puzzle"))
 PART = SimpleNamespace(parent=ROOT, template_name="@tiger/part", path=Path("/x/puzzle/sub/part"))
 
@@ -105,7 +118,7 @@ def test_the_screen_ends_with_the_stats():
                 if app.finished:
                     break
             await pilot.pause(0.1)
-            header = str(app.query_one("#header").render())
+            header = app.bar_text
             summary = app.query_one("#summary")
         return app, header, summary
 
@@ -134,20 +147,19 @@ def test_each_session_shows_what_it_does_now_at_its_end():
         app = TigerApp(work)
         async with app.run_test() as pilot:
             await pilot.pause(0.6)
-            during = str(app.query_one("#status").render()) + " ".join(
-                i.plain() for i in app.query(".streaming").results(Item))
+            during = bottom(app)
             gate.set()
             for _ in range(60):
                 await pilot.pause(0.05)
                 if app.finished:
                     break
             await pilot.pause(0.3)
-            after = str(app.query_one("#status").render())
+            after = bottom(app)
         return during, after
 
     during, after = asyncio.run(look())
     assert "the part first" in during and "the root waits" in during  # each streams in its block
-    assert "part: thinking" in during and "ended" in after
+    assert "1 subproblem beside" in during and "q leaves" in after
 
 
 def test_a_call_shows_the_examples_it_checks():
@@ -168,13 +180,13 @@ def test_a_call_shows_the_examples_it_checks():
         app = TigerApp(work)
         async with app.run_test() as pilot:
             await pilot.pause(0.6)
-            text = str(app.query_one("#status").render())
+            text = bottom(app) + app.query_one(".call", Item).plain()
             gate.set()
             await pilot.pause(0.3)
         return text
 
     text = asyncio.run(look())
-    assert "edit…" in text and "1 checked" in text and "1 pass" in text and "running c2" in text
+    assert "edit" in text and "1 checked" in text and "1 pass" in text and "running c2" in text
 
 
 def test_an_edit_is_shown_as_a_diff():
@@ -230,21 +242,21 @@ def test_a_turn_waiting_says_what_it_waits_for():
 
     async def look():
         app = TigerApp(work)
-        async with app.run_test() as pilot:
-            second.wait(5)
+        async with app.run_test(size=(200, 40)) as pilot:
+            await until(pilot, second)
             second.clear()
             await pilot.pause(0.4)
-            reading = str(app.query_one("#status").render())
+            reading = bottom(app)
             gate.set()
-            second.wait(5)
+            await until(pilot, second)
             await pilot.pause(0.4)
-            failed = str(app.query_one("#status").render())
+            failed = bottom(app)
             gate.set()
         return reading, failed
 
     reading, failed = asyncio.run(look())
     assert "turn 2 of 10: reading ~38.0k tokens" in reading and "last turn: first token after" in reading
-    assert "after check: 2 of 3 examples pass." in reading
+    assert "after check" in reading  # what the model was last sent
     assert "the server failed (502)" in failed
 
 
@@ -264,7 +276,7 @@ def test_the_thinking_streams_in_its_block_and_folds_at_the_answer():
     async def look():
         app = TigerApp(work)
         async with app.run_test() as pilot:
-            streamed.wait(5)
+            await until(pilot, streamed)
             await pilot.pause(0.5)
             live = [(i.plain(), i.collapsed) for i in app.query(".thought").results(Item)]
             gate.set()
@@ -276,7 +288,7 @@ def test_the_thinking_streams_in_its_block_and_folds_at_the_answer():
         return live, done
 
     live, done = asyncio.run(look())
-    assert len(live) == 1 and "thinking…" in live[0][0] and "then the walls" in live[0][0] and not live[0][1]
+    assert len(live) == 1 and "thinking…" in live[0][0] and "then the walls" in live[0][0]  # its last lines
     assert len(done) == 1 and "thought for 3s" in done[0][0] and "the walls" not in done[0][0] and done[0][1]
 
 
@@ -307,3 +319,127 @@ def test_selected_text_is_copied_not_a_stop():
 
     copied, stopping = asyncio.run(select_and_copy())
     assert copied and "+ a(2)." in copied[0] and "Edited. All 2 examples pass." in copied[0] and stopping == 0
+
+
+def test_a_running_call_is_animated_in_its_line():
+    import threading
+    gate, started = threading.Event(), threading.Event()
+
+    def work(display):
+        display.session(ROOT, 0, "c.yaml")
+        display.call("check", {})
+        display.progress("start", "c1")
+        display.progress("start", "c9")
+        display.progress("done", "c1", SimpleNamespace(ok=True))
+        started.set()
+        gate.wait(5)
+        display.result("check", "1 of 2 examples pass.")
+        display.end(SimpleNamespace(ended="done", turns=1, reason=""))
+
+    async def look():
+        app = TigerApp(work)
+        async with app.run_test() as pilot:
+            await until(pilot, started)
+            await pilot.pause(0.6)
+            first = app.query_one(".call", Item).plain()
+            await pilot.pause(0.5)
+            second = app.query_one(".call", Item).plain()
+            gate.set()
+            for _ in range(60):
+                await pilot.pause(0.05)
+                if app.finished:
+                    break
+            await pilot.pause(0.3)
+            last = app.query_one(".call", Item).plain()
+        return first, second, last
+
+    first, second, last = asyncio.run(look())
+    assert first != second and "check" in first and "1 pass" in first and "running c9" in first  # it moves
+    assert last.startswith("● check") and "⎿ 1 of 2 examples pass." in last and "running" not in last
+
+
+def test_a_thought_streaming_opens_whole_on_a_click():
+    import threading
+    gate, streamed = threading.Event(), threading.Event()
+
+    def work(display):
+        display.session(ROOT, 0, "c.yaml")
+        display.turn(1, 10)
+        display.stream("thinking", "".join(f"line {i}\n" for i in range(30)), 90, 5.0)
+        streamed.set()
+        gate.wait(5)
+        display.end(SimpleNamespace(ended="done", turns=1, reason=""))
+
+    async def look():
+        app = TigerApp(work)
+        async with app.run_test(size=(100, 80)) as pilot:
+            await until(pilot, streamed)
+            await pilot.pause(0.5)
+            end = app.query_one(".streaming", Item).plain()
+            await pilot.click(".streaming")
+            await pilot.pause(0.5)
+            whole = app.query_one(".streaming", Item).plain()
+            gate.set()
+        return end, whole
+
+    end, whole = asyncio.run(look())
+    import re
+    assert "line 29" in end and not re.search(r"\bline 0\b", end)  # its last lines
+    assert re.search(r"\bline 0\b", whole) and "line 29" in whole  # opened: all of it so far
+
+
+def test_scrolled_up_the_screen_stays_and_counts_the_new_blocks():
+    import threading
+    gate, filled, more = threading.Event(), threading.Event(), threading.Event()
+
+    def work(display):
+        display.session(ROOT, 0, "c.yaml")
+        for i in range(30):
+            display.call("check", {})
+            display.result("check", f"{i} of 30 examples pass.")
+        filled.set()
+        more.wait(5)
+        for i in range(3):
+            display.note(f"new {i}")
+        gate.wait(5)
+        display.end(SimpleNamespace(ended="done", turns=1, reason=""))
+
+    async def look():
+        app = TigerApp(work)
+        async with app.run_test(size=(100, 30)) as pilot:
+            await until(pilot, filled)
+            await pilot.pause(0.5)
+            log = app.query_one("#log")
+            at_end = log.scroll_y >= log.max_scroll_y - 1
+            log.scroll_to(y=0, animate=False)
+            await pilot.pause(0.3)
+            more.set()
+            await pilot.pause(1.0)
+            stayed, jump = log.scroll_y, app.query_one("#jump")
+            shown, said = jump.has_class("shown"), str(jump.render())
+            await pilot.press("ctrl+end")
+            await pilot.pause(0.5)
+            back = log.scroll_y >= log.max_scroll_y - 1 and not jump.has_class("shown")
+            gate.set()
+        return at_end, stayed, shown, said, back
+
+    at_end, stayed, shown, said, back = asyncio.run(look())
+    assert at_end and stayed == 0 and shown and "3 new below" in said and back
+
+
+def test_the_wait_is_estimated_from_the_reading_speed_of_the_last_turns():
+    from tiger.tui import TextualDisplay
+    app = TigerApp(lambda display: None)
+    d = TextualDisplay(app, None, False)
+    d._ui = lambda *a: None  # no screen: the arithmetic only
+    d.turn(1, 10, 0)
+    d.first_token, d.waiting = 2.0, False
+    d.answer({})
+    d.result("check", "x" * 3500)  # ~1000 new tokens to read
+    d.turn(2, 10, 10_000)
+    d.first_token, d.tokens = 2.0, 100
+    d.answer({})
+    d.result("check", "x" * 7000)  # ~2000
+    d.turn(3, 10, 12_100)  # the last turn read 12100 - 100 - 10000 = 2000 tokens in 2s: 1000 per second
+    assert d.new_tokens == 2000 and round(d.expected_wait()) == 2
+    assert "of ~2s: ~2.0k new tokens" in d.wait_line().plain
