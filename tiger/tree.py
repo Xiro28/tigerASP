@@ -7,7 +7,31 @@ from tiger.node import ANSWERS, EXAMPLES, QUESTION, Node
 
 
 def solved(node: Node) -> bool:
+    if known_failing(node):  # its attempt failed, and nothing it was checked on changed: no need to check again
+        return False
     return checks.status(node) == "solved" and not [i for i in lint.lint(node) if i.level == lint.ERROR]
+
+
+def known_failing(node: Node) -> bool:
+    """The solution's attempt recorded a failure (a timeout too) and no file of the node changed since it was checked
+    (its text, examples, judge, subproblems): not solved, with no example run again (one that times out costs its
+    whole timeout at each start)."""
+    try:
+        attempt = attempts.current(node)
+        if attempt is None or not (result := attempt.path / "result.json").exists():
+            return False
+        recorded = attempts._read_result(attempt.path) or []
+        if not recorded or all(o.get("status") == checks.PASS for o in recorded):
+            return False
+        when = result.stat().st_mtime
+        for f in node.path.rglob("*"):
+            if "_tiger" in f.parts[len(node.path.parts):] or not f.is_file() or f == node.path / "solution.lp":
+                continue  # the solution: its code is the attempt's (attempts.current), whenever it was written
+            if f.stat().st_mtime > when:
+                return False
+        return True
+    except (OSError, ValueError):
+        return False
 
 
 def to_review(node: Node) -> list[str]:

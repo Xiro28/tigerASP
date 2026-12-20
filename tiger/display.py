@@ -37,6 +37,12 @@ class Display:
     def result(self, name: str, text: str) -> None: ...
     def pause(self) -> None: ...
     def resume(self) -> None: ...
+    def preparing(self, text: str) -> None:  # what the session does before its first turn (it may take a while)
+        ...
+
+    def history(self, messages: list) -> None:  # a resumed session: its conversation so far
+        ...
+
     def stop_wanted(self) -> bool:  # the user asked to stop at the next turn (the screen's first ctrl+c)
         return False
     def note(self, text: str) -> None: ...
@@ -304,6 +310,15 @@ class Rich(Display):
         self.print(Text(f"{self.pad}  ◦ {text}", style="dim"))
         self._status(text)
         self._refresh()
+
+    def preparing(self, text):
+        self._status(text)
+        self._refresh()
+
+    def history(self, messages):
+        turns = sum(1 for m in messages or [] if getattr(m, "kind", "") == "response")
+        if turns:
+            self.note(f"resumed after {turns} turns (tiger show, or the screen, has them)")
 
     def end(self, report):
         node, start = self.levels[-1] if self.levels else (None, time.monotonic())

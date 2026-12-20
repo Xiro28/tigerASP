@@ -791,3 +791,58 @@ def test_the_calls_open_a_panel_of_each_tool():
     bar, opened, panel = asyncio.run(look())
     assert " turn " not in bar.split("  ")[0]  # the turns: at the bar's right only
     assert opened and "tool calls: 2" in panel and "edit" in panel and "1 ✓" in panel and "1 ✗" in panel
+
+
+def test_a_resumed_session_shows_its_past_folded_and_its_preparation_moves():
+    from pydantic_ai.messages import (ModelRequest, ModelResponse, TextPart, ThinkingPart, ToolCallPart,
+                                      ToolReturnPart, UserPromptPart)
+    gate = __import__("threading").Event()
+    past = [ModelRequest(parts=[UserPromptPart("Solve this node")]),
+            ModelResponse(parts=[ThinkingPart("the grid first"), TextPart("I will write the grid."),
+                                 ToolCallPart("write", {"program": "a."}, tool_call_id="1")]),
+            ModelRequest(parts=[ToolReturnPart("write", "The draft has 1 line. All 2 examples pass.",
+                                               tool_call_id="1")])]
+
+    def work(display):
+        display.session(ROOT, 0, "001-session.yaml", "stopped")
+        display.history(past)
+        display.preparing("preparing the session: the draft checked on the examples")
+        gate.wait(5)
+        display.end(SimpleNamespace(ended="done", turns=1, reason=""))
+
+    async def look():
+        app = TigerApp(work)
+        async with app.run_test(size=(140, 40)) as pilot:
+            await pilot.pause(0.6)
+            history = [s for s in app.query(Session) if s.has_class("history")]
+            folded = history and history[0].collapsed
+            shown = " ".join(i.plain() for i in history[0].query(Item)) if history else ""
+            preparing = " ".join(i.plain() for i in app.query(".streaming").results(Item))
+            gate.set()
+        return history and history[0].title_text, folded, shown, preparing
+
+    title, folded, shown, preparing = asyncio.run(look())
+    assert title.startswith("earlier in this session: 1 turn") and folded
+    assert "thought" in shown and "write" in shown and "All 2 examples pass" in shown
+    assert "preparing the session" in preparing
+
+
+def test_a_starting_block_moves_until_the_first_session():
+    gate = __import__("threading").Event()
+
+    def work(display):
+        gate.wait(5)  # the tree checked before the session
+        display.session(ROOT, 0, "c.yaml")
+        display.end(SimpleNamespace(ended="done", turns=1, reason=""))
+
+    async def look():
+        app = TigerApp(work)
+        async with app.run_test() as pilot:
+            await pilot.pause(0.5)
+            before = app.starting.plain() if app.starting is not None else ""
+            gate.set()
+            await pilot.pause(0.5)
+            return before, app.starting
+
+    before, after = asyncio.run(look())
+    assert before.startswith(tuple("◜◝◞◟")) and "starting: the tree checked" in before and after is None

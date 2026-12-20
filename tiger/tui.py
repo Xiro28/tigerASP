@@ -128,6 +128,15 @@ def _under(*parts) -> Group:
     return Group(*parts)
 
 
+def _hang(text: Text) -> Table:
+    """A result's line after its ⎿: wrapped under its own start, not under the ⎿."""
+    grid = Table.grid()
+    grid.add_column(width=2, no_wrap=True)
+    grid.add_column(ratio=1)
+    grid.add_row(Text("⎿ ", style="dim"), text)
+    return grid
+
+
 def _after(*parts) -> Padding:
     """What goes under the ⎿ line, as far in as its text (and the tool's name)."""
     return Padding(Group(*parts), (0, 0, 0, 2))
@@ -646,11 +655,12 @@ class SessionTitle(Static):
 class Session(Vertical):
     """A session: its title line, and its work indented under it."""
 
-    def __init__(self, title: str):
-        self.title_text, self.ended, self._collapsed = title, "", False
+    def __init__(self, title: str, children=(), collapsed: bool = False):
+        self.title_text, self.ended, self._collapsed = title, "", collapsed  # built in a thread: no update() here
         self.started = time.monotonic()
         self.heading = SessionTitle(self.heading_text(), classes="session-title")  # built in the session's thread
-        self.body = Vertical(classes="session-body")
+        self.body = Vertical(*children, classes="session-body")
+        self.body.display = not collapsed
         super().__init__(self.heading, self.body, classes="session")
 
     def heading_text(self, spin: str = "") -> Text:
@@ -706,6 +716,8 @@ class TigerApp(App):
     .nested > .session-body { border-left: solid #8957e5 80%; }
     .nested .nested > .session-title { background: #1a9e8f 40%; }  /* deeper: teal */
     .nested .nested > .session-body { border-left: solid #1a9e8f 80%; }
+    .history > .session-title { background: $surface; color: $text-muted; }  /* a resumed session's past */
+    .history > .session-body { border-left: dashed #808080 60%; }
     .item { height: auto; margin: 1 0 0 0; }
     .line { height: auto; margin: 1 0 0 0; }
     """
@@ -727,6 +739,7 @@ class TigerApp(App):
         self.examples_seen: dict[str, dict] = {}
         self.user_seconds, self.listening_since = 0.0, None  # the chat waiting for the user
         self.ended_at: float | None = None  # when the work ended: the clock stops  # node -> example -> (its outcome, when, the call that checked it)  # every turn of every session: where its tokens went
+        self.starting: Item | None = None  # the block shown until the first session
         self.turn_task = None  # (loop, task) of the root session's turn, set in its thread
         self.last_ctrl_c = 0.0  # when ctrl+c was pressed last: a second one soon after leaves
         self.work = work  # work(display): the session, run in a thread of its own
@@ -764,6 +777,9 @@ class TigerApp(App):
         log = self.query_one("#log", VerticalScroll)
         main = TextualDisplay(self, log, self.verbose)
         self.watch(log, "scroll_y", self._scrolled, init=False)
+        self.starting = Item(Text(f"{SPINNERS['waiting'][0]} starting", style="cyan"), opened=False,
+                             classes="thought streaming")  # until the first session: the tree checked first
+        log.mount(self.starting)
         self.thread = threading.Thread(target=self._run, args=(main,), daemon=True)
         self.thread.start()
         self.set_interval(0.2, self._tick)
@@ -886,6 +902,14 @@ class TigerApp(App):
 
     def _tick_now(self) -> None:
         self.frame += 1
+        if self.starting is not None:  # nothing shown yet: what tiger does before the first session
+            if self.query(Session) or self.finished:
+                self.starting.remove()
+                self.starting = None
+            else:
+                self.starting.set(Text.assemble((f"{spinner('waiting', self.frame)} ", "cyan"), (
+                    "starting: the tree checked (which nodes are solved), the model's server asked ", "bold"),
+                    (f"({time.monotonic() - self.start:.0f}s)", "dim")))
         self.copier.serve()
         spin = spinner("session", self.frame)
         if not self.finished and self.stopping < 2:
@@ -1292,6 +1316,59 @@ class TextualDisplay(Display):
         self.stack.append((block.body, block, node, time.monotonic()))
         self.status, self.since = "the first turn", time.monotonic()
 
+    def preparing(self, text):
+        """Before the first turn (an opening that checks the draft can take a while): a block that moves."""
+        self._keep("preparing", text)
+        self.status, self.since, self.waiting = text, time.monotonic(), False
+        if self.streaming is None:
+            self.streaming = Item(Text(f"{SPINNERS['waiting'][0]} {text}", style="cyan"), opened=False,
+                                  classes="thought streaming")
+            self._ui(self._mount, self.streaming)
+
+    def history(self, messages):
+        """A resumed session's conversation so far, folded: what the model thought and said, its calls and their
+        results (its opening and tiger's reminders left out)."""
+        items, calls, turns = [], {}, 0
+        for message in messages or []:
+            for part in getattr(message, "parts", []):
+                kind = getattr(part, "part_kind", "")
+                if kind == "thinking" and part.content.strip():
+                    thought = part.content.strip()
+                    items.append(Item(Text.assemble(("✻ ", "dim"), (f"thought · {_n(len(thought.splitlines()), 'line')}",
+                                                                  "italic dim")),
+                                      whole=_after(Text(thought, style="italic dim")), classes="thought"))
+                elif kind == "text" and part.content.strip():
+                    items.append(Para(Text("● ", style="white"), Text(part.content.strip())))
+                elif kind == "tool-call":
+                    try:
+                        arguments = part.args_as_dict()
+                    except Exception:  # noqa: BLE001 - arguments that do not parse: shown as they are
+                        arguments = {}
+                    calls[part.tool_call_id] = (part.tool_name, arguments)
+                elif kind == "tool-return":
+                    name, arguments = calls.pop(part.tool_call_id, (part.tool_name, {}))
+                    content, reminders = _split_reminders(str(part.content))
+                    lines = [line for line in content.strip().splitlines() if line.strip()]
+                    first = lines[0] if lines else "(nothing)"
+                    line = call_line(name, arguments)
+                    rest = line[len(name):].strip()
+                    title = Text.assemble(("● ", f"bold {STATE_COLOUR[_klass(first)]}"), (name, "bold"),
+                                          f"({_short(rest, TITLE_CHARS - len(name))})" if rest else "")
+                    said = Text(_short(first, 140), style=_style(first))
+                    if len(lines) > 1:
+                        said.append(f"  (+{len(lines) - 1} lines)", style="dim")
+                    every = Text("\n").join(Text(x, style=_style(x)) for x in lines)
+                    items.append(Item(title, short=_under(_hang(said)), whole=_under(_hang(every)),
+                                      classes="call"))
+            if getattr(message, "kind", "") == "response":
+                turns += 1
+        if not items:
+            return
+        block = Session(f"earlier in this session: {_n(turns, 'turn')}", items, collapsed=True)
+        block.ended = " · what the model did before it was stopped"
+        block.add_class("history")
+        self._ui(self._mount, block, self.inside)
+
     def turn(self, number, turns, context=0):
         self._keep("turn", number, turns, context)
         if self.parent is None:  # the root's task: what ctrl+c cancels in a chat (at once, even while it waits)
@@ -1389,7 +1466,9 @@ class TextualDisplay(Display):
         if not self.kind:
             what = self.wait_line() if self.waiting else Text.assemble(
                 (f"{self.status} ", "bold"), (f"({time.monotonic() - self.since:.0f}s)", "dim"))
-            block.set(Text.assemble((f"{spinner('waiting', frame)} ", "cyan"), what))
+            checking = None if self.waiting else self.checking()  # the opening checks the draft: its examples
+            block.set(Text.assemble((f"{spinner('waiting', frame)} ", "cyan"), what),
+                      short=_after(Text.assemble(("⎿ ", "dim"), checking)) if checking is not None else None)
             return
         thinking = self.kind == "thinking"
         spin = spinner("thinking" if thinking else "writing", frame)
@@ -1504,14 +1583,14 @@ class TextualDisplay(Display):
         content, reminders = _split_reminders(text)
         lines = [line for line in content.strip().splitlines() if line.strip()]
         first = lines[0] if lines else "(nothing)"
-        said = Text.assemble(("⎿ ", "dim"), (_short(first, 140), _style(first)))
+        said = Text(_short(first, 140), style=_style(first))
         if len(lines) > 1:
             said.append(f"  (+{len(lines) - 1} line{'s' if len(lines) != 2 else ''})", style="dim")
         if reminders:
             said.append(f"  ⚑ {len(reminders)} reminder{'s' if len(reminders) != 1 else ''}", style="yellow")
-        short = [said] + ([_after(*self.call_short)] if self.call_short else [])
+        short = [_hang(said)] + ([_after(*self.call_short)] if self.call_short else [])
         every = Text("\n").join(Text(line, style=_style(line)) for line in lines)
-        whole = [Text.assemble(("⎿ ", "dim"), every)] + [_after(Text("⚑ " + r.strip(), style="yellow"))
+        whole = [_hang(every)] + [_after(Text("⚑ " + r.strip(), style="yellow"))
                                                         for r in reminders] + (
             [_after(*self.call_whole)] if self.call_whole else [])
         self.after = f"{name}: {_short(first, 60)}"
