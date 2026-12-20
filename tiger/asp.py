@@ -435,6 +435,42 @@ def _no_main():
             main.__file__ = path
 
 
+def _effort_child(program: str, options: list[str], conn) -> None:
+    try:
+        ctl = clingo.Control(options, logger=lambda code, text: None)
+        ctl.add("base", [], program)
+        ctl.ground([("base", [])])
+        ctl.solve()
+        solvers = ctl.statistics["solving"]["solvers"]
+        conn.send(int(solvers["conflicts"] + solvers["choices"]))
+    except Exception:  # a program that does not run: no effort to compare
+        conn.send(None)
+    finally:
+        conn.close()
+
+
+EFFORT_TIMEOUT = 10.0  # seconds for the whole search of an example, with or without a constraint
+
+
+def effort(program: str, timeout: float = EFFORT_TIMEOUT, options: tuple[str, ...] = ()) -> int | float | None:
+    """The size of the whole search of program (every answer set, every optimal one when it optimizes): clingo's
+    conflicts and choices; inf when it does not end within timeout, None when the program does not run."""
+    receive, send = _CONTEXT.Pipe(duplex=False)
+    mine = [o for o in requested(program) if option_name(o) not in {option_name(t) for t in options}]
+    child = _CONTEXT.Process(target=_effort_child, args=(program, [*mine, "0", *options], send), daemon=True)
+    with _STARTING, _no_main():
+        child.start()
+    send.close()
+    try:
+        return receive.recv() if receive.poll(timeout) else float("inf")
+    except EOFError:
+        return None
+    finally:
+        if child.is_alive():
+            child.kill()
+        child.join()
+
+
 def solve(program: str, models: int = 1, timeout: float = TIMEOUT, options: tuple[str, ...] = ()) -> Result:
     """Ground and solve program: up to `models` answer sets (0: all), with clingo's options."""
     context = _CONTEXT

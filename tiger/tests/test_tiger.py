@@ -451,3 +451,18 @@ def test_the_profile_of_a_grounding_says_which_predicate_grows():
 def test_a_profile_that_does_not_end_says_so():
     found = asp.profile("n(1..2000).\np(X,Y,Z) :- n(X), n(Y), n(Z).\n", 1)
     assert not found.ended and "growing" in found.lines()[0]
+
+
+def test_an_implied_constraint_that_cuts_the_search_is_not_untested(tmp_path):
+    from tiger import mutants
+    n = init(tmp_path / "n", "N", ["pigeon/1", "hole/1"], ["in/2"])
+    n.write_solution("1 { in(P,H) : hole(H) } 1 :- pigeon(P).\n"
+                     ":- hole(H), #count { P : in(P,H) } > 1.\n"
+                     ":- #count { P : pigeon(P) } > N, N = #count { H : hole(H) }.\n")  # implied: pigeonhole
+    (n.path / "examples" / "e.in.lp").write_text("pigeon(1..8). hole(1..7).\n")
+    (n.path / "examples" / "e.expect.yaml").write_text("sat: false\n")
+    untested, cuts = mutants._split(n)
+    assert list(cuts) == ["#false :- N < #count { P: pigeon(P) }; N = #count { H: hole(H) }."]
+    assert re.fullmatch(r"e: \d+ conflicts and choices without it, 1 with it", cuts[next(iter(cuts))])
+    assert untested == ["#false :- hole(H); 1 < #count { P: in(P,H) }."]  # implied by the other, and cuts nothing
+    assert mutants.untested(n) == untested

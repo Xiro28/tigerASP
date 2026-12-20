@@ -206,7 +206,10 @@ def check(path: PathArg = Path("."),
                 console.print(f"[{colour}]blame ({f.verdict})[/] {n.template_name}: {f.line()}", soft_wrap=True)
         if mutations and outcomes and all(o.ok or o.status == "skip" for o in outcomes):
             with console.status(f"[cyan]{n.template_name}: the constraints no example tests (each removed in turn)"):
-                untested = mutants.untested_cached(n)
+                untested, cuts = mutants.untested_cached(n), mutants.pruning_cached(n)
+            for c, how in cuts.items():
+                console.print(f"[dim]info[/] {n.template_name}: the constraint `{c}` is implied on the examples "
+                              f"but cuts the search ({how})", soft_wrap=True)
             for c in untested:
                 console.print(f"[yellow]warning[/] {n.template_name}: the examples pass also without the "
                               f"constraint `{c}` (the other rules imply it, or no example tests it)", soft_wrap=True)

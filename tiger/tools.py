@@ -1046,6 +1046,10 @@ class Workbench:
             if missing := spec.untagged(self.node):
                 found.append("No rule is tagged with " + ", ".join(missing) + " of the requirements: tag the rules "
                              "that say each (`% R2: ...`), or write the ones missing; done is refused until then.")
+            if cuts := mutants.pruning_cached(self.node):
+                found.append("The examples pass also without these constraints, but each cuts the search (the other "
+                             "rules imply it on the examples; it prunes what the solver tries): keep them, no example "
+                             "is needed:\n" + "\n".join(f"- `{c}` ({how})" for c, how in cuts.items()))
             found.append("The node passes all its examples: call done, unless something above needs an example.")
             return found + skills.pushed(seen, self.skills_given)
         if text := context.blame_text(self.node):
@@ -1596,6 +1600,9 @@ class Workbench:
         if untested := mutants.untested_cached(node):
             facts.append("Constraints no example tests (the other rules imply them, or no example checks them): "
                          + "; ".join(f"`{c}`" for c in untested))
+        if cuts := mutants.pruning_cached(node):
+            facts.append("Constraints implied on the examples that cut the search (kept for speed): "
+                         + "; ".join(f"`{c}` ({how})" for c, how in cuts.items()))
         if disputed := state.load(node).disputed:
             facts.append("Examples the model wrote and kept against the solution, which fails them: "
                          + ", ".join(disputed))

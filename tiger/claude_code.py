@@ -183,7 +183,12 @@ def results(node: Node, pushed: set[str], words=as_commands) -> str:
     head = (f"tiger ran solution.lp: all {passed} examples pass." if passed == len(outcomes)
             else f"tiger ran solution.lp: {passed} of {len(outcomes)} examples pass.")
     notes = empty_template_inputs(node, code) + endless(code)
-    if passed == len(outcomes) and (untested := mutants.untested(node)):
+    untested, cuts = mutants._split(node) if passed == len(outcomes) else ([], {})
+    if cuts:
+        notes.append("The examples pass also without these constraints, but each cuts the search (implied by the "
+                     "other rules on the examples): keep them, no example is needed:\n"
+                     + "\n".join(f"- `{c}` ({how})" for c, how in cuts.items()))
+    if untested:
         notes.append("The examples pass also without any one of these constraints: either the other rules imply "
                      "it, or no example tests it. Add an example only if the text requires the constraint, on an "
                      "input where only it decides:\n" + "\n".join(f"- `{c}`" for c in untested))
