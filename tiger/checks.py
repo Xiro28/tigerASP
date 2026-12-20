@@ -296,7 +296,9 @@ class _Run:
         self.timeout = timeout
         self.problems: list[str] = []
         self.unproven = False  # the first solve timed out on an optimization: its best answer set found stands
+        self.horizon: int | None = None  # of an incremental program: every check after the first is at its horizon
         self.first = self.solve("", best_found=judged)  # an (optimal) answer set, or none
+        self.horizon = self.first.horizon
         self.optimizing = self.first.optimizing
         best = self.first.optimal[0] if self.first.status == "SAT" else None
         self.optimum = best.cost if best and self.optimizing else None
@@ -307,7 +309,7 @@ class _Run:
     def solve(self, extra: str, models: int = 1, options: tuple[str, ...] = (), best_found: bool = False) -> asp.Result:
         """best_found: a timeout of a program that optimizes gives the best answer set found so far (taken as optimal,
         and said so), for a judge that does not require the optimum."""
-        result = asp.solve(self.base + extra, models, self.timeout, OPTN + options)
+        result = asp.solve(self.base + extra, models, self.timeout, OPTN + options, horizon=self.horizon)
         if result.status == "ERROR":
             raise _Failed(ERROR, result.error)
         if result.status == "TIMEOUT" and best_found and result.models:
@@ -341,11 +343,11 @@ class _Run:
 
         def possible(kept: list[str]) -> bool | None:
             text = "\n".join(rules + kept) + "\n" + self.facts + "\n" + wanted
-            result = asp.solve(text, 1, timeout, OPTN)
+            result = asp.solve(text, 1, timeout, OPTN, horizon=self.horizon)
             return {"SAT": True, "UNSAT": False}.get(result.status)
 
         what = "the expected answer set" if output is not None else "an answer set"
-        relaxed = asp.solve("\n".join(rules) + "\n" + self.facts + "\n" + wanted, 1, timeout, OPTN)
+        relaxed = asp.solve("\n".join(rules) + "\n" + self.facts + "\n" + wanted, 1, timeout, OPTN, horizon=self.horizon)
         if relaxed.status == "SAT" and not self.debug:  # the rules alone, on what the example expects: the
             from tiger import debug  # assertions they break (a helper wrong on the expected grid)
             self.debug = [f"{m} (with {what}, without the constraints)"
@@ -373,7 +375,7 @@ class _Run:
     def _forced(self, rules: list[str], output: list[str], timeout: float) -> list[str]:
         """Without constraints, what keeps the rules from producing output: atoms never derived, or atoms forced."""
         base = "\n".join(rules) + "\n" + self.facts + "\n"
-        brave = asp.solve(base, 0, timeout, OPTN + ("--enum-mode=brave",))
+        brave = asp.solve(base, 0, timeout, OPTN + ("--enum-mode=brave",), horizon=self.horizon)
         if brave.status != "SAT":
             return []
         derivable = set(brave.optimal[-1].atoms)
@@ -382,7 +384,7 @@ class _Run:
             return [f"  never derived by any rule: {_facts_text(never)}",
                     "  so the constraints are not the cause: the rules that derive or choose these atoms (and the "
                     "helper predicates in their bodies) never produce them on this input"]
-        pinned = asp.solve(base + "".join(f":- not {a}.\n" for a in output), 1, timeout, OPTN)
+        pinned = asp.solve(base + "".join(f":- not {a}.\n" for a in output), 1, timeout, OPTN, horizon=self.horizon)
         if pinned.status == "SAT":
             extra = sorted(set(asp.project(pinned.optimal[0].atoms, self.outputs)) - set(output))
             if extra:

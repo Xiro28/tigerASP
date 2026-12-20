@@ -66,7 +66,8 @@ You have $turns turns (a turn is one answer of yours, with its tool calls).
 - A solution passes an example when its answer sets, restricted to the output predicates, meet the example's
   expectations (with weak constraints, only the optimal answer sets count). An expectation shown cut short ("...
   more characters") is complete in the file.
-- Plain clingo: no #include, no #script, no Python or Lua; #show is not needed.
+- Plain clingo: no #include, no #script, no Python or Lua; #show is not needed. `#program` parts only for the
+  incremental form of a shortest plan (skill planning).
 
 # From the text to rules
 Each kind of sentence has a usual shape in ASP. A requirement ("must", "no", "every ... has") is a constraint

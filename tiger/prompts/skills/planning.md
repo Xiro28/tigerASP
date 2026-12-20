@@ -1,5 +1,5 @@
 ---
-description: "Planning over time steps: states, one action per step, preconditions, effects, what does not change, the goal, the shortest plan."
+description: "Planning over time steps: states, one action per step, preconditions, effects, what does not change, the goal, the shortest plan (also incremental, with no bound)."
 ---
 # Planning
 
@@ -31,6 +31,19 @@ added and deleted by the chosen action alone, which grounds little. Write by han
 - When an action and its reverse always give back the state before them, forbid one right after the other
   (the lift sent straight back: `:- do(T,go(F)), do(T+1,go(G)), floor(T-1,G).`): the search explores fewer
   plans, and no shorter plan is lost.
+
+## The shortest plan with no bound: incremental
+
+When the text asks for the fewest steps and gives no bound, or a bound much larger than plans need, write the
+program in parts, as clingo's incremental mode solves it: tiger grounds and solves step 1, then 2, and so on, and
+answers with the first number of steps that has an answer set; that plan is the shortest, with no `#minimize` and
+no horizon to guess, and the grounding grows only as far as needed.
+- `#program step(t).` holds the rules of step t (the constant `t`, not a variable: `pos(t,P) :- pos(t-1,Q), ...`);
+  the rules before it are for the state at step 0. `#program check(t).` with `#external query(t).` holds the goal,
+  asked at the last step only: `:- query(t), goal(F), not holds(F,t).`
+- Templates for it: `@dumbo/incremental one action per step`, `@dumbo/incremental action effects`,
+  `@dumbo/incremental action preconditions`, `@dumbo/incremental inertia`.
+- The examples are checked at that first step with an answer set: an example that expects a longer plan fails.
 
 ## When what an action does depends on the state
 

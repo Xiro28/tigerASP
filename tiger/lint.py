@@ -62,6 +62,8 @@ def defined_and_used(code: str) -> tuple[set, set]:
     for s in templates.statements(code):
         if s.ast_type == ast.ASTType.Rule:
             heads |= {p for p in map(_predicate, _head_atoms(s.head)) if p}
+        elif s.ast_type == ast.ASTType.External:  # #external query(t): set from outside (incremental solving)
+            heads |= {p for p in templates.predicates(str(s.atom) + ".") if p[1] is not None}
         everything |= {p for p in templates.predicates(str(s)) if p[1] is not None}
     return heads, everything - heads
 

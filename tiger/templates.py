@@ -263,14 +263,14 @@ def expand(node: Node, code: str | None = None) -> str:
     code = testblocks.strip(code)  # tests of the program: run by tiger check, not part of the program
     head = clingo_head(node, code)
     if APPLY not in code:
-        return head + code
+        return asp.closed(head + code)
     statements(code)  # a syntax error of the solution itself, said as clingo says it
     defined = definitions(node, code)  # an error in a subproblem's template names it
     try:
         program = Template.expand_program(SymbolicProgram.parse(defined + "\n" + code), prefix=prefix(node))
     except Exception as e:  # dumbo-asp: an unknown template, a wrong renaming, ...
         raise ValueError(f"expanding the templates of {node.template_name}: {_short(e)}{_meant(node, e)}") from None
-    return head + "\n".join(str(r) for r in program) + "\n"
+    return asp.closed(head + "\n".join(str(r) for r in program) + "\n")
 
 
 def problem_options(node: Node) -> list[str]:

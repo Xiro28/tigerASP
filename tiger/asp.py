@@ -93,6 +93,7 @@ class Result:
     status: str  # SAT, UNSAT, TIMEOUT, ERROR
     models: list[Model] = field(default_factory=list)  # in the order clingo found them
     messages: list[str] = field(default_factory=list)  # clingo's errors and warnings
+    horizon: int | None = None  # of an incremental program: the first horizon with an answer set
 
     @property
     def error(self) -> str:
@@ -109,6 +110,71 @@ class Result:
 
 
 GROUNDED = "grounded"  # what the child sends once grounding ends, before it solves
+HORIZON = "horizon"  # what the child of an incremental program sends at each horizon it grounds
+INCREMENTAL = re.compile(r"#program\s+(?:step|check)\s*\(")
+PART = re.compile(r"#program\s+(\w+)")
+MAX_STEPS_ENV = "TIGER_MAX_STEPS"
+MAX_STEPS = 100  # the largest horizon of an incremental program (as dumbo-asp's tests have it)
+
+
+def incremental(program: str) -> bool:
+    """A program with `#program step(t).` or `#program check(t).` parts: solved as clingo's incmode does. Horizon 0
+    grounds base and check(0), horizon n > 0 step(n) and check(n); the external query(n) is true at horizon n only;
+    the answer sets are those of the first horizon that has one."""
+    return bool(INCREMENTAL.search(program))
+
+
+def closed(program: str) -> str:
+    """An incremental program ended in its base part: what is added after it (an example's facts, tiger's checks)
+    is in base, not in the last part the program opened."""
+    if not incremental(program):
+        return program
+    parts = PART.findall(program)
+    return program if parts and parts[-1] == "base" else program.rstrip("\n") + "\n#program base.\n"
+
+
+def max_steps() -> int:
+    try:
+        return max(0, int(os.environ.get(MAX_STEPS_ENV, "") or MAX_STEPS))
+    except ValueError:
+        return MAX_STEPS
+
+
+def _horizons(ctl: clingo.Control, limit: int):
+    """The horizons of an incremental program, each grounded (as incmode): yields the horizon, once grounded."""
+    for step in range(limit + 1):
+        if step == 0:
+            ctl.ground([("base", []), ("check", [clingo.Number(0)])])
+        else:
+            ctl.release_external(clingo.Function("query", [clingo.Number(step - 1)]))
+            ctl.ground([("step", [clingo.Number(step)]), ("check", [clingo.Number(step)])])
+        ctl.assign_external(clingo.Function("query", [clingo.Number(step)]), True)
+        yield step
+
+
+def _ground(ctl: clingo.Control, program: str, steps: int, conn=None, horizon: int | None = None) -> int | None:
+    """Grounds program; an incremental one up to its first horizon with an answer set (None: none up to steps,
+    every horizon grounded), telling conn of each horizon. With horizon, an incremental program is grounded at that
+    horizon at once: base, check(0), then step(n) and check(n) up to it, in one grounding, with query(horizon) true;
+    so rules in base about later steps (tiger's checks of an answer set) see the atoms of those steps."""
+    if not incremental(program):
+        ctl.ground([("base", [])])
+        return None
+    if horizon is not None:
+        ctl.ground([("base", []), ("check", [clingo.Number(0)])]
+                   + [(part, [clingo.Number(n)]) for n in range(1, horizon + 1) for part in ("step", "check")])
+        ctl.assign_external(clingo.Function("query", [clingo.Number(horizon)]), True)
+        return horizon
+    for step in _horizons(ctl, steps):
+        if conn is not None:
+            conn.send((HORIZON, step))
+        if ctl.solve(on_model=lambda m: False).satisfiable:
+            return step
+    return None
+
+
+def _query(symbol: clingo.Symbol) -> bool:
+    return symbol.type == clingo.SymbolType.Function and symbol.name == "query" and len(symbol.arguments) == 1
 FOUND = "found"  # what the child sends with each answer set of a program that optimizes: on a timeout, the best
 # one found so far is not lost (a judge accepts an answer set that is not proven optimal)
 
@@ -130,23 +196,29 @@ def _add(ctl: clingo.Control, program: str) -> None:
     ctl.add("base", [], program)
 
 
-def _child(program: str, options: list[str], conn) -> None:
+def _child(program: str, options: list[str], conn, steps: int = MAX_STEPS, at: int | None = None) -> None:
     messages: list[str] = []
     try:
         ctl = clingo.Control(options, logger=lambda code, text: messages.append(text.strip()))
         _add(ctl, program)
         start = time.monotonic()
-        ctl.ground([("base", [])])
+        stepping = incremental(program)
+        horizon = _ground(ctl, program, steps, conn, at)
+        if stepping and horizon is None:
+            conn.send(Result("UNSAT", [], messages + [f"no answer set up to horizon {steps} (an incremental "
+                                                      f"program: {MAX_STEPS_ENV} sets the largest horizon)"]))
+            return
         conn.send((GROUNDED, time.monotonic() - start))  # a timeout then says which of the two did not end
         found: list[Model] = []
 
         def on_model(m: clingo.Model) -> None:
-            found.append(Model(sorted(str(s) for s in m.symbols(atoms=True)), list(m.cost), m.optimality_proven))
+            atoms = (s for s in m.symbols(atoms=True) if not (stepping and _query(s)))
+            found.append(Model(sorted(str(s) for s in atoms), list(m.cost), m.optimality_proven))
             if m.cost and not m.optimality_proven:
                 conn.send((FOUND, found[-1]))
 
         outcome = ctl.solve(on_model=on_model)
-        conn.send(Result("SAT" if outcome.satisfiable else "UNSAT", found, messages))
+        conn.send(Result("SAT" if outcome.satisfiable else "UNSAT", found, messages, horizon))
     except Exception as e:  # clingo raises RuntimeError on syntax errors; the logger has the details
         conn.send(Result("ERROR", [], messages or [str(e)]))
     finally:
@@ -187,13 +259,17 @@ class _Counting:
         self._one(head, [lit for lit, _ in body])
 
 
-def _profile_child(program: str, conn) -> None:
+def _profile_child(program: str, conn, steps: int = MAX_STEPS) -> None:
     try:
         ctl = clingo.Control(logger=lambda code, text: None)
         counting = _Counting(conn)
         ctl.register_observer(counting)
         _add(ctl, program)
-        ctl.ground([("base", [])])
+        if incremental(program):  # every horizon grounded, as far as the time given lets it
+            for _ in _horizons(ctl, steps):
+                pass
+        else:
+            ctl.ground([("base", [])])
         named, atoms = {}, {}
         for a in ctl.symbolic_atoms:
             p = f"{a.symbol.name}/{len(a.symbol.arguments)}" if a.symbol.type == clingo.SymbolType.Function else "?"
@@ -400,7 +476,7 @@ def profile(program: str, seconds: float = PROFILE_SECONDS, code: str = "") -> P
 
 def _profile(program: str, seconds: float) -> Profile:
     receive, send = _CONTEXT.Pipe(duplex=False)
-    child = _CONTEXT.Process(target=_profile_child, args=(program, send), daemon=True)
+    child = _CONTEXT.Process(target=_profile_child, args=(program, send, max_steps()), daemon=True)
     with _STARTING, _no_main():
         child.start()
     send.close()
@@ -452,11 +528,11 @@ def _no_main():
             main.__file__ = path
 
 
-def _effort_child(program: str, options: list[str], conn) -> None:
+def _effort_child(program: str, options: list[str], conn, steps: int = MAX_STEPS) -> None:
     try:
         ctl = clingo.Control(options, logger=lambda code, text: None)
         _add(ctl, program)
-        ctl.ground([("base", [])])
+        _ground(ctl, program, steps)
         ctl.solve()
         solvers = ctl.statistics["solving"]["solvers"]
         conn.send(int(solvers["conflicts"] + solvers["choices"]))
@@ -474,7 +550,7 @@ def effort(program: str, timeout: float = EFFORT_TIMEOUT, options: tuple[str, ..
     conflicts and choices; inf when it does not end within timeout, None when the program does not run."""
     receive, send = _CONTEXT.Pipe(duplex=False)
     mine = [o for o in requested(program) if option_name(o) not in {option_name(t) for t in options}]
-    child = _CONTEXT.Process(target=_effort_child, args=(program, [*mine, "0", *options], send), daemon=True)
+    child = _CONTEXT.Process(target=_effort_child, args=(program, [*mine, "0", *options], send, max_steps()), daemon=True)
     with _STARTING, _no_main():
         child.start()
     send.close()
@@ -488,29 +564,39 @@ def effort(program: str, timeout: float = EFFORT_TIMEOUT, options: tuple[str, ..
         child.join()
 
 
-def solve(program: str, models: int = 1, timeout: float = TIMEOUT, options: tuple[str, ...] = ()) -> Result:
-    """Ground and solve program: up to `models` answer sets (0: all), with clingo's options."""
+def solve(program: str, models: int = 1, timeout: float = TIMEOUT, options: tuple[str, ...] = (),
+          horizon: int | None = None) -> Result:
+    """Ground and solve program: up to `models` answer sets (0: all), with clingo's options. An incremental program
+    is solved at its first horizon with an answer set, or at horizon, when given."""
     context = _CONTEXT
     receive, send = context.Pipe(duplex=False)
     mine = [o for o in requested(program) if option_name(o) not in {option_name(t) for t in options}]
-    child = context.Process(target=_child, args=(program, [*mine, str(models), *options], send), daemon=True)
+    child = context.Process(target=_child, args=(program, [*mine, str(models), *options], send, max_steps(), horizon),
+                            daemon=True)
     with _STARTING, _no_main():
         child.start()
     send.close()
-    deadline, grounded, found = time.monotonic() + timeout, None, []
+    deadline, grounded, found, horizon = time.monotonic() + timeout, None, [], None
     try:
         while receive.poll(max(deadline - time.monotonic(), 0)):
             message = receive.recv()
             if isinstance(message, tuple) and message[:1] == (GROUNDED,):
                 grounded = message[1]
                 continue
+            if isinstance(message, tuple) and message[:1] == (HORIZON,):
+                horizon = message[1]
+                continue
             if isinstance(message, tuple) and message[:1] == (FOUND,):
                 found.append(message[1])
                 continue
             return message
+        if grounded is None and horizon is not None:  # an incremental program, still looking for its horizon
+            return Result("TIMEOUT", found, [f"no answer within {timeout:g}s: an incremental program, at horizon "
+                                             f"{horizon} with no answer set before it (each horizon grounded and "
+                                             f"solved in turn)"])
         return Result("TIMEOUT", found, [f"no answer within {timeout:g}s: " + (
             "grounding did not end (too many ground rules, or a recursion whose numbers grow without bound)"
-            if grounded is None else f"grounding ended in {grounded:.1f}s, the search did not")])
+            if grounded is None else f"grounding ended in {grounded:.1f}s, the search did not")], horizon)
     except EOFError:
         return Result("ERROR", [], ["clingo crashed"])
     finally:
