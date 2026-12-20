@@ -54,11 +54,6 @@ def test_a_tree_scored_by_the_contests_checker(tmp_path):
     assert outcome.status == "fail" and ("judge" in outcome.reason)
 
 
-def test_derby_is_left_out(tmp_path):
-    with pytest.raises(bench.LeftOut, match="derby"):
-        bench.make_tree(bench.PROBLEMS / "minizinc_derby", tmp_path / "derby")
-
-
 def test_the_judge_expectation(tmp_path):
     root = init(tmp_path / "r", "R", ["n/1"], ["p/1"])
     (root.path / "even.py").write_text("import sys\natoms = sys.stdin.read().split()\n"
@@ -92,7 +87,8 @@ def test_a_run_and_its_summary(tmp_path):
 
 
 def test_bench_command_lists_and_prepares(tmp_path):
-    assert "minizinc_derby" in run("bench", "--list") and "left out" in run("bench", "--list")
+    listed = run("bench", "--list")
+    assert "minizinc_derby" in listed and "left out" not in listed  # every problem is scored
     run("bench", "-p", "sudoku", "--prepare", tmp_path / "trees")
     assert Node(tmp_path / "trees" / "sudoku").holdout
     run("bench", "-p", "nonexistent", code=2)
@@ -183,3 +179,21 @@ def test_a_judge_takes_the_best_answer_set_found_when_the_optimum_is_not_proven(
     (root.path / "examples" / "e.expect.yaml").write_text("all: [\"p(1).\"]\n")  # no judge: the optimum is required
     o = checks.check_all(root)[0]
     assert o.status == "timeout", o
+
+
+def test_the_derby_is_judged_by_the_entertainment_of_the_order(tmp_path):
+    import subprocess, sys
+    root = bench.make_tree(bench.PROBLEMS / "minizinc_derby", tmp_path / "derby")
+    official = (bench.PROBLEMS / "minizinc_derby" / "instances" / "c2.expected").read_text().split()
+    assert not list((root.path / ".judge").rglob("*.expected"))  # the official orders stay out of reach
+    assert (root.path / ".judge" / "instances" / "c2.optimum").read_text() == "27\n"
+
+    def judge(atoms):
+        return subprocess.run([sys.executable, str(root.path / "judge.py"), "c2"], input="\n".join(atoms),
+                              capture_output=True, text=True)
+
+    assert judge(official).returncode == 0
+    assert judge(official[::-1]).returncode == 0 or "the optimum is 27" in judge(official[::-1]).stdout
+    plain = judge([f"position({i},{i})." for i in range(1, 11)])
+    assert plain.returncode == 1 and "the entertainment of the order is 16, the optimum is 27" in plain.stdout
+    assert "each position used once" in judge(official[:-1]).stdout

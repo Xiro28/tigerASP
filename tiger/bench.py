@@ -27,6 +27,7 @@ conversations, attempts and subproblems, as `tiger status` shows them).
 """
 
 import json
+import re
 import os
 import shutil
 import signal
@@ -55,7 +56,63 @@ REFERENCE_TIMEOUT = 60.0
 HOLDOUT_TIMEOUT = 60  # seconds per clingo call on a holdout instance
 JUDGE_FOLDER = ".judge"
 HOLDOUT_ONLY = "h_"  # instances named h_*: never shown as examples (added to make the holdout larger)
-LEFT_OUT = {"derby": "scored on the entertainment of an order (bench.py): no expectation says it"}
+LEFT_OUT: dict[str, str] = {}  # criteria tiger cannot score: none now
+
+DERBY_JUDGE = '''"""The judge of {problem}: many orders are optimal, so an answer is right when its order of the instances is
+one (every instance at one of the positions 1..n) whose entertainment equals the optimum, that of the official
+solution (in .judge/instances/<instance>.optimum). The atoms of an answer set on stdin, the instance as the argument;
+exit 0 when right (written by tiger bench, from the definition in the problem's text)."""
+import re, sys
+from pathlib import Path
+
+FOLDER = Path(__file__).resolve().parent / ".judge"
+
+
+def entertainment(facts: str, order: list) -> int:
+    """2 points each time the set of leaders changes after an instance (i > 1), 1 each time the set of the last."""
+    scores = {{(i, t): int(s) for i, t, s in re.findall(r"score\\((\\w+),(\\w+),(\\d+)\\)", facts)}}
+    solvers = sorted({{t for _, t in scores}})
+    total, points, before = dict.fromkeys(solvers, 0), 0, None
+    for k, instance in enumerate(order):
+        for t in solvers:
+            total[t] += scores.get((instance, t), 0)
+        high, low = max(total.values()), min(total.values())
+        now = ({{t for t in solvers if total[t] == high}}, {{t for t in solvers if total[t] == low}})
+        if k > 0:
+            points += 2 * (now[0] != before[0]) + (now[1] != before[1])
+        before = now
+    return points
+
+
+def order_of(atoms: list, instances: set):
+    """The instances by position, or why the atoms are not an order of them."""
+    at = [re.fullmatch(r"position\\((\\w+),(\\d+)\\)\\.?", a) for a in atoms if a.startswith("position(")]
+    if not all(at):
+        return "a position atom is not position(I,P)"
+    places = {{}}
+    for m in at:
+        places.setdefault(m.group(1), []).append(int(m.group(2)))
+    n = len(instances)
+    if set(places) != instances or any(len(p) != 1 for p in places.values()) \\
+            or sorted(p[0] for p in places.values()) != list(range(1, n + 1)):
+        return f"not one position in 1..{{n}} for each of the {{n}} instances, each position used once"
+    return sorted(places, key=lambda i: places[i][0])
+
+
+if __name__ == "__main__":
+    instance = sys.argv[1]
+    facts = (FOLDER / "instances" / f"{{instance}}.lp").read_text()
+    instances = set(re.findall(r"score\\((\\w+),", facts))
+    order = order_of([line.strip() for line in sys.stdin if line.strip()], instances)
+    if isinstance(order, str):
+        print(order)
+        sys.exit(1)
+    got, best = entertainment(facts, order), int((FOLDER / "instances" / f"{{instance}}.optimum").read_text())
+    if got == best:
+        sys.exit(0)
+    print(f"the entertainment of the order is {{got}}, the optimum is {{best}}")
+    sys.exit(1)
+'''
 
 JUDGE = '''"""The contest's checker of {problem}, as tiger's judge: the atoms of an answer set on stdin, one per line; the
 instance as the argument. Exit 0 when the checker accepts it (written by tiger bench)."""
@@ -151,6 +208,8 @@ def expectation(folder: Path, meta: dict, instance: Path) -> dict | None:
         raise LeftOut(f"{folder.name}: {LEFT_OUT[score]}")
     if score == "checker" and instance.with_suffix(".in").exists():
         return {"judge": f"judge.py {instance.stem}"}
+    if score == "derby":  # many optimal orders: the judge compares the entertainment with the official one
+        return {"judge": f"judge.py {instance.stem}"} if instance.with_suffix(".expected").exists() else None
     expected = instance.with_suffix(".expected")
     if expected.exists():
         atoms = [a for a in expected.read_text().replace(".", " ").split() if a]
@@ -170,6 +229,15 @@ def expectation(folder: Path, meta: dict, instance: Path) -> dict | None:
     if len(found) <= REFERENCE_ALL and len(found) < REFERENCE_MODELS:
         return {"all": found}
     return {"contains": found[:3], "models": {"min": len(found)}}
+
+
+def _derby_judge():
+    """The derby judge's code as a module: the optimum of an official order is computed by the judge itself."""
+    import types
+    module = types.ModuleType("derby_judge")
+    module.__file__ = "judge.py"  # its FOLDER is not used here
+    exec(DERBY_JUDGE.format(problem="derby"), module.__dict__)
+    return module
 
 
 def make_tree(folder: Path, dest: Path) -> Node:
@@ -200,8 +268,18 @@ def make_tree(folder: Path, dest: Path) -> Node:
         (dest / kind / f"{f.stem}.expect.yaml").write_text(yaml.safe_dump(expect, sort_keys=False))
     if any("judge" in e for _, _, e in plan):  # a copy of what the judge needs, not the problem's folder (its
         # official solutions and reference stay out of reach)
-        (dest / "judge.py").write_text(JUDGE.format(problem=folder.name))
         (dest / JUDGE_FOLDER / "instances").mkdir(parents=True)
+        if meta.get("score") == "derby":  # the facts and the optimum only: the official orders stay out of reach
+            (dest / "judge.py").write_text(DERBY_JUDGE.format(problem=folder.name))
+            judge = _derby_judge()
+            for f, _, e in plan:
+                order = judge.order_of(f.with_suffix(".expected").read_text().split(), set(
+                    re.findall(r"score\((\w+),", f.read_text())))
+                shutil.copy(f, dest / JUDGE_FOLDER / "instances" / f"{f.stem}.lp")
+                (dest / JUDGE_FOLDER / "instances" / f"{f.stem}.optimum").write_text(
+                    f"{judge.entertainment(f.read_text(), order)}\n")
+            return Node(dest)
+        (dest / "judge.py").write_text(JUDGE.format(problem=folder.name))
         for name in ("convert.py", "checker.py", "check.py"):
             if (folder / name).exists():
                 shutil.copy(folder / name, dest / JUDGE_FOLDER / name)
