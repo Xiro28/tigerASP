@@ -459,6 +459,7 @@ class Session:
         bench = Workbench(node, model=self.llm.settings.model if self.llm else "", conversation=name,
                           run_child=run_child, task=task, only=only, on_call=self.display.call, on_result=on_result)
         bench.human = self.human
+        bench.on_progress = getattr(self.display, "progress", None)  # the examples its tools check, shown
         if node.parent is None and self.llm is not None and review_from_env():
             bench.reviewer = self.review_tree
         bench.answerer = "the model (auto mode)" if self.auto else "the human"

@@ -111,3 +111,64 @@ def test_the_screen_ends_with_the_stats():
     assert "tiger solve · m" in header and "finished" in header and "2/2 examples pass" in header
     assert "1 turn ·" in header.replace("  ", " ") and "3 calls" in header  # the subproblem's call too and "4 tokens" in header
     assert app.summary is not None and not summary.has_class("failed")
+
+
+def test_each_session_shows_what_it_does_now_at_its_end():
+    import threading
+    gate = threading.Event()
+
+    def work(display):
+        display.session(ROOT, 0, "c.yaml")
+        display.call("write", {"program": "a.\n"})
+        inner = displays.fork(display)
+        inner.session(PART, 1, "c.yaml")
+        inner.stream("thinking", "the part first\n", 7, 1.0)
+        display.stream("thinking", "the root waits\n", 5, 1.0)
+        gate.wait(5)
+        inner.end(SimpleNamespace(ended="done", turns=1, reason=""))
+        display.end(SimpleNamespace(ended="done", turns=1, reason=""))
+
+    async def look():
+        app = TigerApp(work)
+        async with app.run_test() as pilot:
+            await pilot.pause(0.6)
+            lives = [str(w.render()) for w in app.query(".live")]
+            last = [list(c.children)[-1].has_class("live") for c in app.query(".session Contents Vertical")]
+            gate.set()
+            for _ in range(60):
+                await pilot.pause(0.05)
+                if app.finished:
+                    break
+            left = len(app.query(".live"))
+        return lives, last, left
+
+    lives, last, left = asyncio.run(look())
+    assert any("the part first" in t for t in lives) and any("the root waits" in t for t in lives)
+    assert all(last) and left == 0  # each live area last in its session; gone when the session ends
+
+
+def test_a_call_shows_the_examples_it_checks():
+    import threading
+    gate = threading.Event()
+
+    def work(display):
+        display.session(ROOT, 0, "c.yaml")
+        display.call("edit", {"old_text": "a", "new_text": "b"})
+        display.progress("start", "c1")
+        display.progress("start", "c2")
+        display.progress("done", "c1", SimpleNamespace(ok=True))
+        gate.wait(5)
+        display.result("edit", "Edited. 1 of 2 examples pass.")
+        display.end(SimpleNamespace(ended="done", turns=1, reason=""))
+
+    async def look():
+        app = TigerApp(work)
+        async with app.run_test() as pilot:
+            await pilot.pause(0.6)
+            text = " ".join(str(w.render()) for w in app.query(".live"))
+            gate.set()
+            await pilot.pause(0.3)
+        return text
+
+    text = asyncio.run(look())
+    assert "edit…" in text and "1 checked" in text and "1 pass" in text and "running c2" in text

@@ -517,6 +517,7 @@ class Workbench:
     # runs in the loop; alone false when it runs beside its siblings
     subagents: int = field(default_factory=lambda: subagents_from_env())  # sibling sessions at once, at most
     on_call: Callable[[str, dict], None] | None = None  # told of each call, and of its result (the display)
+    on_progress: Callable | None = None  # told of each example a call checks (checks.check_all's progress)
     on_result: Callable[[str, str], None] | None = None
     draft: str | None = None  # the program the model works on: the one left by a session, else the solution
     ended: str = ""  # "done", "ask", or "loop" (the same call again and again): the session is over
@@ -679,6 +680,8 @@ class Workbench:
                 self.on_result(name, text)
             return text
         self.last_call, self.repeats = key, 0
+        if self.on_progress is not None:  # the examples this call checks: shown on this session's display
+            checks.PROGRESS.set(self.on_progress)
         method = getattr(self, f"a{name}", None) if name in ASYNC_TOOLS else getattr(self, name, None)
         if name.startswith("_") or name in NOT_TOOLS or not callable(method):
             text = f"There is no tool {name!r}."

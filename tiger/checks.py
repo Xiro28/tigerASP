@@ -24,6 +24,7 @@ constraints, #minimize), "answer set" means optimal answer set everywhere: an ex
 rejected one may be an answer set that is not optimal, models/all/brave/cautious/never count optimal ones only.
 """
 
+import contextvars
 import os
 import re
 import time
@@ -40,6 +41,8 @@ from tiger import asp
 from tiger.node import Example, Node
 from tiger.templates import CALLED, expand
 
+PROGRESS = contextvars.ContextVar("progress", default=None)  # check_all's progress when its caller gives none: a
+# session's display, so that what runs after a tool call is shown (set by the session, for its own tool calls)
 PASS, FAIL, ERROR, TIMEOUT, SKIP = "pass", "fail", "error", "timeout", "skip"
 KEYS = {"sat", "models", "contains", "rejects", "all", "optimum", "brave", "cautious", "never", "judge", "timeout"}
 JUDGED = 2  # answer sets a judge looks at
@@ -611,7 +614,7 @@ def check_all(node: Node, timeout: float | None = None, code: str | None = None,
     """Every example (with holdout: every holdout instance), on node's solution (or on code, as if it were it).
     progress(event, name): "start" and "done" of each example (done with its outcome as a third argument), and
     "profile" when the grounding of a timed-out example is profiled: for a display that shows what runs."""
-    tell = progress or (lambda *args: None)
+    tell = progress or PROGRESS.get() or (lambda *args: None)
     examples = node.holdout if holdout else node.examples
     code = node.solution if code is None else code
     if code is None:
