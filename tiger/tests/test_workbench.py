@@ -283,5 +283,10 @@ def test_a_program_never_reads_files(tmp_path):
     assert said.startswith("Not made: #include") and "secret" not in bench.draft
     said = bench.call("run", {"rules": "#script (python)\ndef f(): return 1\n#end."})
     assert said.startswith("Not made")
+    block = f'__test__("peek").\n__input_file__("{secret}").\n__expect__(sat).\n__end_test__.\n'
+    assert bench.call("edit", {"old_text": "x", "new_text": block}).startswith("Not made")
+    from tiger import testblocks
+    outcomes = testblocks.run_written(bench.node, "{ cycle(X,Y) : edge(X,Y) }.\n" + block)
+    assert [o.status for o in outcomes] == ["error"] and "__input_file__" in outcomes[0].reason
     assert not bench.call("plan", {"parts": [{"name": "a", "does": "no #include here", "defines": [],
                                               "template": "none"}]}).startswith("Not made")

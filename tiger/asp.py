@@ -179,10 +179,11 @@ FOUND = "found"  # what the child sends with each answer set of a program that o
 # one found so far is not lost (a judge accepts an answer set that is not proven optimal)
 
 
-OUTSIDE = re.compile(r'#\s*(?:include\s*[<"]|script\s*\()')  # what reads files or runs code: clingo would
-# read any file of the machine (the judge's instances, a problem's official solutions) by an absolute path
-OUTSIDE_SAID = ("#include and #script are not allowed: a program has its own rules and the facts tiger gives it, "
-                "nothing read from files or computed by scripts")
+OUTSIDE = re.compile(r'#\s*(?:include\s*[<"]|script\s*\()|__input_file__\s*\(')  # what reads files or runs
+# code: clingo would read any file of the machine (the judge's instances, a problem's official solutions) by an
+# absolute path, and so would dumbo-asp's test blocks (__input_file__), which tiger check runs
+OUTSIDE_SAID = ("#include, #script and __input_file__ are not allowed: a program and its test blocks have their own "
+                "rules and the facts tiger gives them, nothing read from files or computed by scripts")
 
 
 def outside(text: str) -> bool:
