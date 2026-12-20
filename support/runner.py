@@ -32,7 +32,7 @@ def run_encoding(folder: Folder, k: int) -> dict:
         result = {"encoding": k, "status": "error", "error": error, "instances": {}, "by_origin": {}}
     else:
         rules = own_rules(folder.encoding(k))
-        instances = {name: on_instance(program, facts, folder.expected(name), origins, rules, folder.unique()) for name, facts in folder.instances().items()}
+        instances = {name: on_instance(program, facts, folder.expected(name), origins, rules) for name, facts in folder.instances().items()}
         result = {"encoding": k, "status": outcome(instances), "error": first_error(instances), "instances": instances,
                   "by_origin": dict(sum((Counter(i["by_origin"]) for i in instances.values()), Counter()).most_common())}
         if unsat := first_unsat(instances, folder.instances()):
@@ -44,9 +44,8 @@ def run_encoding(folder: Folder, k: int) -> dict:
     return result
 
 
-def on_instance(program: str, facts: str, expected, origins: dict[str, str], rules: dict | None = None, unique: bool = False) -> dict:
-    """The run on one instance: its outcome and its measurements, with the heaviest own rules (unique: the instance has
-    one solution, and the program must give one answer set)."""
+def on_instance(program: str, facts: str, expected, origins: dict[str, str], rules: dict | None = None) -> dict:
+    """The run on one instance: its outcome and its measurements, with the heaviest own rules."""
     optimize = "#minimize" in program or "#maximize" in program or ":~" in program
     result = run_limited(program + "\n" + facts, models=0 if optimize else 3, timeout=SOLVE_EXAMPLE, ground_limit=EXAMPLE_GROUND)
     found = {"status": result["status"], "answer": (result["answers"] or [[]])[-1][:60], "ground_s": result.get("times", {}).get("ground"),
@@ -59,7 +58,7 @@ def on_instance(program: str, facts: str, expected, origins: dict[str, str], rul
     if result["status"] == "UNKNOWN" and any("grounding over" in m for m in result["messages"]):
         return found | {"errors": [f"the grounding takes more than {EXAMPLE_GROUND} s: the program grounds too many atoms"], "match": False}
     report = {"match": None}
-    errors = example_errors(program + "\n" + facts, expected, output_of(expected), result, report, optimize, unique)
+    errors = example_errors(program + "\n" + facts, expected, output_of(expected), result, report, optimize)
     if errors and (result["status"] == "UNKNOWN" or (optimize and result["status"] == "SAT" and not result["answers"])):
         errors.append(f"the solving takes more than {SOLVE_EXAMPLE} s and is stopped")
     return found | {"errors": errors, "match": report["match"] if not errors else False}

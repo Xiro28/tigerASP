@@ -160,8 +160,6 @@ def prepare_folder(problem: dict, path: Path) -> Folder:
             (path / ".checker").write_text(str(Path(problem["folder"]).resolve()), encoding="utf-8")
         elif expected:
             (path / "instances" / f"{file.stem}.expected").write_text(expected, encoding="utf-8")
-    if criterion_of(problem) == "official":  # one answer set, the official solution: the run checks that it is the only one
-        (path / ".unique").write_text("", encoding="utf-8")
     return Folder(path)
 
 
@@ -247,7 +245,7 @@ def seen_instances(folder: Path) -> list[Path]:
 def expected_of(folder: Path, instance: Path):
     """The expected output of an instance: the contest's checker (Judge), its official solution, else UNSAT when the
     reference encoding has no answer set on it, else "" (any answer set: the reference's answer is not given)."""
-    if yaml.safe_load((folder / "meta.yaml").read_text()).get("score") == "checker" and instance.with_suffix(".in").exists():
+    if Judge.judges(folder, instance.stem):
         return Judge(str(folder), instance.stem)
     expected, reference = instance.with_suffix(".expected"), folder / "reference.lp"
     if expected.exists():
@@ -266,8 +264,20 @@ class Judge:
 
     def __call__(self, atoms: list[str]) -> str:
         """The verdict on the atoms of the output predicates (meta.yaml output), as the score shows them."""
-        output = {o.split("/")[0] for o in yaml.safe_load((Path(self.folder) / "meta.yaml").read_text())["output"]}
-        return verdict(Path(self.folder), self.instance, [a for a in atoms if a.split("(")[0] in output])
+        meta = yaml.safe_load((Path(self.folder) / "meta.yaml").read_text())
+        output = {o.split("/")[0] for o in meta["output"]}
+        shown = [a for a in atoms if a.split("(")[0] in output]
+        if meta.get("score") == "derby":
+            return derby_verdict(Path(self.folder), self.instance, shown)
+        return verdict(Path(self.folder), self.instance, shown)
+
+    @staticmethod
+    def judges(folder: Path, instance: str) -> bool:
+        """Whether an instance accepts many answers, judged by a checker: the contest's (a .in file), or the derby's
+        (any optimal order: its official solution is one of them)."""
+        score = yaml.safe_load((Path(folder) / "meta.yaml").read_text()).get("score")
+        return (score == "checker" and (Path(folder) / "instances" / f"{instance}.in").exists()) or \
+            (score == "derby" and (Path(folder) / "instances" / f"{instance}.expected").exists())
 
     def __str__(self) -> str:
         return "any answer set that the checker of the contest accepts"
@@ -373,6 +383,17 @@ def order_of(atoms: list[str], scores: list[tuple]) -> list[int] | None:
     if sorted(i for i, _ in pairs) != instances or sorted(by_position) != list(range(1, len(instances) + 1)):
         return None
     return [by_position[p] for p in sorted(by_position)]
+
+
+def derby_verdict(folder: Path, instance: str, atoms: list[str]) -> str:
+    """"" when the order of an answer set has the entertainment of the official solution (the optimum), else why not."""
+    facts = (folder / "instances" / f"{instance}.lp").read_text()
+    scores = [tuple(map(int, t)) for t in re.findall(r"score\((\d+),(\d+),(\d+)\)", facts)]
+    solution = (folder / "instances" / f"{instance}.expected").read_text()
+    best, got = entertainment(scores, order_of(solution.replace(".", " ").split(), scores)), entertainment(scores, order_of(atoms, scores))
+    if got < 0:
+        return "the position/2 atoms are not one position per instance, from 1 to the number of instances"
+    return "" if got == best else f"the entertainment of the order is {got}: it is not the optimum"
 
 
 def entertainment(scores: list[tuple], order: list[int] | None) -> int:

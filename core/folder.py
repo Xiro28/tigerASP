@@ -3,7 +3,6 @@
     problem.md                  the problem
     instances/<name>.lp         the instances; <name>.expected: what one must give (UNSAT: none), if known
     .checker                    (bench) the folder whose checker judges the instances
-    .unique                     (bench) each instance has one solution: an encoding must give one answer set
     encodings/encoding_K.lp     the encodings, from 1; encoding_K.json: step, phase, state, strategy, conversation
     runs/encoding_K.json        how encoding K ran (support/runner.py)
     kept.json                   the best encoding so far: the one the round ends with
@@ -48,19 +47,16 @@ class Folder:
         return {f.stem: f.read_text(encoding="utf-8") for f in sorted((self.path / "instances").glob("*.lp"))}
 
     def expected(self, name: str):
-        """What an instance must give: the benchmark's checker, its .expected text, else "" (any answer set)."""
+        """What an instance must give: the benchmark's checker (an instance with many answers), its .expected text
+        (the one answer, or UNSAT), else "" (any answer set)."""
         checker = self.path / ".checker"
         benchmark = Path(checker.read_text(encoding="utf-8").strip()) if checker.exists() else None
-        if benchmark and (benchmark / "instances" / f"{name}.in").exists():
-            from bench import Judge  # the checker of the contest, as the benchmark scores it
-            return Judge(str(benchmark), name)
+        if benchmark:
+            from bench import Judge  # the benchmark's checker, as the benchmark scores it
+            if Judge.judges(benchmark, name):
+                return Judge(str(benchmark), name)
         file = self.path / "instances" / f"{name}.expected"
         return file.read_text(encoding="utf-8") if file.exists() else ""
-
-    def unique(self) -> bool:
-        """Whether each instance has one solution, so that an encoding must give one answer set (.unique, written by
-        the benchmark for the problems scored on their official solution)."""
-        return (self.path / ".unique").exists()
 
     # ------------------------------------------------------------ encodings and runs
 

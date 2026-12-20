@@ -27,7 +27,7 @@ def test_the_folder_of_a_run_holds_the_problem_and_the_seen_instances_only(tmp_p
 
     problem = load_problems()["hot_pots"]
     folder = bench.prepare_folder(problem, tmp_path / "run")
-    assert sorted(f.name for f in folder.path.iterdir()) == [".unique", "instances", "problem.md"]  # scored on its official solution
+    assert sorted(f.name for f in folder.path.iterdir()) == ["instances", "problem.md"]
     names = sorted(f.name for f in (folder.path / "instances").iterdir())
     assert names == sorted(["example.lp"] + [f"{n}.lp" for n in problem["seen"]] + [f"{n}.expected" for n in problem["seen"]])
     assert folder.expected(problem["seen"][0]) == problem["expected"][problem["seen"][0]]
@@ -84,17 +84,22 @@ def test_a_problem_with_many_solutions_is_scored_by_the_contest_checker():
     assert str(judge) == "any answer set that the checker of the contest accepts"
 
 
-def test_on_a_problem_with_one_solution_the_expected_output_must_be_the_only_answer_set():
+def test_expected_atoms_are_the_only_answer_set_and_many_answers_come_with_a_judge(tmp_path):
+    import bench
     from core.asp import run_limited
     from core.validate import example_errors
 
-    def errors(code: str, unique: bool) -> tuple[list[str], bool]:
+    def errors(code: str) -> tuple[list[str], bool]:
         report = {"match": None}
-        found = example_errors(code, "p(1).", ["p/1"], run_limited(code, models=3), report, False, unique)
+        found = example_errors(code, "p(1).", ["p/1"], run_limited(code, models=3), report, False)
         return found, report["match"]
 
-    loose = "p(1). { p(2) }."  # answer sets {p(1)} and {p(1), p(2)}: the expected output is one of them
-    assert errors(loose, False) == ([], True)
-    found, match = errors(loose, True)
+    found, match = errors("p(1). { p(2) }.")  # answer sets {p(1)} and {p(1), p(2)}: the expected output is one of them
     assert match is False and "more than one answer set" in found[0] and "p(2)" in found[0]
-    assert errors("p(1).", True) == ([], True)
+    assert errors("p(1).") == ([], True)
+    derby = bench.prepare_folder(load_problems()["minizinc_derby"], tmp_path / "derby")  # many optimal orders: a judge
+    seen = load_problems()["minizinc_derby"]["seen"][0]
+    judge = derby.expected(seen)
+    assert isinstance(judge, bench.Judge) and not (derby.path / "instances" / f"{seen}.expected").exists()
+    official = (Path(judge.folder) / "instances" / f"{seen}.expected").read_text().replace(".", " ").split()
+    assert judge(official) == "" and "not one position per instance" in judge([])

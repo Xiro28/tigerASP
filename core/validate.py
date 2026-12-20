@@ -40,11 +40,10 @@ def is_unsat(expected: str) -> bool:
     return expected.strip().upper().rstrip(".") in ("UNSAT", "UNSATISFIABLE", "NO SOLUTION")
 
 
-def example_errors(code: str, expected: str, output: list[str], result: dict, report: dict, optimize: bool,
-                   unique: bool = False) -> list[str]:
+def example_errors(code: str, expected: str, output: list[str], result: dict, report: dict, optimize: bool) -> list[str]:
     """Errors of a run on the example against the expected output (UNSAT, or atoms, or a judge of the answer sets);
-    sets report["match"]. unique: the instance has one solution, so the expected output must be the only answer set
-    on the output predicates."""
+    sets report["match"]. Expected atoms are the answer of the instance: the only answer set on the output predicates
+    (an instance with many answers comes with a judge), as an expected UNSAT means no answer set."""
     if callable(expected):
         return judged(expected, result, report)
     if is_unsat(expected):
@@ -54,15 +53,14 @@ def example_errors(code: str, expected: str, output: list[str], result: dict, re
         return [f"the program is {result['status']}, it must have an answer set"]
     if constraints := expected_constraints(output, expected):
         errors = expected_errors(code + "\n" + constraints, expected, result, report, optimize)
-        return errors or (other_answer(code, expected, output, report) if unique and report["match"] else [])
+        return errors or (other_answer(code, expected, output, report) if report["match"] else [])
     return []
 
 
 def other_answer(code: str, expected: str, output: list[str], report: dict) -> list[str]:
-    """Errors when the program has an answer set other than the expected output on the output predicates, as the
-    benchmark scores a problem with one solution (two answer sets asked, projected on the output); sets report["match"].
-    Since 2026-12-19: before, an encoding with the expected output among other answer sets was right on the seen
-    instances and wrong on every scored one (area_fifty_won, v6)."""
+    """Errors when the program has an answer set other than the expected output on the output predicates (two answer
+    sets asked, projected on the output; with an optimization, optimal ones); sets report["match"]. An expected output
+    is the answer of its instance, not one of several: an instance with many answers comes with a judge instead."""
     names = {o.split("/")[0] for o in output}
     found = run_limited(code + "".join(f"\n#show {o}." for o in output), models=2, timeout=SOLVE_EXAMPLE,
                         ground_limit=EXAMPLE_GROUND, project=True)
@@ -73,8 +71,8 @@ def other_answer(code: str, expected: str, output: list[str], report: dict) -> l
         return []
     report["match"] = False
     extra, missing = sorted(others[0] - wanted), sorted(wanted - others[0])
-    return [f"the instance has one solution, but the program has more than one answer set on the output: the expected "
-            f"output and another one, which has {' '.join(extra[:12]) or 'nothing more'} and lacks "
+    return [f"the expected output is the answer of this instance, but the program has more than one answer set on the "
+            f"output: the expected output and another one, which has {' '.join(extra[:12]) or 'nothing more'} and lacks "
             f"{' '.join(missing[:12]) or 'nothing'}: a condition of the problem is missing or too weak"]
 
 
