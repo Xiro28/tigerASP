@@ -162,7 +162,7 @@ def test_a_turn_with_a_tool_call_then_one_with_text():
     first = turn(client, conversation, progress=lambda *a: seen.append(a[:2]), answered=answered.append)
     assert [c.tool_name for c in first.calls] == ["read"] and not first.text_only
     assert seen == [("thinking", "hm")] and answered == [{"content": "", "thinking": "hm", "tool_calls": [
-        {"name": "read", "arguments": {"program": "a."}}]}]
+        {"name": "read", "arguments": {"program": "a."}}], "tokens": 5}]
     assert [m.kind for m in conversation.messages] == ["request", "response", "request"]  # the result: sent next
     assert conversation.messages[-1].parts[0].content == "read a."
     second = turn(client, conversation, None)  # it goes on from the tool's result
@@ -449,3 +449,29 @@ def test_a_turn_the_server_fails_is_asked_again_a_few_times(monkeypatch):
     with pytest.raises(llm.ServerError):
         asyncio.run(client.turn(None, llm.Conversation(), "hi", None))
     assert len(asked) == 3  # the first time, and once for each wait
+
+
+def test_a_call_the_server_cannot_parse_is_asked_again_at_once(monkeypatch):
+    from tiger import llm
+    asked, said = [], []
+
+    async def garbled(self, agent, conversation, text, deps, progress, answered, penalty, think, watch):
+        asked.append(penalty)
+        if len(asked) <= failures:
+            raise llm.Malformed("the server at x: invalid character '}' after array element")
+        return "answered"
+
+    monkeypatch.setattr(llm.Client, "_turn", garbled)
+    client = llm.Client.__new__(llm.Client)
+    failures = 2
+    progress = lambda kind, piece, tokens, seconds: said.append(piece)  # noqa: E731
+    assert asyncio.run(client.turn(None, llm.Conversation(), "hi", None, progress)) == "answered"
+    assert asked == [None, None, llm.PENALTY]  # the second time again: away from the same answer
+    assert "could not parse the model's answer" in said[0]
+    asked.clear()
+    failures = 5
+    with pytest.raises(llm.LLMError):
+        asyncio.run(client.turn(None, llm.Conversation(), "hi", None))
+    assert len(asked) == 3
+    assert llm.MALFORMED.search("invalid character '}' after array element")
+    assert not llm.MALFORMED.search("status_code: 500, model not found")

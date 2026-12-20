@@ -93,6 +93,17 @@ class ServerError(LLMError):
     """The server failed for a while (a 5xx status, or too many requests): the turn is asked again after a wait."""
 
 
+class Malformed(LLMError):
+    """The server could not parse the model's answer (Ollama parses a tool call's JSON on its side, and fails the
+    whole request when the model writes it wrong): a mistake of the model, the turn asked again at once."""
+
+
+MALFORMED = re.compile(r"invalid character|after (?:array element|object key|top-level value)|unexpected end of JSON|"
+                       r"looking for beginning of|error parsing tool call|cannot unmarshal|failed to parse",
+                       re.IGNORECASE)
+MALFORMED_TRIES = 2  # a turn the server could not parse, asked again at most this many times
+
+
 SERVER_WAITS = (10, 30, 60)  # seconds before asking again a turn the server failed, each time
 WAITING = "waiting"  # the kind of a progress event that is no text of the model: why the turn waits
 
@@ -321,7 +332,8 @@ def as_message(response: ModelResponse) -> dict:
     return {"content": "".join(p.content for p in response.parts if isinstance(p, TextPart)),
             "thinking": "".join(p.content for p in response.parts if isinstance(p, ThinkingPart)),
             "tool_calls": [{"name": p.tool_name, "arguments": p.args_as_dict()} for p in response.parts
-                           if isinstance(p, ToolCallPart)]}
+                           if isinstance(p, ToolCallPart)],
+            "tokens": getattr(getattr(response, "usage", None), "output_tokens", 0) or 0}  # the server's count
 
 
 def tool_calls_in(saved: dict) -> list[str]:
@@ -500,11 +512,20 @@ class Client:
         caught looping is asked again once, with a penalty against repetition; one that reasoned until it was cut
         (at the cap, or past the budget on reasoning, with no tool call), once, without reasoning and with a
         reminder to act. A stopped answer is kept in conversation.stopped, never sent."""
-        penalty, think, retried, failed = None, None, False, 0
+        penalty, think, retried, failed, garbled = None, None, False, 0, 0
         while True:
             try:
                 return await self._turn(agent, conversation, text, deps, progress, answered, penalty, think,
                                         watch=not retried)
+            except Malformed as e:  # the model wrote a call the server could not parse: sampled again, at once
+                garbled += 1
+                if garbled > MALFORMED_TRIES:
+                    raise LLMError(str(e)) from None
+                if progress is not None:
+                    said = " ".join(str(e).split())[:120]
+                    progress(WAITING, f"the server could not parse the model's answer ({said}): asking again, "
+                                      f"try {garbled + 1} of {MALFORMED_TRIES + 1}", 0, 0.0)
+                penalty = penalty or (PENALTY if garbled > 1 else None)  # the second time: away from the same
             except ServerError as e:  # the conversation is kept only when an answer completes: asked again
                 failed += 1
                 if failed > len(SERVER_WAITS):
@@ -619,10 +640,12 @@ class Client:
                 conversation.messages = messages
                 return Turn(response, text_only=Agent.is_end_node(after))
         except ModelHTTPError as e:
-            error = ServerError if e.status_code >= 500 or e.status_code == 429 else LLMError
+            error = (Malformed if MALFORMED.search(str(e)) else
+                     ServerError if e.status_code >= 500 or e.status_code == 429 else LLMError)
             raise error(f"the server at {s.url}: {e}") from None
         except (ModelAPIError, UnexpectedModelBehavior, UserError, AgentRunError) as e:
-            raise LLMError(f"the server at {s.url}: {e}") from None
+            error = Malformed if isinstance(e, ModelAPIError) and MALFORMED.search(str(e)) else LLMError
+            raise error(f"the server at {s.url}: {e}") from None
 
 
 def _piece(event) -> tuple[str, str]:

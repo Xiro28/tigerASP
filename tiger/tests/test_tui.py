@@ -81,27 +81,56 @@ def test_the_screen_shows_each_call_as_a_block_and_prints_the_record():
     assert "@tiger/part" in text and "╰ done" in text
 
 
-def test_a_stop_reaches_the_session_as_at_the_terminal():
-    import time
+def _turns(display, count=60):
+    """A session of short turns that stops, as tiger's, before a turn when the user asked to."""
+    display.session(ROOT, 0, "c.yaml")
+    for _ in range(count):
+        if display.stop_wanted():
+            raise KeyboardInterrupt
+        time.sleep(0.05)
+    return "finished"
 
-    def slow(display):
-        display.session(ROOT, 0, "c.yaml")
-        for _ in range(200):
-            time.sleep(0.05)
-        return "never"
 
+def _stop(keys, work=_turns):
     async def stop():
-        app = TigerApp(slow)
+        app = TigerApp(work)
         async with app.run_test() as pilot:
             await pilot.pause(0.2)
-            await pilot.press("ctrl+c")
-            for _ in range(60):
+            for key in keys:
+                await pilot.press(key)
+                await pilot.pause(0.05)
+            for _ in range(120):
                 await pilot.pause(0.05)
                 if app.finished or not app.is_running:
                     break
         return app
+    return asyncio.run(stop())
 
-    app = asyncio.run(stop())
+
+def test_a_stop_reaches_the_session_before_its_next_turn():
+    app = _stop(["ctrl+c"])
+    assert isinstance(app.error, KeyboardInterrupt)
+
+
+def test_a_stop_asked_is_undone_with_esc():
+    def slow_turns(display):  # turns of 0.5s: esc comes before the next one
+        display.session(ROOT, 0, "c.yaml")
+        for _ in range(6):
+            time.sleep(0.5)
+            if display.stop_wanted():
+                raise KeyboardInterrupt
+        return "finished"
+    app = _stop(["ctrl+c", "escape"], slow_turns)
+    assert app.error is None and app.outcome == "finished"
+
+
+def test_a_second_ctrl_c_stops_at_once():
+    def slow(display):  # never at a turn's start: only the interrupt stops it
+        display.session(ROOT, 0, "c.yaml")
+        for _ in range(200):
+            time.sleep(0.05)
+        return "never"
+    app = _stop(["ctrl+c", "ctrl+c"], slow)
     assert isinstance(app.error, KeyboardInterrupt)
 
 
@@ -592,9 +621,7 @@ def test_the_tokens_open_a_panel_of_where_they_went():
             display.stream("thinking", "x", i + 1, 1.0)
         for i in range(5):
             display.stream("text", "y", 31 + i, 1.5)
-        display.answer({"content": "yyyyy"})
-        display.tokens = 75  # 40 more: the tool calls' arguments
-        display.app.token_turns[-1].total = 75
+        display.answer({"content": "yyyyy", "tokens": 75})  # the server's count: 40 more, the calls' arguments
         display.call("edit", {"old_text": "a" * 30, "new_text": "b" * 30})
         display.call("run", {"input": "c1"})
         display.result("edit", "Edited.")

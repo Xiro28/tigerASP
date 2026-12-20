@@ -279,6 +279,10 @@ class TurnTokens:
         self.first_token: float | None = None
         self.seconds = 0.0
 
+    def generated(self) -> int:
+        """Its tokens: the answer's (the server's count), or what streamed so far of a turn still answering."""
+        return max(self.total, self.thinking + self.text)
+
     def tools(self) -> dict[str, int]:
         """The tokens of the tool calls (the rest of the answer), shared by their arguments' length."""
         rest = max(self.total - self.thinking - self.text, 0)
@@ -307,14 +311,17 @@ class TokensPanel(ModalScreen):
 
     def compose(self) -> ComposeResult:
         with VerticalScroll():
-            yield Static(self.render_panel())
+            yield Static(self.render_panel(), id="panel")
+
+    def on_mount(self) -> None:
+        self.set_interval(1.0, lambda: self.query_one("#panel", Static).update(self.render_panel()))
 
     def on_click(self) -> None:
         self.app.pop_screen()
 
     def render_panel(self):
-        turns = [t for t in self.turns if t.total or t.thinking or t.text]
-        total = sum(t.total for t in turns)
+        turns = [t for t in self.turns if t.generated()]
+        total = sum(t.generated() for t in turns)
         thinking, text = sum(t.thinking for t in turns), sum(t.text for t in turns)
         tools: dict[str, int] = {}
         for t in turns:
@@ -345,7 +352,7 @@ class TokensPanel(ModalScreen):
         by.add_column(justify="right")
         by.add_column(justify="right", style="dim")
         for name, ts in sessions.items():
-            n = sum(t.total for t in ts)
+            n = sum(t.generated() for t in ts)
             by.add_row(name, f"{n:,}", f"{_n(len(ts), 'turn')}, {pct(n)}")
         reads = [t.context for t in self.turns if t.context]
         firsts = [t.first_token for t in turns if t.first_token]
@@ -429,6 +436,7 @@ class TigerApp(App):
     #header { height: 1; background: $primary; color: $text; text-style: bold; padding: 0 1; }
     #header.ended { background: $success; }
     #header.failed { background: $error; }
+    #header.stopping { background: $warning; color: $background; }
     #log { height: 1fr; padding: 0 1; }
     #summary { height: auto; border: round $success; padding: 0 1; margin: 1 0 0 0; }
     #summary.failed { border: round $error; }
@@ -446,7 +454,7 @@ class TigerApp(App):
                 Binding("e", "expand", "open all"), Binding("c", "collapse", "fold all"),
                 Binding("q", "leave", "leave (when it ended)"), Binding("question_mark", "help", "help"),
                 Binding("ctrl+end", "bottom", "jump to the bottom"), Binding("end", "bottom", "jump to the bottom"),
-                Binding("ctrl+d", "leave_chat", "leave the chat"), Binding("t", "tokens", "the tokens")]
+                Binding("ctrl+d", "leave_chat", "leave the chat"), Binding("escape", "undo_stop", "go on"), Binding("t", "tokens", "the tokens")]
 
     def __init__(self, work, verbose: bool = False, about: str = "", commands=None):
         super().__init__()
@@ -612,7 +620,7 @@ class TigerApp(App):
         self.frame += 1
         self.copier.serve()
         spin = SPINNER[self.frame % len(SPINNER)]
-        if not self.finished and not self.stopping:
+        if not self.finished and self.stopping < 2:
             for display in self.displays:
                 display.show_streaming(spin)
                 display.show_running(spin)
@@ -622,8 +630,10 @@ class TigerApp(App):
         main = self.displays[0] if self.displays else None
         if self.finished:
             doing = "q leaves and prints the record"
+        elif self.stopping == 1:
+            doing = "⏹ stopping before the next turn · esc: go on · ctrl+c: stop now"
         elif self.stopping:
-            doing = "stopping: ctrl+c again to leave at once"
+            doing = "⏹ stopping now: the work is saved · ctrl+c again leaves at once"
         else:
             doing = main.action() if main is not None and main.open else "starting"
             beside = sum(1 for d in self.displays[1:] if d.open)
@@ -652,6 +662,7 @@ class TigerApp(App):
         header.update(bar)
         header.set_class(self.finished and self.ended_ok and self.error is None, "ended")
         header.set_class(self.finished and not (self.ended_ok and self.error is None), "failed")
+        header.set_class(bool(self.stopping) and not self.finished, "stopping")
 
     def action_stop(self) -> None:
         if selected := self.screen.get_selected_text():  # text selected with the mouse: ctrl+c copies it
@@ -682,14 +693,23 @@ class TigerApp(App):
             self._stop_turn()
             self.notify("the turn is stopped · ctrl+c again leaves", timeout=2)
             return
-        self.stopping += 1
-        if self.stopping > 1:  # a second Ctrl-C: leave at once
+        self.stopping += 1  # first: before the next turn (esc undoes it); second: now; third: the screen goes
+        if self.stopping > 2:
             self.error = self.error or KeyboardInterrupt()
             self.exit()
             return
-        ctypes.pythonapi.PyThreadState_SetAsyncExc(ctypes.c_ulong(self.thread.ident),
-                                                   ctypes.py_object(KeyboardInterrupt))
+        if self.stopping == 2:
+            ctypes.pythonapi.PyThreadState_SetAsyncExc(ctypes.c_ulong(self.thread.ident),
+                                                       ctypes.py_object(KeyboardInterrupt))
         self._tick()
+
+    def action_undo_stop(self) -> None:
+        if self.stopping == 1 and not self.finished:  # not yet stopped: the work goes on
+            self.stopping = 0
+            self.notify("not stopping: the work goes on", timeout=2)
+            self._tick()
+        elif isinstance(self.screen, TokensPanel):
+            self.pop_screen()
 
     def action_leave(self) -> None:
         if self.finished:
@@ -999,6 +1019,9 @@ class TextualDisplay(Display):
             self.streaming = Item(self.streaming_title(), whole=None, opened=False, classes="thought streaming")
             self._ui(self._mount, self.streaming)
 
+    def stop_wanted(self) -> bool:
+        return self.app.stopping >= 1 and self.app.commands is None
+
     def action(self) -> str:
         """What the session does now, in a few words, for the bar."""
         turn = getattr(self, "turn_line", "")
@@ -1066,6 +1089,7 @@ class TextualDisplay(Display):
 
     def answer(self, message):
         self._keep("answer", message)
+        self.tokens = max(self.tokens, int(message.get("tokens") or 0))  # the server's count: the tool calls too
         self.answer_tokens, self.sent_chars = self.tokens, 0
         self.waiting = False  # an answer that did not stream (or no token of it did) ends the wait too
         self.app.tally["tokens"] += self.tokens

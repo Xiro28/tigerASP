@@ -560,6 +560,8 @@ class Session:
                 if self.late():
                     report.ended = "minutes"
                     break
+                if listen is None and getattr(self.display, "stop_wanted", lambda: False)():
+                    raise KeyboardInterrupt  # asked on the screen (and not undone): stopped before the next turn
                 if used >= self.turns:
                     if listen is None:
                         report.ended = "turns"
