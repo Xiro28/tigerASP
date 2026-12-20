@@ -351,6 +351,8 @@ class TigerApp(App):
         self.said: queue.Queue = queue.Queue()  # the user's messages, for listen (None: the user leaves)
         self.listening = False  # the session waits for the user's message
         self.leaving = False  # the user left (/exit, ctrl+d): the screen closes when the session ends
+        self.turn_task = None  # (loop, task) of the root session's turn, set in its thread
+        self.last_ctrl_c = 0.0  # when ctrl+c was pressed last: a second one soon after leaves
         self.work = work  # work(display): the session, run in a thread of its own
         self.verbose = verbose
         self.about = about  # the command and the model, for the header
@@ -557,12 +559,22 @@ class TigerApp(App):
         if self.finished or self.thread is None:
             self.exit()
             return
-        if self.commands is not None:  # tiger chat: ctrl+c stops the model's turn, the chat goes on
-            if self.listening:
-                self.notify("your turn: /exit or ctrl+d leaves", timeout=2)
-            else:
-                ctypes.pythonapi.PyThreadState_SetAsyncExc(ctypes.c_ulong(self.thread.ident),
-                                                           ctypes.py_object(KeyboardInterrupt))
+        if self.commands is not None:  # tiger chat, as Claude Code: ctrl+c stops the turn; twice in a row leaves
+            now, again = time.monotonic(), time.monotonic() - self.last_ctrl_c < 2.0
+            self.last_ctrl_c = now
+            box = self.query_one("#say", Input)
+            if self.listening and box.value and not again:
+                box.value = ""  # first: what was being written
+                return
+            if again or self.listening:
+                if again:
+                    self.action_leave_chat()
+                    self.set_timer(3.0, self._leave_now)  # a call that will not stop: the screen goes anyway
+                else:
+                    self.notify("ctrl+c again (or /exit, ctrl+d) leaves", timeout=2)
+                return
+            self._stop_turn()
+            self.notify("the turn is stopped · ctrl+c again leaves", timeout=2)
             return
         self.stopping += 1
         if self.stopping > 1:  # a second Ctrl-C: leave at once
@@ -637,11 +649,32 @@ class TigerApp(App):
         where.mount(widget)
         self.follow(always=True)
 
+    def _stop_turn(self) -> None:
+        """The model's turn stopped now: its task cancelled in its loop (a wait on the server ends at once; the
+        session catches it and listens), else an interrupt in its thread (one call running clingo)."""
+        if self.turn_task is not None and self.turn_task[1] is not None:
+            loop, task = self.turn_task
+            try:
+                loop.call_soon_threadsafe(task.cancel)
+                return
+            except RuntimeError:  # the loop is closed
+                pass
+        if self.thread is not None:
+            ctypes.pythonapi.PyThreadState_SetAsyncExc(ctypes.c_ulong(self.thread.ident),
+                                                       ctypes.py_object(KeyboardInterrupt))
+
+    def _leave_now(self) -> None:
+        if not self.finished:
+            self.error = self.error or KeyboardInterrupt()
+            self.exit()
+
     def action_leave_chat(self) -> None:
         if self.commands is None:
             return
         self.leaving = True
         self.said.put(None)
+        if not self.listening and not self.finished:  # the model works: its turn stops, the session reads None
+            self._stop_turn()
 
     def action_help(self) -> None:
         self.notify(HELP, title="tiger", timeout=8)
@@ -812,6 +845,12 @@ class TextualDisplay(Display):
 
     def turn(self, number, turns, context=0):
         self._keep("turn", number, turns, context)
+        if self.parent is None:  # the root's task: what ctrl+c cancels in a chat (at once, even while it waits)
+            try:
+                import asyncio
+                self.app.turn_task = (asyncio.get_running_loop(), asyncio.current_task())
+            except RuntimeError:
+                pass
         self.app.tally["turns"] += 1
         with self.lock:
             self.running, self.checked, self.profiling = {}, [], ""

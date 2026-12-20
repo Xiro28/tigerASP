@@ -2,6 +2,7 @@
 status line at the bottom, and the record printed at the end."""
 
 import asyncio
+import time
 import io
 from pathlib import Path
 from types import SimpleNamespace
@@ -508,3 +509,73 @@ def test_the_chat_on_the_screen_reads_the_box_and_shows_commands():
 
     text, outcome = asyncio.run(look())
     assert heard == ["hello"] and "hello" in text and "3 of 3 pass" in text and outcome == "report"
+
+
+def _waiting_chat(heard):
+    """A chat whose turns wait for ever (as on a server reading the prompt), and stop as the session does."""
+    import asyncio as aio
+
+    def work(display):
+        async def session():
+            display.session(ROOT, 0, "c.yaml", "chat")
+            while (said := display.app.listen()) is not None:
+                heard.append(said)
+                try:
+                    display.turn(1, 10, 0)
+                    await aio.sleep(3600)
+                except aio.CancelledError:
+                    aio.current_task().uncancel()
+                    heard.append("stopped")
+            display.end(SimpleNamespace(ended="stopped", turns=1, reason=""))
+            return "report"
+        return aio.run(session())
+    return work
+
+
+def test_in_a_chat_ctrl_c_stops_the_waiting_turn_and_twice_leaves():
+    heard = []
+
+    async def look():
+        app = TigerApp(_waiting_chat(heard), commands=lambda said: ("show", ""))
+        async with app.run_test() as pilot:
+            for _ in range(50):
+                if app.listening:
+                    break
+                await pilot.pause(0.05)
+            await pilot.press(*"go", "enter")
+            await pilot.pause(0.3)
+            await pilot.press("ctrl+c")  # the turn: stopped at once, though it waits
+            await pilot.pause(0.3)
+            stopped = "stopped" in heard and app.listening
+            await pilot.press("ctrl+c")
+            await pilot.pause(0.1)
+            await pilot.press("ctrl+c")  # twice in a row: leaves
+            await pilot.pause(0.5)
+        return stopped, app.outcome
+
+    stopped, outcome = asyncio.run(look())
+    assert stopped and outcome == "report"
+
+
+def test_in_a_chat_exit_while_the_model_works_leaves_at_once():
+    heard = []
+
+    async def look():
+        app = TigerApp(_waiting_chat(heard), commands=lambda said: ("show", ""))
+        async with app.run_test() as pilot:
+            for _ in range(50):
+                if app.listening:
+                    break
+                await pilot.pause(0.05)
+            await pilot.press(*"go", "enter")
+            await pilot.pause(0.3)
+            started = time.monotonic()
+            await pilot.press(*"/exit", "enter")
+            for _ in range(40):
+                if app.finished:
+                    break
+                await pilot.pause(0.05)
+            return time.monotonic() - started, app.outcome
+
+    seconds, outcome = asyncio.run(look())
+    assert seconds < 1.5 and outcome == "report"
