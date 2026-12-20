@@ -257,7 +257,7 @@ def write_derived(node: Node, code: str) -> list[str]:
     LLM): they count first in the subproblem (state.derived), as the human's do at the root. One derived again with
     other contents (the code changed) replaces it. Returns what was written."""
     lines = []
-    for name, found in blame.derive(node, code, state.human(node)).items():
+    for name, found in blame.derive(node, code, state.human(node), (node.solution or "",)).items():
         child = Node(node.path / SUB / name)
         derived = set(state.load(child).derived)
         folder = child.path / EXAMPLES
@@ -279,7 +279,7 @@ def write_derived(node: Node, code: str) -> list[str]:
             state.update(child, lambda s: setattr(s, "derived", sorted(set(s.derived) | set(written))))
             child.log(f"## Examples taken from {node.template_name}'s examples (no LLM): {', '.join(written)}")
             lines.append(f"{child.template_name}: {len(written)} examples taken from this node's examples "
-                         f"({', '.join(written)}): they count first there")
+                         f"({', '.join(sorted(written))}): they count first there")
     return lines
 
 

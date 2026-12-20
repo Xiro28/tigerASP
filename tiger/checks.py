@@ -564,6 +564,38 @@ def check(node: Node, example: Example, program: str | None = None, timeout: flo
     return Outcome(example.name, PASS, debug=run.debug)
 
 
+def judged_answer(node: Node, example: Example, codes: list[str]) -> list[str] | None:
+    """The output of an answer set that the judge of example accepts, from the first of codes (programs of node,
+    as written) that passes the example; None when the example has no judge, or none of them passes it. What a
+    judged example expects, as a concrete answer set (blame.derive takes the subproblems' examples from it)."""
+    try:
+        spec = spec_of(example)
+    except ValueError:
+        return None
+    if spec.judge is None:
+        return None
+    facts = example.input.read_text()
+    for code in [c for c in codes if c and c.strip()]:
+        try:
+            program = expand(node, code)
+        except Exception:
+            continue
+        if not check(node, example, program).ok:
+            continue
+        try:
+            run = _Run(node, program, facts, spec.timeout, judged=spec.optimum is None)
+        except _Failed:
+            continue
+        if run.first.status != "SAT":
+            continue
+        if run.unproven:
+            return sorted(asp.project(run.first.models[0].atoms, node.outputs))
+        found, _ = run.outputs_of_all(JUDGED)
+        if found:
+            return sorted(sorted(found, key=sorted)[0])  # the first judged (Run.judged judges them sorted)
+    return None
+
+
 def expansion_error(code: str) -> str:
     """What a failed expansion is: the program's own syntax (it does not parse, templates aside) or the templates."""
     from tiger import templates  # templates imports this module

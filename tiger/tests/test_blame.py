@@ -99,3 +99,32 @@ def test_a_subproblem_that_passes_the_derived_examples_may_dispute_its_own(tree)
     connected = Node(tree.path / "sub" / "connected")
     (connected.path / "examples" / "one_loop.expect.yaml").write_text("sat: false\n")  # wrong by its text
     assert context.failing_only_own(connected) == {"one_loop"}
+
+
+def test_a_judged_example_gives_its_accepted_answer_set_to_derive_from(tree):
+    """An example judged by a checker has no answer set written: the one its judge accepts from the node's program is
+    forced instead. An application whose input only is fixed must still have an answer set there."""
+    (tree.path / "judge.py").write_text("import sys\nlines = [l for l in sys.stdin if l.strip()]\n"
+                                        "sys.exit(0 if len(lines) == 4 else 1)\n")
+    (tree.path / "examples" / "square.expect.yaml").write_text("judge: judge.py\n")
+    found = blame.derive(tree, tree.solution, {"square"})
+    [guess] = found["guess"]
+    [cycle] = guess["expect"]["contains"]
+    assert guess["name"] == "parent_square" and cycle.count("cycle(") == 4  # one direction: the one judged
+    assert found["connected"] == [{"name": "parent_square", "input": found["connected"][0]["input"],
+                                   "expect": {"sat": True}}]
+    (tree.path / "judge.py").write_text("import sys\nsys.exit(1)\n")  # nothing accepted: nothing to derive from
+    assert blame.derive(tree, tree.solution, {"square"}) == {}
+
+
+def test_an_output_the_parent_does_not_fix_is_said_by_what_is_fixed(tmp_path):
+    """Two outputs, one fixed by the parent's answer and one not: the fixed one is said (brave), the other is not."""
+    from tiger.node import init
+    root = init(tmp_path / "r", "R", ["item/1"], ["picked/1"])
+    (root.path / "examples" / "e.in.lp").write_text("item(1..2).\n")
+    (root.path / "examples" / "e.expect.yaml").write_text('all: ["picked(1)."]\n')
+    part = init(root.path / "sub" / "pick", "Pick", ["item/1"], ["chosen/1", "spare/1"])
+    part.write_solution("chosen(1) :- item(1).\n{ spare(X) : item(X) }.\n")
+    code = '__apply_template__("@tiger/pick").\npicked(X) :- chosen(X).\n'
+    [example] = blame.derive(root, code, {"e"})["pick"]
+    assert example["expect"] == {"sat": True, "brave": "chosen(1)."} and example["input"] == "item(1). item(2)."

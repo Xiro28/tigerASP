@@ -277,17 +277,50 @@ def blame_cached(node: Node) -> list[Finding]:
     return found
 
 
-DERIVE_EXAMPLES = 3  # examples of the parent looked at, at most
+DERIVE_EXAMPLES = 3  # examples of the parent looked at, at most (the smallest with an answer set to force)
 DERIVED_FACTS = 200  # facts at most of a derived example (its input and expected output)
 DERIVED = "parent_"  # the prefix of a derived example's name: parent_<the parent's example>
 
 
-def derive(node: Node, code: str, trusted: set[str]) -> dict[str, list[dict]]:
+def _consequences(program: str, mode: str) -> set[str] | None:
+    """The atoms true in some (brave) or every (cautious) answer set of program, weak constraints ignored (the answer
+    set wanted is forced: which of the stubs' choices is cheaper says nothing); None when there is no answer set or
+    the enumeration does not end in time."""
+    result = asp.solve(program, 0, STUB_TIMEOUT, ("--opt-mode=ignore", f"--enum-mode={mode}"))
+    if result.status != "SAT" or not result.models:
+        return None
+    return set(result.models[-1].atoms)
+
+
+def _fixed(call: _Call, brave: set[str], cautious: set[str]) -> dict | None:
+    """What the application must give, when its input is the same in every answer set: its whole output when that is
+    the same too (contains; sat true for a check), else the output predicates that are (brave: each atom of them is
+    in some answer set of the subproblem), else that it has an answer set; None when its input is not fixed."""
+    child = call.child
+
+    def of(atoms: set[str], signatures: list[str]) -> list[str]:
+        return _back(sorted(atoms), call, signatures)
+
+    if of(brave, child.inputs) != of(cautious, child.inputs):
+        return None
+    if not child.outputs:
+        return {"sat": True}
+    fixed = [s for s in child.outputs if of(brave, [s]) == of(cautious, [s])]
+    if len(fixed) == len(child.outputs):
+        return {"contains": [" ".join(f"{a}." for a in of(cautious, child.outputs))]}
+    atoms = of(cautious, fixed)  # none: it must still have an answer set there (in time, on an input that size)
+    return {"sat": True, "brave": " ".join(f"{a}." for a in atoms)} if atoms else {"sat": True}
+
+
+def derive(node: Node, code: str, trusted: set[str], judged_by: tuple[str, ...] = ()) -> dict[str, list[dict]]:
     """Examples for node's subproblems, taken from node's examples of trusted (no LLM): with every application in code
     replaced by a free choice of its outputs (a stub), and the example's expected answer set forced, an application
-    whose input and output are then the same in every answer set gets them as an example (contains that output; for
-    a check, sat true). They hold when node's own rules (how code maps and connects the subproblems) are right:
-    {subproblem's folder name: [{"name", "input", "expect"}]}."""
+    whose input is then the same in every answer set gets an example (_fixed: its output when that is the same too;
+    else the output predicates that are). They hold when node's own rules (how code maps and connects the
+    subproblems) are right, and over the constants of the example (the stubs' domain):
+    A judged example (an external checker, no answer set given) is taken with the answer set its judge accepts from
+    the first program that passes it, of code and judged_by (the node's earlier program, when code applies parts not
+    solved yet). {subproblem's folder name: [{"name", "input", "expect"}]}."""
     try:
         calls = applications(node, code)[:CALLS]
     except ValueError:
@@ -296,10 +329,20 @@ def derive(node: Node, code: str, trusted: set[str]) -> dict[str, list[dict]]:
     if not calls:
         return found
     rest = _without(code, {c.index for c in calls})
-    for example in [e for e in node.examples if e.name in trusted][:DERIVE_EXAMPLES]:
+    try:
+        program = templates.expand(node, rest)
+    except ValueError:
+        return found
+    looked = 0
+    for example in sorted((e for e in node.examples if e.name in trusted), key=lambda e: e.input.stat().st_size):
+        if looked == DERIVE_EXAMPLES:
+            break
         output, usable = _target(example)
         if output is None:
+            output = checks.judged_answer(node, example, [code, *judged_by])
+        if output is None:
             continue
+        looked += 1
         facts = example.input.read_text()
         try:
             terms = domain(asp.parse_atoms(facts), output)
@@ -308,22 +351,23 @@ def derive(node: Node, code: str, trusted: set[str]) -> dict[str, list[dict]]:
         stubs = [stub(c, terms) for c in calls]
         if any(s is None for s in stubs):
             continue
-        wanted = checks.forcing(output, node.outputs) + "".join(stubs)
+        shown = {f"{c.mapping.get(n, n)}/{a}" for c in calls for n, a in _sigs(c.child.inputs + c.child.outputs)}
+        base = (program + "\n" + facts + "\n" + checks.forcing(output, node.outputs) + "".join(stubs)
+                + "".join(f"#show {s}.\n" for s in sorted(shown)))  # consequences are of the atoms shown
+        brave, cautious = _consequences(base, "brave"), _consequences(base, "cautious")
+        if brave is None or cautious is None:
+            continue  # no answer set (this node's rules cannot give it), or not in time
         for call in calls:
-            child = call.child
-            shown = [f"{call.mapping.get(n, n)}/{a}" for n, a in _sigs(child.inputs) + _sigs(child.outputs)]
-            projection = "".join(f"#project {s}.\n" for s in shown)
-            result = _solve(node, rest, facts, wanted + projection, 2, ("--project",))
-            if result.status != "SAT" or len(result.optimal or result.models) != 1:
-                continue  # none (this node's rules cannot give it), or not one input and output
-            [m] = result.optimal or result.models
-            given, out = _back(m.atoms, call, child.inputs), _back(m.atoms, call, child.outputs)
-            if not given or len(given) + len(out) > DERIVED_FACTS:
+            if (expect := _fixed(call, brave, cautious)) is None:
                 continue
-            expect = {"contains": [" ".join(f"{a}." for a in out)]} if child.outputs else {"sat": True}
-            mine = found.setdefault(child.path.name, [])
+            given = _back(sorted(cautious), call, call.child.inputs)
+            if not given or len(given) + len(_back(sorted(cautious), call, call.child.outputs)) > DERIVED_FACTS:
+                continue
+            mine = found.setdefault(call.child.path.name, [])
+            text = " ".join(f"{a}." for a in given)
+            if any(e["input"] == text and e["expect"] == expect for e in mine):
+                continue
             name = DERIVED + example.name + (f"_{len(mine) + 1}" if any(
                 e["name"].startswith(DERIVED + example.name) for e in mine) else "")
-            if not any(e["input"] == " ".join(f"{a}." for a in given) and e["expect"] == expect for e in mine):
-                mine.append({"name": name, "input": " ".join(f"{a}." for a in given), "expect": expect})
+            mine.append({"name": name, "input": text, "expect": expect})
     return found

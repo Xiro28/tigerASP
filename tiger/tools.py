@@ -809,6 +809,9 @@ class Workbench:
         attempt = attempts.record(self.node, self.draft, "draft", outcomes, reason=reason, model=self.model,
                                   conversation=self.conversation)
         self.tried.append(attempt)
+        trusted = state.human(self.node)
+        if self.node.children and any(o.ok and o.example in trusted for o in outcomes):
+            ex.write_derived(self.node, self.draft)  # its parts' examples, from the trusted ones it passes now
         now = attempts.current(self.node)
         return attempt if now is not None and now.number == attempt.number else None
 

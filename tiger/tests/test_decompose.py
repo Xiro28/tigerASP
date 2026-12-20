@@ -340,3 +340,17 @@ def test_a_split_with_code_gives_its_parts_examples_from_the_nodes(tmp_path):
     assert state.human(choose) and all(n.startswith("parent_") for n in state.human(choose))
     assert "count" not in {e.name for e in choose.examples}
     assert "taken by tiger from the parent's examples" in context._examples(choose)
+
+
+def test_a_draft_that_applies_the_parts_gives_them_examples_once_it_passes(tmp_path):
+    from tiger import state
+    root = root_with_examples(tmp_path)
+    (root.path / "examples" / "tri.expect.yaml").write_text("all: [\"cycle(1,2). cycle(2,3). cycle(3,1).\"]\n")
+    bench = Workbench(root)
+    bench.decompose(TWO_PARTS, "", "a guess and a check")  # no code: nothing to take examples from yet
+    choose, degree = root.children
+    assert not state.load(choose).derived
+    choose.write_solution("{ cycle(X,Y) : edge(X,Y) }.\n")
+    degree.write_solution(":- node(Y), #count { X : cycle(X,Y) } != 1.\n:- node(X), #count { Y : cycle(X,Y) } != 1.\n")
+    bench.write('__apply_template__("@tiger/choose").\n__apply_template__("@tiger/degree").\n')
+    assert state.load(choose).derived == ["parent_tri"] and state.load(degree).derived == ["parent_tri"]
