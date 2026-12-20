@@ -8,7 +8,7 @@ authors = ["grillo"]
 packages = [{ include = "tiger" }]
 
 [tool.poetry.scripts]
-tiger = "tiger.cli:app"
+tiger = "tiger.entry:main"
 
 [tool.poetry.dependencies]
 python = ">=3.13,<4.0"  # dumbo-asp 0.5 needs 3.13
