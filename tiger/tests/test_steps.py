@@ -140,3 +140,19 @@ def test_a_template_of_the_program_shares_only_what_it_declares(bench):
     assert any('the template "choose edges" reads edge/2 without declaring it' in m for m in said)
     plain = own.replace('    __input__(node, 1, "x").\n    __input__(edge, 2, "x").\n    __output__(cycle, 2, "x").\n', "")
     assert templates.localized(plain) == plain  # no interface declared: dumbo-asp's sharing, as it is
+
+
+def test_the_same_check_is_not_run_twice(bench, monkeypatch):
+    from tiger import checks
+    code = CHOOSE + FIRST + REACH
+    runs = []
+    real = checks.check
+    monkeypatch.setattr(checks, "check", lambda *a, **k: runs.append(1) or real(*a, **k))
+    first = checks.check_all(bench.node, code=code)
+    assert len(runs) == 3 and checks.check_all(bench.node, code=code) == first and len(runs) == 3
+    e = bench.node.examples[0]
+    e.input.write_text(e.input.read_text() + "\n% changed\n")  # an example changed: run again
+    checks.check_all(bench.node, code=code)
+    assert len(runs) == 6
+    found = checks.check_all(bench.node, code=code + ":- node(X).\n", until_failure=True)
+    assert not found[-1].ok and all(o.ok for o in found[:-1]) and len(found) < 3  # it stops at the first failure

@@ -72,6 +72,10 @@ def _pruning(node: Node, code: str, statements, constraints: list[str]) -> dict[
     return found
 
 
+MUTANT_FACTOR = 5  # a mutant's time limit on an example: this many times the solution's slowest example ...
+MUTANT_FLOOR = 3.0  # ... and never less than this (seconds)
+
+
 def _split(node: Node) -> tuple[list[str], dict[str, str]]:
     """The untested constraints of node's solution, and the ones that cut the search (with how much)."""
     code = node.solution
@@ -85,11 +89,17 @@ def _split(node: Node) -> tuple[list[str], dict[str, str]]:
     except ValueError:
         return [], {}
     found = []
+    # a mutant is told apart at its first failing example; one that takes far longer than the solution on an
+    # example is told apart too (as a timeout always was), so it is not waited for to the example's own limit
+    slowest = max((o.seconds for o in outcomes if o.status != checks.SKIP), default=0.0)
+    limit = min(max(MUTANT_FLOOR, MUTANT_FACTOR * slowest),
+                min((checks.spec_of(e).timeout for e in node.examples), default=MUTANT_FLOOR))
     for i, s in enumerate(statements):
         if not removable(s):
             continue
         mutant = "\n".join(str(t) for j, t in enumerate(statements) if j != i) + "\n"
-        if all(o.ok or o.status == checks.SKIP for o in checks.check_all(node, code=mutant)):
+        if all(o.ok or o.status == checks.SKIP
+               for o in checks.check_all(node, code=mutant, until_failure=True, timeout=limit)):
             found.append(str(s))
     cuts = _pruning(node, code, statements, found)
     return [c for c in found if c not in cuts], cuts

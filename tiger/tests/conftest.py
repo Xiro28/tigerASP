@@ -52,3 +52,11 @@ def no_plan_first(monkeypatch):
     """A fresh node is written at once (TIGER_PLAN=0): most scripted sessions start with write. The tests of the plan
     set it themselves."""
     monkeypatch.setenv("TIGER_PLAN", "0")
+
+
+@pytest.fixture(autouse=True)
+def checks_forgotten():
+    from tiger import checks
+    checks.forget_checks()
+    yield
+    checks.forget_checks()

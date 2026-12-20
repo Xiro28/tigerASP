@@ -25,7 +25,11 @@ rejected one may be an answer set that is not optimal, models/all/brave/cautious
 """
 
 import contextvars
+import copy
+import hashlib
 import os
+import threading
+from collections import OrderedDict
 import re
 import time
 import shlex
@@ -611,11 +615,38 @@ def expansion_error(code: str) -> str:
     return "template expansion"
 
 
+REMEMBERED = 64  # the checks kept in the process: the same program on the same examples is not run again
+_remembered: OrderedDict[str, list] = OrderedDict()
+_remembered_lock = threading.Lock()
+
+
+def _check_key(node: Node, examples: list[Example], program: str, code: str, timeout, holdout: bool,
+               until_failure: bool) -> str:
+    """What a check's outcomes depend on: the program as run, the examples (inputs and expectations), the problem
+    text (its defaults), the time limit and the largest horizon."""
+    digest = hashlib.sha256(repr((str(node.path), timeout, holdout, until_failure, asp.max_steps())).encode())
+    digest.update(program.encode() + b"\0" + code.encode() + b"\0")
+    problem = node.path / "problem.md"
+    if problem.exists():
+        digest.update(problem.read_bytes())
+    for e in examples:
+        for f in (e.input, e.expect):
+            digest.update(e.name.encode() + b"\0" + (f.read_bytes() if f is not None and f.exists() else b"-"))
+    return digest.hexdigest()
+
+
+def forget_checks() -> None:
+    with _remembered_lock:
+        _remembered.clear()
+
+
 def check_all(node: Node, timeout: float | None = None, code: str | None = None, holdout: bool = False,
-              progress=None) -> list[Outcome]:
+              progress=None, until_failure: bool = False) -> list[Outcome]:
     """Every example (with holdout: every holdout instance), on node's solution (or on code, as if it were it).
     progress(event, name): "start" and "done" of each example (done with its outcome as a third argument), and
-    "profile" when the grounding of a timed-out example is profiled: for a display that shows what runs."""
+    "profile" when the grounding of a timed-out example is profiled: for a display that shows what runs.
+    until_failure: one example at a time, up to the first that fails (its outcomes only: whether the program passes
+    every example, as fast as it can be told). The same check asked again in the process is not run again."""
     tell = progress or PROGRESS.get() or (lambda *args: None)
     examples = node.holdout if holdout else node.examples
     code = node.solution if code is None else code
@@ -627,6 +658,26 @@ def check_all(node: Node, timeout: float | None = None, code: str | None = None,
         return [Outcome(e_.name, ERROR, f"{expansion_error(code)}: {e}") for e_ in examples]
     from tiger import debug  # at check time only: an input of a template call with no facts
     program += "\n" + debug.call_checks(node, code)
+    key = _check_key(node, examples, program, code, timeout, holdout, until_failure)
+    with _remembered_lock:
+        known = _remembered.get(key)
+        if known is not None:
+            _remembered.move_to_end(key)
+    if known is not None:
+        for o in known:
+            tell("start", o.example)
+            tell("done", o.example, o)
+        return copy.deepcopy(known)
+    outcomes = _check_all(node, examples, program, code, timeout, holdout, tell, until_failure)
+    with _remembered_lock:
+        _remembered[key] = copy.deepcopy(outcomes)
+        while len(_remembered) > REMEMBERED:
+            _remembered.popitem(last=False)
+    return outcomes
+
+
+def _check_all(node: Node, examples: list[Example], program: str, code: str, timeout: float | None, holdout: bool,
+               tell, until_failure: bool) -> list[Outcome]:
     from tiger import lint  # lint imports this module
     endless = bool(lint.unbounded_recursion(code))
     if endless:  # its grounding cannot end: no need to wait the whole timeout
@@ -639,6 +690,16 @@ def check_all(node: Node, timeout: float | None = None, code: str | None = None,
         tell("done", e.name, outcome)
         return outcome
 
+    if until_failure:
+        outcomes = []
+        for e in examples:
+            outcomes.append(one(e))
+            if not (outcomes[-1].ok or outcomes[-1].status == SKIP):
+                return outcomes
+        if not endless:
+            from tiger import testblocks
+            outcomes += testblocks.run_written(node, code, timeout)
+        return outcomes
     if len(examples) < 2 or PARALLEL < 2:
         outcomes = [one(e) for e in examples]
     else:
