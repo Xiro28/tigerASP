@@ -142,7 +142,24 @@ TALK_REMINDER = ("<system-reminder>\nYour last answer was stopped: {chars} chara
                  "tool. Work as a programmer at a terminal: a sentence or two on what you will try, then the call: "
                  "write or edit the draft, run it on a small input with show, run a scratch encoding (draft false), "
                  "check. Let the result tell you what is wrong; do not argue it out in words first. You had begun: "
-                 "\"{start}\". Call a tool now.\n</system-reminder>")
+                 "\"{start}\"{kept}. Call a tool now.\n</system-reminder>")
+KEPT_CODE = 1500  # of the code an answer cut was writing, given back in the reminder (that it need not plan it again)
+KEPT_END = 500  # else: the end of its reasoning, where it had got
+
+
+def kept_of_cut(text: str) -> str:
+    """What an answer cut for reasoning too long had got to, for its reminder: the program it was writing (its last
+    code block, closed or not), else the end of its reasoning; so that the next answer writes it down instead of
+    planning it again from the start."""
+    blocks = re.findall(r"```[a-z]*\n(.*?)(?:```|\Z)", text, re.DOTALL)
+    code = blocks[-1].strip() if blocks else ""
+    if len(code) > 80:
+        code = code if len(code) <= KEPT_CODE else code[:KEPT_CODE] + "\n..."
+        return (". You had got as far as writing this (put it in the call now, unfinished as it is: you can edit "
+                f"it after):\n```\n{code}\n```\n")
+    end = " ".join(text.split())[-KEPT_END:]
+    return (f", and had got to: \"...{end}\". Write down what you had planned now (a draft, a scratch encoding, "
+            "or the call's arguments), unfinished as it is: you can edit it after") if end else ""
 THINKING_WEIGHT = 0.25  # a character of reasoning (thinking on) against the cap on talk: a quarter of one of text
 GROUND_ATOM = re.compile(r"\b[a-z][A-Za-z0-9_']*\(\s*(?:-?\d+|[a-z][A-Za-z0-9_]*)(?:\s*,\s*(?:-?\d+|[a-z][A-Za-z0-9_]*))*\s*\)")
 LOOP_LINES = 6  # the same line this many times among the last 12 lines: a loop
@@ -607,8 +624,9 @@ class Client:
                                         start_ = " ".join((said or "".join(thinking)).split())[:200]
                                         raise Cut(f"the answer talked {len(said)} characters (and reasoned "
                                                   f"{len(''.join(thinking))}) before any tool call (TIGER_TALK, {talk})",
-                                                  reminder=TALK_REMINDER.format(chars=len(said) + len("".join(thinking)),
-                                                                                start=start_ + "..."))
+                                                  reminder=TALK_REMINDER.format(
+                                                      chars=len(said) + len("".join(thinking)), start=start_ + "...",
+                                                      kept=kept_of_cut("".join(thinking) + "\n" + said)))
                                 if tokens % LOOP_CHECK == 0 and (line := repeating("".join(thinking) + "".join(content))):
                                     stop("repeating")
                                     raise Repeating(f"the model repeats itself after {tokens} tokens: {line[:120]}")

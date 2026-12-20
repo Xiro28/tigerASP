@@ -1516,7 +1516,16 @@ class Workbench:
         if kept:
             lines.append("This node's own program says what no subproblem covers: " + "; ".join(
                 f"{r} ({wanted[r]})" for r in kept) + ". Tag its rules with them.")
-        return "\n".join(lines + await self._solve_all(children) + [self._standing()])
+        solved = await self._solve_all(children)
+        standing = self._standing()
+        if (answer["code"].strip() and not code_wrong and not rejected and children
+                and standing.startswith("This node's program now passes")):
+            outcomes = checks.check_all(self.node)
+            is_solution = (self.node.solution or "").strip() == (self.draft or "").strip()
+            if is_solution and outcomes and all(o.ok for o in outcomes):  # nothing left: said, not checked again
+                standing += ("\nThe draft is the code given here, applying the subproblems (read shows it), and it is "
+                             "the solution: nothing is left to write or check. Call done.")
+        return "\n".join(lines + solved + [standing])
 
     async def adelegate(self, block: str = "", name: str = "", description: str = "", why: str = "") -> str:
         node = self.node
@@ -1916,7 +1925,9 @@ class Workbench:
                 return ""
             self.compare_asked = True
             return ("Not done: compare the solution with an independent encoding first (compare): examples test the "
-                    "inputs someone thought of; the generated inputs test the others. Then call done again.")
+                    "inputs someone thought of; the generated inputs test the others. Then call done again. When an "
+                    "independent encoding would be as long as the program (a process simulated step by step), call "
+                    "done again now.")
         key = (node.solution, *kept)
         if key in self.compared:
             return ""

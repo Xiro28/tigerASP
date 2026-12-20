@@ -37,7 +37,19 @@ from tiger import highlight
 from tiger.display import (AGENT_TOOLS, Display, Rich, _split_reminders, call_line,
                            fork as rich_fork)
 
-SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
+SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"  # a folded session running (at rest: ▸)
+SPINNERS = {  # each kind of work moves its own way, and at rest is the same kind of symbol, still
+    "waiting": "◜◝◞◟",  # the server reads the prompt (then the thinking takes the block)
+    "thinking": "·✢✳✶✻✽✻✶✳✢",  # at rest: ✻ thought for…
+    "writing": "··••●●••",  # at rest: ● what the model said
+    "call": "◐◓◑◒",  # at rest: ● coloured by its result
+    "session": SPINNER,
+}
+
+
+def spinner(kind: str, frame: int) -> str:
+    frames = SPINNERS.get(kind, SPINNER)
+    return frames[frame % len(frames)]
 LIVE_LINES = 12  # the last lines the model thinks or writes, in its block while it does (3 times as many with
 # --verbose)
 PREVIEW = 4  # lines of a program written, shown under its call before it is opened
@@ -51,6 +63,7 @@ CHARS_PER_TOKEN = 3.5  # of the tool results sent: to guess how many new tokens 
 READ_SPEEDS = 8  # the latest turns whose reading speed (new tokens / seconds to the first token) is kept
 STATE_COLOUR = {"working": "cyan", "good": "green", "bad": "red", "warned": "yellow", "plain": "white"}
 HELP = ("click a call, a thought or a session to open or fold it · click the tokens (or t): where they went · "
+        "click the examples (or x): their state · "
         "drag to select, ctrl+c to copy · "
         "ctrl+end the bottom (scrolled up, the screen stays there) · e open all · "
         "c fold all · ctrl+c stop (nothing selected) · q leave (when it ended) · ? this help")
@@ -293,6 +306,64 @@ class TurnTokens:
         return shares
 
 
+class ExamplesPanel(ModalScreen):
+    """The examples of each node, as last checked: pass or not, how long, and why not. esc, x or a click closes it."""
+
+    BINDINGS = [Binding("escape", "app.pop_screen", "close"), Binding("x", "app.pop_screen", "close"),
+                Binding("q", "app.pop_screen", "close")]
+    DEFAULT_CSS = """
+    ExamplesPanel { align: center middle; }
+    ExamplesPanel > VerticalScroll { width: 110; max-width: 95%; height: auto; max-height: 90%; padding: 1 2;
+                                     background: $panel; border: round $primary; }
+    """
+    DETAILS = 3  # lines of a failure's details
+
+    def __init__(self, seen: dict[str, dict]):
+        super().__init__()
+        self.seen = seen
+
+    def compose(self) -> ComposeResult:
+        with VerticalScroll():
+            yield Static(self.render_panel(), id="panel")
+
+    def on_mount(self) -> None:
+        self.set_interval(1.0, lambda: self.query_one("#panel", Static).update(self.render_panel()))
+
+    def on_click(self) -> None:
+        self.app.pop_screen()
+
+    def render_panel(self):
+        parts: list = []
+        if not self.seen:
+            parts.append(Text("no example checked yet in this run (looking at the solution…)", style="dim"))
+        now = time.monotonic()
+        for node, examples in self.seen.items():
+            rows = sorted(examples.values(), key=lambda e: (e[0].ok, e[0].example))  # failures first
+            ok = sum(1 for o, _, _ in rows if o.ok)
+            colour = "green" if ok == len(rows) else "red" if ok == 0 else "yellow"
+            parts.append(Text.assemble((node, "bold"), "  ", (f"{ok}/{len(rows)} pass", f"bold {colour}")))
+            table = Table(box=None, padding=(0, 1), show_header=False)
+            table.add_column(no_wrap=True)
+            table.add_column(no_wrap=True)
+            table.add_column(justify="right", style="dim", no_wrap=True)
+            table.add_column(ratio=1)
+            for outcome, when, call in rows:
+                mark, style = ("✓", "green") if outcome.ok else ("✗", "red") if outcome.status != "timeout" else (
+                    "⏱", "yellow")
+                why = Text(outcome.reason or "", style="dim" if outcome.ok else "")
+                for line in outcome.details[:self.DETAILS] if not outcome.ok else []:
+                    why.append("\n" + _short(line, 120), style="dim")
+                if not outcome.ok and len(outcome.details) > self.DETAILS:
+                    why.append(f"\n… +{len(outcome.details) - self.DETAILS} lines", style="dim")
+                table.add_row(Text(f"{mark} {outcome.example}", style=style), Text(outcome.status, style=style),
+                              f"{outcome.seconds:.1f}s",
+                              why + Text(f"  ({call}, {_clock(now - when)} ago)" if call else "", style="dim"))
+            parts += [table, Text("")]
+        parts.append(Text("as last checked in this run (by write, edit, check…), failures first · esc closes",
+                          style="dim"))
+        return Group(*parts)
+
+
 class TokensPanel(ModalScreen):
     """Where the tokens went: generated (thinking, text, each tool), by session, and read (the prompts); per turn.
     esc, t or a click closes it."""
@@ -444,9 +515,13 @@ class TigerApp(App):
     #jumprow.shown { display: block; }
     #jump { height: 1; width: auto; background: $warning; color: $background; text-style: bold; padding: 0 2; }
     .session { height: auto; }
-    .session-title { height: auto; }
-    .session-body { height: auto; padding: 0 0 0 2; }
-    .nested { padding: 0 0 0 2; }
+    .session.nested { margin: 1 0 0 0; padding: 0 0 0 2; }
+    .session-title { height: auto; background: #1f6feb 35%; padding: 0 1; }  /* the root: blue */
+    .session-body { height: auto; padding: 0 0 0 1; margin: 0 0 0 1; border-left: solid #1f6feb 70%; }
+    .nested > .session-title { background: #8957e5 40%; }  /* a subproblem: purple */
+    .nested > .session-body { border-left: solid #8957e5 80%; }
+    .nested .nested > .session-title { background: #1a9e8f 40%; }  /* deeper: teal */
+    .nested .nested > .session-body { border-left: solid #1a9e8f 80%; }
     .item { height: auto; margin: 1 0 0 0; }
     .line { height: auto; margin: 1 0 0 0; }
     """
@@ -454,7 +529,8 @@ class TigerApp(App):
                 Binding("e", "expand", "open all"), Binding("c", "collapse", "fold all"),
                 Binding("q", "leave", "leave (when it ended)"), Binding("question_mark", "help", "help"),
                 Binding("ctrl+end", "bottom", "jump to the bottom"), Binding("end", "bottom", "jump to the bottom"),
-                Binding("ctrl+d", "leave_chat", "leave the chat"), Binding("escape", "undo_stop", "go on"), Binding("t", "tokens", "the tokens")]
+                Binding("ctrl+d", "leave_chat", "leave the chat"), Binding("escape", "undo_stop", "go on"), Binding("t", "tokens", "the tokens"),
+                Binding("x", "examples", "the examples")]
 
     def __init__(self, work, verbose: bool = False, about: str = "", commands=None):
         super().__init__()
@@ -462,7 +538,8 @@ class TigerApp(App):
         self.said: queue.Queue = queue.Queue()  # the user's messages, for listen (None: the user leaves)
         self.listening = False  # the session waits for the user's message
         self.leaving = False  # the user left (/exit, ctrl+d): the screen closes when the session ends
-        self.token_turns: list[TurnTokens] = []  # every turn of every session: where its tokens went
+        self.token_turns: list[TurnTokens] = []
+        self.examples_seen: dict[str, dict] = {}  # node -> example -> (its outcome, when, the call that checked it)  # every turn of every session: where its tokens went
         self.turn_task = None  # (loop, task) of the root session's turn, set in its thread
         self.last_ctrl_c = 0.0  # when ctrl+c was pressed last: a second one soon after leaves
         self.work = work  # work(display): the session, run in a thread of its own
@@ -509,6 +586,9 @@ class TigerApp(App):
             self.outcome = self.work(display)
             self.summary = self._summary(self.outcome)  # here: the examples' status runs clingo
         except BaseException as e:  # KeyboardInterrupt (stop) included: the caller raises it again
+            import asyncio
+            if isinstance(e, asyncio.CancelledError) and self.stopping:  # the stop, as a cancelled task
+                e = KeyboardInterrupt()
             self.error = e
         finally:
             try:
@@ -619,11 +699,11 @@ class TigerApp(App):
     def _tick_now(self) -> None:
         self.frame += 1
         self.copier.serve()
-        spin = SPINNER[self.frame % len(SPINNER)]
+        spin = spinner("session", self.frame)
         if not self.finished and self.stopping < 2:
             for display in self.displays:
-                display.show_streaming(spin)
-                display.show_running(spin)
+                display.show_streaming(self.frame)
+                display.show_running(spinner("call", self.frame))
             for session in self.query(Session):  # one folded while it runs: its line moves
                 if session.collapsed and not session.ended:
                     session.heading.update(session.heading_text(spin))
@@ -655,8 +735,11 @@ class TigerApp(App):
         bar = Table.grid(expand=True, padding=(0, 0, 0, 3))
         bar.add_column(ratio=1, no_wrap=True, overflow="ellipsis")
         bar.add_column(justify="right", no_wrap=True)
-        left = Text(" · ").join(Text(p, style=Style(underline=True, meta={"@click": "app.tokens"}))
-                                if p.endswith(("token", "tokens")) else Text(p) for p in stats if p)
+        def stat(p: str) -> Text:  # the tokens and the examples open their panels
+            action = ("app.tokens" if p.endswith(("token", "tokens")) else
+                      "app.examples" if p == self.passing and p else "")
+            return Text(p, style=Style(underline=True, meta={"@click": action})) if action else Text(p)
+        left = Text(" · ").join(stat(p) for p in stats if p)
         bar.add_row(left, Text(right, style="not bold"))
         self.bar_text = " · ".join(p for p in stats if p) + "  " + right  # for tests and the record
         header.update(bar)
@@ -698,10 +781,22 @@ class TigerApp(App):
             self.error = self.error or KeyboardInterrupt()
             self.exit()
             return
-        if self.stopping == 2:
+        if self.stopping == 2:  # now: the turn's task cancelled (a wait on the server ends at once), else interrupted
+            self._stop_turn()
+            self.notify("stopping now: the work is saved · ctrl+c again closes the screen at once", timeout=4)
+            self.set_timer(2.0, self._interrupt_if_running)  # a call running in the thread: the cancel waits for it
+            self.set_timer(8.0, self._still_stopping)
+        self._tick()
+
+    def _interrupt_if_running(self) -> None:
+        if not self.finished and self.thread is not None and self.thread.is_alive():
             ctypes.pythonapi.PyThreadState_SetAsyncExc(ctypes.c_ulong(self.thread.ident),
                                                        ctypes.py_object(KeyboardInterrupt))
-        self._tick()
+
+    def _still_stopping(self) -> None:
+        if not self.finished and self.stopping == 2:
+            self.notify("still stopping (a call that does not end): ctrl+c closes the screen at once",
+                        severity="warning", timeout=6)
 
     def action_undo_stop(self) -> None:
         if self.stopping == 1 and not self.finished:  # not yet stopped: the work goes on
@@ -802,6 +897,22 @@ class TigerApp(App):
         if not self.listening and not self.finished:  # the model works: its turn stops, the session reads None
             self._stop_turn()
 
+    def action_examples(self) -> None:
+        if isinstance(self.screen, (TokensPanel, ExamplesPanel)):
+            return
+        if self.root is not None and not self.examples_seen.get(Rich.name(self.root)):  # none checked in this run
+            def look(root=self.root):
+                from tiger import checks
+                try:
+                    outcomes = checks.check_all(root)  # the solution's: cached when nothing changed
+                except Exception:  # noqa: BLE001 - the panel says none were checked
+                    return
+                seen = self.examples_seen.setdefault(Rich.name(root), {})
+                for o in outcomes:
+                    seen.setdefault(o.example, (o, time.monotonic(), "the solution"))
+            threading.Thread(target=look, daemon=True).start()
+        self.push_screen(ExamplesPanel(self.examples_seen))
+
     def action_tokens(self) -> None:
         if not isinstance(self.screen, TokensPanel):
             self.push_screen(TokensPanel(self.token_turns))
@@ -880,6 +991,13 @@ class TextualDisplay(Display):
             elif event == "done":
                 self.running.pop(name, None)
                 self.checked.append(outcome)
+                node = self.stack[-1][2] if self.stack else None
+                if outcome is not None and node is not None:  # the examples panel: the latest of each
+                    try:
+                        seen = self.app.examples_seen.setdefault(Rich.name(node), {})
+                        seen[outcome.example] = (outcome, time.monotonic(), getattr(self, "tool", ""))
+                    except Exception:  # noqa: BLE001 - the panel never stops the work
+                        pass
             elif event == "profile":
                 self.profiling = name
 
@@ -997,7 +1115,7 @@ class TextualDisplay(Display):
         self.new_tokens, self.sent_chars = int(self.sent_chars / CHARS_PER_TOKEN), 0
         self.waiting, self.context, self.turn_line = True, context, f"turn {number}/{turns}"
         if self.streaming is None:  # the block of the answer: the wait first, then what the model thinks
-            self.streaming = Item(Text(f"{SPINNER[0]} {self.status}", style="cyan"), opened=False,
+            self.streaming = Item(Text(f"{SPINNERS['waiting'][0]} {self.status}", style="cyan"), opened=False,
                                   classes="thought streaming")
             self._ui(self._mount, self.streaming)
 
@@ -1057,7 +1175,7 @@ class TextualDisplay(Display):
             under.append(_after(*self.call_short))
         block.set(title, short=_under(*under) if under else None)
 
-    def show_streaming(self, spin: str = SPINNER[0]) -> None:
+    def show_streaming(self, frame: int = 0) -> None:
         """The block of the answer coming (on the screen's timer): what the turn waits for, then the last lines of
         what the model thinks or writes (opened: all of it so far)."""
         block = self.streaming
@@ -1066,8 +1184,10 @@ class TextualDisplay(Display):
         if not self.kind:
             what = self.wait_line() if self.waiting else Text.assemble(
                 (f"{self.status} ", "bold"), (f"({time.monotonic() - self.since:.0f}s)", "dim"))
-            block.set(Text.assemble((f"{spin} ", "cyan"), what))
+            block.set(Text.assemble((f"{spinner('waiting', frame)} ", "cyan"), what))
             return
+        thinking = self.kind == "thinking"
+        spin = spinner("thinking" if thinking else "writing", frame)
         text, thought = "".join(self.text).strip(), "".join(self.thinking).strip()
         lines = LIVE_LINES * (3 if self.verbose else 1)
         every = [Text(thought, style="italic dim")] if thought else []
@@ -1083,7 +1203,8 @@ class TextualDisplay(Display):
         shown = min(total, lines if not (thought and text) else 3 + lines)
         scope = (f" · all {_n(total, 'line')}" if block.opened or shown >= total else
                  f" · its last {shown} of {total} lines")
-        block.set(Text.assemble((f"{spin} ", "cyan"), self.streaming_title()[2:], (scope, "dim")),
+        block.set(Text.assemble((f"{spin} ", "cyan" if thinking else "white"), self.streaming_title()[2:],
+                                (scope, "dim")),
                   short=_after(*parts) if parts else None, whole=_after(*every) if every else None)
         self.app.follow()
 

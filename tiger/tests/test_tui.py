@@ -652,3 +652,72 @@ def test_the_tokens_open_a_panel_of_where_they_went():
     thinking, text, tools = split
     assert thinking == 30 and text == 5 and set(tools) == {"edit", "run"} and tools["edit"] > tools["run"]
     assert opened and closed and "thinking" in panel and "edit" in panel and "by session" in panel
+
+
+def test_the_examples_open_a_panel_of_their_state():
+    from tiger import checks
+    from tiger.tui import ExamplesPanel
+    gate = __import__("threading").Event()
+    node = SimpleNamespace(path=Path("p"), template_name="p", parent=None, name="p", examples=[1, 2])
+
+    def work(display):
+        display.session(node, 0, "c.yaml")
+        display.call("check", {})
+        display.progress("done", "c1", checks.Outcome("c1", checks.PASS, seconds=0.2))
+        display.progress("done", "c2", checks.Outcome("c2", "fail", "1 answer set, expected none",
+                                                      details=["found: a(1)"], seconds=0.4))
+        display.result("check", "1 of 2 examples pass.")
+        gate.wait(5)
+        display.end(SimpleNamespace(ended="done", turns=1, reason=""))
+
+    async def look():
+        app = TigerApp(work)
+        async with app.run_test(size=(140, 30)) as pilot:
+            await pilot.pause(0.5)
+            where = app.bar_text.index(app.passing)
+            await pilot.click("#header", offset=(where + 1, 0))
+            await pilot.pause(0.3)
+            opened = isinstance(app.screen, ExamplesPanel)
+            console = Console(width=130, record=True, file=io.StringIO())
+            console.print(app.screen.render_panel()) if opened else None
+            gate.set()
+        return opened, console.export_text()
+
+    opened, panel = asyncio.run(look())
+    assert opened and "1/2 pass" in panel and "expected none" in panel and "found: a(1)" in panel
+    assert panel.index("c2") < panel.index("c1")  # failures first
+
+
+def test_each_kind_of_work_moves_its_own_way_and_rests_on_its_symbol():
+    from tiger.tui import SPINNERS, spinner
+    assert len({frames for frames in SPINNERS.values()}) == len(SPINNERS)  # no two alike
+    assert "✻" in SPINNERS["thinking"] and "●" in SPINNERS["writing"]  # at rest: ✻ thought, ● text
+    assert {spinner("call", f) for f in range(4)} == set("◐◓◑◒")
+
+
+def test_a_second_ctrl_c_ends_a_wait_on_the_server_at_once():
+    import asyncio as aio
+
+    def waiting(display):  # a session waiting on the server: no Python runs in its thread to take an interrupt
+        async def session():
+            display.session(ROOT, 0, "c.yaml")
+            display.turn(1, 10, 0)
+            await aio.sleep(3600)
+        return aio.run(session())
+
+    async def stop():
+        app = TigerApp(waiting)
+        async with app.run_test() as pilot:
+            await pilot.pause(0.3)
+            await pilot.press("ctrl+c")
+            await pilot.pause(0.05)
+            await pilot.press("ctrl+c")
+            started = time.monotonic()
+            for _ in range(40):
+                await pilot.pause(0.05)
+                if app.finished or not app.is_running:
+                    break
+            return app, time.monotonic() - started
+
+    app, seconds = asyncio.run(stop())
+    assert isinstance(app.error, KeyboardInterrupt) and seconds < 1.0

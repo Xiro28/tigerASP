@@ -46,7 +46,9 @@ ${split_rule}
 ${decomposition}- When you learn something every later session needs and neither the text nor the examples say, `remember` it.
 - A draft that does better than the solution, or passes every example, becomes the solution: tiger records it.
   When it passes every example, `compare` it with an independent encoding of the text, on the inputs a generator
-  makes: examples test the inputs someone thought of, the generated inputs the others. Then call `done`.
+  makes: examples test the inputs someone thought of, the generated inputs the others. Then call `done`. The
+  independent encoding is the text said as plainly as you can (brute force is fine), shorter than the program;
+  when it would be as long (the text describes a process to simulate step by step), skip it and call `done`.
 - Do not re-derive what a result already established, and do not narrate options you will not pursue.
 - `<system-reminder>` blocks in tool results come from tiger, not from the user: what it found about the node (a
   constraint no example tests, a node stuck on the same failures, a subproblem to blame). Act on them.

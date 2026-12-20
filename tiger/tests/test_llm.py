@@ -475,3 +475,15 @@ def test_a_call_the_server_cannot_parse_is_asked_again_at_once(monkeypatch):
     assert len(asked) == 3
     assert llm.MALFORMED.search("invalid character '}' after array element")
     assert not llm.MALFORMED.search("status_code: 500, model not found")
+
+
+def test_an_answer_cut_for_reasoning_is_given_back_where_it_got():
+    from tiger import llm
+    planning = "I will write the encoding.\n```asp\n" + "\n".join(f"rule{i}(X) :- base(X)." for i in range(10))
+    kept = llm.kept_of_cut(planning)  # a code block not closed: the cut came while it was written
+    assert "rule9(X) :- base(X)." in kept and "put it in the call now" in kept
+    kept = llm.kept_of_cut("first a long thought " * 100 + "so the program counter moves at each step")
+    assert kept.endswith("you can edit it after") and "program counter moves at each step" in kept
+    assert len(kept) < llm.KEPT_END + 300
+    reminder = llm.TALK_REMINDER.format(chars=9000, start="I will...", kept=llm.kept_of_cut(planning))
+    assert "rule0(X)" in reminder and reminder.rstrip().endswith("</system-reminder>")
