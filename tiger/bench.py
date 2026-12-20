@@ -280,7 +280,7 @@ def make_tree(folder: Path, dest: Path) -> Node:
                     f"{judge.entertainment(f.read_text(), order)}\n")
             return Node(dest)
         (dest / "judge.py").write_text(JUDGE.format(problem=folder.name))
-        for name in ("convert.py", "checker.py", "check.py"):
+        for name in ("convert.py", "checker.py", "check.py", "optimum.txt"):  # optimum.txt: read by some check.py
             if (folder / name).exists():
                 shutil.copy(folder / name, dest / JUDGE_FOLDER / name)
         for f, _, e in plan:

@@ -161,6 +161,14 @@ def test_a_valid_answer_worse_than_the_best_known_fails(tmp_path):
     assert o.status == "fail" and "not as good as the best known: walls 88" in o.reason and "walls 34" in o.reason
 
 
+def test_the_checker_has_the_files_it_reads(tmp_path):
+    """fence_for_fans' check.py reads optimum.txt next to it: a judge without it rejected every answer."""
+    root = bench.make_tree(bench.PROBLEMS.parent / "validazione" / "fence_for_fans", tmp_path / "f")
+    assert (root.path / bench.JUDGE_FOLDER / "optimum.txt").exists()
+    [o] = [o for o in checks.check_all(root, code="fence(1,1,1,2).\n") if o.example == "example"]
+    assert o.status == "fail" and "FileNotFoundError" not in o.reason and "Traceback" not in o.reason, o.reason
+
+
 def test_a_judge_takes_the_best_answer_set_found_when_the_optimum_is_not_proven(tmp_path, monkeypatch):
     from tiger import asp
     hard = "".join(f"n({i}).\n" for i in range(1, 81)) + (
