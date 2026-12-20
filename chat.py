@@ -28,7 +28,7 @@ from run import Options, env_file, missing
 
 ROOT = Path(__file__).resolve().parent
 SINGLE = ROOT / "results" / "agent"  # where new makes its folders
-PROBLEMS = ROOT / "benchmarks" / "problems"
+PROBLEMS = [ROOT / "benchmarks" / "test", ROOT / "benchmarks" / "validazione"]  # the test and the validation set
 SOURCES = [ROOT / "agent.py", *sorted((ROOT / "core").glob("*.py")), *sorted((ROOT / "support").glob("*.py"))]
 SETTING = re.compile(r'\benv\("([A-Z][A-Z0-9_]*)",\s*(?:"([^"]*)"|([\w.]+))\)(?:.*#\s*(.*))?')  # env("NAME", default)  # meaning
 SECRET = re.compile(r"(KEY|TOKEN|SECRET|PASSWORD)$")  # values never shown (MAX_TOKENS is not one)
@@ -415,16 +415,17 @@ class Console:
     def problem_list(self) -> None:
         """The benchmark problems, one per line, with their instances."""
         self.say("problemi del benchmark (new NOME):")
-        for p in sorted(p for p in PROBLEMS.iterdir() if is_problem(p)):
+        for p in sorted((p for s in PROBLEMS for p in s.iterdir() if is_problem(p)), key=lambda p: p.name):
             given = [f for f in (p / "instances").glob("*.lp") if f.stem != "example"]
             self.say(f"  {p.name:<22} {len(given)} istanze")
 
     def new(self, name: str) -> None:
         """A folder from a benchmark problem, as a benchmark makes it; the console goes there."""
-        if not name or not is_problem(PROBLEMS / name):
+        found = next((s / name for s in PROBLEMS if name and is_problem(s / name)), None)
+        if not found:
             return self.say(f"problema sconosciuto: {name or '(nessuno)'} (problem_list per l'elenco)", "yellow")
         import bench  # only here: it loads the benchmark's code
-        found = bench.load_problem(PROBLEMS / name)  # only this one: the expected outputs may need clingo runs
+        found = bench.load_problem(found)  # only this one: the expected outputs may need clingo runs
         folder = bench.prepare_folder(found, SINGLE / f"{time.strftime('%Y%m%d-%H%M%S')}-{name}")
         folder.event("command", "folder made from the benchmark problem " + name)
         self.cd(str(folder.path))

@@ -1,0 +1,1 @@
+room(1,1). room(1,2). room(1,3). lit(1,3). room(1,4). room(1,5). room(2,1). room(2,3). lit(2,3). room(2,5). room(3,1). remote(3,1). room(3,2). lit(3,2). room(3,3). lit(3,3). room(3,4). room(3,5). room(4,2). lit(4,2). room(4,4). remote(4,4).

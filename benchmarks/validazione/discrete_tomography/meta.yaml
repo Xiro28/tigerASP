@@ -1,0 +1,2 @@
+output: [density/3]
+score: checker  # many solutions: scored by check.py (written for this benchmark: the contest's checker was a remote service)

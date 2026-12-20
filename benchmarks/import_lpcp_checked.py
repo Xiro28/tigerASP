@@ -13,7 +13,7 @@ import importlib.util
 import sys
 from pathlib import Path
 
-PROBLEMS = Path(__file__).resolve().parent / "problems"
+PROBLEMS = Path(__file__).resolve().parent / "test"
 
 
 def main() -> None:

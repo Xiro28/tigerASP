@@ -2,7 +2,7 @@
 
     python benchmarks/make_instances.py
 
-Writes benchmarks/problems/<problem>/instances/*.lp (uniqueness checked with clingo) and prints the example
+Writes benchmarks/test/<problem>/instances/*.lp (uniqueness checked with clingo) and prints the example
 instance of each problem with its solution, to paste in problem.md.
 """
 
@@ -11,7 +11,7 @@ from pathlib import Path
 
 import clingo
 
-PROBLEMS = Path(__file__).resolve().parent / "problems"
+PROBLEMS = Path(__file__).resolve().parent / "test"
 
 
 def solutions(program: str, limit: int, seed: int = 0) -> list[list[clingo.Symbol]]:

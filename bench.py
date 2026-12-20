@@ -42,6 +42,7 @@ from support.workers import Workers
 from run import Options, execute, setup, setup_logging
 
 BENCH = ROOT / "benchmarks"
+SETS = ["test", "validazione"]  # the folders of benchmarks/ with problems; with no --problems, only the test set runs
 VERSION = 400  # tigerASP v4 (v3: 300, v2: 100, v1: up to 53)
 GROUND_LIMIT = 60  # seconds of grounding of a program on an instance when scoring; beyond, the instance is UNKNOWN (not correct)
 SOLVE_LIMIT = 180  # seconds of solving when scoring (an optimum must be proven in it)
@@ -68,8 +69,9 @@ class Choice:
 
 
 def chosen(choice: Choice, problems: dict) -> tuple[list[str], list[str]]:
-    """The problems and configurations asked on the command line (default: all)."""
-    chosen_problems = choice.problems.split(",") if choice.problems else list(problems)
+    """The problems and configurations asked on the command line (default: every problem of the test set, every
+    configuration)."""
+    chosen_problems = choice.problems.split(",") if choice.problems else [n for n, p in problems.items() if p["folder"].parent.name == SETS[0]]
     chosen_configs = choice.configs.split(",") if choice.configs else list(CONFIGS)
     if unknown := [n for n in chosen_problems + chosen_configs if n not in problems and n not in CONFIGS]:
         raise SystemExit(f"unknown problem or configuration: {unknown[0]} (see --list)")
@@ -208,8 +210,10 @@ def finished(record: dict, scores: dict, llm: LLM, start: float) -> dict:
 
 
 def load_problems() -> dict[str, dict]:
-    """Every benchmark problem: text, reference encoding, output predicates and scored instances."""
-    return {folder.name: load_problem(folder) for folder in sorted(p for p in (BENCH / "problems").iterdir() if p.is_dir())}
+    """Every benchmark problem, of the test set and of the validation set (problems never used while building tigerASP):
+    text, reference encoding, output predicates and scored instances."""
+    folders = [p for s in SETS for p in (BENCH / s).iterdir() if p.is_dir()]
+    return {folder.name: load_problem(folder) for folder in sorted(folders, key=lambda p: p.name)}
 
 
 def load_problem(folder: Path) -> dict:

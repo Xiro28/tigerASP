@@ -12,7 +12,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from core.asp import run  # noqa: E402
 
-FOLDER = Path(__file__).resolve().parent / "problems" / "centered_door"
+FOLDER = Path(__file__).resolve().parent / "test" / "centered_door"
 # name: (seed, entrance chips, extra entrance wires, exit chips, the door opens, the distance equals the cable)
 INSTANCES = {"i1_opens": (1, 6, 4, 7, True, False), "i2_exact": (2, 8, 5, 8, True, True),
              "i3_even_tree": (3, 7, 6, 6, True, False), "n1_short": (4, 7, 5, 9, False, True),

@@ -1,0 +1,6 @@
+stitch(1,2,h).
+stitch(2,3,v).
+stitch(2,5,v).
+stitch(4,1,h).
+stitch(5,1,h).
+stitch(5,4,h).

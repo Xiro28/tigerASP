@@ -1,0 +1,3 @@
+size(15).
+white(1,8). white(2,1). white(2,5). white(2,14). white(3,8). white(3,11). white(3,14). white(4,2). white(4,4). white(4,9). white(4,10). white(5,9). white(5,10). white(5,11). white(6,4). white(7,6). white(7,8). white(7,12). white(7,13). white(8,11). white(8,12). white(8,13). white(9,9). white(9,11). white(9,14). white(10,5). white(10,9). white(10,14). white(12,5). white(13,7). white(13,8). white(13,9). white(13,10). white(14,10). white(15,7). white(15,14).
+black(1,13). black(2,3). black(3,7). black(4,6). black(6,2). black(6,15). black(7,7). black(7,11). black(8,4). black(9,3). black(9,6). black(9,8). black(10,13). black(12,2). black(13,12). black(15,1). black(15,3). black(15,5). black(15,11).
