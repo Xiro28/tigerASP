@@ -105,13 +105,13 @@ def _more(count: int) -> Text:
     return Text(f"… +{count} line{'s' if count != 1 else ''}", style="dim")  # under a program or a change
 
 
-def _under(*parts) -> Padding:
-    """What goes under a call's line, indented."""
-    return Padding(Group(*parts), (0, 0, 0, 2))
+def _under(*parts) -> Group:
+    """What goes under a call's line: its ⎿ under the bullet, so that the text after it is under the tool's name."""
+    return Group(*parts)
 
 
 def _after(*parts) -> Padding:
-    """What goes under the ⎿ line, as far in as its text."""
+    """What goes under the ⎿ line, as far in as its text (and the tool's name)."""
     return Padding(Group(*parts), (0, 0, 0, 2))
 
 
@@ -782,9 +782,11 @@ class TextualDisplay(Display):
             return
         title = Text.assemble((f"{spin} ", "bold cyan"), self.call_line,
                               (f"  {time.monotonic() - self.since:.0f}s", "dim"))
-        under = list(self.call_short)
+        under = []
         if (checking := self.checking()) is not None:
             under.append(Text.assemble(("⎿ ", "dim"), checking))
+        if self.call_short:
+            under.append(_after(*self.call_short))
         block.set(title, short=_under(*under) if under else None)
 
     def show_streaming(self, spin: str = SPINNER[0]) -> None:
@@ -814,7 +816,7 @@ class TextualDisplay(Display):
         scope = (f" · all {_n(total, 'line')}" if block.opened or shown >= total else
                  f" · its last {shown} of {total} lines")
         block.set(Text.assemble((f"{spin} ", "cyan"), self.streaming_title()[2:], (scope, "dim")),
-                  short=_under(*parts) if parts else None, whole=_under(*every) if every else None)
+                  short=_after(*parts) if parts else None, whole=_after(*every) if every else None)
         self.app.follow()
 
     def answer(self, message):
@@ -828,7 +830,7 @@ class TextualDisplay(Display):
             title = Text("✻ ", style="dim") + Text(f"thought for {self.seconds:.0f}s, {self.tokens} tokens",
                                                      style="italic dim") + Text(
                 f" · {_n(len(thought.splitlines()), 'line')}", style="dim")
-            whole = _under(Text(thought, style="italic dim"))
+            whole = _after(Text(thought, style="italic dim"))
             if block is not None:  # the block it streamed in: folded, the whole thought when opened
                 def fold():
                     block.short, block.whole = None, whole
@@ -874,7 +876,7 @@ class TextualDisplay(Display):
             self.call_short = [highlight.syntax("\n".join(lines[:PREVIEW]), theme="ansi_dark")] + (
                 [_more(len(lines) - PREVIEW)] if len(lines) > PREVIEW else [])
             self.call_whole = [highlight.syntax(code, theme="ansi_dark")]
-        block = Item(self._call_title("working"), short=_under(*self.call_short) if self.call_short else None,
+        block = Item(self._call_title("working"), short=_after(*self.call_short) if self.call_short else None,
                      opened=False, classes="call")
         self._ui(self._mount, block)
         self.last_call = block
