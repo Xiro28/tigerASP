@@ -90,7 +90,8 @@ def test_the_bench_writes_the_hidden_templates_of_a_problem(tmp_path):
     problem = bench.load_problems()["sudoku"] | {"hide_templates": ["@dumbo/Sudoku"]}
     found = bench.prepare_folder(problem, tmp_path / "run")
     assert hidden_patterns(found.path) == ["@dumbo/Sudoku"]
-    assert not (bench.prepare_folder(bench.load_problems()["sudoku"], tmp_path / "plain").path / HIDE_FILE).exists()
+    assert not (bench.prepare_folder(bench.load_problems()["hashi"], tmp_path / "plain").path / HIDE_FILE).exists()
+    assert "@dumbo/Sudoku" in bench.load_problems()["sudoku"]["hide_templates"]  # the library solves the whole problem
 
 
 def test_the_console_starts_the_commands_through_the_command_line():

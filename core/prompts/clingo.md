@@ -5,9 +5,9 @@ clingo syntax (not Prolog). Use only these forms:
     dp(L,C) :- len(L), carry(C).            (never dp(l,c): l and c are constants, not variables)
 - Code: the encoding holds only clingo: rules, each ending with a period, and comments, each starting with %.
   The directives are #show p/2. (one predicate each), #const n = 3. (a lowercase name), #minimize, #maximize,
-  #include, #program; the aggregates are #count, #sum, #min, #max (never #hide or #product).
+  #program; the aggregates are #count, #sum, #min, #max (never #hide, #product, #include or #script).
 - Ranges: define a domain, then use it in bodies:
-    num(1..N) :- size(N).
+    num(1..N) :- maxnum(N).
     p(X) :- num(X).
   Never X in 1..N, X(1..N), between(1,N,X) or X = 1..N in a body.
 - Comparisons: = != < <= > >= (never =<, \=, ==, is).
@@ -22,16 +22,16 @@ clingo syntax (not Prolog). Use only these forms:
     p(X) :- q(X); r(X).   is   p(X) :- q(X), r(X).
 - Choice: inside { } an atom comes before the colon, and the conditions after it are atoms or comparisons (never a
   bare variable):
-    1 { assign(R,C,V) : num(V) } 1 :- num(R), num(C).
-    1 { length(N) : num(N), N <= M } 1 :- max_len(M).
-- Counting: #count{ X : condition } compared with a number, in a body or a constraint; to count pairs, put more terms before the colon -> #count{ R,C : assign(R,C,V) } != 1.
+    1 { sched(J,M) : machine(M) } 1 :- job(J).
+    1 { horizon(N) : num(N), N <= M } 1 :- max_horizon(M).
+- Counting: #count{ X : condition } compared with a number, in a body or a constraint; to count pairs, put more terms before the colon -> #count{ J,D : works(W,J,D) } > 5.
   Never { X : ... } without #count. An aggregate is never the head of a rule: to choose exactly one, write a
-  choice rule (1 { state(R,C,S) : st(S) } 1 :- cell(R,C).); to require a count, write a constraint
-  (:- cell(R,C), #count{ S : state(R,C,S) } != 1.).
+  choice rule (1 { mode(M,S) : rate(S) } 1 :- machine(M).); to require a count, write a constraint
+  (:- machine(M), #count{ S : mode(M,S) } != 1.).
 - Aggregates: #count, #sum, #min, #max and weak constraints work on a set of tuples: equal tuples count once.
   Put in the tuple every variable that tells the elements apart:
     T = #sum{ W,I : item(I,W) }          (never #sum{ W : item(I,W) }: two items of weight 5 would add 5)
-    M = #max{ V,I : value(I,V) }          #min likewise
+    M = #max{ V,I : prize(I,V) }          #min likewise
     :~ pick(I,W). [W@1,I]                (cost W for each picked item; [W@1] would pay each weight once;
                                           the body ends with a period, the brackets end the rule, no :-)
     #minimize{ W,I : pick(I,W) }.        #maximize likewise; a higher @level counts first
@@ -43,7 +43,7 @@ clingo syntax (not Prolog). Use only these forms:
 - Constraint: :- body.  Every rule ends with a period.
 - Safety: every variable of a rule must appear in a positive body atom (bind it with a domain such as num(X)). A
   comparison or a negated atom never binds a variable, and neither does an aggregate for the variables outside it:
-    node(X) :- chips(N), num(X), X < N.      (never node(X) :- chips(N), X < N.)
+    lane(X) :- lanes(N), num(X), X <= N.     (never lane(X) :- lanes(N), X <= N.)
 Grounding size (clingo makes every rule ground before solving: keep it small):
 - Variables: a rule with k variables over a domain of N values makes up to N^k ground rules: count them before
   writing it.

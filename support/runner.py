@@ -13,7 +13,7 @@ from collections import Counter
 
 from clingo import ast
 
-from core.asp import EXAMPLE_GROUND, GROUND_COUNT, SOLVE_EXAMPLE, analyze, ground_counts, run_limited, variables
+from core.asp import EXAMPLE_GROUND, GROUND_COUNT, SOLVE_EXAMPLE, analyze, directive_error, ground_counts, run_limited, variables
 from core.folder import Folder
 from core.library import hidden_error, hidden_patterns
 from core.templater import OWN, expand, located
@@ -27,7 +27,8 @@ def run_encoding(folder: Folder, k: int) -> dict:
     """Run encoding k on the instances of the folder; the result, also saved in runs/encoding_k.json."""
     folder.event("run", f"encoding {k}: running on {len(folder.instances())} instances", encoding=k)
     program, error, origins = expand(folder.encoding(k))
-    error = hidden_error(folder.encoding(k), hidden_patterns(folder.path)) or error  # a hidden template does not run
+    error = hidden_error(folder.encoding(k), hidden_patterns(folder.path)) or directive_error(folder.encoding(k)) or error  # a hidden
+    # template, #include or #script do not run
     if error:
         result = {"encoding": k, "status": "error", "error": error, "instances": {}, "by_origin": {}}
     else:

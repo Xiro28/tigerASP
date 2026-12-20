@@ -1,1 +1,2 @@
 output: [cell/4]
+hide_templates: ["@dumbo/Sudoku", "@dumbo/Latin Square", "@dumbo/Diagonal Latin Square", "@dumbo/Graeco-Latin squares", "@dumbo/Diagonal Graeco-Latin squares"]  # the library solves the whole problem

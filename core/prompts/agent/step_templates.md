@@ -5,11 +5,11 @@ Applying a template, step by step:
    Each pair is (the template's predicate, your predicate). Rename every predicate it reads or defines; the others
    stay local to that application. A template can be applied more than once, with other names.
 3. Each predicate you pass must have the template's arity and form: the template's code never changes. When yours
-   differ (a pair (R,C) where you have R,C, a step T more), write the rules that adapt them as you write the call:
+   differ (a pair (D,X) where you have D,X, a step T more), write the rules that adapt them as you write the call:
    before it, its in predicates in its form; after it, when needed, its visible predicates back in yours:
-       given((R,C),V) :- clue(R,C,V).
-       __apply_template__("@dumbo/Sudoku", (clue, given), (assign, cell)).
-       assign(R,C,V) :- cell((R,C),V).
+       rel((D,X),(D,Y)) :- contact(D,X,Y).
+       __apply_template__("@dumbo/transitive closure", (relation, rel), (closure, tc)).
+       linked(D,X,Y) :- tc((D,X),(D,Y)).
    An argument the template does not have goes into a tuple with one of its arguments (s1_in((T,X),Y) :- p(T,X,Y).).
 4. Never write __template__, __doc__ or __end__: the framework writes them. Never copy a template's rules into the
    encoding: an error clingo finds in them comes from what your call passes them.

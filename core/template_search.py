@@ -18,10 +18,10 @@ INSTRUCTION = ("Instruct: Given keywords of a piece of a combinatorial problem, 
 PROBLEM = ("Instruct: Given the text of a combinatorial problem, retrieve the Answer Set Programming templates that "
            "implement pieces of it\nQuery: ")  # the same, when the query is the text of a problem
 DESCRIPTION = ("Search the library of tested ASP templates: give keywords of the piece you need, comma separated "
-               "(e.g. \"graph, reachability, acyclic\" or \"latin square, all different\"); it returns the closest "
+               "(e.g. \"graph, reachability, acyclic\" or \"assignment, all different\"); it returns the closest "
                "templates, with their name, description and predicates.")
 PIECES = ("Search a library of tested pieces of code, each solving a part that many problems share (a path through a "
-          "graph, every value once per row, a count within bounds): give keywords of the part of the problem, comma "
+          "graph, one value for each element, a count within bounds): give keywords of the part of the problem, comma "
           "separated; it returns the closest pieces, with their name, what each solves, what it reads and what it "
           "gives. A plan may use one of them for a part of the problem, by its name.")  # the same search, as PLAN sees
 # it in ADAPTIVE (no ASP in ANALYZE and PLAN)

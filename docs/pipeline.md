@@ -146,7 +146,7 @@ Files read in this step ([x]: its text is above, do not read it again):
 
 It was added after the v4j run of pipes, where ANALYZE read `instances/c1.lp` five times and the problem twice, writing the same summary each time, until `TOOL_CALLS` moved it to PLAN.
 
-**Adapting templates.** The result of `search_templates` ends with a note: a template whose predicates have other arguments (a pair `(R,C)` where the problem has `R,C`) still applies, with conversion rules before the application (`given((R,C),V) :- clue(R,C,V).`) and after it (`out(R,C,V) :- cell((R,C),V).`). On sudoku the agent judged `@dumbo/Sudoku` unusable for that reason and wrote its own encoding, with syntax errors. Three conversion rules make the template right on all three instances:
+**Adapting templates.** The result of `search_templates` ends with a note: a template whose predicates have other arguments (a pair `(R,C)` where the problem has `R,C`) still applies, with conversion rules before the application (`rel((D,X),(D,Y)) :- contact(D,X,Y).`) and after it (`linked(D,X,Y) :- tc((D,X),(D,Y)).`). On sudoku the agent judged `@dumbo/Sudoku` unusable for that reason and wrote its own encoding, with syntax errors. Three conversion rules make the template right on all three instances:
 
 ```asp
 size(N) :- subgrid(K), N = K*K.
@@ -154,6 +154,16 @@ value(1..N) :- size(N).
 given((R,C),V) :- clue(R,C,V).
 __apply_template__("@dumbo/Sudoku", (clue, given), (assign, cell)).
 assign(R,C,V) :- cell((R,C),V).
+```
+
+These lines are the sudoku encoding: until 2026-12-20 the procedure of applying a template showed them as its example of
+conversion rules, and the note of `search_templates` the same shape. Both now use a pair no problem of the benchmark has:
+a relation per day, closed day by day with `@dumbo/transitive closure`:
+
+```asp
+rel((D,X),(D,Y)) :- contact(D,X,Y).
+__apply_template__("@dumbo/transitive closure", (relation, rel), (closure, tc)).
+linked(D,X,Y) :- tc((D,X),(D,Y)).
 ```
 
 Why: in the run of 2026-12-06 with reasoning on every turn, most steps of ball_sort ended empty. The model reasoned for 5–10 minutes (up to 60,000 characters) and the reasoning stopped mid-sentence, with no answer. Asked again without reasoning, the model called tools instead of answering. Every empty answer became an encoding that does not run, and some counted as attempts:
@@ -176,6 +186,8 @@ Why: in the run of 2026-12-06 with reasoning on every turn, most steps of ball_s
 | `clingo` | code or a file, an optional instance | status, seconds, ground rules, clingo's messages, up to 3 answer sets (the optimal ones when the code optimizes) |
 | `search_templates` | keywords | the 8 library templates closest by embedding, named as they are applied (`@dumbo/...` or `@lib/...`), and how to adapt their arguments |
 | `think` | a question | the conclusions of a call with reasoning on the conversation so far |
+
+**Only the folder.** The tools read and write only the folder, and never its hidden files (the checker's pointer, the hidden templates): `cat` and `grep` say "there is no file" for them, also when the path names one. Code with `#include` or `#script` (outside its comments) does not run, in the clingo tool or as an encoding: "#include is not allowed: the code is ASP rules alone (the framework adds the facts of the instance); write the rules here instead". Since 2026-12-20; before, `grep` with an explicit path read a hidden file and an `#include` could read any file. In the saved runs no tool call reached outside the folder.
 
 **Whole files.** `cat` gives a file whole, up to 20,000 characters (about 6,000 tokens). Only a large instance is longer: the largest of the benchmarks has 196,530 characters, the median 354. `cat` then gives its first lines, cut at a line, and says how long the file is:
 
@@ -207,11 +219,17 @@ Fixing a clingo error, step by step:
 ...
 "syntax error, unexpected #count" (or unexpected + next to an aggregate): an aggregate is not a number you can add
 to, and an aggregate cannot hold another one. Assign it to a variable first:
-    size(S,Z) :- root(S), Z = 1 + #count{ T : reach(S,T) }.     wrong
-    size(S,Z) :- root(S), N = #count{ T : reach(S,T) }, Z = N + 1.
+    busy(W,B) :- worker(W), B = 1 + #count{ J : job_of(W,J) }.  wrong
+    busy(W,B) :- worker(W), N = #count{ J : job_of(W,J) }, B = N + 1.
 ```
 
-Their examples are the lines that failed in the runs of 2026-12-06 and 2026-12-07, each next to its rewrite. Every example was run with clingo: the wrong one gives the error the procedure names, and the rewrite runs. In the gpt-oss runs, for example, centered_door tried `Size = 1 + #count{...}`, `#count{...} + 1` and `(#count{...})` in turn, and ball_sort wrote disjunctions `(A ; B)` in bodies.
+The cases are the errors of the runs of 2026-12-06 and 2026-12-07. Until 2026-12-20 their examples were the failing
+lines themselves, rules of ball_sort and water_sort (`bottle(1..N) :- bottles(F,E), N = F+E.`, the height and the top
+of a bottle, no move from an empty bottle) and sudoku's input `subgrid(K)`: pieces of the solutions of benchmark
+problems, shown to every FIX. Since then every example of the procedures, of the clingo reminder and of the note on
+adapting templates is written on a domain no problem uses (jobs, machines, shifts), with the same rule and the same
+error: none of their predicates occurs in the text, the instances or the output of the 36 problems. Every example was
+run with clingo: the wrong one gives the error the procedure names, and the rewrite runs. In the gpt-oss runs, for example, centered_door tried `Size = 1 + #count{...}`, `#count{...} + 1` and `(#count{...})` in turn, and ball_sort wrote disjunctions `(A ; B)` in bodies.
 
 Until 2026-12-09 the procedures were skills: files with a one-line description, listed in the system prompt, which the model could read with a tool `read_skill`, as in OpenClaw (`<available_skills>`, loaded with `skills_read`). The task of each step already held the whole procedure; the list and the tool were left over, and the model read in ANALYZE a procedure its step would give (gemma4:31b, `read_skill write-encoding`, 2026-12-09). Now the procedures are only in the steps. A first set also had procedures for one kind of problem (`state-over-steps`, `graph-connectivity`): they were dropped, and their content is now a case of the procedure of WRITE (a sequence is one more argument of a choice; reachability is recursion on atoms).
 
@@ -722,7 +740,7 @@ Why: the run v3l (qwen3.8:27b, 2026-12-09) was stopped for its cost (ball_sort 2
 |---|---|---|
 | `--workers` | the LLM of the settings | servers and strategy |
 | `MAX_ATTEMPTS` | 10 | failed attempts of the encoding (wrong, too slow, grounding too long), then STOP with the best one (5 until 2026-12-19: in v4l hashi, solved at the 5th attempt in one run, stopped at 5 in the next; on 2026-12-17 hashi with 10 attempts was right at the 5th) |
-| `HIDE_TEMPLATES` | (none) | templates the agent neither sees (search, PLAN) nor applies (a run or a clingo call that applies one does not run): names or glob patterns, comma-separated; a folder adds its own in `.hide_templates` |
+| `HIDE_TEMPLATES` | (none) | templates the agent neither sees (search, PLAN) nor applies (a run or a clingo call that applies one does not run): names or glob patterns, comma-separated; a folder adds its own in `.hide_templates`, which the bench writes from `hide_templates` in a problem's `meta.yaml`: sudoku, latin_diagonal and graeco_latin hide the five dumbo-asp templates that solve them whole (Sudoku, Latin Square, Diagonal Latin Square, Graeco-Latin squares, Diagonal Graeco-Latin squares), since 2026-12-20 |
 | `ERROR_FIXES` | 3 | clingo-error fixes in a row |
 | `PLAN_TEMPLATES` | 8 | templates closest to the problem shown in PLAN (without `ADAPTIVE`), besides those its searches found |
 | `TOOL_CALLS` | 12 | tool calls in one step (only a new plan starts the count again) before only the answer can be written |

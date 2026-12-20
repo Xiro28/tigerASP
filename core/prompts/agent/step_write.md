@@ -3,7 +3,7 @@ Writing an encoding, step by step:
    Use them as they are; never assume a fact the instance does not give.
 2. Output: list the predicates the solution must show, with their arguments, as the problem names them.
 3. Choices: what the solution decides. Each one is a choice rule over the values the input allows:
-       1 { out(X,V) : value(V) } 1 :- item(X).
+       1 { out(X,V) : option(V) } 1 :- item(X).
    When the solution is a sequence (of moves, actions, positions), its position is one more argument of the choice,
    bounded by the instance.
 4. Derived: what follows from the input and the choices, with rules that choose nothing: counts and sums with

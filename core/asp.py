@@ -22,6 +22,17 @@ _HINTS = {"unexpected EOF": "the code ends inside a rule: every rule must end wi
           "unexpected :": "inside { } an atom must come before the colon; to count, write #count{ X : ... }"}
 
 
+DIRECTIVE = re.compile(r"#\s*(include|script)\b")  # what would read or run something outside the code: never allowed
+
+
+def directive_error(code: str) -> str:
+    """Why code cannot run when it holds #include or #script, outside its comments ("" when it holds neither): the code
+    is ASP alone, and an instance's facts come from the framework, so nothing outside the folder is ever read."""
+    found = next((m.group(1) for line in code.splitlines() if (m := DIRECTIVE.search(line.split("%", 1)[0]))), "")
+    return (f"#{found} is not allowed: the code is ASP rules alone (the framework adds the facts of the instance); "
+            "write the rules here instead") if found else ""
+
+
 def strip_think(text: str) -> str:
     """Text without the <think> block that reasoning models write before the answer."""
     return (text or "").split("</think>")[-1]

@@ -34,7 +34,7 @@ from pydantic import BaseModel, Field, ValidationError
 from core import clingo_rules, decomposition
 from core.fsm import FSM, State
 from support import progress, runner
-from core.asp import run_limited, shorten, strip_think
+from core.asp import directive_error, run_limited, shorten, strip_think
 from core.folder import FRAMEWORK, INPUTS, Folder
 from core.library import hidden_error, hidden_patterns, is_hidden, load_libraries
 from core.llm import LLM, ROOT, env, prompt
@@ -82,10 +82,10 @@ PORTION = {"it": "the new rules", "whole": "only the new rules of the portion (t
 LAST = 'You reached the limit of tool calls: answer now, with "tool": "answer", with what you have.'
 UNREAD = "Your message could not be read as one JSON object (it was cut): nothing ran. Write it again, shorter."
 NO_CODE = "your answer has no code"
-ADAPT = ("\n\nA template whose predicates have other arguments than yours (a pair (R,C) where you have R,C, a size where "
+ADAPT = ("\n\nA template whose predicates have other arguments than yours (a pair (D,X) where you have D,X, a size where "
          "you have another number) still applies: rename its predicates to predicates of your own and write rules around "
-         "the application that convert, before it (given((R,C),V) :- clue(R,C,V).) and after it (out(R,C,V) :- "
-         "cell((R,C),V).). Try it with clingo before you write the code it already has.")
+         "the application that convert, before it (rel((D,X),(D,Y)) :- contact(D,X,Y).) and after it (linked(D,X,Y) :- "
+         "tc((D,X),(D,Y)).). Try it with clingo before you write the code it already has.")
 APPLY = ("\n\nA template is applied, not read: __apply_template__ with its name as above and the renaming of its "
          "predicates onto yours does what it says; its code is not needed (cat and grep do not read it).")
 FOUND = re.compile(r'^- "([^"]+)":', re.M)  # the name of a template in a result of search_templates
@@ -797,6 +797,8 @@ class Agent:
     def tool_grep(self, pattern: str, path: str = "") -> str:
         found, regex = [], re.compile(pattern)
         root = self.folder.inside(path or ".")
+        if root != self.folder.path and not self.folder.visible(root):  # a hidden file named, as .checker
+            return f"there is no file {path} (see the files of the folder)"
         files = [root] if root.is_file() else sorted(f for f in root.rglob("*") if f.is_file() and self.folder.visible(f))
         for f in files:
             found += [f"{f.relative_to(self.folder.path)}:{n}: {line}" for n, line in enumerate(self.shown(f).splitlines(), 1) if regex.search(line)]
@@ -828,8 +830,8 @@ class Agent:
     def clingo_run(self, code: str, instance: str) -> dict | str:
         """clingo on code, its templates expanded, with an instance's facts; a text when it cannot run (also when it
         applies a hidden template)."""
-        if hidden := hidden_error(code, self.hidden):
-            return hidden
+        if refused := hidden_error(code, self.hidden) or directive_error(code):
+            return refused
         program, error, _ = expand(code)
         if error:
             return error

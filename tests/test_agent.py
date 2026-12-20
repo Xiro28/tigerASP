@@ -485,6 +485,18 @@ def test_the_tools_read_and_write_only_the_folder_and_run_the_templates(folder):
     assert tool("clingo", {"path": "problem.md", "instance": "i1"}).startswith("status: ERROR")
 
 
+def test_nothing_outside_the_folder_is_read_by_grep_include_or_script(folder):
+    tool = Agent(folder, FakeLLM()).tool
+    (folder.path / ".checker").write_text("/somewhere/else")
+    assert tool("grep", {"pattern": "some", "path": ".checker"}).startswith("there is no file")
+    assert ".checker" not in tool("grep", {"pattern": "."})
+    for code in ['#include "instances/i1.lp".', '#script (python)\nimport os\n#end.', '#include <incmode>.']:
+        assert tool("clingo", {"code": REACH + "\n" + code, "instance": "i1"}).startswith(f"#{'script' if 'script' in code else 'include'} is not allowed")
+    assert "status: SAT" in tool("clingo", {"code": REACH + "\n% no #include here", "instance": "i1"})  # a comment is no directive
+    folder.add_encoding(REACH + '\n#include "instances/i1.lp".', {"step": "WRITE"})
+    assert runner.run_encoding(folder, 1)["error"].startswith("#include is not allowed")
+
+
 def test_cat_gives_a_file_whole_and_cuts_only_a_very_long_one(folder):
     tool = Agent(folder, FakeLLM()).tool
     tool("echo", {"path": "notes/long.lp", "text": "\n".join(f"p({i})." for i in range(1, 1001))})
