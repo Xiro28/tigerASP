@@ -720,14 +720,14 @@ files = [
 
 [[package]]
 name = "dumbo-asp"
-version = "0.13.0"
+version = "0.14.0"
 description = "Utilities for Answer Set Programming"
 optional = false
 python-versions = "<4.0,>=3.13"
 groups = ["main"]
 files = [
-    {file = "dumbo_asp-0.13.0-py3-none-any.whl", hash = "sha256:c95f255bf3d9c879f6c9f61dc70989a9df5e5d92e12d6e4b1d66c9f589ff08f2"},
-    {file = "dumbo_asp-0.13.0.tar.gz", hash = "sha256:59ec98d7b8a5117a9a6a74b9f3e0f5795cec07fd3452585035584fcc6a9096ce"},
+    {file = "dumbo_asp-0.14.0-py3-none-any.whl", hash = "sha256:4d1b82b493572d47b572f9e6d22e31e844c4be0c8661a3fd7d3f034c8f6dcda5"},
+    {file = "dumbo_asp-0.14.0.tar.gz", hash = "sha256:263a615fc67ad987575520a1adc294df70eb24289d3fc640520c248e107379c3"},
 ]
 
 [package.dependencies]
@@ -2582,4 +2582,4 @@ six = "*"
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.13,<4.0"
-content-hash = "bda25e528262b2e0bab0512e29e3fe055971462fc510c6a248cb81d7ff80cf84"
+content-hash = "c45047c135d738131a5d8731a62ba33c4d0c529b670814b485b4da3b64fc11d2"
