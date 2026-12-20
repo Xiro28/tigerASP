@@ -793,11 +793,16 @@ class Workbench:
         lines = [head]
         for sig in st["defines"]:
             name, arity = _signature_of(sig)
-            found = sorted(a for a in atoms if asp.predicate(a)[0] == name
-                           and (arity is None or asp.predicate(a)[1] == arity))
+            named = [a for a in atoms if asp.predicate(a)[0] == name]
+            found = sorted(a for a in named if arity is None or asp.predicate(a)[1] == arity)
+            other = sorted({asp.predicate(a)[1] for a in named} - {arity}) if not found and arity is not None else []
+            if other:  # the program defines it with another arity than the plan said: shown as it is
+                found = sorted(named)
             shown = " ".join(f"{a}." for a in found[:STEP_ATOMS]) + (f" ... ({len(found)} atoms)"
                                                                       if len(found) > STEP_ATOMS else "")
-            lines.append(f"- {sig}: {shown or 'none'}")
+            said = (f"{sig} (the draft defines {', '.join(f'{name}/{k}' for k in other)}, not /{arity} as planned)"
+                    if other else sig)
+            lines.append(f"- {said}: {shown or 'none'}")
         if fired := [a for a in atoms if a.startswith("__debug__(")]:
             lines.append("- assertions that fire: " + "; ".join(fired[:3]))
         return "\n".join(lines)
@@ -845,8 +850,7 @@ class Workbench:
                 everywhere |= set(result.models[0].atoms)
         for sig in st["defines"]:
             name, arity = _signature_of(sig)
-            if not any(asp.predicate(a)[0] == name and (arity is None or asp.predicate(a)[1] == arity)
-                       for a in everywhere):
+            if not any(asp.predicate(a)[0] == name for a in everywhere):  # another arity than planned: defined
                 doubts.append(("empty " + sig, f"{sig}, which the step defines, has no atom in the first answer set "
                                "of any example: is the rule missing, or does it never fire?"))
         if st["template"] and not context.template_doc(self.node, st["template"]).startswith("There is no") \
@@ -1844,8 +1848,8 @@ class Workbench:
     def _reviewed(self) -> str:
         """Why done is refused by the review of the whole tree (once a session, at the root): the inputs the reviewer
         proposed that the solution disagrees with, by the reviewer's reading of the text."""
-        if self.reviewer is None or self.reviewed or self.node.parent is not None:
-            return ""
+        if self.reviewer is None or self.reviewed or self.node.parent is not None or not self.node.children:
+            return ""  # the reviewer looks where parts meet: a program of one node has none (compare checks it)
         self.reviewed = True
         answer = self.reviewer(self.node)
         found = review.cases(answer or "")

@@ -109,7 +109,7 @@ def status(path: PathArg = Path("."),
     node = node_at(path)
 
     def label(n: Node) -> str:
-        outcomes = checks.check_all(n) if run and n.solution is not None else None
+        outcomes = (CHECKED.pop(n.path, None) or checks.check_all(n)) if run and n.solution is not None else None
         if outcomes is not None:
             attempts.sync(n, outcomes)
         state = checks.status(n, outcomes) if run or n.solution is None else "?"
@@ -596,6 +596,9 @@ def session_for(model: str | None, shown, turns: int | None = None, resume=None,
                    auto=auto or auto_from_env())
 
 
+CHECKED: dict[Path, list] = {}  # the outcomes print_report found, for status right after it (one check, not two)
+
+
 def print_report(report, indent: str = "") -> None:
     tools = ", ".join(f"{k} {v}" for k, v in report.tools.items())
     colour = {"done": "green", "ask": "yellow", "waiting": "yellow"}.get(report.ended, "red")
@@ -612,7 +615,7 @@ def print_report(report, indent: str = "") -> None:
         line = (f"{indent}  attempt {a.number} ({a.info['action']}): [{'green' if good else 'red'}]"
                 f"{a.passed}/{a.total} passed[/] when recorded")
         if solution and a.code.strip() == solution:  # the solution: its examples may have changed since
-            outcomes = checks.check_all(report.node)
+            outcomes = CHECKED[report.node.path] = checks.check_all(report.node)  # status, next, reuses them
             now = sum(o.ok for o in outcomes)
             if (now, len(outcomes)) != (a.passed, a.total):
                 line += (f"; [{'green' if now == len(outcomes) else 'red'}]{now}/{len(outcomes)} now[/] "

@@ -99,3 +99,12 @@ def test_changes_that_leave_what_a_step_derives_as_it_was_are_a_stall(bench, mon
     for i in range(3):
         said = bench.edit(other + ("% x\n" if i % 2 else ""), other + ("" if i % 2 else "% x\n"))
     assert bench.ended == "round" and "left what step 1 derives as it was" in bench.ending
+
+
+
+def test_a_step_predicate_with_another_arity_than_planned_is_shown_and_counts(bench):
+    parts = [dict(PARTS[0], defines=["cycle/3"]), *PARTS[1:]]  # planned with an arity the draft does not use
+    bench.plan(parts, [], False, "r")
+    said = bench.write(CHOOSE)
+    assert "- cycle/3 (the draft defines cycle/2, not /3 as planned): cycle(1,2)." in said
+    assert bench.next_step("one in, one out").startswith("Step 1 done.")  # no doubt: it is defined
