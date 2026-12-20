@@ -159,7 +159,7 @@ def test_each_session_shows_what_it_does_now_at_its_end():
 
     during, after = asyncio.run(look())
     assert "the part first" in during and "the root waits" in during  # each streams in its block
-    assert "1 subproblem beside" in during and "q leaves" in after
+    assert "+1 subproblem" in during and "q leaves" in after
 
 
 def test_a_call_shows_the_examples_it_checks():

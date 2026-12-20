@@ -254,13 +254,14 @@ class TigerApp(App):
     TITLE = "tiger"
 
     CSS = """
-    #header { dock: bottom; height: 1; background: $primary; color: $text; text-style: bold; padding: 0 1; }
+    #bottom { dock: bottom; height: auto; }
+    #header { height: 1; background: $primary; color: $text; text-style: bold; padding: 0 1; }
     #header.ended { background: $success; }
     #header.failed { background: $error; }
     #log { height: 1fr; padding: 0 1; }
     #summary { height: auto; border: round $success; padding: 0 1; margin: 1 0 0 0; }
     #summary.failed { border: round $error; }
-    #jump { dock: bottom; height: 1; width: auto; display: none; background: $warning; color: $background;
+    #jump { height: 1; width: auto; display: none; background: $warning; color: $background;
             text-style: bold; padding: 0 2; margin: 0 0 0 2; }
     #jump.shown { display: block; }
     .session { height: auto; }
@@ -299,8 +300,9 @@ class TigerApp(App):
         self.step = ""  # the step of the plan the root's session writes now
 
     def compose(self) -> ComposeResult:
-        yield Static(id="header")  # the bar at the bottom: the stats; at its right, the step and what runs
-        yield JumpLine(id="jump")  # above it, when the user scrolled up: the new blocks below
+        with Vertical(id="bottom"):  # docked together: docked one by one, they would overlap
+            yield JumpLine(id="jump")  # when the user scrolled up: the new blocks below
+            yield Static(id="header")  # the bar: the stats; at its right, the step and what runs
         yield VerticalScroll(id="log")
 
     def on_mount(self) -> None:
@@ -436,7 +438,7 @@ class TigerApp(App):
             doing = main.action() if main is not None and main.open else "starting"
             beside = sum(1 for d in self.displays[1:] if d.open)
             if beside:
-                doing += f" · {_n(beside, 'subproblem')} beside"
+                doing += f" · +{_n(beside, 'subproblem')}"
         self._header(doing)
 
     def _header(self, doing: str = "") -> None:
@@ -688,7 +690,7 @@ class TextualDisplay(Display):
         elif self.kind:
             doing = "thinking" if self.kind == "thinking" else "writing"
         elif self.waiting:
-            doing = "waiting for the model"
+            doing = "waiting"
         else:
             doing = self.status
         return " · ".join(x for x in (turn, doing) if x)
