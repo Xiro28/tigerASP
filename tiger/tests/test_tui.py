@@ -721,3 +721,39 @@ def test_a_second_ctrl_c_ends_a_wait_on_the_server_at_once():
 
     app, seconds = asyncio.run(stop())
     assert isinstance(app.error, KeyboardInterrupt) and seconds < 1.0
+
+
+def test_the_clock_opens_a_panel_of_where_the_time_went():
+    from tiger.tui import TimePanel
+    gate = __import__("threading").Event()
+
+    def work(display):
+        display.session(ROOT, 0, "c.yaml")
+        display.turn(1, 10, 0)
+        time.sleep(0.3)  # reading the prompt
+        display.stream("thinking", "x", 1, 0.3)
+        display.answer({"content": "", "tokens": 1})
+        display.call("check", {})
+        time.sleep(0.4)
+        display.result("check", "All pass.")
+        gate.wait(5)
+        display.end(SimpleNamespace(ended="done", turns=1, reason=""))
+
+    async def look():
+        app = TigerApp(work)
+        async with app.run_test(size=(140, 30)) as pilot:
+            await pilot.pause(1.0)
+            where = app.bar_text.index("0:0")
+            await pilot.click("#header", offset=(where + 1, 0))
+            await pilot.pause(0.3)
+            opened = isinstance(app.screen, TimePanel)
+            console = Console(width=130, record=True, file=io.StringIO())
+            console.print(app.screen.render_panel()) if opened else None
+            gate.set()
+            model = TimePanel.split(app.token_turns, time.monotonic())
+            ran = app.token_turns[0].ran
+        return opened, console.export_text(), model, ran
+
+    opened, panel, model, ran = asyncio.run(look())
+    assert opened and "reading the prompt" in panel and "check" in panel and "tiger" in panel
+    assert 0.25 < model["reading the prompt"] < 0.6 and ran[0][0] == "check" and ran[0][1] >= 0.35

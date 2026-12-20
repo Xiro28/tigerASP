@@ -63,7 +63,7 @@ CHARS_PER_TOKEN = 3.5  # of the tool results sent: to guess how many new tokens 
 READ_SPEEDS = 8  # the latest turns whose reading speed (new tokens / seconds to the first token) is kept
 STATE_COLOUR = {"working": "cyan", "good": "green", "bad": "red", "warned": "yellow", "plain": "white"}
 HELP = ("click a call, a thought or a session to open or fold it · click the tokens (or t): where they went · "
-        "click the examples (or x): their state · "
+        "click the examples (or x): their state · click the clock (or m): where the time went · "
         "drag to select, ctrl+c to copy · "
         "ctrl+end the bottom (scrolled up, the screen stays there) · e open all · "
         "c fold all · ctrl+c stop (nothing selected) · q leave (when it ended) · ? this help")
@@ -291,6 +291,9 @@ class TurnTokens:
         self.calls: list[tuple[str, int]] = []  # the tools called, and the length of their arguments
         self.first_token: float | None = None
         self.seconds = 0.0
+        self.started, self.answered = time.monotonic(), None  # the turn asked, its answer complete
+        self.ran: list[tuple[str, float]] = []  # each tool called, and how long it ran
+        self.level = 0  # the session's depth: 0 the root
 
     def generated(self) -> int:
         """Its tokens: the answer's (the server's count), or what streamed so far of a turn still answering."""
@@ -361,6 +364,111 @@ class ExamplesPanel(ModalScreen):
             parts += [table, Text("")]
         parts.append(Text("as last checked in this run (by write, edit, check…), failures first · esc closes",
                           style="dim"))
+        return Group(*parts)
+
+
+class TimePanel(ModalScreen):
+    """Where the time went: the model (reading its prompt, thinking, writing), each tool, the user's turns, tiger's
+    own; the subproblems' sessions apart. esc, m or a click closes it."""
+
+    BINDINGS = [Binding("escape", "app.pop_screen", "close"), Binding("m", "app.pop_screen", "close"),
+                Binding("q", "app.pop_screen", "close")]
+    DEFAULT_CSS = """
+    TimePanel { align: center middle; }
+    TimePanel > VerticalScroll { width: 96; max-width: 95%; height: auto; max-height: 90%; padding: 1 2;
+                                 background: $panel; border: round $primary; }
+    """
+
+    def __init__(self, app_: "TigerApp"):
+        super().__init__()
+        self.source = app_
+
+    def compose(self) -> ComposeResult:
+        with VerticalScroll():
+            yield Static(self.render_panel(), id="panel")
+
+    def on_mount(self) -> None:
+        self.set_interval(1.0, lambda: self.query_one("#panel", Static).update(self.render_panel()))
+
+    def on_click(self) -> None:
+        self.app.pop_screen()
+
+    @staticmethod
+    def split(turns: list[TurnTokens], now: float) -> dict[str, float]:
+        """The model's time in these turns: reading the prompt (to the first token), then thinking, writing and
+        the tool calls' arguments, shared by their tokens."""
+        parts = {"reading the prompt": 0.0, "thinking": 0.0, "writing": 0.0, "tool calls' arguments": 0.0}
+        for t in turns:
+            spent = (t.answered or now) - t.started
+            reading = min(t.first_token if t.first_token is not None else spent, spent)
+            parts["reading the prompt"] += reading
+            made = t.generated()
+            rest = max(spent - reading, 0.0)
+            if made:
+                parts["thinking"] += rest * t.thinking / made
+                parts["writing"] += rest * t.text / made
+                parts["tool calls' arguments"] += rest * max(made - t.thinking - t.text, 0) / made
+        return parts
+
+    def render_panel(self):
+        app_, now = self.source, time.monotonic()
+        elapsed = (app_.ended_at or now) - app_.start
+        turns = app_.token_turns
+        root = [t for t in turns if t.level == 0]
+        model = self.split(root, app_.ended_at or now)
+        tools: dict[str, list[float]] = {}
+        for t in root:
+            for name, seconds in t.ran:
+                tools.setdefault(name, []).append(seconds)
+        if (main := app_.displays[0] if app_.displays else None) is not None and main.running_call and getattr(
+                main, "call_started", None):  # the call running now
+            tools.setdefault(main.tool, []).append(now - main.call_started)
+        user = app_.user_seconds + (now - app_.listening_since if app_.listening and app_.listening_since else 0)
+        accounted = sum(model.values()) + sum(sum(v) for v in tools.values()) + user
+        other = max(elapsed - accounted, 0.0)
+
+        def bar(x: float, width: int = 24) -> Text:
+            filled = round(width * x / elapsed) if elapsed else 0
+            return Text("█" * min(filled, width), style="cyan") + Text("·" * max(width - filled, 0), style="dim")
+
+        def row(table, name, seconds, note="", style="not bold"):
+            table.add_row(Text(name, style=style), _clock(seconds),
+                          f"{100 * seconds / elapsed:.0f}%" if elapsed else "", bar(seconds), Text(note, style="dim"))
+
+        table = Table.grid(padding=(0, 2))
+        for justify in ("left", "right", "right", "left", "left"):
+            table.add_column(justify=justify)
+        table.add_row(Text("the model", style="bold"), _clock(sum(model.values())), "", "", "")
+        for name, seconds in model.items():
+            row(table, "  " + name, seconds)
+        table.add_row(Text("tools", style="bold"), _clock(sum(sum(v) for v in tools.values())), "", "", "")
+        for name, runs in sorted(tools.items(), key=lambda kv: -sum(kv[1])):
+            note = f"{len(runs)}×, {sum(runs) / len(runs):.1f}s each" + (
+                ": its subproblems' sessions included" if name in ("decompose", "delegate") else "")
+            row(table, "  " + name, sum(runs), note)
+        if user or app_.commands is not None:
+            row(table, "your turns", user, "the chat waiting for you", style="bold")
+        row(table, "tiger", other, "starting, checks between turns, saving", style="bold")
+        parts = [Text(f"time: {_clock(elapsed)}" + ("" if app_.ended_at else " so far"), style="bold"), Text(""),
+                 table]
+        subs: dict[str, list[TurnTokens]] = {}
+        for t in turns:
+            if t.level > 0:
+                subs.setdefault(t.session or "?", []).append(t)
+        if subs:
+            by = Table.grid(padding=(0, 2))
+            for justify in ("left", "right", "left"):
+                by.add_column(justify=justify)
+            for name, ts in subs.items():
+                spent = self.split(ts, app_.ended_at or now)
+                ran = sum(sec for t in ts for _, sec in t.ran)
+                by.add_row(Text(name, style="bold"), _clock(sum(spent.values()) + ran),
+                           Text(f"{_n(len(ts), 'turn')}: the model {_clock(sum(spent.values()))} "
+                                f"(reading {_clock(spent['reading the prompt'])}, thinking {_clock(spent['thinking'])}), "
+                                f"tools {_clock(ran)}", style="dim"))
+            parts += [Text(""), Text("the subproblems' sessions (inside the call that ran them)", style="bold"), by]
+        parts += [Text(""), Text("the model's time after the first token is shared by its tokens: thinking, text, "
+                                 "the calls' arguments · esc closes", style="dim")]
         return Group(*parts)
 
 
@@ -530,7 +638,7 @@ class TigerApp(App):
                 Binding("q", "leave", "leave (when it ended)"), Binding("question_mark", "help", "help"),
                 Binding("ctrl+end", "bottom", "jump to the bottom"), Binding("end", "bottom", "jump to the bottom"),
                 Binding("ctrl+d", "leave_chat", "leave the chat"), Binding("escape", "undo_stop", "go on"), Binding("t", "tokens", "the tokens"),
-                Binding("x", "examples", "the examples")]
+                Binding("x", "examples", "the examples"), Binding("m", "time", "the time")]
 
     def __init__(self, work, verbose: bool = False, about: str = "", commands=None):
         super().__init__()
@@ -539,7 +647,9 @@ class TigerApp(App):
         self.listening = False  # the session waits for the user's message
         self.leaving = False  # the user left (/exit, ctrl+d): the screen closes when the session ends
         self.token_turns: list[TurnTokens] = []
-        self.examples_seen: dict[str, dict] = {}  # node -> example -> (its outcome, when, the call that checked it)  # every turn of every session: where its tokens went
+        self.examples_seen: dict[str, dict] = {}
+        self.user_seconds, self.listening_since = 0.0, None  # the chat waiting for the user
+        self.ended_at: float | None = None  # when the work ended: the clock stops  # node -> example -> (its outcome, when, the call that checked it)  # every turn of every session: where its tokens went
         self.turn_task = None  # (loop, task) of the root session's turn, set in its thread
         self.last_ctrl_c = 0.0  # when ctrl+c was pressed last: a second one soon after leaves
         self.work = work  # work(display): the session, run in a thread of its own
@@ -598,6 +708,7 @@ class TigerApp(App):
 
     def _finished(self) -> None:
         self.finished = True
+        self.ended_at = self.ended_at or time.monotonic()
         if self.leaving and self.error is None:  # /exit: the record is printed at once
             self.exit()
             return
@@ -728,7 +839,8 @@ class TigerApp(App):
         name = Rich.name(self.root) if self.root is not None else ""
         state = ("finished" if self.ended_ok and self.error is None else "ended") if self.finished else ""
         streaming = sum(d.tokens for d in self.displays if d.kind)
-        stats = [state, self.passing, _clock(time.monotonic() - self.start), _n(self.tally['turns'], "turn"),
+        clock = _clock((self.ended_at or time.monotonic()) - self.start)
+        stats = [state, self.passing, clock, _n(self.tally['turns'], "turn"),
                  _n(self.tally['tokens'] + streaming, "token"), _n(self.tally['calls'], "call"), name,
                  f"tiger {self.about}".strip()]  # the most telling first: the end is cut on a narrow screen
         right = " · ".join(x for x in (self.step, doing) if x) + "   ? help"
@@ -737,7 +849,8 @@ class TigerApp(App):
         bar.add_column(justify="right", no_wrap=True)
         def stat(p: str) -> Text:  # the tokens and the examples open their panels
             action = ("app.tokens" if p.endswith(("token", "tokens")) else
-                      "app.examples" if p == self.passing and p else "")
+                      "app.examples" if p == self.passing and p else
+                      "app.time" if p == clock else "")
             return Text(p, style=Style(underline=True, meta={"@click": action})) if action else Text(p)
         left = Text(" · ").join(stat(p) for p in stats if p)
         bar.add_row(left, Text(right, style="not bold"))
@@ -814,7 +927,7 @@ class TigerApp(App):
     def listen(self) -> str | None:
         """The user's next message (in the session's thread): what they wrote while the model worked, or the next
         they write; None when they leave."""
-        self.listening = True
+        self.listening, self.listening_since = True, time.monotonic()
         try:
             self.call_from_thread(self._prompt)
         except RuntimeError:
@@ -823,6 +936,8 @@ class TigerApp(App):
             return self.said.get()
         finally:
             self.listening = False
+            self.user_seconds += time.monotonic() - (self.listening_since or time.monotonic())
+            self.listening_since = None
 
     def _prompt(self) -> None:
         if self.commands is not None:
@@ -898,7 +1013,7 @@ class TigerApp(App):
             self._stop_turn()
 
     def action_examples(self) -> None:
-        if isinstance(self.screen, (TokensPanel, ExamplesPanel)):
+        if isinstance(self.screen, ModalScreen):
             return
         if self.root is not None and not self.examples_seen.get(Rich.name(self.root)):  # none checked in this run
             def look(root=self.root):
@@ -913,8 +1028,12 @@ class TigerApp(App):
             threading.Thread(target=look, daemon=True).start()
         self.push_screen(ExamplesPanel(self.examples_seen))
 
+    def action_time(self) -> None:
+        if not isinstance(self.screen, ModalScreen):
+            self.push_screen(TimePanel(self))
+
     def action_tokens(self) -> None:
-        if not isinstance(self.screen, TokensPanel):
+        if not isinstance(self.screen, ModalScreen):
             self.push_screen(TokensPanel(self.token_turns))
 
     def action_help(self) -> None:
@@ -1106,6 +1225,10 @@ class TextualDisplay(Display):
         self.status, self.since = f"turn {number} of {turns}", time.monotonic()
         node = self.stack[-1][2] if self.stack else None
         self.record = TurnTokens(getattr(node, "template_name", "") or "", number, context)
+        depth, above = 0, self.parent
+        while above is not None:  # a subproblem's session: its display forked from its parent's
+            depth, above = depth + 1, above.parent
+        self.record.level = depth + max(len(self.stack) - 1, 0)
         self.app.token_turns.append(self.record)
         if self.previous_context is not None and self.first_token and context:  # the last turn: how fast it read
             read = context - self.answer_tokens - self.previous_context  # its prompt, less what the server had
@@ -1223,6 +1346,7 @@ class TextualDisplay(Display):
             record.total = max(self.tokens, record.thinking + record.text)
             record.first_token = self.first_token if self.first_token is not None else None
             record.seconds = self.seconds
+            record.answered = time.monotonic()
         block, self.streaming = self.streaming, None
         if thought:
             title = Text("✻ ", style="dim") + Text(f"thought for {self.seconds:.0f}s, {self.tokens} tokens",
@@ -1251,6 +1375,7 @@ class TextualDisplay(Display):
     def call(self, name, arguments):
         self._keep("call", name, arguments)
         self.app.tally["calls"] += 1
+        self.call_started = time.monotonic()
         if (record := getattr(self, "record", None)) is not None:
             import json
             record.calls.append((name, len(json.dumps(arguments or {}, ensure_ascii=False))))
@@ -1286,6 +1411,9 @@ class TextualDisplay(Display):
 
     def result(self, name, text):
         self._keep("result", name, text)
+        if (record := getattr(self, "record", None)) is not None and getattr(self, "call_started", None):
+            record.ran.append((name, time.monotonic() - self.call_started))
+            self.call_started = None
         self.running_call = False  # before its line is set: the timer no longer animates it
         self.sent_chars += len(text)
         block = self.last_call
