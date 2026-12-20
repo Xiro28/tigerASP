@@ -474,3 +474,37 @@ def test_a_folded_session_running_moves():
 
     first, second = asyncio.run(look())
     assert "running" in first and first != second  # its spinner turns
+
+
+def test_the_chat_on_the_screen_reads_the_box_and_shows_commands():
+    heard = []
+
+    def work(display):
+        display.session(ROOT, 0, "c.yaml", "chat")
+        while (said := display.app.listen()) is not None:
+            heard.append(said)
+            display.answer({"content": f"you said {said}"})
+        display.end(SimpleNamespace(ended="stopped", turns=1, reason=""))
+        return "report"
+
+    def commands(said):
+        return ("show", "\x1b[32m3 of 3 pass\x1b[0m") if said == "/check" else ("unknown", "unknown command")
+
+    async def look():
+        app = TigerApp(work, commands=commands)
+        async with app.run_test() as pilot:
+            for _ in range(50):
+                if app.listening:
+                    break
+                await pilot.pause(0.05)
+            await pilot.press(*"hello", "enter")
+            await pilot.pause(0.3)
+            await pilot.press(*"/check", "enter")
+            await pilot.pause(0.5)
+            text = " ".join(w.plain() if isinstance(w, Item) else str(w.render()) for w in app.query(".said"))
+            await pilot.press(*"/exit", "enter")
+            await pilot.pause(0.5)
+        return text, app.outcome
+
+    text, outcome = asyncio.run(look())
+    assert heard == ["hello"] and "hello" in text and "3 of 3 pass" in text and outcome == "report"

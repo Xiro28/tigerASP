@@ -841,6 +841,35 @@ CHAT_DECOMPOSE = ("Decompose this node: split it into subproblems with the decom
                   "node's program applying them. Do not write one program for the whole node.")
 
 
+def tui_run(work, verbose: bool, about: str, commands):
+    from tiger import tui
+    return tui.run(work, console, verbose, about, commands)
+
+
+def chat_command(path: Path, said: str) -> tuple[str, str]:
+    """A /command of the chat on the screen: ("show", what it prints), ("send", the message to the model) or
+    ("unknown", why not). Run in a thread of its own: /check runs the examples."""
+    command = said.strip()
+    if command.split(" ", 1)[0] == "/decompose":
+        return "send", " ".join([CHAT_DECOMPOSE, command.removeprefix("/decompose").strip()]).strip()
+    if command == "/help":
+        return "show", CHAT_HELP
+    shown = {"/check": lambda: check(path, recursive=False, timeout=None, mutations=False),
+             "/draft": lambda: draft(path, submit=False), "/todo": lambda: _print_todo(path),
+             "/memory": lambda: memory(path, add="")}.get(command)
+    if shown is None:
+        return "unknown", f"unknown command {command} (/help)"
+    with COMMAND_OUTPUT, console.capture() as captured:  # what it prints, for the screen
+        try:
+            shown()
+        except typer.Exit:  # it found nothing to show, or a failure: said already
+            pass
+    return "show", captured.get() or "(nothing to show)"
+
+
+COMMAND_OUTPUT = threading.Lock()  # one command's output captured at a time
+
+
 def _print_todo(path: Path) -> None:
     """The to-do list the agent keeps for the node (its todo tool): [ ] pending, [>] in progress, [x] done."""
     from tiger.tools import todo_items, todo_text
@@ -863,6 +892,18 @@ def chat(path: PathArg = Path("."), model: ModelOpt = None, turns: TurnsOpt = No
                  if (load_conversation(f).get("ended") or "") != "compacted"]
         found = max(saved, key=lambda f: f.stat().st_mtime, default=None)
         console.print(f"resuming {found.relative_to(node.path)}" if found else "[yellow]no conversation: a new one")
+    if on_screen():  # as the other commands: on the screen, the user writing in a box at its bottom
+        def work(display):
+            session = session_for(model, display, turns, found, decompose)
+            session.human = ask_human(display, session)
+            return session.chat(node, display.app.listen)
+        try:
+            report = tui_run(work, verbose, screen_about("chat", model), lambda said: chat_command(path, said))
+        except (LLMError, ValueError) as e:
+            console.print(f"[red]chat: {e}[/red]")
+            raise typer.Exit(1)
+        print_report(report)
+        return
     console.print(f"[dim]chat on {node.path}: /help for the commands, /exit or Ctrl-D to leave[/dim]")
     with Rich(console, verbose) as display:
         def listen() -> str | None:

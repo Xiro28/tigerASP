@@ -15,6 +15,7 @@ its scrollback keeps the record. Ctrl-C stops the session (KeyboardInterrupt in 
 
 import ctypes
 import io
+import queue
 import difflib
 import re
 import threading
@@ -28,7 +29,7 @@ from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.css.query import NoMatches
-from textual.widgets import Static
+from textual.widgets import Input, Static
 
 from tiger import highlight
 from tiger.display import (AGENT_TOOLS, Display, Rich, _split_reminders, call_line,
@@ -320,6 +321,8 @@ class TigerApp(App):
 
     CSS = """
     #bottom { dock: bottom; height: auto; }
+    #say { margin: 0 0 0 0; border: tall $primary 40%; }
+    #say:focus { border: tall $primary; }
     #header { height: 1; background: $primary; color: $text; text-style: bold; padding: 0 1; }
     #header.ended { background: $success; }
     #header.failed { background: $error; }
@@ -339,10 +342,15 @@ class TigerApp(App):
     BINDINGS = [Binding("ctrl+c", "stop", "stop the session", priority=True),
                 Binding("e", "expand", "open all"), Binding("c", "collapse", "fold all"),
                 Binding("q", "leave", "leave (when it ended)"), Binding("question_mark", "help", "help"),
-                Binding("ctrl+end", "bottom", "jump to the bottom"), Binding("end", "bottom", "jump to the bottom")]
+                Binding("ctrl+end", "bottom", "jump to the bottom"), Binding("end", "bottom", "jump to the bottom"),
+                Binding("ctrl+d", "leave_chat", "leave the chat")]
 
-    def __init__(self, work, verbose: bool = False, about: str = ""):
+    def __init__(self, work, verbose: bool = False, about: str = "", commands=None):
         super().__init__()
+        self.commands = commands  # tiger chat: what a /command shows or sends (cli.chat_command); None: no chat
+        self.said: queue.Queue = queue.Queue()  # the user's messages, for listen (None: the user leaves)
+        self.listening = False  # the session waits for the user's message
+        self.leaving = False  # the user left (/exit, ctrl+d): the screen closes when the session ends
         self.work = work  # work(display): the session, run in a thread of its own
         self.verbose = verbose
         self.about = about  # the command and the model, for the header
@@ -369,6 +377,8 @@ class TigerApp(App):
         with Vertical(id="bottom"):  # docked together: docked one by one, they would overlap
             with Horizontal(id="jumprow"):  # when the user scrolled up, centred: the new blocks below
                 yield JumpLine(id="jump")
+            if self.commands is not None:  # tiger chat: what the user writes
+                yield Input(id="say", placeholder="your message (enter) · /help · /exit")
             yield Static(id="header")  # the bar: the stats; at its right, the step and what runs
         yield VerticalScroll(id="log")
 
@@ -394,6 +404,9 @@ class TigerApp(App):
 
     def _finished(self) -> None:
         self.finished = True
+        if self.leaving and self.error is None:  # /exit: the record is printed at once
+            self.exit()
+            return
         if isinstance(self.error, KeyboardInterrupt):
             self.exit()
             return
@@ -544,6 +557,13 @@ class TigerApp(App):
         if self.finished or self.thread is None:
             self.exit()
             return
+        if self.commands is not None:  # tiger chat: ctrl+c stops the model's turn, the chat goes on
+            if self.listening:
+                self.notify("your turn: /exit or ctrl+d leaves", timeout=2)
+            else:
+                ctypes.pythonapi.PyThreadState_SetAsyncExc(ctypes.c_ulong(self.thread.ident),
+                                                           ctypes.py_object(KeyboardInterrupt))
+            return
         self.stopping += 1
         if self.stopping > 1:  # a second Ctrl-C: leave at once
             self.error = self.error or KeyboardInterrupt()
@@ -556,6 +576,72 @@ class TigerApp(App):
     def action_leave(self) -> None:
         if self.finished:
             self.exit()
+
+    # ------------------------------------------------------------ tiger chat
+    def listen(self) -> str | None:
+        """The user's next message (in the session's thread): what they wrote while the model worked, or the next
+        they write; None when they leave."""
+        self.listening = True
+        try:
+            self.call_from_thread(self._prompt)
+        except RuntimeError:
+            return None
+        try:
+            return self.said.get()
+        finally:
+            self.listening = False
+
+    def _prompt(self) -> None:
+        if self.commands is not None:
+            self.query_one("#say", Input).focus()
+
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        said = event.value
+        event.input.value = ""
+        command = said.strip()
+        if not command:
+            if self.listening:  # an empty line: the model goes on
+                self._you("(go on)", style="dim")
+                self.said.put("")
+            return
+        if command in ("/exit", "/quit"):
+            self.action_leave_chat()
+        elif command.startswith("/") and command != "/compact":
+            threading.Thread(target=self._command, args=(command,), daemon=True).start()  # /check runs clingo
+        else:
+            self._you(said.strip(), queued=not self.listening)
+            self.said.put(said)
+
+    def _command(self, command: str) -> None:
+        kind, value = self.commands(command)
+        if kind == "send":  # /decompose: a message to the model
+            self.said.put(value)
+            return
+        shown = Text.from_ansi(value.rstrip()) if kind == "show" else Text(value, style="yellow")
+        try:
+            self.call_from_thread(self._mount_here, Item(Text("⌘ " + command, style="bold"), short=_after(shown),
+                                                         opened=False, classes="said"))
+        except RuntimeError:
+            pass
+
+    def _you(self, text: str, style: str = "", queued: bool = False) -> None:
+        """What the user wrote, in the log (and in the record)."""
+        mark = Text("> ", style="bold cyan")
+        shown = Text(text, style=style) + (Text("  (sent when the model stops)", style="dim") if queued else Text(""))
+        self._mount_here(Para(mark, shown, classes="line said"))
+        if self.displays:
+            self.displays[0]._keep("note", f"you: {text}")
+
+    def _mount_here(self, widget) -> None:
+        where = self.displays[0].inside if self.displays else self.query_one("#log", VerticalScroll)
+        where.mount(widget)
+        self.follow(always=True)
+
+    def action_leave_chat(self) -> None:
+        if self.commands is None:
+            return
+        self.leaving = True
+        self.said.put(None)
 
     def action_help(self) -> None:
         self.notify(HELP, title="tiger", timeout=8)
@@ -759,7 +845,9 @@ class TextualDisplay(Display):
     def action(self) -> str:
         """What the session does now, in a few words, for the bar."""
         turn = getattr(self, "turn_line", "")
-        if self.running_call:
+        if self.app.listening and self.parent is None:
+            doing = "your turn: write below"
+        elif self.running_call:
             doing = self.tool
         elif self.kind:
             doing = "thinking" if self.kind == "thinking" else "writing"
@@ -963,11 +1051,13 @@ def _all_children(report) -> list:
     return [c for child in getattr(report, "children", []) for c in (child, *_all_children(child))]
 
 
-def run(work, console: Console, verbose: bool = False, about: str = ""):
-    """work(display) on the screen; then the record printed on console. Its result, or its exception again."""
+def run(work, console: Console, verbose: bool = False, about: str = "", commands=None):
+    """work(display) on the screen; then the record printed on console. Its result, or its exception again. With
+    commands (tiger chat), the user writes in a box at the bottom: work gets their messages from display.app.listen;
+    commands(text) says what a /command shows ("show", text), sends to the model ("send", text) or why not."""
     from tiger import asp
     asp.solve("a.", 1, 30)  # clingo's process server starts now, with the real stderr (the screen replaces it)
-    app = TigerApp(work, verbose, about)
+    app = TigerApp(work, verbose, about, commands)
     app.run()
     app.record(console)
     if app.error is not None:
