@@ -44,6 +44,7 @@ no horizon to guess, and the grounding grows only as far as needed.
 - Templates for it: `@dumbo/incremental one action per step`, `@dumbo/incremental action effects`,
   `@dumbo/incremental action preconditions`, `@dumbo/incremental inertia`.
 - The examples are checked at that first step with an answer set: an example that expects a longer plan fails.
+  A test block (skill examples) states the length of the shortest plan with `__expect_horizon__(N)`.
 
 ## When what an action does depends on the state
 

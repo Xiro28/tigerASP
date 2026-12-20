@@ -26,6 +26,8 @@ push: untested
 - A quick check of the program itself can also sit in solution.lp, as a dumbo-asp test block: facts, then what
   to expect (`__expect__(sat)` or `(unsat)`, `__expect_model__(...)`, `__expect_models__(N)` or `(MIN, MAX)`,
   `__expect_answer_set__(...)`, `__expect_no_answer_set__(...)`, `__expect_true__(...)`, `__expect_false__(...)`,
-  `__expect_possible__(...)`, `__expect_cost__(...)`; `__timeout__(SECONDS)` to give it more time), between
+  `__expect_possible__(...)`, `__expect_cost__(...)`, `__expect_horizon__(N)` for an incremental program: its
+  first answer set at N steps; `__timeout__(SECONDS)` to give it more time, `__project__(p, ...)` to compare
+  only those predicates, `__const__(name, value)` for a `#const`, `__max_steps__(N)` for the largest horizon), between
   `__test__("name").` and `__end_test__.`. `check` runs it with the program's rules, as `test NAME`; it is never
   part of the program clingo runs on an input. The examples stay the human's contract: a test block adds to them.
