@@ -564,6 +564,8 @@ VerboseOpt = Annotated[bool, typer.Option("--verbose", "-v", help="the model's r
 AutoOpt = Annotated[bool, typer.Option("--auto", help="auto mode on: the questions of the agent (ask) are answered "
                                                      "by the model, as a reviewer that sees the whole problem, not by "
                                                      "a human (also TIGER_AUTO=1)")]
+PlainOpt = Annotated[bool, typer.Option("--plain", help="the work as lines in the terminal, not on the screen "
+                                                       "with collapsible blocks (also TIGER_SCREEN=0)")]
 DecomposeOpt = Annotated[str, typer.Option(help="auto: the model decides whether to split a node; always: the root is "
                                                 "split first; never: nothing is split (default TIGER_DECOMPOSE, else "
                                                 "auto)")]
@@ -626,7 +628,7 @@ def print_report(report, indent: str = "") -> None:
 def solve(path: PathArg = Path("."), hint: HintOpt = "", model: ModelOpt = None, turns: TurnsOpt = None,
           resume: Annotated[bool, typer.Option("--resume", help="go on with the last conversation of the tree, if it "
                                                                 "did not end with done or ask")] = False,
-          verbose: VerboseOpt = False, decompose: DecomposeOpt = "", auto: AutoOpt = False,
+          verbose: VerboseOpt = False, decompose: DecomposeOpt = "", auto: AutoOpt = False, plain: PlainOpt = False,
           split: Annotated[bool, typer.Option("--split", help="split the current program as it is (each part's "
                                                                "rules), to find the part that is wrong (implies "
                                                                "--decompose always)")] = False,
@@ -651,9 +653,9 @@ def solve(path: PathArg = Path("."), hint: HintOpt = "", model: ModelOpt = None,
     always = split or decompose.strip().lower() == "always"
     if always and not resume and (node.solution is not None or node.children):
         note = "Split the current program as it is: decompose with split_program true." if split else ""
-        agent(path, hint, model, turns, False, verbose, "auto", "decompose", note, auto=auto)
+        agent(path, hint, model, turns, False, verbose, "auto", "decompose", note, auto=auto, plain=plain)
         return
-    agent(path, hint, model, turns, resume, verbose, decompose, "solve", auto=auto)
+    agent(path, hint, model, turns, resume, verbose, decompose, "solve", auto=auto, plain=plain)
 
 
 def compact_last(path: Path, model: str | None) -> None:
@@ -736,8 +738,24 @@ def ask_human(display, session=None):
     return asking
 
 
+def on_screen(plain: bool = False) -> bool:
+    """The work on the Textual screen (tiger/tui.py): at a terminal, unless --plain or TIGER_SCREEN=0."""
+    return (not plain and at_terminal()
+            and os.environ.get("TIGER_SCREEN", "").strip().lower() not in ("0", "false", "no", "off"))
+
+
+def shown(work, verbose: bool, plain: bool = False):
+    """work(display), on the screen with collapsible blocks, or as lines in the terminal (display.Rich)."""
+    if on_screen(plain):
+        from tiger import tui
+        return tui.run(work, console, verbose)
+    from tiger.display import Rich
+    with Rich(console, verbose) as display:
+        return work(display)
+
+
 def agent(path: Path, hint: str, model: str | None, turns: int | None, resume: bool, verbose: bool, decompose: str,
-          task: str, note: str = "", auto: bool = False) -> None:
+          task: str, note: str = "", auto: bool = False, plain: bool = False) -> None:
     """A session of the agent on the node (solve, decompose), its report and the tree's status after it. note:
     tiger's own instruction for the session, given with the hint (which alone answers a question)."""
     from tiger.llm import LLMError
@@ -752,9 +770,10 @@ def agent(path: Path, hint: str, model: str | None, turns: int | None, resume: b
     if hint and (waiting := tree.waiting_in(node)):  # the answer to its question: it goes to that node
         tree.answered(waiting, f"hint: {hint}", hint)
         console.print(f"answered the question of {waiting.template_name} with the hint")
-    from tiger.display import Rich
     here = at_terminal()  # before the live display: it replaces sys.stdout with a proxy that is no terminal
-    with Rich(console, verbose) as display:
+
+    def work(display):
+        nonlocal hint
         session = session_for(model, display, turns, found, decompose, auto)
         if here and not hint and not session.auto:  # the questions waiting, to the human here, one by one
             display.pause()
@@ -781,14 +800,20 @@ def agent(path: Path, hint: str, model: str | None, turns: int | None, resume: b
         elif here:  # a question of ask is put to the human now, and the session goes on with the answer
             session.human = ask_human(display, session)
         try:
-            report = session.run(node, " ".join(x for x in (note, hint) if x), task=task)
+            return session.run(node, " ".join(x for x in (note, hint) if x), task=task)
         except (LLMError, ValueError) as e:
-            console.print(f"[red]{task}: {e}[/red]")
+            after.append(f"[red]{task}: {e}[/red]")
             raise typer.Exit(1)
-        except KeyboardInterrupt:
-            console.print("[yellow]stopped[/yellow]: the draft and the conversation are saved; `tiger solve --resume` "
-                          "goes on with them (`tiger solve` starts a new session from the draft)")
-            raise typer.Exit(130)
+    after: list[str] = []  # said once the screen is gone
+    try:
+        report = shown(work, verbose, plain)
+    except KeyboardInterrupt:
+        after.append("[yellow]stopped[/yellow]: the draft and the conversation are saved; `tiger solve --resume` "
+                     "goes on with them (`tiger solve` starts a new session from the draft)")
+        raise typer.Exit(130)
+    finally:
+        for line in after:
+            console.print(line)
     print_report(report)
     if waiting := tree.waiting_in(node):
         console.print(f"\n[yellow]waiting for a human:[/yellow] {waiting.path / tree.QUESTION}\n")
@@ -872,20 +897,20 @@ def chat(path: PathArg = Path("."), model: ModelOpt = None, turns: TurnsOpt = No
 @app.command(rich_help_panel="Agent")
 def examples(path: PathArg = Path("."), hint: HintOpt = "", model: ModelOpt = None, turns: TurnsOpt = None,
              count: Annotated[int, typer.Option(help="new examples, at most (0: as many as the text needs)")] = 0,
-             verbose: VerboseOpt = False):
+             verbose: VerboseOpt = False, plain: PlainOpt = False):
     """The agent writes examples for the node from its text, as its add_examples tool does: one per requirement the
     examples do not test yet. They are the model's (they never replace yours, and count less); with a solution,
     each one it fails is shown, to decide by the text."""
     from tiger.llm import LLMError
-    from tiger.display import Rich
     node = node_at(path)
-    with Rich(console, verbose) as display:
-        session = session_for(model, display, turns)
-        try:
-            report = session.examples(node, hint, count)
-        except LLMError as e:
-            console.print(f"[red]examples: {e}[/red]")
-            raise typer.Exit(1)
+    try:
+        report = shown(lambda display: session_for(model, display, turns).examples(node, hint, count), verbose, plain)
+    except LLMError as e:
+        console.print(f"[red]examples: {e}[/red]")
+        raise typer.Exit(1)
+    except KeyboardInterrupt:
+        console.print("[yellow]stopped[/yellow]")
+        raise typer.Exit(130)
     print_report(report)
     console.print(f"\nwritten: {', '.join(report.examples)}" if report.examples else "\nno example written")
     if report.examples and node.solution is not None:

@@ -364,6 +364,8 @@ class Buffered(Rich):
 def fork(display: Display) -> Display:
     """The display of a session that runs beside others: Rich's is buffered (inside a buffered one, into its
     buffer: the blocks keep their order), the others are shared as they are."""
+    if hasattr(display, "forked"):  # a display that knows its own (tiger/tui.py)
+        return display.forked()
     if isinstance(display, Status):
         return Status(display.update, display.board)
     return Buffered(display) if isinstance(display, Rich) else display
