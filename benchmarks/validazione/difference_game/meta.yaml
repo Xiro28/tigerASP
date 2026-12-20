@@ -1,0 +1,2 @@
+output: [step/3]
+score: checker  # optimization, the optimum is required: scored by check.py (written for this benchmark), which computes the smallest final integer

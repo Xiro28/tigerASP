@@ -1,0 +1,17 @@
+stitch(1,4,v).
+stitch(1,5,h).
+stitch(10,2,h).
+stitch(2,6,h).
+stitch(3,10,v).
+stitch(3,5,h).
+stitch(3,7,v).
+stitch(3,8,h).
+stitch(4,5,v).
+stitch(4,8,h).
+stitch(5,6,v).
+stitch(5,8,v).
+stitch(6,9,v).
+stitch(7,3,h).
+stitch(8,2,v).
+stitch(8,8,v).
+stitch(9,7,v).

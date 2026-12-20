@@ -1,0 +1,3 @@
+intersections(49).
+street(1,2). street(2,3). street(3,4). street(4,5). street(5,6). street(6,7). street(6,13). street(8,9). street(9,10). street(10,11). street(11,12). street(12,13). street(13,14). street(15,16). street(16,17). street(17,18). street(18,19). street(18,25). street(19,20). street(20,21). street(21,28). street(23,24). street(27,28). street(29,30). street(30,31). street(31,32). street(32,33). street(33,34). street(34,35). street(36,37). street(37,38). street(38,39). street(39,40). street(40,41). street(41,42). street(41,48). street(42,49). street(43,44). street(46,47).
+request(1,1,7). request(2,8,14). request(3,15,21). request(4,29,35). request(5,36,42). request(6,15,14). request(7,8,7). request(8,36,21). request(9,1,42). request(10,10,3).

@@ -1060,6 +1060,9 @@ def think_text(think, capabilities: list[str]) -> str:
 @app.command("bench", rich_help_panel="Other")
 def bench_command(
         problems: Annotated[str, typer.Option("-p", "--problems", help="comma-separated (default: all)")] = "",
+        problem_set: Annotated[Optional[Path], typer.Option("--set", help="the folder of the problems (default: "
+                                                            "benchmarks/problems; benchmarks/validazione: the "
+                                                            "problems never used to build tiger)")] = None,
         runs: Annotated[int, typer.Option("-n", "--runs", help="runs of each problem")] = 1,
         label: Annotated[str, typer.Option(help="a name for the results folder")] = "",
         sessions: Annotated[int, typer.Option(help="sessions of a run on the root, at most (a session that runs out "
@@ -1095,7 +1098,7 @@ def bench_command(
     except ValueError as e:
         console.print(f"[red]{e}[/red]")
         raise typer.Exit(2)
-    folders = bench.problems()
+    folders = bench.problems(problem_set.resolve() if problem_set else bench.PROBLEMS)
     if listing:
         for f in folders:
             meta = (f / "meta.yaml").read_text().split("\n")

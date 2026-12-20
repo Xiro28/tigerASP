@@ -1,0 +1,19 @@
+size(15).
+stitches(3).
+col_count(1,3). col_count(2,3). col_count(3,3). col_count(4,6). col_count(5,5). col_count(6,4). col_count(7,7). col_count(8,8). col_count(9,9). col_count(10,5). col_count(11,7). col_count(12,9). col_count(13,8). col_count(14,5). col_count(15,2).
+row_count(1,3). row_count(2,3). row_count(3,8). row_count(4,7). row_count(5,6). row_count(6,7). row_count(7,9). row_count(8,8). row_count(9,8). row_count(10,5). row_count(11,5). row_count(12,7). row_count(13,3). row_count(14,3). row_count(15,2).
+block(1,1,1). block(1,2,1). block(1,3,1). block(1,4,1). block(1,5,1). block(1,6,1). block(1,7,1). block(1,8,1). block(1,9,2). block(1,10,2). block(1,11,2). block(1,12,2). block(1,13,2). block(1,14,2). block(1,15,2).
+block(2,1,1). block(2,2,1). block(2,3,1). block(2,4,1). block(2,5,1). block(2,6,1). block(2,7,1). block(2,8,1). block(2,9,1). block(2,10,1). block(2,11,2). block(2,12,3). block(2,13,3). block(2,14,3). block(2,15,2).
+block(3,1,4). block(3,2,1). block(3,3,1). block(3,4,4). block(3,5,1). block(3,6,1). block(3,7,1). block(3,8,1). block(3,9,2). block(3,10,2). block(3,11,2). block(3,12,2). block(3,13,2). block(3,14,3). block(3,15,2).
+block(4,1,4). block(4,2,4). block(4,3,1). block(4,4,4). block(4,5,1). block(4,6,1). block(4,7,4). block(4,8,1). block(4,9,1). block(4,10,1). block(4,11,2). block(4,12,4). block(4,13,4). block(4,14,3). block(4,15,3).
+block(5,1,4). block(5,2,4). block(5,3,4). block(5,4,4). block(5,5,4). block(5,6,4). block(5,7,4). block(5,8,4). block(5,9,4). block(5,10,4). block(5,11,2). block(5,12,2). block(5,13,4). block(5,14,3). block(5,15,3).
+block(6,1,4). block(6,2,4). block(6,3,4). block(6,4,4). block(6,5,4). block(6,6,4). block(6,7,4). block(6,8,4). block(6,9,5). block(6,10,4). block(6,11,4). block(6,12,4). block(6,13,4). block(6,14,3). block(6,15,5).
+block(7,1,6). block(7,2,4). block(7,3,4). block(7,4,4). block(7,5,5). block(7,6,5). block(7,7,5). block(7,8,4). block(7,9,5). block(7,10,4). block(7,11,5). block(7,12,3). block(7,13,3). block(7,14,3). block(7,15,5).
+block(8,1,6). block(8,2,6). block(8,3,6). block(8,4,5). block(8,5,5). block(8,6,5). block(8,7,4). block(8,8,4). block(8,9,5). block(8,10,5). block(8,11,5). block(8,12,5). block(8,13,5). block(8,14,5). block(8,15,5).
+block(9,1,6). block(9,2,5). block(9,3,5). block(9,4,5). block(9,5,6). block(9,6,5). block(9,7,4). block(9,8,5). block(9,9,5). block(9,10,7). block(9,11,7). block(9,12,7). block(9,13,7). block(9,14,7). block(9,15,7).
+block(10,1,6). block(10,2,6). block(10,3,6). block(10,4,6). block(10,5,6). block(10,6,5). block(10,7,5). block(10,8,5). block(10,9,7). block(10,10,7). block(10,11,7). block(10,12,7). block(10,13,7). block(10,14,7). block(10,15,7).
+block(11,1,6). block(11,2,6). block(11,3,8). block(11,4,8). block(11,5,8). block(11,6,8). block(11,7,8). block(11,8,8). block(11,9,7). block(11,10,7). block(11,11,7). block(11,12,7). block(11,13,7). block(11,14,7). block(11,15,7).
+block(12,1,6). block(12,2,6). block(12,3,6). block(12,4,8). block(12,5,8). block(12,6,8). block(12,7,6). block(12,8,8). block(12,9,8). block(12,10,8). block(12,11,7). block(12,12,7). block(12,13,7). block(12,14,7). block(12,15,7).
+block(13,1,6). block(13,2,6). block(13,3,6). block(13,4,8). block(13,5,8). block(13,6,6). block(13,7,6). block(13,8,7). block(13,9,8). block(13,10,7). block(13,11,7). block(13,12,7). block(13,13,7). block(13,14,7). block(13,15,7).
+block(14,1,6). block(14,2,6). block(14,3,6). block(14,4,8). block(14,5,8). block(14,6,6). block(14,7,6). block(14,8,7). block(14,9,7). block(14,10,7). block(14,11,7). block(14,12,7). block(14,13,7). block(14,14,7). block(14,15,7).
+block(15,1,6). block(15,2,6). block(15,3,6). block(15,4,6). block(15,5,6). block(15,6,6). block(15,7,6). block(15,8,6). block(15,9,6). block(15,10,7). block(15,11,7). block(15,12,7). block(15,13,7). block(15,14,7). block(15,15,7).

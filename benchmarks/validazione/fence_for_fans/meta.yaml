@@ -1,0 +1,2 @@
+output: [fence/4]
+score: checker  # optimization, the optimum is required (many optimal cycles): scored by check.py, with the official optimal quality of each instance (optimum.txt)

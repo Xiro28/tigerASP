@@ -31,3 +31,24 @@ added and deleted by the chosen action alone, which grounds little. Write by han
 - When an action and its reverse always give back the state before them, forbid one right after the other
   (the lift sent straight back: `:- do(T,go(F)), do(T+1,go(G)), floor(T-1,G).`): the search explores fewer
   plans, and no shorter plan is lost.
+
+## When what an action does depends on the state
+
+The templates above fit actions with fixed effects. When the effect depends on the state at that step (move the
+top item of one stack onto another: which item, and where it lands, depend on the heights now), write the
+transition by hand, small:
+- Guess the action alone, then reject it with constraints on the state before it; do not derive every legal
+  action with all its details first: `{ mv(T,A,B) : stack(A), stack(B), A != B } = 1 :- step(T), not done(T-1).`
+  then `:- mv(T,A,_), height(T-1,A,0).`
+- Carry what the preconditions read as a fluent the action updates (a height, a count, a position); do not
+  recount it with an aggregate at every step: `height(T,A,N-1) :- mv(T,A,_), height(T-1,A,N).`,
+  `height(T,B,N+1) :- mv(T,_,B), height(T-1,B,N).`, and the top from it:
+  `top(T,S,I) :- height(T,S,N), N > 0, at(T,S,N,I).`
+- Only what the action touches changes: `moved(T,S) :- mv(T,S,_).`, `moved(T,S) :- mv(T,_,S).`, then
+  `height(T,S,N) :- height(T-1,S,N), step(T), not moved(T,S).` and the same for the items; on a moved stack, the
+  items below the old top stay, and the item taken lands at the new top.
+- The goal as a derived `done(T)`; once it holds, no step acts (`not done(T-1)` in the choice above) and
+  `:- not done(H), horizon(H).`: the plan is as long as it needs to be, not a length guessed apart.
+- Cut the search: forbid an action that undoes the previous one (`:- mv(T,A,B), mv(T+1,B,A).`), and treat
+  things that are interchangeable in the state as one (of several empty stacks, move only to the first:
+  `:- mv(T,_,B), height(T-1,B,0), height(T-1,C,0), C < B.`).

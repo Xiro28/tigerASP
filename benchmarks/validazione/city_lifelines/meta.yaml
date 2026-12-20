@@ -1,0 +1,2 @@
+output: [route/3]
+score: checker  # optimization, the optimum is required: scored by check.py (written for this benchmark), which knows the maximum of each instance (optimum.txt, proven by clingo and by brute force)
