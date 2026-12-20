@@ -8,7 +8,6 @@ servers), templates and template (the library), expand (an encoding as clingo re
 
 import json
 import logging
-import os
 from pathlib import Path
 from typing import Annotated, Optional
 
@@ -129,14 +128,13 @@ def ping(model: ModelOpt = None, env: EnvOpt = None, workers: WorkersOpt = None)
     llm = LLM.from_env()
     llm.model = model or llm.model
     found = workers_of.load(workers, llm)
-    adaptive = os.environ.get("ADAPTIVE", "off") == "on"
     for one in found.llms:
         loaded, thinks = server_facts(one)
         context = f"{one.num_ctx} (NUM_CTX)" + (f", loaded with {loaded}" if loaded else ", not loaded now")
         console.print(f"[bold]{one.model}[/bold] on {one.base_url} ({one.provider}): think {one.think or 'unset'}"
-                      f"{' (the model can think)' if thinks else ''}, ADAPTIVE {'on' if adaptive else 'off'}, temperature "
+                      f"{' (the model can think)' if thinks else ''}, temperature "
                       f"{one.temperature}, top_p {one.top_p}, top_k {one.top_k}, seed {one.seed}, context {context}, answer at "
-                      f"most {one.max_tokens or 'unlimited'} tokens{' (not with ADAPTIVE)' if adaptive and one.max_tokens else ''}, "
+                      f"most {one.max_tokens or 'unlimited'} tokens, "
                       f"timeout {one.timeout:g} s", soft_wrap=True)
     problems = missing(found)
     for p in problems:

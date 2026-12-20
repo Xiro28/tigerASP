@@ -6,7 +6,7 @@ from pathlib import Path
 
 import httpx
 
-STEPS = ("ANALYZE", "PLAN", "WRITE", "FIX", "DEBUG", "GROUND", "DECOMPOSE", "DECIDE")  # the order of the table
+STEPS = ("ANALYZE", "PLAN", "WRITE", "FIX", "DEBUG", "GROUND", "DECOMPOSE")  # the order of the table
 _windows: dict[tuple, int] = {}  # (server, model) -> its context window
 
 
@@ -103,7 +103,7 @@ def decisions(rows: list[dict]) -> list[str]:
     return [f"- runs: {len(s)}; portions decomposed (grounding too long): {sum(x.get('portions', 0) for x in s)}, in "
             f"{sum(x.get('decompose_encodings', 0) for x in s)} encodings written by DECOMPOSE, "
             f"{sum(x.get('decompose_in_time', 0) for x in s)} of them grounding in time",
-            f"- LLM answers cut by MAX_TOKENS: {sum(x['cut'] for x in s)}, empty: {sum(x['empty'] for x in s)}, timeouts: "
+            f"- LLM answers cut (MAX_TOKENS when set, or the server): {sum(x['cut'] for x in s)}, empty: {sum(x['empty'] for x in s)}, timeouts: "
             f"{sum(x['timeouts'] for x in s)}, tool calls the server could not read: {sum(x['rejected'] for x in s)}",
             "- read: the tokens of the prompts (each call sends the whole conversation again); generated: reasoning included; "
             "context: the largest prompt of a call, and its share of the window of the model", ""]

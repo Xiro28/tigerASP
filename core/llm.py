@@ -2,8 +2,7 @@
 
 Usage: every call adds a record to LLM.usage (tag, tokens, seconds, cut or empty), shared by the copies of an LLM;
 support/stats.py sums it.
-prompt(role, part, **fill) reads core/prompts/<role>/<part>.md; call(ask, system, text) asks and gives the exchange
-to record."""
+prompt(role, part, **fill) reads core/prompts/<role>/<part>.md."""
 
 import json
 import logging
@@ -17,7 +16,6 @@ from pathlib import Path
 import httpx
 
 from support import progress
-from core.asp import strip_think
 
 log = logging.getLogger("tigerasp")
 ROOT = Path(__file__).resolve().parents[1]
@@ -32,7 +30,7 @@ ENV = {  # field of LLM -> (variable, default, meaning)
     "top_k": ("TOP_K", "20", "sampling top_k"),
     "num_ctx": ("NUM_CTX", "131072", "context window of Ollama, in tokens"),
     "timeout": ("LLM_TIMEOUT", "600", "seconds an answer may take"),
-    "max_tokens": ("MAX_TOKENS", "8192", "tokens of an answer, reasoning included (0: no limit)"),
+    "max_tokens": ("MAX_TOKENS", "0", "tokens of an answer, reasoning included (0: no limit, only LLM_TIMEOUT)"),
     "think": ("THINK", "", "reasoning: true, false, low, medium, high (empty: the model's)"),
     "seed": ("SEED", "0", "seed of the sampling"),
     "stream": ("LLM_STREAM", "1", "0: Ollama answers in one piece, without progress"),
@@ -42,7 +40,6 @@ ENV = {  # field of LLM -> (variable, default, meaning)
 STREAM_EVERY = 4  # seconds between two progress events of a streamed answer
 
 
-REPAIRS = 3  # stray characters removed, at most, from the arguments of a tool call the server could not read
 SERVER_RETRIES = (30, 120, 300)  # seconds waited before sending a call again after a server failure
 
 
@@ -63,31 +60,6 @@ class RejectedToolCall(RuntimeError):
         found = re.search(r"raw='(.*)', err=(.*)$", error, re.S)
         self.raw, self.why = (found.group(1), found.group(2).strip()) if found else ("", error)
         self.partial = partial
-
-
-def repaired_arguments(raw: str) -> dict | None:
-    """The arguments of a broken tool call, repaired when the fault is small (control characters, text after the
-    object, a stray ] } or , removed at most REPAIRS times); None when they cannot be."""
-    text = raw.strip()
-    for _ in range(REPAIRS + 1):
-        try:
-            found, _ = json.JSONDecoder(strict=False).raw_decode(text)
-            return found if isinstance(found, dict) else None
-        except json.JSONDecodeError as e:
-            if e.pos >= len(text) or text[e.pos] not in "]},":
-                return None
-            text = text[:e.pos] + text[e.pos + 1:]
-    return None
-
-
-def tool_of(args: dict, tools: list[dict]) -> str | None:
-    """The one tool these arguments fit (None when none or more than one)."""
-    fits = []
-    for tool in tools:
-        params = tool.get("function", {}).get("parameters", {})
-        if set(params.get("required", [])) <= set(args) <= set(params.get("properties", {})):
-            fits.append(tool["function"]["name"])
-    return fits[0] if len(fits) == 1 else None
 
 
 def unread_call(response) -> None:
@@ -153,24 +125,12 @@ def prompt(role: str, part: str = "system", **fill) -> str:
     return filled((folder / f"{part}.md").read_text(encoding="utf-8"))
 
 
-def call(ask, system: str, text: str) -> tuple[str, dict]:
-    """The answer to a message, and the exchange to record (its result is filled by the caller)."""
-    answer = ask(system, text)
-    return answer, {"system": system, "sent": text, "answer": answer, "result": []}
-
-
 def without_old_reasoning(messages: list[dict]) -> list[dict]:
     """The messages as sent: the reasoning of every message but the last assistant turn is left out (the server
     would put it back into the prompt)."""
     last = max((i for i, m in enumerate(messages) if m.get("role") == "assistant"), default=-1)
     return [{k: v for k, v in m.items() if k not in ("thinking", "reasoning_content")} if i != last else m
             for i, m in enumerate(messages)]
-
-
-def earlier(history: list[dict]) -> str:
-    """The conversation so far, in one message, for a role that works alone with one call per turn."""
-    turns = [f"{'You wrote' if m['role'] == 'assistant' else 'You were told'}:\n{m['content']}" for m in history]
-    return "Your earlier attempts:\n\n" + "\n\n".join(turns) + "\n\nNow:\n" if turns else ""
 
 
 def env(name: str, default: str) -> str:
@@ -207,55 +167,28 @@ class LLM:
         """Settings from the environment (ENV: field -> variable, default, meaning)."""
         return cls(**{name: type(getattr(cls, name))(env(var, default)) for name, (var, default, _) in ENV.items()})
 
-    def ask(self, system: str, user: str, think: str | None = None, schema: dict | None = None) -> str:
-        """The answer text, without reasoning; "" on a timeout. think overrides THINK; schema: the JSON schema the
+    def chat(self, messages: list[dict], think: str | None = None, schema: dict | None = None) -> dict:
+        """One turn: the assistant message; empty on a timeout. think overrides THINK; schema: the JSON schema the
         answer follows."""
-        think = self.think if think is None else think
-        tokens, start = self.tokens, time.time()
-        progress.step("llm", "waiting for the LLM", status="waiting")
-        self.counted = {"timeout": True}
-        answer = self._ask(system, user, think, schema)
-        self.note("llm", time.time() - start, reasoning=think not in ("", "false"), **self.counted)
-        progress.step("llm", f"answered{'' if answer else ' (empty)'}", status="answered", tokens=self.tokens - tokens,
-                      seconds=progress.since(start))
-        return answer
-
-    def _ask(self, system: str, user: str, think: str, schema: dict | None = None) -> str:
-        """The answer of the LLM (in the form of schema, when given)."""
-        messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
-        data = self._send(self._url("/api/chat", "/chat/completions"), self._body(messages, think) | self._format(schema))
-        if data is None:
-            return ""
-        return strip_think(self._message(data)["content"] or "")
-
-    def chat(self, messages: list[dict], tools: list[dict], think: str | None = None, schema: dict | None = None,
-             limit: bool = True) -> dict:
-        """One turn with tools: the assistant message, with its tool calls; empty on a timeout. think overrides THINK;
-        schema: the JSON schema of a turn without tools; limit: False, no MAX_TOKENS (only the timeout)."""
         think = self.think if think is None else think
         messages = without_old_reasoning(messages)
         self.cut = False
         start = time.time()
         self.counted = {"timeout": True}
         try:
-            data = self._send(self._url("/api/chat", "/chat/completions"), self._body(messages, think, limit) | ({"tools": tools} if tools else {}) | self._format(schema))
+            data = self._send(self._url("/api/chat", "/chat/completions"), self._body(messages, think) | self._format(schema))
         except RejectedToolCall as e:
             self.note("llm", time.time() - start, reasoning=think not in ("", "false"), rejected=True)
-            return self._rejected(e, tools)
+            return self._rejected(e)
         message = self._message(data) if data else {"role": "assistant", "content": ""}
         self.note("llm", time.time() - start, reasoning=think not in ("", "false"), **self.counted)
         return message
 
-    def _rejected(self, error: RejectedToolCall, tools: list[dict]) -> dict:
-        """The turn whose tool call the server could not read: the call repaired when possible ("repaired"), else the
-        message without it ("rejected": the LLM is asked to call it again)."""
+    def _rejected(self, error: RejectedToolCall) -> dict:
+        """The turn whose tool call the server could not read: the message without it ("rejected": the LLM is asked
+        again)."""
         self.calls += 1
-        args = repaired_arguments(error.raw)
-        name = tool_of(args, tools) if args is not None else None
-        if name:
-            log.warning("a tool call the server could not read (%s) was repaired: %s", error.why[:200], name)
-            return error.partial | {"tool_calls": [{"function": {"name": name, "arguments": args}}], "repaired": error.why}
-        log.warning("a tool call the server could not read (%s) cannot be repaired: the LLM is asked again", error.why[:200])
+        log.warning("a tool call the server could not read (%s): the LLM is asked again", error.why[:200])
         return error.partial | {"rejected": error.why}
 
     def _format(self, schema: dict | None) -> dict:
@@ -266,24 +199,24 @@ class LLM:
             return {"format": schema}
         return {"response_format": {"type": "json_schema", "json_schema": {"name": "answer", "schema": schema}}}
 
-    def _body(self, messages: list[dict], think: str, limit: bool = True) -> dict:
-        """The request, for the API of the provider; limit: False, without MAX_TOKENS."""
+    def _body(self, messages: list[dict], think: str) -> dict:
+        """The request, for the API of the provider."""
         if self.provider == "ollama":
-            return self._ollama_body(messages, think, limit)
-        return self._openai_body(messages, think, limit)
+            return self._ollama_body(messages, think)
+        return self._openai_body(messages, think)
 
-    def _ollama_body(self, messages: list[dict], think: str, limit: bool = True) -> dict:
+    def _ollama_body(self, messages: list[dict], think: str) -> dict:
         """The request for the Ollama native API; think: false/true, or low/medium/high (gpt-oss cannot turn it off)."""
-        options = {"temperature": self.temperature, "seed": self.seed, "num_predict": (self.max_tokens if limit else 0) or -1,
+        options = {"temperature": self.temperature, "seed": self.seed, "num_predict": self.max_tokens or -1,
                    "top_p": self.top_p, "top_k": self.top_k}
         options |= {"num_ctx": self.num_ctx} if self.num_ctx else {}  # NUM_CTX=0: the server's default (Ollama 0.40.11: the model's maximum)
         body = {"model": self.model, "messages": messages, "stream": False, "options": options}
         return body | ({"think": {"false": False, "true": True}.get(think, think)} if think else {})
 
-    def _openai_body(self, messages: list[dict], think: str, limit: bool = True) -> dict:
+    def _openai_body(self, messages: list[dict], think: str) -> dict:
         """The request for an OpenAI-compatible API."""
         body = {"model": self.model, "messages": messages, "temperature": self.temperature, "seed": self.seed, "top_p": self.top_p}
-        body |= {"max_tokens": self.max_tokens} if self.max_tokens and limit else {}
+        body |= {"max_tokens": self.max_tokens} if self.max_tokens else {}
         return body | ({"reasoning_effort": think} if think in ("low", "medium", "high") else {})
 
     def _send(self, url: str, body: dict) -> dict | None:

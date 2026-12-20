@@ -3,18 +3,16 @@ JSON object per message, a tool call or the answer, each with its next_step."""
 
 import json
 
-import httpx
 import pytest
 
 import agent as loop
-from agent import Agent, Code, TOOLS, schema_of
+from agent import ASP_TOOLS, READ_TOOLS, Agent, Code, schema_of
 from core import decomposition as decomposing
 from core.folder import Folder
 from core.llm import LLM
 from support import runner, stats
 from support.heat import heats
 from core.templater import expand
-from core.template_search import PROBLEM as PROBLEM_QUERY
 
 PROBLEM = "Given edge(X,Y) and start(S), compute reach(X): the nodes reached from S following the edges.\nOutput: reach/1."
 FACTS = "start(a). edge(a,b). edge(b,c). edge(d,a)."
@@ -59,19 +57,18 @@ class FakeLLM:
     tagged, timed, note = LLM.tagged, LLM.timed, LLM.note  # the usage, as the real one (support/stats.py)
 
     def __init__(self, codes=(RIGHT,), portion=""):
-        self.codes, self.asked, self.schemas, self.portion, self.turn_thinks, self.limits = list(codes), [], [], portion, [], []
+        self.codes, self.asked, self.schemas, self.portion, self.turn_thinks = list(codes), [], [], portion, []
         self.tag, self.usage = {}, []
 
-    def chat(self, messages, tools, think=None, schema=None, limit=True):
+    def chat(self, messages, think=None, schema=None):
         self.calls += 1
         last = messages[-1]
         self.asked.append(last.get("content", ""))
         if schema and "anyOf" in schema:
             self.schemas.append(schema)
             self.turn_thinks.append(think)
-            self.limits.append(limit)
             return self.agent(messages, schema["anyOf"][-1]["properties"])
-        return {"role": "assistant", "content": "Guess the colour of every node.", "thinking": "long reasoning"}  # think
+        return {"role": "assistant", "content": ""}
 
     def agent(self, messages, fields):
         """The agent's steps: ANALYZE reads problem.md and moves to PLAN, which answers the plan; the encoding runs clingo
@@ -131,9 +128,8 @@ def test_every_message_is_a_tool_or_the_answer_with_its_next_step(folder):
     llm = FakeLLM()
     Agent(folder, llm).solve()
     analyze, plan, write = (llm.schemas[k]["anyOf"] for k in (0, 1, 2))
-    tools = ["cat", "grep", "echo", "clingo", "search_templates", "think"]
-    assert [o["properties"]["tool"]["const"] for o in analyze] == tools[:-1]  # ANALYZE: only commands, no think
-    assert any("think is not available in this step" in a for a in llm.asked)
+    tools = ["cat", "grep", "echo", "clingo", "search_templates"]
+    assert [o["properties"]["tool"]["const"] for o in analyze] == tools[:3]  # ANALYZE: only reads
     assert analyze[0]["properties"]["next_step"]["enum"] == ["ANALYZE", "PLAN"]
     assert plan[-1]["required"] == ["tool", "next_step", "plan"] and plan[0]["properties"]["next_step"]["enum"] == ["PLAN"]
     assert [o["properties"]["tool"]["const"] for o in write] == tools + ["answer"]
@@ -178,7 +174,7 @@ def test_after_the_plan_there_is_no_way_back_to_analyze(folder):
 
 
 def test_the_schema_bounds_the_steps_and_no_text_field():
-    schema = schema_of([Code, *TOOLS], ("WRITE", "DONE"))
+    schema = schema_of([Code, *READ_TOOLS, *ASP_TOOLS], ("WRITE", "DONE"))
     code, cat = schema["anyOf"][0]["properties"], schema["anyOf"][2]["properties"]
     assert "maxLength" not in code["code"] and "maxLength" not in cat["path"]
     assert code["next_step"]["enum"] == ["WRITE", "DONE"]
@@ -253,23 +249,15 @@ def test_a_tool_call_with_another_next_step_moves_the_conversation(folder):
     assert folder.encoding_info(1)["state"] == "WRITE"  # before a failed attempt there is nothing to debug: it stays
     assert "GROUND" not in llm.schemas[2]["anyOf"][0]["properties"]["next_step"]["enum"]
     users = [m["content"] for m in saved(folder, 2) if m["role"] == "user"]  # after one, DEBUG moves to GROUND
-    assert any(u.startswith("Make its grounding smaller") for u in users)  # with the procedure of the wrong run
+    assert any("Make its grounding smaller" in u for u in users)  # with the procedure of the wrong run
     assert folder.encoding_info(2)["state"] == "GROUND"
 
 
-def test_without_adaptive_the_turns_do_not_reason_and_think_is_a_tool(folder, one_attempt):
-    llm = FakeLLM()
-    Agent(folder, llm).solve()
-    assert set(llm.turn_thinks) == {"false"} and set(llm.limits) == {True} and any('"think"' in json.dumps(s) for s in llm.schemas)
-    assert not any("in plain words" in q for q in llm.asked)
-
-
-def test_with_adaptive_every_turn_reasons_at_think_and_there_is_no_think_tool(folder, one_attempt, monkeypatch):
-    monkeypatch.setattr(loop, "ADAPTIVE", True)
+def test_every_turn_reasons_at_think_and_there_is_no_think_tool(folder, one_attempt):
     llm = FakeLLM()
     llm.think = "high"
     k = Agent(folder, llm).solve()
-    assert k == 1 and set(llm.turn_thinks) == {"high"} and set(llm.limits) == {False} and not any('"think"' in json.dumps(s) for s in llm.schemas)
+    assert k == 1 and set(llm.turn_thinks) == {"high"} and not any('"think"' in json.dumps(s) for s in llm.schemas)
     system = folder.read(folder.encoding_info(1)["conversation"])[0]["content"]
     assert "Before each message you may reason" in system and "call think first" not in system
     assert not any(w in system for w in ("ASP", "clingo", "__apply_template__", "dumbo"))  # no ASP before a code step
@@ -382,47 +370,12 @@ def test_after_the_limit_of_tool_calls_only_the_answer(folder, monkeypatch):
     assert [o["properties"]["tool"]["const"] for o in llm.schemas[-1]["anyOf"]] == ["answer"]
 
 
-class ThinkingLLM(FakeLLM):
-    """The agent calls think after the move to WRITE; the reasoning flag of every call is recorded."""
-
-    def __init__(self):
-        super().__init__()
-        self.thinks, self.sent = [], []
-
-    def chat(self, messages, tools, think=None, schema=None, limit=True):
-        from core.llm import without_old_reasoning
-        self.thinks.append((think, messages[-1].get("content", "")))
-        self.sent += [m for m in without_old_reasoning(messages)]
-        if messages[-1]["content"].startswith("Reason on this question"):
-            assert not schema and "which guess?" in messages[-1]["content"]
-        return super().chat(messages, tools, think, schema)
-
-    def agent(self, messages, fields):
-        if "Write the code now" in messages[-1]["content"]:
-            return call("think", "WRITE", question="which guess?")
-        if messages[-1]["content"].startswith("Result of think:"):
-            assert messages[-1]["content"] == "Result of think:\nGuess the colour of every node."
-            return answer(strategy="thought", code=RIGHT)
-        return super().agent(messages, fields)
-
-
-def test_the_agent_reasons_only_with_the_think_tool(folder):
-    llm = ThinkingLLM()
-    assert Agent(folder, llm).solve() == 1
-    reasoned = [text for think, text in llm.thinks if think != "false"]
-    assert len(reasoned) == 1 and reasoned[0].startswith("Reason on this question")
-    reply = next(m for m in saved(folder, 1) if m["content"].startswith("Result of think:"))
-    assert reply["thinking"] == "long reasoning"  # saved for the page
-    assert all("thinking" not in m for m in llm.sent if m["content"].startswith("Result of think:"))  # never sent again
-
-
 class RepeatingLLM(FakeLLM):
-    """Two thinks and a clingo call made twice, then the right encoding."""
+    """A clingo call made twice, then the right encoding."""
 
     def agent(self, messages, fields):
         done = sum(1 for m in messages if m["content"].startswith("Result of"))  # the echo of ANALYZE is the first
-        script = [("think", {"question": "which guess?"}), ("think", {"question": "which check?"}),
-                  ("clingo", {"code": RIGHT, "instance": "i1"}), ("clingo", {"code": RIGHT, "instance": "i1"})]
+        script = [("clingo", {"code": RIGHT, "instance": "i1"}), ("clingo", {"code": RIGHT, "instance": "i1"})]
         if done == 0:
             return super().agent(messages, fields)
         if done <= len(script):
@@ -434,7 +387,6 @@ class RepeatingLLM(FakeLLM):
 def test_a_repeated_call_runs_again(folder):
     assert Agent(folder, RepeatingLLM()).solve() == 1
     results = [m["content"].removeprefix("Result of ").split(":\n", 1) for m in saved(folder, 1) if m["content"].startswith("Result of ")]
-    assert [c for n, c in results if n == "think"] == ["Guess the colour of every node."] * 2  # two thinks, both run
     clingo = [c for n, c in results if n == "clingo"]
     assert "status: SAT" in clingo[0] and clingo[1] == clingo[0]  # the same call, run again
 
@@ -449,7 +401,7 @@ def test_the_clingo_reminder_is_in_write_debug_and_ground_only(folder):
 def test_a_file_read_again_says_how_many_times_the_step_read_it(folder):
     from collections import Counter
     agent, reads = Agent(folder, FakeLLM()), Counter()
-    read = lambda path: agent.execute(loop.Cat(tool="cat", next_step="ANALYZE", path=path), agent.llm, [], reads)[0]
+    read = lambda path: agent.execute(loop.Cat(tool="cat", next_step="ANALYZE", path=path), agent.llm, reads)
     first, second, third = read("problem.md"), read("./problem.md"), read("problem.md")
     assert first.startswith(folder.problem().rstrip() + "\n\nFiles read in this step")
     assert second.startswith("(you have read this file 2 times in this step)\n" + folder.problem().rstrip())
@@ -461,12 +413,12 @@ def test_a_file_read_again_says_how_many_times_the_step_read_it(folder):
 def test_every_cat_ends_with_the_checklist_of_the_files_read(folder):
     from collections import Counter
     agent, reads = Agent(folder, FakeLLM()), Counter()
-    read = lambda path: agent.execute(loop.Cat(tool="cat", next_step="ANALYZE", path=path), agent.llm, [], reads)[0]
+    read = lambda path: agent.execute(loop.Cat(tool="cat", next_step="ANALYZE", path=path), agent.llm, reads)
     checklist = read("problem.md").split("\n\nFiles read in this step", 1)[1]
     assert "[x] problem.md" in checklist and "[ ] instances/i1.lp" in checklist
     checklist = read("instances/i1.lp").split("\n\nFiles read in this step", 1)[1]
     assert "[x] problem.md" in checklist and "[x] instances/i1.lp" in checklist
-    assert "Files read in this step" not in agent.execute(loop.Grep(tool="grep", next_step="ANALYZE", pattern="x"), agent.llm, [], reads)[0]
+    assert "Files read in this step" not in agent.execute(loop.Grep(tool="grep", next_step="ANALYZE", pattern="x"), agent.llm, reads)
 
 
 # ---------------------------------------------------------------- the tools
@@ -511,7 +463,7 @@ def test_the_procedure_of_a_step_is_in_its_message_and_there_are_no_skills(folde
     agent = Agent(folder, FakeLLM())
     system = agent.system()
     assert "read_skill" not in system and "Skills" not in system and "Fixing a clingo error" not in system
-    assert agent.decide("direct", "WRITE").startswith("Write the code now") and "Writing an encoding, step by step" in agent.decide("direct", "WRITE")
+    assert "Write the code now" in agent.decide("direct", "WRITE") and "Writing an encoding, step by step" in agent.decide("direct", "WRITE")
     assert "Applying a template, step by step" not in agent.decide("direct", "WRITE")
     folder.write("notes/direct.md", "## Plan\nthe reached nodes: @lib/reachability")  # a plan that names a template
     assert "Applying a template, step by step" in agent.decide("direct", "WRITE")
@@ -519,6 +471,18 @@ def test_the_procedure_of_a_step_is_in_its_message_and_there_are_no_skills(folde
     assert "Shrinking the grounding" in agent.decide("direct", "GROUND")
     assert "Rewriting a portion, step by step" in agent.decide("direct", "DECOMPOSE")
     assert "Fixing a clingo error" in agent.decide("direct", "FIX")
+
+
+def test_the_templates_the_plan_names_come_with_their_interface_under_the_plan(folder):
+    agent = Agent(folder, FakeLLM())
+    folder.write("notes/direct.md", "## Plan\nthe reached nodes: @lib/reachability")
+    assert "The templates of the library" not in agent.told("direct", "WRITE", "S", plan=False)
+    opening = agent.told("direct", "WRITE", "S")
+    assert '- "@lib/reachability": ' in opening and "Reads link(X,Y), start(X); defines reach(X)." in opening
+    folder.write("notes/direct.md", "## Plan\nUse @LIB/Hamiltonian cycle, then @dumbo/all simple directed paths of given length.")
+    assert [t.call for t in agent.named(agent.plan("direct"))] == ["@lib/hamiltonian cycle", "@dumbo/all simple directed paths of given length"]
+    folder.write("notes/direct.md", "## Plan\nno template, and @lib/no such template")
+    assert agent.named(agent.plan("direct")) == [] and "The templates of the library" not in agent.told("direct", "WRITE", "S")
 
 
 def test_the_procedures_of_a_step(folder):
@@ -536,7 +500,6 @@ def test_the_procedures_of_a_step(folder):
 
 def test_the_direct_task_does_not_ask_to_search_again_what_gave_nothing(folder):
     agent = Agent(folder, FakeLLM())
-    assert "Find the templates you need with search_templates" in agent.code_text("ANALYZE")
     searched = {"tool": "search_templates", "next_step": "ANALYZE", "keywords": "graph, reachability"}
     path = folder.save_conversation("code", [{"role": "assistant", "content": json.dumps(searched)}])
     folder.add_encoding(WRONG, {"phase": "direct", "conversation": path, "templates": []})
@@ -629,18 +592,6 @@ def test_every_conversation_on_the_code_has_a_seed_of_its_own(folder):
     assert llm.seed == 0
 
 
-def test_a_reasoning_cut_by_the_limit_of_tokens_says_so(folder):
-    class CutLLM(FakeLLM):
-        max_tokens, cut = 8192, True
-
-        def chat(self, messages, tools, think=None, schema=None, limit=True):
-            return {"role": "assistant", "content": "", "thinking": "first this, then that"}
-
-    result, kept = Agent(folder, CutLLM()).think(CutLLM(), [{"role": "system", "content": "s"}], "why?")
-    assert result.startswith("(your reasoning was cut at 8192 tokens") and result.endswith("first this, then that")
-    assert kept == {"thinking": "first this, then that"}
-
-
 def test_a_clingo_error_made_before_in_the_same_rule_is_shown_as_repeated(folder):
     agent = Agent(folder, FakeLLM())
     unsafe = "node(X) :- size(N), X < N."
@@ -663,49 +614,15 @@ def test_a_call_sent_as_a_native_tool_call_is_read_as_the_text():
                                                          "arguments": {"tool": "cat", "path": "problem.md", "next_step": "ANALYZE"}}}]}
     message = loop.native_call(sent)
     assert "tool_calls" not in message and message["thinking"] == "Let's read it."
-    call = loop.read(message["content"], loop.ANALYZE_TOOLS)
+    call = loop.read(message["content"], loop.READ_TOOLS)
     assert call.tool == "cat" and call.path == "problem.md" and call.next_step == "ANALYZE"
     named = loop.native_call(sent | {"tool_calls": [{"function": {"name": "cat", "arguments": '{"path": "problem.md", "next_step": "ANALYZE"}'}}]})
-    assert loop.read(named["content"], loop.ANALYZE_TOOLS).path == "problem.md"
+    assert loop.read(named["content"], loop.READ_TOOLS).path == "problem.md"
     assert loop.native_call({"role": "assistant", "content": '{"tool": "cat"}'})["content"] == '{"tool": "cat"}'
     # gpt-oss often leaves next_step out of a native call: it stays in the step it is in
     bare = loop.native_call(sent | {"tool_calls": [{"function": {"name": "search_templates", "arguments": {"keywords": "stack, move"}}}]}, "ANALYZE")
-    call = loop.read(bare["content"], loop.ANALYZE_TOOLS)
+    call = loop.read(bare["content"], loop.READ_TOOLS + loop.ASP_TOOLS)
     assert call.tool == "search_templates" and call.keywords == "stack, move" and call.next_step == "ANALYZE"
-
-
-def test_the_plan_sees_the_templates_its_searches_found_and_those_closest_to_the_problem(folder, monkeypatch):
-    agent = Agent(folder, FakeLLM())
-    searched, close = agent.library[0], agent.library[-3:]
-    asked_for = []
-    monkeypatch.setattr(agent.search, "closest", lambda query, top, instruction: asked_for.append((query, top, instruction)) or close)
-    messages = [{"role": "user", "content": f'Result of search_templates:\n- "{searched.call}": ...'}]
-    asked = agent.decide("direct", "PLAN", messages=messages)
-    shown = [t.call for t in agent.library if f'- "{t.call}":' in asked]
-    assert shown == [t.call for t in agent.library if t in [searched] + close] and len(shown) == 4  # not the whole library
-    assert asked.index(f'- "{searched.call}":') < asked.index(f'- "{close[0].call}":')  # the ones it found first
-    assert asked_for == [(folder.problem(), loop.PLAN_TEMPLATES, PROBLEM_QUERY)]  # the closest to the text of the problem
-    assert "applied, not written" in asked and "its code is not needed" in asked and "rename its predicates" in asked
-    assert "@dumbo/" not in agent.decide("direct", "ANALYZE")  # ANALYZE searches, if it wants
-
-    def down(*_):
-        raise httpx.ConnectError("no embedder")
-    monkeypatch.setattr(agent.search, "closest", down)
-    asked = agent.decide("direct", "PLAN", messages=messages)
-    assert f'- "{searched.call}":' in asked and f'- "{close[0].call}":' not in asked  # without the embedder: the ones found
-    assert "search with search_templates" in agent.decide("direct", "PLAN", messages=[])
-
-
-def test_a_clingo_error_comes_with_the_rules_of_clingo_it_breaks(folder, monkeypatch):
-    agent = Agent(folder, FakeLLM())
-    n = folder.add_encoding("reach(X) :- start(X).\nNs(N) :- N = #count{ X : reach(X) }.", {"phase": "direct"})
-    folder.save_run(n, {"encoding": n, "status": "error", "error": "line 2: error: syntax error, unexpected (", "instances": {}})
-    text = agent.subject("direct", "FIX")
-    assert "The rules of clingo it breaks" in text and "- Names: " in text and "never Ns(N)" in text
-    monkeypatch.setattr(loop, "CLINGO_RULES", False)
-    assert "The rules of clingo it breaks" not in agent.subject("direct", "FIX")
-
-
 
 
 # ---------------------------------------------------------------- DECOMPOSE: a portion whose grounding takes too long

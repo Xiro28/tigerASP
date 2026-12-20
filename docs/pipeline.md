@@ -36,7 +36,7 @@ The agent can write files of its own, such as notes or test facts, with the `ech
 
 ## 3. The conversation of a step
 
-**Messages.** The system prompt describes the tools and how to apply templates. The clingo reminder is in the messages of WRITE, DEBUG and GROUND (from 2026-12-16 to 2026-12-19 in WRITE only; before, in every system prompt, votes included: 5,350 of its 10,000 characters); with the shared history it leaves with the instructions of the step once the step ends, and FIX gets the rules an error breaks. Why DEBUG and GROUND too: a wrong result is not a clingo error, so it brings no rule, and the step that looks for its cause did not see the reminder. On 2026-12-19 (v4l, hashi) DEBUG fixed lowercase variables and shortened the degree sum to `#sum{ N : bridge(R,C,R2,C2,N) ; N : bridge(R2,C2,R,C,N) }`: two single bridges are one tuple `(1)` and count once, every instance was UNSAT, and four more DEBUG encodings went by (one fixed a known solution and the degree constraint alone, still UNSAT) before a `#count` of the 1- and 2-bridges worked around it; the rule "equal tuples count once" is in the reminder. Claude Code on the same problem read the reminder at the start and wrote `#sum{ N,R1,C1,R2,C2 : ... }` at once. The reminder says that `,` and `;` both separate the literals of a body (the expanded templates are written with `;`): on 2026-12-09 (v3k, ball_sort) gemma4:31b read the template of S3, whose tests passed, and concluded it was "fundamentally broken because it uses semicolons (`;`) instead of commas". The user message is:
+**Messages.** The system prompt describes the tools and how to apply templates. The clingo reminder is in the messages of WRITE, DEBUG and GROUND (from 2026-12-16 to 2026-12-19 in WRITE only; before, in every system prompt, votes included: 5,350 of its 10,000 characters); with the shared history it leaves with the instructions of the step once the step ends (until 2026-12-20 FIX also got the rules an error breaks, §5). Why DEBUG and GROUND too: a wrong result is not a clingo error, so it brings no rule, and the step that looks for its cause did not see the reminder. On 2026-12-19 (v4l, hashi) DEBUG fixed lowercase variables and shortened the degree sum to `#sum{ N : bridge(R,C,R2,C2,N) ; N : bridge(R2,C2,R,C,N) }`: two single bridges are one tuple `(1)` and count once, every instance was UNSAT, and four more DEBUG encodings went by (one fixed a known solution and the degree constraint alone, still UNSAT) before a `#count` of the 1- and 2-bridges worked around it; the rule "equal tuples count once" is in the reminder. Claude Code on the same problem read the reminder at the start and wrote `#sum{ N,R1,C1,R2,C2 : ... }` at once. The reminder says that `,` and `;` both separate the literals of a body (the expanded templates are written with `;`): on 2026-12-09 (v3k, ball_sort) gemma4:31b read the template of S3, whose tests passed, and concluded it was "fundamentally broken because it uses semicolons (`;`) instead of commas". The user message is:
 
 ```
 The files of the problem folder (your memory), as they are now:
@@ -64,13 +64,13 @@ The model proposes the step and the code corrects it:
 
   | step | messages | `next_step` |
   |---|---|---|
-  | `ANALYZE` | commands only (no answer, no `think`) | `ANALYZE`, `PLAN` |
+  | `ANALYZE` | commands only: `cat`, `grep`, `echo` (no answer) | `ANALYZE`, `PLAN` |
   | `PLAN` | commands, or the answer with the plan | `PLAN` |
   | `WRITE`, `FIX` (no failed attempt yet) | commands, or the answer with the code | `WRITE`, `FIX`, `DONE` |
   | `WRITE`, `FIX` (after a failed attempt), `DEBUG`, `GROUND` | commands, or the answer with the code | `WRITE`, `FIX`, `DEBUG`, `GROUND`, `DONE` |
   | `DECOMPOSE` | commands, or the answer with the new rules of the portion | `DECOMPOSE`, `DONE` |
 
-  The model stays in `ANALYZE` as long as it names it and moves to `PLAN` when it says so; after `TOOL_CALLS` (12) commands the code moves it. After the plan it never goes back to `ANALYZE` (the code ignores such a move too). In `ANALYZE` the tool `think` is not in the schema, and its message says so ("think is not available in this step: reason in PLAN"). Why: in the runs of 2026-12-09 without cache (v3h, ball_sort), both models still called `think` in ANALYZE and worked out the whole encoding there, cut at 8192 tokens (gemma4:31b once in 4 minutes, qwen3.8:27b twice), before any plan. `DONE` on a tool call does not move: only a right run is done. `DEBUG` and `GROUND` are offered only once the code has a failed attempt (or the step is one of them): before, there is nothing wrong to debug. Why: on 2026-12-09 (v3g, ball_sort) gemma4:31b moved WRITE → DEBUG → WRITE → DEBUG for minutes without writing an encoding. `DECOMPOSE` is never the model's move: the code chooses it after a run (§6).
+  The model stays in `ANALYZE` as long as it names it and moves to `PLAN` when it says so; after `TOOL_CALLS` (12) commands the code moves it. After the plan it never goes back to `ANALYZE` (the code ignores such a move too). In `ANALYZE` the model only reads (`cat`, `grep`, `echo`) and reasons in plain words, without code. Why: in the runs of 2026-12-09 without cache (v3h, ball_sort), both models, then with a `think` tool, worked out the whole encoding in ANALYZE, cut at 8192 tokens (gemma4:31b once in 4 minutes, qwen3.8:27b twice), before any plan. `DONE` on a tool call does not move: only a right run is done. `DEBUG` and `GROUND` are offered only once the code has a failed attempt (or the step is one of them): before, there is nothing wrong to debug. Why: on 2026-12-09 (v3g, ball_sort) gemma4:31b moved WRITE → DEBUG → WRITE → DEBUG for minutes without writing an encoding. `DECOMPOSE` is never the model's move: the code chooses it after a run (§6).
 - **The answer** ends the conversation. Its code is saved and run, and the run decides the step that follows, whatever `next_step` says: a code that does not run goes to `FIX` (an answer without code to `WRITE`, with another seed); a right one to `DONE`; a wrong one is an attempt, and goes to `DEBUG`, to `GROUND` when an instance's solving takes too long, or to `DECOMPOSE` when its grounding does (§6). After `MAX_ATTEMPTS` (10) failed attempts, or one wrong run of the command `code`, it moves to `STOP`.
 
 **The state machine of the code.** The moves above are two tables, and a small state machine runs them: each state has an action and the states it may go to, and a move to any other state is an error, not a silent change. The model's moves inside a conversation:
@@ -115,24 +115,13 @@ You reached the limit of tool calls: answer now, with "tool": "answer", with wha
 
 In that turn the schema allows only the answer. A tool result is cut at 6,000 characters (`cat` excepted).
 
-**Reasoning is a tool.** Every turn of the agent is sent with reasoning off (`think: false`). The exception is the structured answer that ends a deciding step (below), which reasons as `THINK` says. Otherwise the agent reasons only when it calls `think`:
+**Reasoning.** Every turn of the agent, ANALYZE included, is sent with reasoning on at the level of `THINK` (on when it is not a level), and the model reasons as much as it wants, as Claude Code's adaptive thinking (`thinking: {"type": "adaptive"}`, `effort: high`), which Ollama turns into reasoning on for `/api/chat`. A turn has no limit of tokens: `MAX_TOKENS` is 0 by default, and only `LLM_TIMEOUT` (600 s) bounds it. The reasoning is kept in the saved conversation, where the page shows it, and never sent to the LLM again.
 
-- The call gets the conversation up to the `think` call, plus the question in a user message, with reasoning on and no tools.
-- With `THINK=false` the call has no reasoning either, so a run has none anywhere (the tool stays, as one more answer to a question). With a level (`THINK=low`, `medium`, `high`) the call reasons at that level, like the other roles.
-- Its answer, the conclusions, is the tool result. The reasoning is not kept. When the answer is empty, the result is the last 6,000 characters of the reasoning.
-- **The limit of tokens.** Every call has `num_predict` = `MAX_TOKENS` (8192), reasoning included. A `think` cut by it has no conclusions; its result then says so and gives the end of what was reasoned: `(your reasoning was cut at 8192 tokens, before its conclusions; its end:)` followed by the last 6,000 characters. An answer cut by it has no code, and the step is asked again with another seed (§5).
+The system prompt says nothing of ASP: an agent that solves problems in a folder, the steps, and the tools `cat`, `grep`, `echo`, with "A step that writes code gives you more tools, in its task." ANALYZE has only those tools; PLAN has them and `search_templates` described without ASP: "Search a library of tested pieces of code, each solving a part that many problems share (a path through a graph, one value for each element, a count within bounds): give keywords of the part of the problem, comma separated; it returns the closest pieces, with their name, what each solves, what it reads and what it gives. A plan may use one of them for a part of the problem, by its name." Its result is the catalogue alone, without how a template is applied; the section `## Plan` names the pieces it will use, and a plan that names one brings the procedure for applying a template into WRITE. ANALYZE and PLAN say: "Here you reason and write in plain words, as a person explains the problem: what the input says, what the solution chooses, what follows from it, what is forbidden. Do not write code, not even in your reasoning (say each rule in words), and do not work out the solution; the code is written in WRITE." ASP comes in the task of every step that writes code (WRITE, FIX, DEBUG, GROUND, DECOMPOSE): "The code is Answer Set Programming (ASP), for clingo. In this step you also have these tools:", `clingo` and `search_templates`, then the rules on templates and code.
 
-Why the limit: in the runs of 2026-12-09 (v3f, ball_sort), 95% of the calls stayed under 4,000 tokens, and fewer than 10 per problem went over 8,000. Those few took hours and gave nothing. gemma4:31b, writing the decomposition, repeated the same block ("Final check on the move condition ... (OK)", "I'm done. Wait, one more thing") for 48,551 tokens, until the 1800 s timeout, twice. qwen3.8:27b, in DEBUG, reasoned 92,005 characters in circles ("I'm completely stuck", then again), and never saw that its rule `{ move(K,f,t) : bottle(f), bottle(t), f != t }` names constants, not variables.
-- The reasoning is kept on the tool result in the saved conversation of the step, where the page shows it. It is never sent to the LLM again.
-
-`ADAPTIVE=on` (a trial, from 2026-12-18) imitates Claude Code in the analysis and the plan. Every turn of the agent, ANALYZE included, is sent with reasoning on at the level of `THINK` (on when it is not a level), and the model reasons as much as it wants, as Claude Code's adaptive thinking (`thinking: {"type": "adaptive"}`, `effort: high`), which Ollama turns into reasoning on for `/api/chat`. Such a turn has no `MAX_TOKENS` limit (only `LLM_TIMEOUT`, 600 s): in the first bench with `ADAPTIVE=on` (v4h, 2026-12-18, 57/72), on slant, 65 turns were cut at 8192 tokens after 16-26k characters of reasoning and came back empty. There is no `think` tool. The system prompt says nothing of ASP: an agent that solves problems in a folder, the steps, and the tools `cat`, `grep`, `echo`, with "A step that writes code gives you more tools, in its task." ANALYZE has only those tools; PLAN has them and, since 2026-12-18, `search_templates` described without ASP: "Search a library of tested pieces of code, each solving a part that many problems share (a path through a graph, every value once per row, a count within bounds): give keywords of the part of the problem, comma separated; it returns the closest pieces, with their name, what each solves, what it reads and what it gives. A plan may use one of them for a part of the problem, by its name." Its result is the catalogue alone, without how a template is applied; the section `## Plan` names the pieces it will use, and a plan that names one brings the procedure for applying a template into WRITE. There is no catalogue of templates in the message of PLAN. Their message says: "Here you reason and write in plain words, as a person explains the problem: what the input says, what the solution chooses, what follows from it, what is forbidden. Do not write code, not even in your reasoning (say each rule in words), and do not work out the solution; the code is written in WRITE." Why: in v4i, with that sentence alone and a system prompt on ASP and templates, ANALYZE on hot_pots reasoned 22-23k characters writing 43-55 rules before a search of templates. From 2026-12-18 (v4j) to the plain search, PLAN could not search templates at all. ASP comes in the task of every step that writes code (WRITE, FIX, DEBUG, GROUND, DECOMPOSE): "The code is Answer Set Programming (ASP), for clingo. In this step you also have these tools:", `clingo` and `search_templates`, then the rules on templates and code that the system prompt holds without `ADAPTIVE`.
+Why, and what came before. From 2026-12-18 to 2026-12-20 this was the setting `ADAPTIVE=on` (every bench of docs/v6.md ran with it); the flag and its other side were then removed. With `ADAPTIVE=off` the turns did not reason (`think: false`), every call had `num_predict` = `MAX_TOKENS` (8192), the system prompt held ASP and all the tools, and the agent reasoned only by calling a tool `think`: the conversation so far plus a question, with reasoning on and no tools, whose conclusions were the tool result. The limit of 8192 came from the runs of 2026-12-09 (v3f, ball_sort): 95% of the calls stayed under 4,000 tokens, and the few over 8,000 took hours and gave nothing (gemma4:31b repeated "I'm done. Wait, one more thing" for 48,551 tokens, twice; qwen3.8:27b reasoned 92,005 characters in circles in DEBUG). The limit was lifted because in the first bench with reasoning in every turn (v4h, 2026-12-18), on slant, 65 turns were cut at 8192 tokens after 16-26k characters of reasoning and came back empty. The `think` tool went because in v4c 85% of its results were unusable: cut at 8192 tokens (46%), or a JSON tool call instead of conclusions (39%). In v4i, with the plain-words sentence alone and a system prompt on ASP and templates, ANALYZE on hot_pots reasoned 22-23k characters writing 43-55 rules before a search of templates; hence a system prompt without ASP.
 
 Until 2026-12-18 the decomposer, its checker and the test generator reasoned as `THINK` says, and the votes at `VOTE_THINK` (low). Until 2026-12-11 the votes did not reason (`think: false`), because on 2026-12-09 (v3j, ball_sort) gemma4:31b reasoned 10 minutes on the vote between writing directly and decomposing (removed in version 4); two of its three answers were cut at 8192 tokens and came back empty, an empty vote counts as `false`, and the run decomposed on the one readable vote, `true`. But gpt-oss cannot turn reasoning off: told `false`, it reasons at its default level, and on 2026-12-11 (ball_sort) one difficulty vote of three reasoned 8192 tokens and came back empty. With `low` its three votes answered ([5, 4, 4]). `low` turns reasoning on for qwen3, which with `false` did not reason.
-
-Rules around `think`:
-
-- **No tools inside it.** Its prompt says that the model cannot read or run anything there, and must end with its conclusions and the whole code, not with its next action. On sudoku a `think` reasoned 2,210 characters, ended with "Let me write the encoding and test." and wrote no conclusions.
-- **Read the last one first.** The tool's description ends with: "Before you call it again, read the result of your last think: it may already hold the whole solution."
 
 **Repeated calls.** A call identical to an earlier one in the step runs again and gets its normal result. Until 2026-12-16 it was not run when no file was written since, and its result was "Not run: you made this same call before (and no file changed since), so its result is the same as above. Change the code or the arguments, or answer."; in v4c and v4cfreeze that reply came 121 times in 395 conversations, and the model still repeated the same call up to 9 times in a row. `TOOL_CALLS` bounds the calls of a step. A file read again with `cat` in the same step starts its result with how many times the step has read it: "(you have read this file 3 times in this step)". Every `cat` result ends with a checklist of the files of the folder as they are then, each marked `[x]` when the step has already read it with `cat` (its text is above in the conversation) or `[ ]`:
 
@@ -185,7 +174,6 @@ Why: in the run of 2026-12-06 with reasoning on every turn, most steps of ball_s
 | `echo` | a path, the whole text | written, or the reason it is refused |
 | `clingo` | code or a file, an optional instance | status, seconds, ground rules, clingo's messages, up to 3 answer sets (the optimal ones when the code optimizes) |
 | `search_templates` | keywords | the 8 library templates closest by embedding, named as they are applied (`@dumbo/...` or `@lib/...`), and how to adapt their arguments |
-| `think` | a question | the conclusions of a call with reasoning on the conversation so far |
 
 **Only the folder.** The tools read and write only the folder, and never its hidden files (the checker's pointer, the hidden templates): `cat` and `grep` say "there is no file" for them, also when the path names one. Code with `#include` or `#script` (outside its comments) does not run, in the clingo tool or as an encoding: "#include is not allowed: the code is ASP rules alone (the framework adds the facts of the instance); write the rules here instead". Since 2026-12-20; before, `grep` with an explicit path read a hidden file and an `#include` could read any file. In the saved runs no tool call reached outside the folder.
 
@@ -249,43 +237,33 @@ Until 2026-12-09 the procedures were skills: files with a one-line description, 
 ANALYZE ends its task with this message:
 
 ```
-This is the step ANALYZE: do not write the code yet, and do not work out its rules here. Read what you need to
-understand the input and the output (cat, grep; clingo on an instance or on the facts of a test to see them).
-Each message is one command: with "next_step": "ANALYZE" you stay in this step. As soon as you understand the input
-(its predicates and what they mean) and the output (what the solution must show), move on with "next_step": "PLAN":
-the rules are worked out in PLAN and in WRITE.
+This is the step ANALYZE: read what you need to understand the problem, its input and its output (cat, grep), without
+working out the solution. Each message is one command: with "next_step": "ANALYZE" you stay in this step. As soon as
+you understand the input (what each fact says) and the output (what the solution must show), move on with
+"next_step": "PLAN".
+Here you reason and write in plain words, as a person explains the problem: ...
 ```
 
-Why "as soon as": in the runs of 2026-12-09, in ANALYZE, gemma4:31b and qwen3.8:27b called `think` and worked out the whole encoding in its reasoning (gemma4:31b 11,500 tokens in 7 minutes, qwen3.8:27b 17,800 tokens in 6 minutes) before any plan.
+Why "as soon as": in the runs of 2026-12-09, in ANALYZE, gemma4:31b and qwen3.8:27b (then with a `think` tool) worked out the whole encoding in their reasoning (gemma4:31b 11,500 tokens in 7 minutes, qwen3.8:27b 17,800 tokens in 6 minutes) before any plan.
 
 When the model moves to PLAN, the next message is:
 
 ```
-This is the step PLAN: write your plan of the code, in these sections, each under its own heading:
+This is the step PLAN: write your plan, in these sections, each under its own heading:
 ## Input
 ...
 ## Plan
-the rules in the order you will write them, the templates you will apply (each with the renaming of its predicates
-onto yours, and the rules that adapt its input and its output), and how you will check the code.
-Templates of the library, tested: those your searches found and those closest to the problem (search_templates
-finds others). A piece of the problem that one of them implements is applied, not written again; your own rules
-connect it to the input and the output, and add what no template does.
-- "@dumbo/Graeco-Latin squares": Guess two Latin Squares of size given by `size/1`, ... Reads clue'((Row,Col),Value),
-  clue((Row,Col),Value), size(Rows), value'(Value), value(Value); defines assign'((Row,Col),Value), assign((Row,Col),Value).
-- "@dumbo/Latin Square": ...
-... (graeco_latin: @dumbo/Graeco-Latin squares, Latin Square, Diagonal Graeco-Latin squares, Diagonal Latin Square,
-   Sudoku, guess grid values, enforce clues in assign, generate grid)
-
-A template is applied, not read: __apply_template__ with its name as above and the renaming of its predicates onto
-yours does what it says; its code is not needed (cat and grep do not read it).
-
-A template whose predicates have other arguments than yours (...) still applies: rename its predicates to predicates
-of your own and write rules around the application that convert, ...
-You can still read or run what you need. Then answer, with "tool": "answer", "next_step": "PLAN" and "plan": the
-sections. The plan is saved in notes/direct.md, and every later step on this code starts from it.
+the parts of the code in the order you will write them, the pieces of the library you will use (by name, each with
+the part of the problem it solves and what of the problem it reads and gives), and how you will check it.
+Here you reason and write in plain words, ...
+A part that many problems share may already be solved by a tested piece of code of the library: you can search it
+with this tool, and name in the plan the pieces you will use (the code that uses them is written in WRITE):
+- search_templates: Search a library of tested pieces of code, ...
+You can still read what you need. Then answer, with "tool": "answer", "next_step": "PLAN" and "plan": the sections.
+The plan is saved in notes/direct.md, and every later step on this code starts from it.
 ```
 
-The sections are an instruction: the code does not check them. Without `ADAPTIVE`, the message of PLAN holds, in the form `search_templates` gives, the templates the searches of the conversation found (read from their results), then the `PLAN_TEMPLATES` (8) closest to the text of the problem, embedded with an instruction for problem texts, without repeats; without the embedder, the found ones alone. From 2026-12-11 to 2026-12-15 it held the whole library, so that the plan did not depend on the keywords of a search (on 2026-12-11, ball_sort, gpt-oss:20b, ANALYZE searched "stack, move, planning, ball sort" up to nine times); with the supplementary templates the library grew to 77, about 21,000 characters of the 22,000 of the message of PLAN (graeco_latin, v4d), while the kept encodings of v4c and v4cfreeze applied 5 library templates in all. On graeco_latin ANALYZE had already found `@dumbo/Graeco-Latin squares` with its own search, then spent 5 calls trying to read its code with `cat` and `grep`: the result of `search_templates` now says that a template is applied, not read. WRITE starts from the task and the plan (above), followed by:
+The sections are an instruction: the code does not check them. Until 2026-12-20 (without `ADAPTIVE`), the message of PLAN held, in the form `search_templates` gives, the templates the searches of the conversation found, then the 8 (`PLAN_TEMPLATES`) closest to the text of the problem. From 2026-12-11 to 2026-12-15 it held the whole library, so that the plan did not depend on the keywords of a search (on 2026-12-11, ball_sort, gpt-oss:20b, ANALYZE searched "stack, move, planning, ball sort" up to nine times); with the supplementary templates the library grew to 77, about 21,000 characters of the 22,000 of the message of PLAN (graeco_latin, v4d), while the kept encodings of v4c and v4cfreeze applied 5 library templates in all. On graeco_latin ANALYZE had already found `@dumbo/Graeco-Latin squares` with its own search, then spent 5 calls trying to read its code with `cat` and `grep`: the result of `search_templates` in a code step now says that a template is applied, not read. WRITE starts from the task and the plan (above), followed by:
 
 ```
 Write the code now, following your analysis.
@@ -361,7 +339,7 @@ turn 3: answered (think)  3,335 tokens   2.0 s
 {"tool": "think", "question": "How to solve the Ball Sort problem? Should I write the encoding directly or decompose it into subtasks?"}
 ```
 
-The text fields of the schema have no length bound. Until 2026-12-15 the schema set `"maxLength": 2048` on every text field and the system prompt said "Every text field of a message holds at most 2048 characters (a longer one is cut)"; it was never applied. Ollama 0.40.11 applies `maxLength` only up to 2000 and silently ignores a larger value: on qwen3.8:27b, asked for a long story, a bound of 2000 gave 2000 characters, 2001 and 2048 gave 6,411. Where it does apply, the string is cut mid-word and ends in garbage (`connoeur.而` with a bound of 50). In v4c, 20 of 138 codes were longer than 2048 characters (at most 3,972) and none was cut; plans reached 9,612 characters and `think` questions 27,595. What bounds a message is `MAX_TOKENS` (8192 tokens, reasoning included). Since 2026-12-16 the system prompt asks for brevity without a number and without a cut: "Be brief: keep code, notes and arguments compact, with only what the step needs."
+The text fields of the schema have no length bound. Until 2026-12-15 the schema set `"maxLength": 2048` on every text field and the system prompt said "Every text field of a message holds at most 2048 characters (a longer one is cut)"; it was never applied. Ollama 0.40.11 applies `maxLength` only up to 2000 and silently ignores a larger value: on qwen3.8:27b, asked for a long story, a bound of 2000 gave 2000 characters, 2001 and 2048 gave 6,411. Where it does apply, the string is cut mid-word and ends in garbage (`connoeur.而` with a bound of 50). In v4c, 20 of 138 codes were longer than 2048 characters (at most 3,972) and none was cut; plans reached 9,612 characters and `think` questions 27,595. What bounds a message is `LLM_TIMEOUT` (600 s), and `MAX_TOKENS` when set (until 2026-12-20, without `ADAPTIVE`, 8192 tokens, reasoning included). Since 2026-12-16 the system prompt asks for brevity without a number and without a cut: "Be brief: keep code, notes and arguments compact, with only what the step needs."
 
 The runaway messages that the bound was meant to stop: In the run of 2026-12-09 before version 3, qwen3.8:27b wrote one message of 59,564 tokens in 23 minutes on ball_sort, code inside a string that kept going, and gemma4:31b reasoned 38,944 tokens in one `think` (25 minutes); in 28 minutes neither wrote an encoding. In version 3 before the bound, about 5 of 8 hours of qwen3.8:27b went into messages cut by the 1800 s timeout.
 
@@ -475,7 +453,7 @@ check it with the clingo tool before you answer.
 
 Why: on 2026-12-09 (v3k, centered_door) qwen3.8:27b wrote 18 final encodings in 11 minutes, 10 of them with the same unsafe rule `node(X) :- entrance_chips(Ne), X < Ne.`; each fix, and each final encoding written again, started as if the error were new. An answer without code (an empty `code`, or JSON that cannot be read) counts as an error ("your answer has no code"), but it is not fixed like one: the step is asked its own task again, with another seed (§3, "A seed for each conversation"), since the same seed can give the same empty answer. The fix prompt only says that the encoding has no code, so the task was lost: on sudoku (gpt-oss:120b, 2026-12-06) the final step from the templates answered empty twice, and the fix rewrote from scratch the direct encoding that had already failed.
 
-**The rules it breaks.** Since 2026-12-15 a clingo error also brings, right under it, the rules of the clingo reminder it breaks. The reminder is a list of named rules (`- Names: ...`, `- Bodies: ...`, `- Safety: ...`, 17 in all, the grounding ones included), and the same text is still whole in the system prompt. The rules are found in the lines the error names: patterns of the usual mistakes give them first (a name with an uppercase letter before `(`, `=<`, `//`, `min(`, a group of literals in parentheses, an aggregate inside arithmetic or as the head of a rule, `unsafe` in the error, prose in the code); when no pattern matches, the embedder of the template search gives the closest rules, at most 2, with a cosine of at least `CLINGO_RULES_CLOSE` (0.65). Errors that are not clingo's (no code, the wiring, dumbo-asp) get none. A real one, from g1D on centered_door:
+**The rules it breaks** (2026-12-15 to 2026-12-20, removed). A clingo error also brought, right under it, the rules of the clingo reminder it breaks. The reminder is a list of named rules (`- Names: ...`, `- Bodies: ...`, `- Safety: ...`, 17 in all, the grounding ones included), and the same text is still whole in the system prompt. The rules are found in the lines the error names: patterns of the usual mistakes give them first (a name with an uppercase letter before `(`, `=<`, `//`, `min(`, a group of literals in parentheses, an aggregate inside arithmetic or as the head of a rule, `unsafe` in the error, prose in the code); when no pattern matches, the embedder of the template search gives the closest rules, at most 2, with a cosine of at least `CLINGO_RULES_CLOSE` (0.65). Errors that are not clingo's (no code, the wiring, dumbo-asp) get none. A real one, from g1D on centered_door:
 
 ```
 Your encoding encodings/encoding_13.lp does not run:
@@ -488,6 +466,8 @@ The rules of clingo it breaks:
 ```
 
 Why: in grid g1, 99 of the 205 encodings written by 2026-12-15 02:00 did not run. 57 of the errors were forms from other languages (`S =< T`, `(a ; b)` and `not (A, B)` in a body, `H = S*S//2`, `min(I1,I2)`, `S = 1 + #sum{...}`), several of them already forbidden by the reminder 50 lines above; g1D on centered_door wrote `Ns(N) :- N = #count{ I : x_node(I) }.` in 13 encodings in a row, and each fix saw only "unexpected (". The reminder did not say that a predicate starts with a lowercase letter, nor that an aggregate is never part of an arithmetic expression or a head; these rules were added. Measured offline on the errors of the v4 runs (2026-12-11 to 12-15): of 462 clingo errors, 459 get their rules from the patterns, 1 from the embedder and 2 none; on the 95 of g1 all get them from the patterns. Patterns first: on 25 errors with a pattern, the embedder's first rule was the pattern's in 15 only, with cosines between 0.6 and 0.79 and close to each other. `CLINGO_RULES=off` leaves only the reminder of the system prompt.
+
+Why removed (2026-12-20): with the v6 prompts clingo errors became rare, and the rules rarely acted. In the dev run of docs/v6.md FIX ran 7 times and the rules came with 5 errors (4 × Safety, whose error already says "unsafe variables"; 1 × Aggregates); in the validation run and the test run of 2026-12-20 there was no FIX at all. No run compared FIX with and without them. The module, `CLINGO_RULES` and `CLINGO_RULES_CLOSE` are gone; the whole reminder stays in WRITE, DEBUG and GROUND.
 
 **Wrong results.** A wrong result is an attempt. The code records it as a failure:
 
@@ -587,7 +567,14 @@ Why: until 2026-12-18 a hard problem was split into subtasks, each implemented a
 
 A composite is defined after its modules in the program that applies it, each once, so dumbo-asp expands it in one pass. Its predicates and its tests are those of its rules expanded. The search and the plan still find it by its name, and its line in the catalogue lists its modules. A problem that needs the pattern but not one of its conditions applies the modules it needs. A path that need not visit every node is the first two modules on the nodes it chooses, without `every node reached`. Every module has its own tests, and the 21 earlier patterns keep theirs, which now run on the composites (71 cases in all). Why: in v4l and v4m (2026-12-13/14) the model found the right template and did not apply it, because one condition of it did not fit: the path of crazy_frog need not visit every node, and a goal can be reached before the horizon. A template made of one block is taken or dropped whole.
 
-PLAN and the code steps find the templates with `search_templates`. With `ADAPTIVE=on`, PLAN has the same search described in plain words, as a library of tested pieces of code (§3), and a plan that names one (`@dumbo/...`, `@lib/...`) brings the procedure for applying a template into WRITE.
+PLAN and the code steps find the templates with `search_templates`. PLAN has the same search described in plain words, as a library of tested pieces of code (§3), and a plan that names one (`@dumbo/...`, `@lib/...`) brings the procedure for applying a template into WRITE. Since 2026-12-20 the framework also puts, under the plan, the catalogue line of each template of the library the plan names (by the name it is applied with, in any case; the longest name where two start at the same place), as `search_templates` gives it:
+
+```
+The templates of the library your plan names, as search_templates gives them:
+- "@lib/reachability": Compute the nodes reached (`reach/1`) from the start nodes (`start/1`) along the links (`link/2`, from, to), the start nodes included. Reads link(X,Y), start(X); defines reach(X).
+```
+
+The plan is in the history WRITE, FIX, DEBUG and GROUND share, so the interface stays there; step 1 of the procedure for applying a template reads it there and searches only the others. A name not in the library, or a hidden template, brings nothing. Why: PLAN's search results stay in PLAN's conversation, and WRITE got only the names. In the validation run of 2026-12-20 the plans named templates in 7 of 18 problems and the encodings applied them in 3, each time after WRITE searched again; where WRITE did not search again (shingoki, area_fifty_won) it wrote the parts by hand.
 
 ---
 
@@ -703,7 +690,7 @@ Results are given for all instances and for the hidden ones.
 **Statistics.** Every call that reaches the LLM server adds a record to the usage of the run. The record carries:
 - the piece of code it was for (`direct`) and the step (`ANALYZE`, `PLAN`, `WRITE`, `FIX`, `DEBUG`, `GROUND`, `DECOMPOSE`);
 - the tokens read (`prompt_eval_count`: the whole conversation, sent again at every call) and generated (`eval_count`, reasoning included);
-- the seconds, whether it reasoned, and whether it was cut by `MAX_TOKENS`, empty, timed out or not readable by the server.
+- the seconds, whether it reasoned, and whether it was cut (by `MAX_TOKENS` when set, or by the server), empty, timed out or not readable by the server.
 
 The agent also times its tools and the runs of its code on the instances under the same tags. Each run keeps its records in `usage.jsonl`, one JSON object per line:
 
@@ -715,7 +702,7 @@ The agent also times its tools and the runs of its code on the instances under t
 
 `summary.md` ends with a section "Statistics", summed from them and from the folder of each run:
 - the portions decomposed because their grounding took too long, the encodings DECOMPOSE wrote, and how many of them ground in time (until 2026-12-18: the difficulty voted, the runs decomposed and the subtasks);
-- the answers cut by `MAX_TOKENS`, the empty ones, the timeouts, the tool calls the server could not read;
+- the answers cut (by `MAX_TOKENS` when set, or by the server), the empty ones, the timeouts, the tool calls the server could not read;
 - one row per run: encodings, failed attempts, portions, encodings by DECOMPOSE (in time), tokens read and generated, the mean and the largest prompt, the largest as a share of the context window (`NUM_CTX`, or the model's maximum as Ollama's `/api/show` gives it: 262,144 for qwen3.8:27b), the calls over half of it;
 - per step: LLM calls, tokens, the largest prompt, and the seconds (LLM, tools, runs);
 - the tool calls by tool.
@@ -728,7 +715,7 @@ Why: the run v3l (qwen3.8:27b, 2026-12-09) was stopped for its cost (ball_sort 2
 
 - **API.** Native Ollama API, streamed, with progress events every 4 s. Transport errors and 5xx answers are retried after 30, 120 and 300 s.
 - **Seeds.** The conversations on the code have seed + their number, so with temperature 0.6 they differ; a plan asked again has seed + its number. (Until 2026-12-18 the votes were independent calls with seed, seed + 1, ...)
-- **Limit.** `num_predict` = `MAX_TOKENS` (8192) on every call, reasoning included (§3, "Reasoning is a tool").
+- **Limit.** None by default: `num_predict` = -1, and only `LLM_TIMEOUT` (600 s) bounds an answer; `MAX_TOKENS` sets one, reasoning included (§3, "Reasoning").
 - **Models.** The code defaults are the sampling Qwen advises with reasoning (`qwen3.8:27b`: 0.6, 0.95, 20). The benchmark now runs `gpt-oss:120b` on laia-1 gpu-0, with its own advised sampling passed in the environment: `TEMPERATURE=1.0 TOP_P=1.0 TOP_K=0`. On sudoku (2026-12-06), Qwen had no right encoding after more than 20 minutes: its hidden reasoning was long, and some answers came back empty after 7 minutes or more. gpt-oss:120b solved 4/4 instances in 15 minutes. gpt-oss also answers empty at times, but after 10–70 s.
 - **Time.** The target is about 20 minutes per problem on average, with no hard limit: a problem can take longer, and the round always ends with an encoding. The first run of the 9 problems on gpt-oss:120b (2026-12-06) took 51 minutes on ball_sort (0/10, 355 LLM calls, 1.8 M tokens) and 55 minutes on buttons_and_scissors (0/10, 265 calls) before it was restarted with the changes of §3 (templates without their wrapping) and §5 (the encoding kept).
 
@@ -742,17 +729,13 @@ Why: the run v3l (qwen3.8:27b, 2026-12-09) was stopped for its cost (ball_sort 2
 | `MAX_ATTEMPTS` | 10 | failed attempts of the encoding (wrong, too slow, grounding too long), then STOP with the best one (5 until 2026-12-19: in v4l hashi, solved at the 5th attempt in one run, stopped at 5 in the next; on 2026-12-17 hashi with 10 attempts was right at the 5th) |
 | `HIDE_TEMPLATES` | (none) | templates the agent neither sees (search, PLAN) nor applies (a run or a clingo call that applies one does not run): names or glob patterns, comma-separated; a folder adds its own in `.hide_templates`, which the bench writes from `hide_templates` in a problem's `meta.yaml`: sudoku, latin_diagonal and graeco_latin hide the five dumbo-asp templates that solve them whole (Sudoku, Latin Square, Diagonal Latin Square, Graeco-Latin squares, Diagonal Graeco-Latin squares), since 2026-12-20 |
 | `ERROR_FIXES` | 3 | clingo-error fixes in a row |
-| `PLAN_TEMPLATES` | 8 | templates closest to the problem shown in PLAN (without `ADAPTIVE`), besides those its searches found |
 | `TOOL_CALLS` | 12 | tool calls in one step (only a new plan starts the count again) before only the answer can be written |
 | `DECOMPOSE` | on | off: a grounding that takes too long goes to GROUND (the whole encoding), not DECOMPOSE (a portion, §6) |
-| `ADAPTIVE` | off | on: every turn of the agent reasons at `THINK`, as the model wants, without `MAX_TOKENS`; no `think` tool; ANALYZE reads only and PLAN also searches the templates as pieces of code, both in plain words, with a system prompt without ASP; ASP comes in the task of a code step |
-| `CLINGO_RULES` | on | a clingo error comes with the rules of the clingo reminder it breaks (patterns, then the embedder); `off`: none (the whole reminder is in WRITE, DEBUG and GROUND only) |
-| `CLINGO_RULES_CLOSE` | 0.65 | the least cosine of a rule the embedder gives to an error no pattern matches |
 | `LIBRARY_SUPPLEMENTARY` | on | the supplementary templates (`@lib/`) in the library; `off`: dumbo-asp's only |
-| `MAX_TOKENS` | 8192 | tokens of one LLM answer, reasoning included (0: no limit) |
+| `MAX_TOKENS` | 0 | tokens of one LLM answer, reasoning included (0: no limit, only `LLM_TIMEOUT`) |
 | `RESULT_CHARS` / `CAT_CHARS` | 6000 / 20000 | a tool result is cut at this length / `cat` gives a file whole up to this |
 | `TOOL_GROUND` / `TOOL_SOLVE` | 30 / 30 | seconds of grounding / of solving of the tool `clingo` |
-| `THINK` / `TEMPERATURE` / `TOP_P` / `TOP_K` / `SEED` | `true` / 0.6 / 0.95 / 20 / 0 | reasoning of the `think` tool (of every turn with `ADAPTIVE=on`); sampling |
+| `THINK` / `TEMPERATURE` / `TOP_P` / `TOP_K` / `SEED` | `true` / 0.6 / 0.95 / 20 / 0 | reasoning of every turn of the agent; sampling |
 | `NUM_CTX` | 131072 | context size of Ollama, in tokens (qwen3.8:27b: up to 262144, in 17 GB of VRAM) |
 | `LLM_TIMEOUT` | 600 | seconds per LLM call |
 

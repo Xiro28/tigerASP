@@ -15,8 +15,6 @@ EMBED_MODEL = "qwen3-embedding:8b"  # the default embedder
 EMBED_CTX = 2048  # tokens of context of the embedder: a template is at most ~150 (Ollama's default, 40960, takes 11 GB)
 INSTRUCTION = ("Instruct: Given keywords of a piece of a combinatorial problem, retrieve the Answer Set Programming "
                "template that implements it\nQuery: ")  # what qwen3-embedding puts before a query (none before a document)
-PROBLEM = ("Instruct: Given the text of a combinatorial problem, retrieve the Answer Set Programming templates that "
-           "implement pieces of it\nQuery: ")  # the same, when the query is the text of a problem
 DESCRIPTION = ("Search the library of tested ASP templates: give keywords of the piece you need, comma separated "
                "(e.g. \"graph, reachability, acyclic\" or \"assignment, all different\"); it returns the closest "
                "templates, with their name, description and predicates.")
@@ -24,7 +22,7 @@ PIECES = ("Search a library of tested pieces of code, each solving a part that m
           "graph, one value for each element, a count within bounds): give keywords of the part of the problem, comma "
           "separated; it returns the closest pieces, with their name, what each solves, what it reads and what it "
           "gives. A plan may use one of them for a part of the problem, by its name.")  # the same search, as PLAN sees
-# it in ADAPTIVE (no ASP in ANALYZE and PLAN)
+# it (no ASP in ANALYZE and PLAN)
 _vectors: dict[tuple, np.ndarray] = {}  # (url, model, names) -> the embeddings of the templates, one row each
 _lock = threading.Lock()
 
@@ -87,7 +85,7 @@ class Search(Embedder):
         return catalogue(self.closest(keywords))
 
     def closest(self, query: str, top: int = TOP, instruction: str | None = None) -> list:
-        """The top templates closest to the query (keywords, or with instruction PROBLEM the text of a problem)."""
+        """The top templates closest to the query (keywords; instruction: another one than INSTRUCTION)."""
         scores = self.vectors() @ self.embed([self.prefixed(query, "search_query", instruction)])[0]
         return [self.templates[i] for i in np.argsort(-scores)[:top]]
 

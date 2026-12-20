@@ -27,18 +27,17 @@ from functools import cached_property, partial
 from pathlib import Path
 from typing import Literal, get_args
 
-import httpx
 from pydantic import BaseModel, Field, ValidationError
 
 
-from core import clingo_rules, decomposition
+from core import decomposition
 from core.fsm import FSM, State
 from support import progress, runner
 from core.asp import directive_error, run_limited, shorten, strip_think
 from core.folder import FRAMEWORK, INPUTS, Folder
 from core.library import hidden_error, hidden_patterns, is_hidden, load_libraries
 from core.llm import LLM, ROOT, env, prompt
-from core.template_search import DESCRIPTION as SEARCH, PIECES, PROBLEM, Search, catalogue
+from core.template_search import DESCRIPTION as SEARCH, PIECES, Search, catalogue
 from core.templater import applied_templates, expand, located
 
 TOOL_CALLS = int(env("TOOL_CALLS", "12"))  # tool calls in one step; then only the answer
@@ -49,11 +48,11 @@ CAT_CHARS = int(env("CAT_CHARS", "20000"))  # cat gives a file whole up to this
 TOOL_GROUND = int(env("TOOL_GROUND", "30"))  # seconds of grounding of a run of the tools
 TOOL_SOLVE = int(env("TOOL_SOLVE", "30"))  # seconds of solving of a run of the tools
 DECOMPOSE = env("DECOMPOSE", "on") != "off"  # "off": a grounding that takes too long goes to GROUND (the whole encoding), not DECOMPOSE
-ADAPTIVE = env("ADAPTIVE", "off") == "on"  # "on": every turn may reason (at THINK), as Claude Code's adaptive thinking, without
-# MAX_TOKENS; no think tool; ANALYZE and PLAN reason in plain words: a system prompt without ASP, no clingo; PLAN searches
-# the templates as pieces of code that solve parts of problems; ASP (tools, templates, code) comes in the task of a code step
-CLINGO_RULES = env("CLINGO_RULES", "on") != "off"  # FIX gets, next to the error, the rules of clingo.md it breaks ("off": none; the whole reminder is in REMINDED only)
-REMINDED = ("WRITE", "DEBUG", "GROUND")  # the steps whose message has the whole clingo reminder (DEBUG and GROUND since 2026-12-19)
+# Every turn may reason (at THINK), as Claude Code's adaptive thinking, as much as the model wants (no limit of tokens);
+# ANALYZE and PLAN reason in plain words: a system prompt without ASP, no clingo; PLAN searches the templates as pieces of
+# code that solve parts of problems; ASP (tools, templates, code) comes in the task of a code step. (Until 2026-12-20 this
+# was ADAPTIVE=on; off, the turns did not reason and the agent had a think tool.)
+REMINDED = ("WRITE", "DEBUG", "GROUND")  # the steps whose message has the whole clingo reminder
 MODELS, ATOMS = 3, 80  # answer sets shown by the tool clingo, atoms shown of each
 LIBRARY = ROOT / "core" / "library" / "templates.yaml"
 SUPPLEMENTARY = env("LIBRARY_SUPPLEMENTARY", "on") != "off"  # the supplementary templates (@lib/) too ("off": dumbo-asp's only)
@@ -88,9 +87,7 @@ ADAPT = ("\n\nA template whose predicates have other arguments than yours (a pai
          "tc((D,X),(D,Y)).). Try it with clingo before you write the code it already has.")
 APPLY = ("\n\nA template is applied, not read: __apply_template__ with its name as above and the renaming of its "
          "predicates onto yours does what it says; its code is not needed (cat and grep do not read it).")
-FOUND = re.compile(r'^- "([^"]+)":', re.M)  # the name of a template in a result of search_templates
 LIBRARY_NAME = re.compile(r"@(dumbo|lib)/")  # a template of the library named in a text
-PLAN_TEMPLATES = int(env("PLAN_TEMPLATES", "8"))  # templates closest to the problem shown in PLAN, besides those its searches found
 FILES = {  # what each kind of file of the folder holds, said in the list of the files at the start of a step
     "problem.md": "the problem",
     "instances": "the instances, <name>.lp (facts), and <name>.expected, what an instance must give (UNSAT when it has "
@@ -158,15 +155,6 @@ class SearchTemplates(Call):
 SearchTemplates.__doc__ = SEARCH
 
 
-class Think(Call):
-    """Reason step by step on a question, with all the time you need: your answers are written without reasoning, so
-    call this when something needs thought (the choice of a strategy, why an encoding fails, a hard rule). The result
-    is your conclusions; your reasoning itself is not kept. Before you call it again, read the result of your last
-    think: it may already hold the whole solution."""
-    tool: Literal["think"]
-    question: str = Field(description="what to reason about")
-
-
 class Answer(Call):
     """Your answer, which ends the step."""
     tool: Literal["answer"]
@@ -191,20 +179,14 @@ class Pieces(Call):
 Pieces.__doc__ = PIECES
 
 
-TOOLS = [Cat, Grep, Echo, Clingo, SearchTemplates, Think]
-ANALYZE_TOOLS = [t for t in TOOLS if t is not Think]  # ANALYZE only reads: it reasons in PLAN
-
-
-READ_TOOLS = [Cat, Grep, Echo]  # ADAPTIVE: the tools of ANALYZE and PLAN, the only ones of the system prompt
-ASP_TOOLS = [Clingo, SearchTemplates]  # ADAPTIVE: the tools a code step adds, in its task
+READ_TOOLS = [Cat, Grep, Echo]  # the tools of ANALYZE and PLAN, the only ones of the system prompt
+ASP_TOOLS = [Clingo, SearchTemplates]  # the tools a code step adds, in its task
 
 
 def tools(state: str | None) -> list[type["Call"]]:
-    """The tools of a step: ANALYZE without think; ADAPTIVE (every turn reasons): no think, ANALYZE only reads, PLAN
-    also searches the templates as pieces of code (Pieces)."""
-    if ADAPTIVE:
-        return READ_TOOLS if state == "ANALYZE" else READ_TOOLS + [Pieces] if state == "PLAN" else READ_TOOLS + ASP_TOOLS
-    return ANALYZE_TOOLS if state == "ANALYZE" else TOOLS
+    """The tools of a step: ANALYZE only reads, PLAN also searches the templates as pieces of code (Pieces), a code step
+    adds clingo and search_templates."""
+    return READ_TOOLS if state == "ANALYZE" else READ_TOOLS + [Pieces] if state == "PLAN" else READ_TOOLS + ASP_TOOLS
 
 
 def name_of(call: type[Call]) -> str:
@@ -215,7 +197,7 @@ def name_of(call: type[Call]) -> str:
 def schema_of(classes: list[type[Call]], steps: tuple[str, ...] | None = None) -> dict:
     """The JSON schema of a message: one of the classes (anyOf), each an object with its "tool" constant; its
     "next_step" one of the steps (all when None). Its text fields have no length bound: a message is bounded by
-    MAX_TOKENS (Ollama 0.40.11 ignores a maxLength above 2000, and cuts a string at a smaller one leaving garbage)."""
+    the timeout (Ollama 0.40.11 ignores a maxLength above 2000, and cuts a string at a smaller one leaving garbage)."""
     schemas = [inlined(c.model_json_schema()) for c in classes]
     if steps:
         for schema in schemas:
@@ -311,17 +293,6 @@ class Agent:
     def search(self) -> Search:
         return Search(self.library, self.llm)
 
-    @cached_property
-    def reminder(self) -> clingo_rules.Reminder:
-        return clingo_rules.Reminder(self.llm)
-
-    def broken_rules(self, error: str, code: str) -> str:
-        """The rules of clingo.md a clingo error breaks, found in the lines it names ("" when none or CLINGO_RULES off)."""
-        names = self.reminder.broken(error, error_lines(error, code)) if CLINGO_RULES else []
-        if names:
-            self.folder.event("step", f"the rules of clingo the error breaks, given with it: {', '.join(names)}")
-        return clingo_rules.text(names)
-
     # ------------------------------------------------------------ the commands (run.py)
 
     def solve(self) -> int | None:
@@ -397,14 +368,13 @@ class Agent:
             mismatch = decomposition.mismatch(code, portion, whole)
             mismatch = mismatch and f"portion {portion.id} (lines {spans_text(portion)} of encodings/encoding_{last}.lp): {mismatch}"
             code = decomposition.assembled(whole, portion, code)
-        wrote = state
-        info = {"step": "code" + ("_error" if wrote == "FIX" else ""), "phase": where, "state": wrote,
+        info = {"step": "code" + ("_error" if state == "FIX" else ""), "phase": where, "state": state,
                 "strategy": answer.strategy if answer else "", "conversation": path, "templates": applied_templates(code)}
         info |= {"portion": portion.id} if portion else {}
         k = self.folder.add_encoding(code or f"% {NO_CODE}", info)
-        self.folder.event("encoding", f"encoding {k} ({wrote}): {info['strategy'] or '-'}", encoding=k, phase=where, state=wrote)
+        self.folder.event("encoding", f"encoding {k} ({state}): {info['strategy'] or '-'}", encoding=k, phase=where, state=state)
         if code and not mismatch:
-            with self.llm.tagged(where=where, state=wrote), self.llm.timed("run"):
+            with self.llm.tagged(where=where, state=state), self.llm.timed("run"):
                 result = runner.run_encoding(self.folder, k)
         else:
             result = {"encoding": k, "status": "error", "error": mismatch or NO_CODE, "instances": {}, "by_origin": {}}
@@ -481,7 +451,7 @@ class Agent:
                 self.folder.event("error", f"{where}: plan {n} has no plan: another one is asked")
         if plan:
             self.folder.write(notes_of(where), plan)
-        self.since[where] = len(self.failures_of(where))
+        self.since[where] = len(self.folder.failures(where))
         self.folder.event("step", f"{where}: " + (f"the plan is written in {notes_of(where)}" if plan else "no plan"))
         return plan
 
@@ -510,11 +480,9 @@ class Agent:
             k = run["encoding"]
             code = self.folder.encoding(k)
             earlier = self.same_error(where, run)
-            rules = self.broken_rules(run["error"], code)
-            return prompt("agent", "error", path=f"encodings/encoding_{k}.lp", clingo_error=run["error"],
-                          broken=bool(rules), broken_rules=rules,
-                          from_template=bool(run.get("templates")), names=", ".join(run.get("templates", [])),
-                          repeated=bool(earlier), count=str(len(earlier)),
+            return prompt("agent", "subject_error", path=f"encodings/encoding_{k}.lp", clingo_error=run["error"],
+                          error_in_template=bool(run.get("templates")), names=", ".join(run.get("templates", [])),
+                          error_repeated=bool(earlier), count=str(len(earlier)),
                           earlier=", ".join(f"encodings/encoding_{e}.lp" for e in earlier[-3:]),
                           lines="\n".join(error_lines(run["error"], code)) or "(the error names no line)")
         if state == "DECOMPOSE" and (run := self.last_run(where)):
@@ -526,26 +494,22 @@ class Agent:
         k, portion = run["encoding"], self.portion_of(run["encoding"])
         heavy = "\n".join(f"- {'constraints on ' + h['key'][2:] if h['key'].startswith(':-') else h['key']}: {h['ground']} ground rules"
                           for h in portion.heaviest)
-        return prompt("agent", "portion", id=portion.id, path=f"encodings/encoding_{k}.lp", run_path=f"runs/encoding_{k}.json",
+        return prompt("agent", "subject_portion", id=portion.id, path=f"encodings/encoding_{k}.lp", run_path=f"runs/encoding_{k}.json",
                       lines=spans_text(portion), instances=", ".join(portion.instances), heaviest=heavy, rules=portion.code,
                       inputs=", ".join(portion.inputs) or "nothing", outputs=", ".join(portion.outputs) or "nothing (only constraints)",
                       file=f"portions/{portion.id}.json", report=runner.report(run))
 
-    def decide(self, where: str, state: str, messages: list[dict] | None = None) -> str:
+    def decide(self, where: str, state: str) -> str:
         """What the model is asked in a step: ANALYZE and PLAN their own task; the other steps what they ask and their
-        procedures. messages: the conversation so far (PLAN: the templates its searches found)."""
+        procedures."""
         if state == "ANALYZE":
-            return prompt("agent", "state_analyze_adaptive" if ADAPTIVE else "state_analyze")
-        if state == "PLAN" and ADAPTIVE:  # in plain words; the templates as pieces of code
-            return prompt("agent", "state_plan_adaptive", notes=notes_of(where), pieces=listed([Pieces]))
-        if state == "PLAN":
-            return prompt("agent", "state_plan", notes=notes_of(where), catalogue=self.plan_templates(where, messages or []),
-                          adapt=APPLY + ADAPT)
+            return prompt("agent", "task_analyze")
+        if state == "PLAN":  # in plain words; the templates as pieces of code
+            return prompt("agent", "task_plan", notes=notes_of(where), pieces=listed([Pieces]))
         names = self.procedures_of(where, state)
-        procedure = {"procedure": bool(names), "text": procedure_text(names)}
         reminder = {"reminder": prompt("agent", "clingo_reminder") + "\n"} if state in REMINDED else {"reminder": ""}
-        asp = {"asp_step": ADAPTIVE, "asp_tools": listed(ASP_TOOLS), "asp": True}  # ADAPTIVE: the ASP the system prompt has not
-        return prompt("agent", "state", act=ACT[state], **procedure, **reminder, **asp, **(PORTION if state == "DECOMPOSE" else ENCODING))
+        return prompt("agent", "task_code", act=ACT[state], asp_tools=listed(ASP_TOOLS), procedure=procedure_text(names), **reminder,
+                      **(PORTION if state == "DECOMPOSE" else ENCODING))
 
     def procedures_of(self, where: str, state: str) -> list[str]:
         """The procedures of a step: WRITE write (and templates when the plan names a template of the library); DECOMPOSE
@@ -563,7 +527,7 @@ class Agent:
     def code_text(self, state: str) -> str:
         """The task of the direct encoding: the attempts, the last wrong encoding, and the searches to make or not repeat."""
         keywords = self.searched("direct") if state != "ANALYZE" else []
-        return prompt("agent", "code", attempts=self.attempts("direct"), search=state == "ANALYZE" and not ADAPTIVE, searched=bool(keywords),
+        return prompt("agent", "subject_encoding", attempts=self.attempts("direct"), searched_before=bool(keywords),
                       keywords="; ".join(keywords), **self.last_fields("direct"))
 
     def same_error(self, where: str, run: dict) -> list[int]:
@@ -586,17 +550,16 @@ class Agent:
         return self.folder.run(mine[-1]) if mine else None
 
     def last_fields(self, where: str) -> dict:
-        """The fields of last.md: the last encoding of a phase, when it ran with wrong results."""
+        """The fields of last_wrong.md: the last encoding of a phase, when it ran with wrong results."""
         run = self.last_run(where)
         if not run or run["status"] != "wrong":
-            return {"last": False}
+            return {"last_wrong": False}
         k = run["encoding"]
-        return {"last": True, "path": f"encodings/encoding_{k}.lp", "run_path": f"runs/encoding_{k}.json", "report": runner.report(run)}
+        return {"last_wrong": True, "path": f"encodings/encoding_{k}.lp", "run_path": f"runs/encoding_{k}.json", "report": runner.report(run)}
 
     def searched(self, where: str) -> list[str]:
         """The keywords searched in a phase, when none of its encodings applies a library template."""
-        mine = [self.folder.encoding_info(k) for k in self.folder.encodings()]
-        mine = [i for i in mine if i.get("phase") == where]
+        mine = [self.folder.encoding_info(k) for k in self.written(where)]
         if any(t.startswith(("@dumbo/", "@lib/")) for i in mine for t in i.get("templates", [])):
             return []
         calls = [read(m.get("content") or "", [SearchTemplates]) for i in mine if i.get("conversation")
@@ -604,19 +567,16 @@ class Agent:
         return list(dict.fromkeys(c.keywords.strip() for c in calls if c and c.keywords.strip()))
 
     def system(self) -> str:
-        """The system prompt, with the tools."""
-        if ADAPTIVE:  # no ASP: it comes in the task of a code step
-            return prompt("agent", "system_adaptive", tools=listed(READ_TOOLS))
-        return prompt("agent", tools=listed(TOOLS), asp=True)
+        """The system prompt, with the tools of ANALYZE and PLAN: no ASP, it comes in the task of a code step."""
+        return prompt("agent", "system", tools=listed(READ_TOOLS))
 
     # ------------------------------------------------------------ the conversation of a step
 
-    def step(self, where: str, state: str | None, subject: str, answer: type[Answer]) -> tuple[Answer | None, str | None, str]:
-        """One conversation on the encoding (where), from a step (None: a decision). WRITE, FIX, DEBUG and GROUND share
-        one history since the plan; DECOMPOSE starts its own, on the portion alone. The answer (None when there is none),
-        the step it ended in, the path of the saved conversation."""
-        if state:
-            self.state(where, state)
+    def step(self, where: str, state: str, subject: str, answer: type[Answer]) -> tuple[Answer | None, str, str]:
+        """One conversation on the encoding (where), from a step. WRITE, FIX, DEBUG and GROUND share one history since
+        the plan; DECOMPOSE starts its own, on the portion alone. The answer (None when there is none), the step it ended
+        in, the path of the saved conversation."""
+        self.state(where, state)
         before = self.histories.get(where) if state in SHARED else None
         if before:  # a code step after another: the same history, then the files now, its subject and what it asks
             messages = before + [{"role": "user", "content": self.told(where, state, subject, plan=False) + self.decide(where, state)}]
@@ -634,8 +594,8 @@ class Agent:
         kept = {k: v for k, v in answered.items() if k in ("role", "content")} if answered else None
         self.histories[where] = before + ([{"role": "user", "content": subject}, kept] if kept else [])
 
-    def converse(self, where: str, state: str | None, messages: list[dict], answer: type[Answer],
-                 until: str | None = None) -> tuple[Answer | None, str | None]:
+    def converse(self, where: str, state: str, messages: list[dict], answer: type[Answer],
+                 until: str | None = None) -> tuple[Answer | None, str]:
         """The turns of the LLM until it answers or stops at until; at most TOOL_CALLS tool calls per step. A tool call
         naming another allowed step moves the conversation there. The answer (or None) and the step it ended in."""
         calls, reads, llm = 0, Counter(), self.llm  # reads: how many times the step read each file with cat
@@ -643,14 +603,14 @@ class Agent:
             if calls >= TOOL_CALLS and state == "ANALYZE":  # enough reading: the plan
                 state, calls = "PLAN", 0
                 self.state(where, state, f"{TOOL_CALLS} calls of analysis")
-                messages.append({"role": "user", "content": self.decide(where, state, messages=messages)})
+                messages.append({"role": "user", "content": self.decide(where, state)})
                 if state == until:
                     return None, state
             last = calls >= TOOL_CALLS
             if last:
                 messages.append({"role": "user", "content": LAST})
             classes = tools(state) if state == "ANALYZE" else ([] if last else tools(state)) + [answer]  # ANALYZE: commands only
-            with llm.tagged(where=where, state=state or "DECIDE"):  # the usage of the turn (support/stats.py)
+            with llm.tagged(where=where, state=state):  # the usage of the turn (support/stats.py)
                 call = self.turn(llm, messages, classes, "last (answer only)" if last else str(calls + 1), self.steps(where, state), state)
             if isinstance(call, Answer) or (call is None and last):
                 return call, state
@@ -658,66 +618,71 @@ class Agent:
             if call is None:
                 messages.append({"role": "user", "content": UNREAD})
                 continue
-            with llm.tagged(where=where, state=state or "DECIDE"):
-                result, kept = self.execute(call, llm, messages, reads)
-            messages.append({"role": "user", "content": f"Result of {call.tool}:\n{result}"} | kept)
+            with llm.tagged(where=where, state=state):
+                result = self.execute(call, llm, reads)
+            messages.append({"role": "user", "content": f"Result of {call.tool}:\n{result}"})
             moved = self.moved(where, state, call.next_step)
             if moved != state:  # PLAN counts its calls again; the other moves go on counting
                 state, calls = moved, 0 if moved == "PLAN" else calls
                 self.state(where, state, "the model moved")
-                messages.append({"role": "user", "content": self.decide(where, state, messages)})
+                messages.append({"role": "user", "content": self.decide(where, state)})
                 if state == until:
                     return None, state
 
-    def opening(self, where: str, state: str | None, subject: str) -> list[dict]:
+    def opening(self, where: str, state: str, subject: str) -> list[dict]:
         """The history a step starts from: the system prompt and one message with the files, the subject, the plan and
         what the step asks."""
-        text = self.told(where, state, subject) + (self.decide(where, state) if state else "")
+        text = self.told(where, state, subject) + self.decide(where, state)
         return [{"role": "system", "content": self.system()}, {"role": "user", "content": text}]
 
-    def told(self, where: str, state: str | None, subject: str, plan: bool = True, files: bool = True) -> str:
+    def told(self, where: str, state: str, subject: str, plan: bool = True, files: bool = True) -> str:
         """The start of a step's message: the files of the folder now, the subject, and the plan (not in ANALYZE and
-        PLAN)."""
-        written = self.plan(where) if plan and state and state not in ("ANALYZE", "PLAN") else ""
+        PLAN), with the interfaces of the templates of the library it names (PLAN's search results stay in PLAN's
+        conversation)."""
+        written = self.plan(where) if plan and state not in ("ANALYZE", "PLAN") else ""
+        named = self.named(written)
         return ((f"The files of the problem folder (your memory), as they are now:\n{self.folder.listing(FILES)}\n\n" if files else "") +
-                f"{subject}\n" + (prompt("agent", "plan", notes=notes_of(where), written_plan=written) if written else ""))
+                f"{subject}\n" + (prompt("agent", "your_plan", notes=notes_of(where), written_plan=written, named_templates=bool(named),
+                                          interfaces=catalogue(named)) if written else ""))
+
+    def named(self, plan: str) -> list:
+        """The templates of the library a plan names, by the name they are applied with (the longest, where two names
+        start at the same place): their interfaces go under the plan, as search_templates gives them."""
+        by_call = {t.call.lower(): t for t in self.library}
+        if not plan or not by_call:
+            return []
+        names = "|".join(re.escape(c) for c in sorted(by_call, key=len, reverse=True))
+        found = re.findall(rf"(?:{names})(?!\w)", plan, re.IGNORECASE)
+        return [by_call[c] for c in dict.fromkeys(f.lower() for f in found)]
 
     def attempts(self, where: str) -> str:
         """The attempts of the encoding and its failures since its last plan."""
         return self.folder.attempts_text(where, self.since.get(where, 0))
-
-    def failures_of(self, where: str) -> list[dict]:
-        return self.folder.failures(where)
 
     def plan(self, where: str) -> str:
         """The plan of the encoding (notes/<where>.md); "" when there is none."""
         file = self.folder.path / notes_of(where)
         return file.read_text(encoding="utf-8").strip() if file.exists() else ""
 
-    def steps(self, where: str, state: str | None) -> tuple[str, ...] | None:
-        """The steps a message may name in a step (MOVES); None for a decision."""
-        if state is None:
-            return None
+    def steps(self, where: str, state: str) -> tuple[str, ...]:
+        """The steps a message may name in a step (MOVES)."""
         if state in MOVES:
             return MOVES[state]
-        return MOVES["CODE AFTER A FAILURE" if state in ("DEBUG", "GROUND") or self.failures_of(where) else "CODE"]
+        return MOVES["CODE AFTER A FAILURE" if state in ("DEBUG", "GROUND") or self.folder.failures(where) else "CODE"]
 
-    def moved(self, where: str, state: str | None, proposed: str) -> str | None:
+    def moved(self, where: str, state: str, proposed: str) -> str:
         """The step a tool call moves to: the one proposed, when allowed and a step of work (never DONE)."""
-        if state is None:
-            return None
         return proposed if proposed in self.steps(where, state) and proposed in WORK else state
 
-    def turn(self, llm: LLM, messages: list[dict], classes: list[type[Call]], label: str,
-             steps: tuple[str, ...] | None = None, state: str | None = None) -> Call | None:
-        """One message of the LLM under the schema, without reasoning (ADAPTIVE: with reasoning at THINK, as much as the
-        model wants, without MAX_TOKENS): its call (None when unreadable). state: the step it is in (a decision: None), the next step of a
-        native tool call that names none."""
+    def turn(self, llm: LLM, messages: list[dict], classes: list[type[Call]], label: str, steps: tuple[str, ...],
+             state: str) -> Call | None:
+        """One message of the LLM under the schema, with reasoning at THINK, as much as the model wants (no limit of
+        tokens): its call (None when unreadable). state: the step it is in, the next step of a native tool call that
+        names none."""
         progress.step("llm", f"turn {label}: waiting for the LLM", status="waiting", turn=label)
         progress.bind()  # the events of the streamed answer (core/llm.py) are of this run
         start, tokens = time.time(), getattr(llm, "tokens", 0)
-        think = level_of(llm) if ADAPTIVE else "false"
-        message = native_call(llm.chat(messages, [], think=think, schema=schema_of(classes, steps), limit=not ADAPTIVE), state or "DONE")
+        message = native_call(llm.chat(messages, think=level_of(llm), schema=schema_of(classes, steps)), state)
         messages.append(message)
         call = read(message.get("content") or "", classes)
         progress.step("llm", f"turn {label}: answered ({call.tool if call else 'unreadable'}, next step {call.next_step if call else '-'})",
@@ -726,29 +691,25 @@ class Agent:
 
     # ------------------------------------------------------------ the execution of a tool call
 
-    def execute(self, call: Call, llm: LLM, messages: list[dict], reads: Counter | None = None) -> tuple[str, dict]:
-        """The result of a tool call (a repeated call runs again) and what is kept on it unsent (think's reasoning). A
-        file read again with cat says how many times the step has read it (reads: the counts of the step), and every
-        cat ends with the checklist of the files the step has read."""
+    def execute(self, call: Call, llm: LLM, reads: Counter | None = None) -> str:
+        """The result of a tool call (a repeated call runs again). A file read again with cat says how many times the
+        step has read it (reads: the counts of the step), and every cat ends with the checklist of the files it has read."""
         args = call.model_dump(exclude={"tool", "next_step"})
         progress.step("tool", f"{call.tool}: {args.get('code') or args.get('keywords') or json.dumps(args)}", tool=call.tool)
-        kept = {}
-        if isinstance(call, Think):
-            result, kept = self.think(llm, messages[:-1], call.question)
-        elif isinstance(call, Pieces):  # PLAN (ADAPTIVE): the pieces found, without how a template is applied
-            with llm.timed("tool", tool=call.tool):
+        with llm.timed("tool", tool=call.tool):
+            if isinstance(call, Pieces):  # PLAN: the pieces found, without how a template is applied
                 result = self.search(call.keywords) if call.keywords.strip() else "give some keywords, comma separated"
-        else:
-            with llm.timed("tool", tool=call.tool):
+            else:
                 result = self.tool(call.tool, args)
         if isinstance(call, Cat) and reads is not None:
-            reads[call.path.strip().removeprefix("./")] += 1
-            n = reads[call.path.strip().removeprefix("./")]
+            path = call.path.strip().removeprefix("./")
+            reads[path] += 1
+            n = reads[path]
             result = f"(you have read this file {n} times in this step)\n{result}" if n > 1 else result
             result = f"{result.rstrip()}\n\n{self.checklist(reads)}"
         progress.step("result", f"{call.tool}: {result}", tool=call.tool)
         self.folder.event("tool", f"{call.tool} {json.dumps(args, ensure_ascii=False)[:300]}", tool=call.tool, result=result[:500], echo=False)
-        return result, kept
+        return result
 
     def checklist(self, reads: Counter) -> str:
         """The files of the folder now, each [x] when the step has read it with cat (its text is above), else [ ]."""
@@ -757,26 +718,12 @@ class Agent:
                 "\n".join(f"[{'x' if reads[f] else ' '}] {f}" for f in files))
 
     def tool(self, name: str, args: dict) -> str:
-        """The text result of a tool (not think); errors are results too."""
+        """The text result of a tool; errors are results too."""
         try:
             text = getattr(self, f"tool_{name}")(**args)
         except (OSError, ValueError, re.error) as e:
             return f"error: {e}"
         return text if len(text) <= RESULT_CHARS or name == "cat" else text[:RESULT_CHARS] + "\n... (cut)"
-
-    def think(self, llm: LLM, before: list[dict], question: str) -> tuple[str, dict]:
-        """The think tool: a call with reasoning and without a schema on the conversation and the question; the result
-        is its conclusions (the end of its reasoning when cut). The reasoning is kept for the page, never sent again."""
-        asked = before + [{"role": "user", "content": prompt("agent", "think", question=question)}]
-        reply = llm.chat(asked, [], think=level_of(llm))
-        conclusions = strip_think(reply.get("content") or "").strip()
-        reasoning = reply.get("thinking") or reply.get("reasoning_content") or ""
-        if not conclusions:
-            head = (f"(your reasoning was cut at {llm.max_tokens} tokens, before its conclusions; its end:)" if getattr(llm, "cut", False)
-                    else "(no conclusions written; the end of the reasoning:)")
-            conclusions = f"{head}\n...{reasoning[-RESULT_CHARS:]}" if reasoning else "(no answer)"
-        cut = conclusions if len(conclusions) <= RESULT_CHARS else conclusions[:RESULT_CHARS] + "\n... (cut)"
-        return cut, ({"thinking": reasoning} if reasoning else {})
 
     @staticmethod
     def shown(file: Path) -> str:
@@ -849,20 +796,6 @@ class Agent:
         found = self.search(keywords)
         return found + APPLY + ADAPT if found.startswith("- ") else found
 
-    def plan_templates(self, where: str, messages: list[dict]) -> str:
-        """The templates PLAN sees: those the searches of the conversation found, then the PLAN_TEMPLATES closest to the
-        problem; without the embedder, the found ones alone."""
-        by_call = {t.call: t for t in self.library}
-        found = [by_call[n] for m in messages if m.get("role") == "user" and m["content"].startswith("Result of search_templates:")
-                 for n in FOUND.findall(m["content"]) if n in by_call]
-        try:
-            found += self.search.closest(self.folder.problem(), PLAN_TEMPLATES, PROBLEM) if PLAN_TEMPLATES else []
-        except httpx.HTTPError as e:
-            self.folder.event("error", f"{where}: the templates closest to the problem could not be searched ({e}): PLAN sees those found")
-        shown = list({t.call: t for t in found}.values())
-        return catalogue(shown) if shown else "(none found: search with search_templates)"
-
-
 
 # ---------------------------------------------------------------- the procedures of a step
 
@@ -879,8 +812,8 @@ def seeded(llm: LLM, n: int):
 
 
 def procedure_text(names: list[str]) -> str:
-    """The procedures of a step (core/prompts/agent/step_<name>.md)."""
-    return "\n\n".join(prompt("agent", f"step_{n}").strip() for n in dict.fromkeys(names))
+    """The procedures of a step (core/prompts/agent/procedure_<name>.md)."""
+    return "\n\n".join(prompt("agent", f"procedure_{n}").strip() for n in dict.fromkeys(names))
 
 
 def error_lines(error: str, code: str) -> list[str]:

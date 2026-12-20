@@ -51,7 +51,7 @@ without the loop), `v3` (one agent in one loop), `v4` (the first state machine),
 | `bench.py` | the benchmark: a folder per problem (problem text, example, 2 seen instances), `solve`, scoring on every instance |
 | `chat.py` | the console in the terminal (curses), in two panes: commands on the left (`cd`/`ls` through the folders, the agent's commands on the folder you are in, `cmd` for the shell, `set`/`load`/`env` for the environment variables), on the right what the agent does |
 | `debugger.py`, `debugger.html` | the web page (it only shows): run graph, history, live view, "Come funziona" |
-| `agent.py` | the loop: the classes of the tool calls (with `next_step`), decide (the task of a step), the execution of a call (`cat`, `grep`, `echo`, `clingo`, `search_templates`, `think`), the loop of a step, the tables of the moves and the state machine of the code, the correction by the runs, the best encoding kept, the hidden templates left out |
+| `agent.py` | the loop: the classes of the tool calls (with `next_step`), decide (the task of a step), the execution of a call (`cat`, `grep`, `echo`, `clingo`, `search_templates`), the loop of a step, the tables of the moves and the state machine of the code, the correction by the runs, the best encoding kept, the hidden templates left out |
 | `core/decomposition.py` | DECOMPOSE: the portion of an encoding whose grounding takes too long (its rules, what it reads, what the rest needs of it), the check of its new rules and their place in the encoding |
 | `core/folder.py` | the problem folder: its layout, encodings, runs, failures, portions, conversations, history |
 | `support/runner.py` | runs an encoding on the instances, checks the answers, counts the ground rules by origin and by rule of the encoding (AST, with lines); when it is UNSAT but must have answer sets, the constraints without which it has one, and what each lacks (the atoms it needs never derived, what their rules read) |
@@ -106,7 +106,7 @@ The commands that look and check, without the agent:
 
 | command | what it gives |
 |---|---|
-| `tiger ping [--model M] [--workers FILE]` | each LLM server: its model, its settings (think, ADAPTIVE, sampling, context, answer limit), the context the model is loaded with now, whether it can think; then whether every server and the embedder are there (exit 2 when not) |
+| `tiger ping [--model M] [--workers FILE]` | each LLM server: its model, its settings (think, sampling, context, answer limit), the context the model is loaded with now, whether it can think; then whether every server and the embedder are there (exit 2 when not) |
 | `tiger templates [--search WORDS] [--folder F]` | the templates the agent may apply, or the closest to the keywords as `search_templates` gives them; the hidden ones named apart |
 | `tiger template NAME` | one template: description, predicates read and defined, source, tests, code |
 | `tiger expand FOLDER [-k K] [-o FILE]` | an encoding (default: the one kept) with its templates expanded: plain ASP for clingo |
@@ -151,7 +151,8 @@ tiger bench --workers workers.json --label validazione \
 ```
 
 Without `--problems` the bench runs the test set; problems of the validation set run when they are named. The runs of
-docs/v6.md used `ADAPTIVE=on THINK=low TEMPERATURE=0.6 SEED=0 MAX_ATTEMPTS=10` with `--model qwen3.8:27b`.
+docs/v6.md used `THINK=low TEMPERATURE=0.6 SEED=0 MAX_ATTEMPTS=10` with `--model qwen3.8:27b` (and `ADAPTIVE=on`, now the
+only behaviour: the flag is gone).
 
 Every run gets a folder with the problem text, the example and the seen instances; the hidden instances score it at
 the end. `workers.example.json` shows the workers file (a token written `"$LAIA_API_KEY"` is read from the
@@ -176,8 +177,8 @@ tiger debugger               # http://0.0.0.0:8502, token WEB_TOKEN
 
 | what | variables |
 |---|---|
-| LLM | `PROVIDER`, `MODEL_NAME`, `PROVIDER_BASE_URL` (not set: the local Ollama, when it answers), `PROVIDER_API_KEY`, `TEMPERATURE` (0.6), `TOP_P` (0.95), `TOP_K` (20), `SEED`, `THINK` (the agent reasons only with its `think` tool, or every turn with `ADAPTIVE=on`), `NUM_CTX` (131072), `LLM_TIMEOUT`, `MAX_TOKENS` (tokens of an answer, reasoning included, 8192; 0: no limit) |
-| agent | `TOOL_CALLS` (tool turns per step, 12), `PLAN_TEMPLATES` (templates closest to the problem shown in PLAN, 8), `DECOMPOSE` (off: a grounding too long goes to GROUND, the whole encoding), `ADAPTIVE` (on: every turn reasons at `THINK`, without `MAX_TOKENS`, no `think` tool; ANALYZE reads only and PLAN also searches the templates as pieces of code, in plain words, no ASP in the system prompt), `CLINGO_RULES` (on: a clingo error comes with the rules of the clingo reminder it breaks; off: the reminder of the system prompt only), `CLINGO_RULES_CLOSE` (the least cosine of a rule given by the embedder, 0.65), `MAX_ATTEMPTS` (failed attempts, then STOP, 10), `HIDE_TEMPLATES` (templates the agent neither sees nor applies; none) |
+| LLM | `PROVIDER`, `MODEL_NAME`, `PROVIDER_BASE_URL` (not set: the local Ollama, when it answers), `PROVIDER_API_KEY`, `TEMPERATURE` (0.6), `TOP_P` (0.95), `TOP_K` (20), `SEED`, `THINK` (the reasoning of every turn of the agent), `NUM_CTX` (131072), `LLM_TIMEOUT`, `MAX_TOKENS` (tokens of an answer, reasoning included; 0, the default: no limit, only `LLM_TIMEOUT`) |
+| agent | `TOOL_CALLS` (tool turns per step, 12), `DECOMPOSE` (off: a grounding too long goes to GROUND, the whole encoding), `MAX_ATTEMPTS` (failed attempts, then STOP, 10), `HIDE_TEMPLATES` (templates the agent neither sees nor applies; none) |
 | template search | `EMBED_MODEL` (default `qwen3-embedding:8b`), `EMBED_URL` (default: the LLM's server) |
 | more | `ERROR_FIXES`, `TOOL_GROUND`, `TOOL_SOLVE`, `RESULT_CHARS`, `CAT_CHARS`, `LLM_STREAM`: the console's `help` lists them all, with default and meaning |
 | page | `WEB_TOKEN` |
