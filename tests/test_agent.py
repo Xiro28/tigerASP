@@ -778,7 +778,10 @@ def test_the_issues_of_the_spec_go_back_to_plan_in_the_same_conversation(folder)
     issues = next(m["content"] for m in plan if m["role"] == "user" and "found these issues" in m["content"])
     assert "- input edges/2 is not in the instances" in issues and plan[-1]["role"] == "assistant"
     assert "- edge(Node, Node): input" in agent.plan("direct")  # the corrected spec
-    assert agent.planning["direct"] == plan  # the conversation of ANALYZE and PLAN is kept
+    asked = next(i for i, m in enumerate(plan) if "This is the step PLAN" in m["content"])
+    kept = agent.planning["direct"]  # the analysis and the plan kept: not the first plan, its issues, the tool calls of PLAN
+    assert kept == plan[:asked + 1] + [{"role": "assistant", "content": plan[-1]["content"]}]
+    assert not any("found these issues" in m["content"] for m in kept) and conversation(folder, "direct_R1")[:len(kept)] == kept
 
 
 def test_a_spec_is_ordered_by_what_each_requirement_reads_and_split_in_place():
@@ -920,3 +923,4 @@ def test_a_worse_change_goes_back_to_the_blocks_of_the_best_encoding(folder):
 def test_the_clingo_tool_writes_its_fields_in_the_order_they_run():
     clingo = schema_of([loop.Clingo])["anyOf"][0]
     assert list(clingo["properties"]) == clingo["required"] == ["tool", "next_step", "path", "code", "instance"]  # code after the file
+

@@ -489,11 +489,12 @@ class Agent:
         """ANALYZE, then the plan, a spec, written in notes/<where>.md (and notes/spec.json). The framework checks the
         spec (core/spec.py): its issues go back to PLAN in the same conversation, which answers again; an answer without
         a plan starts again from the analysis. 1 + ERROR_FIXES tries in all, each with its seed; after them the last spec
-        is kept with its issues. The conversation that wrote it is kept (planning). A new plan starts with no blocks.
+        is kept with its issues. The analysis and the plan kept are what the later steps go on from (planning): the plans
+        before it, their issues and the tool calls of PLAN are left out. A new plan starts with no blocks.
         The failures shown from then on are those after it."""
         self.start[where] = max(self.written(where), default=0)
         history = self.analyzed(where, subject)
-        messages, kept, n = list(history), None, 0
+        messages, kept, answered, n = list(history), None, None, 0
         while n <= ERROR_FIXES:
             n += 1
             if n > 1:
@@ -505,7 +506,7 @@ class Agent:
                 self.folder.event("error", f"{where}: plan {n} has no plan: another one is asked")
                 messages = list(history)
                 continue
-            kept, found = answer, self.spec_issues(answer)
+            kept, answered, found = answer, messages[-1], self.spec_issues(answer)
             if not found:
                 break
             self.folder.event("error", f"{where}: the spec of plan {n} has {len(found)} issues" +
@@ -515,7 +516,7 @@ class Agent:
             self.save_spec(where, specs.Spec(predicates=kept.predicates, requirements=kept.requirements, notes=kept.notes))
             self.save_blocks({})
             self.blocks_history.pop(where, None)  # a new plan: its blocks start a new history
-            self.planning[where] = messages
+            self.planning[where] = history + [{"role": "assistant", "content": answered["content"]}]  # the plan kept, not the rounds that fixed it
         self.since[where] = len(self.folder.failures(where))
         plan = self.plan(where) if kept else ""
         self.folder.event("step", f"{where}: " + (f"the plan is written in {notes_of(where)}" if plan else "no plan"))
