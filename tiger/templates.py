@@ -319,16 +319,34 @@ def expand(node: Node, code: str | None = None) -> str:
     from tiger import testblocks
     code = testblocks.strip(code)  # tests of the program: run by tiger check, not part of the program
     code = localized(code)  # a template of the program with an interface: its other predicates its own
-    head = clingo_head(node, code)
-    if APPLY not in code:
-        return asp.closed(head + code)
+    if APPLY not in code and CLINGO_OPTION not in code:
+        return asp.closed(clingo_head(node, code) + code)
     statements(code)  # a syntax error of the solution itself, said as clingo says it
-    defined = definitions(node, code)  # an error in a subproblem's template names it
+    defined = definitions(node, code) if APPLY in code else ""  # an error in a subproblem's template names it
     try:
-        program = Template.expand_program(SymbolicProgram.parse(defined + "\n" + code), prefix=prefix(node))
-    except Exception as e:  # dumbo-asp: an unknown template, a wrong renaming, ...
+        expansion = Template.expand(SymbolicProgram.parse(defined + "\n" + code), prefix=prefix(node))
+    except Exception as e:  # dumbo-asp: an unknown template, a wrong renaming, a malformed __clingo_option__ ...
         raise ValueError(f"expanding the templates of {node.template_name}: {_short(e)}{_meant(node, e)}") from None
-    return asp.closed(head + "\n".join(str(r) for r in program) + "\n")
+    head = clingo_head(node, code, expansion.clingo_options)
+    return asp.closed(head + "\n".join(str(r) for r in expansion.program) + "\n")
+
+
+def option_conflicts(node: Node, code: str) -> tuple[str, ...]:
+    """The clingo options that the program and the templates it applies suggest with equally good values (left to
+    clingo's default), as dumbo-asp resolves `__clingo_option__`."""
+    code = testblocks_free(code)
+    if APPLY not in code and CLINGO_OPTION not in code:
+        return ()
+    defined = definitions(node, code) if APPLY in code else ""
+    try:
+        return Template.expand(SymbolicProgram.parse(defined + "\n" + code), prefix=prefix(node)).clingo_option_conflicts
+    except Exception:
+        return ()  # an error of the expansion: lint says it
+
+
+def testblocks_free(code: str) -> str:
+    from tiger import testblocks
+    return localized(testblocks.strip(current_names(code)))
 
 
 def problem_options(node: Node) -> list[str]:
@@ -340,10 +358,15 @@ def problem_options(node: Node) -> list[str]:
     return []
 
 
-def clingo_head(node: Node, code: str) -> str:
-    """The directive an expanded program starts with: the options of the problem and of code merged (code's own
-    lines do not survive the expansion of templates)."""
-    return asp.directive(asp.merged(problem_options(node), asp.directives(code)))
+CLINGO_OPTION = "__clingo_option__"  # dumbo-asp's suggestion of a clingo option of the search
+
+
+def clingo_head(node: Node, code: str, suggested: tuple[str, ...] = ()) -> str:
+    """The directive an expanded program starts with: the options of the problem, those the program and its templates
+    suggest (`__clingo_option__`, resolved by dumbo-asp), and those of code's own `%! clingo:` lines, a later one
+    replacing an earlier one (code's lines do not survive the expansion of templates)."""
+    return asp.directive(asp.merged(problem_options(node), asp.parse_options(" ".join(suggested))[0],
+                                    asp.directives(code)))
 
 
 def prefix(node: Node) -> str:

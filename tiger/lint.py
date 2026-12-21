@@ -250,8 +250,17 @@ def _solution(node: Node, code: str | None, inputs: set, outputs: set, issues: l
         issues.append(Issue(ERROR, "solution.lp", str(e)))
         return
     for line in asp.DIRECTIVE.findall(code):
-        for why in asp.parse_options(line)[1]:
+        found, refused = asp.parse_options(line)
+        for why in refused:
             issues.append(Issue(ERROR, "solution.lp", f"%! clingo: {why}"))
+        if found:
+            issues.append(Issue(WARNING, "solution.lp", f"`%! clingo:{line}` is the older way: write each option as a "
+                                                        f"fact, " + " ".join(_as_suggestion(o) for o in found)))
+    for conflict in templates.option_conflicts(node, code):
+        issues.append(Issue(WARNING, "solution.lp", f"clingo option {conflict} (by the program and the templates it "
+                                                    f"applies): left to clingo's default. Suggest the one you want "
+                                                    f"at a higher priority, as `__clingo_option__(\"--opt-strategy\", "
+                                                    f"\"usc\", 1, 1).`"))
     if asp.preferred(program):
         issues += [Issue(ERROR, "solution.lp", why) for why in preferred_errors(program)]
     for rule, unfinished in commented_rules(code):
@@ -509,6 +518,12 @@ def _hidden(root: Node, issues: list[Issue]) -> None:
         if not any(fnmatch.fnmatchcase(n, pattern) for n in names):
             issues.append(Issue(WARNING, "problem.md", f"{templates.HIDE}: {pattern!r} matches no template "
                                                        f"(tiger templates lists them)"))
+
+
+def _as_suggestion(option: str) -> str:
+    """`--opt-strategy=usc` as dumbo-asp's `__clingo_option__("--opt-strategy", "usc").`"""
+    name, _, value = option.partition("=")
+    return f'`__clingo_option__("{name}"' + (f', "{value}"' if value else "") + ").`"
 
 
 def preferred_errors(program: str) -> list[str]:

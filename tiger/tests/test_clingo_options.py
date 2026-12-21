@@ -46,3 +46,31 @@ def test_lint_says_the_refused_ones(tmp_path):
     text = (node.path / "problem.md").read_text()
     (node.path / "problem.md").write_text(text.replace("---\n", "---\nclingo: --project\n", 1))
     assert any(i.where == "problem.md" and "--project" in i.text for i in lint.lint(Node(node.path)))
+
+
+def test_a_program_suggests_options_with_dumbo_facts(tmp_path):
+    node = init(tmp_path / "n", "N", ["x/1"], ["a/0"])
+    expanded = templates.expand(node, '__clingo_option__("--opt-strategy", "usc").\n' + WEIGHTED)
+    assert expanded.startswith("%! clingo: --opt-strategy=usc\n") and "__clingo_option__" not in expanded
+    result = asp.solve(expanded, 0, 10, ("--opt-mode=optN",))
+    assert result.status == "SAT" and [m.cost for m in result.optimal] == [[0, 1]]
+
+
+def test_the_templates_applied_suggest_options_and_the_program_wins_at_a_higher_priority(tmp_path):
+    node = init(tmp_path / "n", "N", ["weight/2", "value/2", "capacity/1"], ["selected/1"])
+    applied = '__apply_template__("@dumbo/knapsack").\n'
+    assert "--configuration=crafty" in asp.requested(templates.expand(node, applied))  # measured by dumbo-asp
+    tie = '__clingo_option__("--opt-strategy", "usc").\n' + applied  # the template suggests bb, as strongly
+    assert "--opt-strategy" not in asp.requested(templates.expand(node, tie))  # left to clingo's default
+    assert any("equally suggested" in i.text for i in lint.lint(node, tie))
+    wins = '__clingo_option__("--opt-strategy", "usc", 1, 1).\n' + applied
+    assert "--opt-strategy=usc" in asp.requested(templates.expand(node, wins))
+    assert not any("equally suggested" in i.text for i in lint.lint(node, wins))
+
+
+def test_lint_says_an_older_directive_as_a_fact_and_refuses_what_is_not_search(tmp_path):
+    node = init(tmp_path / "n", "N", ["x/1"], ["a/0"])
+    said = [i.text for i in lint.lint(node, "%! clingo: --opt-strategy=usc --eq-dfs\na.\n")]
+    assert any('__clingo_option__("--opt-strategy", "usc").` `__clingo_option__("--eq-dfs").`' in t for t in said)
+    errors = [i.text for i in lint.solution_errors(node, '__clingo_option__("--models", "0").\na.\n')]
+    assert errors and "cannot be suggested" in errors[0]

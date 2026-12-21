@@ -11,23 +11,19 @@ import time
 from dataclasses import dataclass, field
 
 import clingo
+from dumbo_asp.primitives.clingo_options import SEARCH_OPTIONS as DUMBO_SEARCH_OPTIONS
 
 TIMEOUT = 20.0
 
 # clingo's options of a program: how clingo searches, never what the program means. From the least to the most
 # specific, the later one of an option replacing the earlier: TIGER_CLINGO (the environment), `clingo:` in the front
-# matter of problem.md (the node's, else the root's: templates.expand writes it as a directive), and the program's
-# own lines `%! clingo: --opt-strategy=usc`. tiger's own options (--models, --opt-mode, --enum-mode, ...) come last.
+# matter of problem.md (the node's, else the root's), and those the program and its templates suggest with dumbo-asp's
+# `__clingo_option__("--opt-strategy", "usc")` (resolved by dumbo-asp; also the older `%! clingo: --opt-strategy=usc`
+# lines): templates.expand writes them all as one directive. tiger's own options (--models, --enum-mode, ...) come last.
 CLINGO_ENV = "TIGER_CLINGO"
 DIRECTIVE = re.compile(r"^[ \t]*%![ \t]*clingo:(.*)$", re.MULTILINE)
-SEARCH_OPTIONS = frozenset({
-    "--opt-strategy", "--opt-usc-shrink", "--opt-heuristic", "--configuration", "--heuristic", "--dom-mod",
-    "--restarts", "--block-restarts", "--counter-restarts", "--local-restarts", "--reset-restarts",
-    "--global-restarts", "--deletion", "--del-grow", "--del-cfl", "--del-init", "--del-estimate", "--del-max",
-    "--del-glue", "--del-on-restart", "--sign-def", "--sign-def-disj", "--rand-freq", "--rand-prob", "--seed",
-    "--sat-prepro", "--trans-ext", "--eq", "--eq-dfs", "--lookahead", "--init-watches", "--update-lbd",
-    "--strengthen", "--otfs", "--reverse-arcs", "--contraction", "--loops", "--score-res", "--score-other",
-    "--vsids-progress", "--save-progress", "--update-act", "--learn-explicit", "--no-gamma"})
+# the options of clingo's search, as dumbo-asp has them (those `__clingo_option__` can suggest)
+SEARCH_OPTIONS = frozenset(f"--{o}" for o in DUMBO_SEARCH_OPTIONS)
 REFUSED = "it changes what tiger checks (the answer sets, their number or the program), not how clingo searches"
 
 
@@ -50,7 +46,7 @@ def parse_options(text: str) -> tuple[list[str], list[str]]:
     return found, refused
 
 
-KNOWN_OTHERS = frozenset({"--models", "--enum-mode", "--project", "--opt-mode", "--const", "--parallel-mode",
+KNOWN_OTHERS = frozenset({"--models", "--enum-mode", "--project", "--opt-mode", "--const",
                           "--time-limit", "--solve-limit", "--opt-stop", "--supp-models", "--mode", "--outf",
                           "--output", "--text", "--warn", "--stats", "--verbose", "--quiet", "--pre", "--opt-bound"})
 

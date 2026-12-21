@@ -26,10 +26,13 @@ Templates first (dumbo-asp, optimization): `@dumbo/minimize selected`, `@dumbo/m
 - "found 0: no weak constraint applies to this input": the atoms in the weak constraint are never derived. `run`
   the draft with `show` on them.
 - Slow to prove the optimum (an example times out, or `run` finds better and better answer sets and never ends): try
-  clingo's core-guided strategy, a line of the program: `%! clingo: --opt-strategy=usc`. It works up from the lower
-  bound and often proves an optimum at once where the default (branch and bound, `bb`) goes on improving, mostly with
-  several levels or many weak constraints. Keep it only if `run` is faster with it. Such lines take clingo's search
-  options only (`--opt-strategy`, `--configuration`, `--heuristic`, ...); they never change the answer sets.
+  clingo's core-guided strategy, a fact of the program: `__clingo_option__("--opt-strategy", "usc").` It works up
+  from the lower bound and often proves an optimum at once where the default (branch and bound, `bb`) goes on
+  improving, mostly with several levels or many weak constraints. Keep it only if `run` is faster with it. Such facts
+  take clingo's search options only (`--opt-strategy`, `--configuration`, `--heuristic`, ...; a flag with no value:
+  `__clingo_option__("--eq-dfs").`); they never change the answer sets. A template applied may suggest options of its
+  own, measured on typical instances: a suggestion of the program at a higher priority wins,
+  `__clingo_option__("--opt-strategy", "usc", 1, 1).` (weight 1, priority 1).
 - The weak constraints count guessed atoms (the skill choices: guess what the answer is made of). A cost on atoms
   derived from another guess leaves the solver little to work on: core-guided
   optimization finds its cores on the guessed atoms.
