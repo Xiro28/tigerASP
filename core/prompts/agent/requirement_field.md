@@ -1,1 +1,1 @@
-- "requirement": the requirement of your plan (R1, R2, ...) whose rules were wrong: the one this code fixes;
+- "requirement": the requirement of your plan (R1, R2, ...) whose rules were wrong: the one your change fixes;

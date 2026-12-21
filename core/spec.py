@@ -3,7 +3,9 @@ and its role, and the requirements, each atomic and named R1, R2, ..., with the 
 when there is one. The code checks it without the LLM (issues): what is wrong comes back to PLAN, said precisely.
 After the format of the spec decomposer of the Agentic ASP Solver (its predicate schema and atomic requirements).
 
-WRITE writes the encoding as one block for each requirement, in their order, each opened by the line % R<n>."""
+Each requirement is one block of rules (core/blocks.py), written in the order of the spec (ordered: each after the
+requirements it reads from). A requirement whose block cannot be written right is split (split) into smaller ones,
+R3 into R3.1, R3.2, ..., in its place; the spec keeps what each split requirement was."""
 
 import re
 from typing import Literal
@@ -26,13 +28,15 @@ class Predicate(BaseModel):
                                              "Person); Int for a number; the same word for arguments of the same kind")
     role: Literal["input", "output", "aux"] = Field(description="input: facts the instances give; output: the solution "
                                                                "the problem asks for; aux: anything else the code needs")
-    meaning: str = Field(description="what one of its atoms says, in plain words")
+    meaning: str = Field(description="what one of its atoms says, in plain words, naming each argument by its kind, in "
+                                     "order (e.g. \"the Talk is given by the Person\")")
     defined_by: list[str] = Field(description="the requirements whose rules choose or derive it (e.g. [\"R2\"]); [] for an input")
 
 
 class Requirement(BaseModel):
     """An atomic requirement of the problem."""
-    id: str = Field(description="R1, R2, ... in the order the code is written: each after those it reads from")
+    id: str = Field(description="R1, R2, ... in the order the code is written: each after those it reads from (the "
+                                "requirements a requirement R3 is split into: R3.1, R3.2, ...)")
     kind: Literal["choice", "derived", "constraint", "optimize", "show"] = Field(
         description="choice: what the solution decides; derived: what follows without choosing; constraint: what is "
                     "forbidden; optimize: what is minimized or maximized; show: the output printed")
@@ -40,6 +44,14 @@ class Requirement(BaseModel):
                                   "(e.g. \"two talks given_by the same person are never scheduled at the same hour\")")
     piece: str = Field("", description="the name of a piece of the library that does this requirement whole, as the "
                                         "search gives it; empty when none does")
+
+
+class Spec(BaseModel):
+    """The plan as the framework keeps it (notes/spec.json): the spec, and what each split requirement was."""
+    predicates: list[Predicate] = []
+    requirements: list[Requirement] = []
+    notes: str = ""
+    split: dict[str, dict] = {}  # id -> {"kind", "text", "into": [ids]}
 
 
 def piece_of(requirement) -> str:
@@ -135,6 +147,62 @@ def text(spec, notes: str = "") -> str:
     for r in spec.requirements:
         piece = f" [piece: {piece_of(r)}]" if piece_of(r) else ""
         lines.append(f"- {r.id} ({r.kind}): {r.text}{piece}")
+    for id, was in (getattr(spec, "split", None) or {}).items():
+        lines.append(f"- ({id}, split into {', '.join(was['into'])}: {was['text']})")
     if notes.strip():
         lines.append(f"\n## Notes\n{notes.strip()}")
     return "\n".join(lines)
+
+
+def depth(id: str) -> int:
+    """How many times a requirement comes from a split (R3: 0, R3.1: 1)."""
+    return id.count(".")
+
+
+def reads(spec, requirement) -> set[str]:
+    """The requirements a requirement reads from: those that define the predicates its text names."""
+    by_name = {p.name: p.defined_by for p in spec.predicates}
+    return {d for n in mentions(spec, requirement) for d in by_name.get(n, []) if d != requirement.id}
+
+
+def ordered(spec):
+    """The spec with its requirements in an order where each comes after those it reads from (the order of the spec
+    where it allows; a cycle keeps it)."""
+    left, done, order = list(spec.requirements), set(), []
+    while left:
+        ids = {r.id for r in left}
+        ready = next((r for r in left if not (reads(spec, r) & ids)), left[0])
+        order.append(ready)
+        done.add(ready.id)
+        left.remove(ready)
+    return spec.model_copy(update={"requirements": order})
+
+
+def split(spec: Spec, id: str, predicates: list, requirements: list) -> Spec:
+    """The spec with requirement id replaced, in its place, by smaller requirements, and the predicates they add; a
+    predicate id defined is defined by the new choice or derived requirements whose text names it (all of them when
+    none does)."""
+    spec = spec.model_copy(deep=True)
+    old = next(r for r in spec.requirements if r.id == id)
+    place = spec.requirements.index(old)
+    kept = spec.requirements[:place] + [r.model_copy() for r in requirements] + spec.requirements[place + 1:]
+    merged = spec.model_copy(update={"requirements": kept, "predicates": spec.predicates + [p.model_copy() for p in predicates],
+                                     "split": spec.split | {id: {"kind": old.kind, "text": old.text, "into": [r.id for r in requirements]}}})
+    definers = [r for r in requirements if r.kind in DEFINES]
+    for p in merged.predicates:
+        if id in p.defined_by:
+            naming = [r.id for r in definers if p.name in mentions(merged, r)] or [r.id for r in definers]
+            p.defined_by = [d for d in p.defined_by if d != id] + naming
+    return merged
+
+
+def split_issues(id: str, requirements: list, predicates: list, spec: Spec) -> list[str]:
+    """What is wrong in a split of requirement id, besides the issues of the spec it makes."""
+    found = [f"{r.id} is not a part of {id}: name the parts {id}.1, {id}.2, ..." for r in requirements
+             if not re.fullmatch(rf"{re.escape(id)}\.\d+", r.id)]
+    if len(requirements) < 2:
+        found.append(f"split {id} into two requirements at least, each simpler than {id}")
+    names = {p.name for p in spec.predicates}
+    found += [f"{p.name} is already a predicate of the spec: add only new ones (aux)" for p in predicates if p.name in names]
+    found += [f"{p.name} is new: its role is aux" for p in predicates if p.name not in names and p.role != "aux"]
+    return found

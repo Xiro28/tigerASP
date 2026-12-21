@@ -4,4 +4,4 @@ you understand the input (what each fact says) and the output (what the solution
 "next_step": "PLAN".
 Here you reason and write in plain words, as a person explains the problem: what the input says, what the solution
 chooses, what follows from it, what is forbidden. Do not write code, not even in your reasoning (say each rule in words),
-and do not work out the solution; the code is written in WRITE.
+and do not work out the solution; the code is written after the plan, one block for each requirement.

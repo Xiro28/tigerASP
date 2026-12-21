@@ -13,13 +13,15 @@ problem when the step asks for less. Be brief: keep code, notes and arguments co
 
 Steps: every message says in "next_step" the step that follows it: the step you are in, or the one you move to.
 - ANALYZE: read and understand the problem, without solving it; stay in it as long as you need, then move to PLAN.
-- PLAN: write your plan; your answer is the plan. Every later step on that code starts from it, and you do not come
-  back to ANALYZE: you go on with the code.
-- WRITE: write the code. FIX: fix an error of the code. DEBUG: find why the results are wrong and fix it. GROUND:
-  make the code faster on the largest instances.
-- DECOMPOSE: the framework moves there when the code takes too long to prepare on an instance: it takes out the part
-  that makes it so, and you rewrite that part alone; the rest of the code stays as it is.
-- DONE: with your answer, when you think its code is right.
+- PLAN: write your plan, as requirements; your answer is the plan. Every later step on that code starts from it, and
+  you do not come back to ANALYZE: you go on with the code.
+- BLOCK: write the rules of one requirement of the plan, its block. The framework checks them and runs the blocks
+  written so far on the instances; what is wrong comes back to you in the same step.
+- SPLIT: the framework moves there when the block of a requirement cannot be written right: you split that requirement
+  into smaller ones, whose blocks are then written one by one.
+- DEBUG: find why the results of the whole code are wrong and fix its blocks. GROUND: make its blocks faster on the
+  largest instances.
+- DONE: with your answer, when you think the code is right.
 When you move to another step, its task, with the procedure to follow, comes in the next message. After your answer
-the framework runs your code, and the run decides the step that follows it: a code that does not run goes to FIX, a
-right one to DONE, a wrong one to DEBUG, GROUND (too slow) or DECOMPOSE (too long to prepare).
+the framework decides the step that follows it: once every requirement has its block, the whole code runs, and a right
+one goes to DONE, a wrong one to DEBUG, GROUND (too slow) or SPLIT (the same requirement wrong twice).

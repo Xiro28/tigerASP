@@ -6,7 +6,7 @@ from pathlib import Path
 
 import httpx
 
-STEPS = ("ANALYZE", "PLAN", "WRITE", "FIX", "DEBUG", "GROUND", "DECOMPOSE")  # the order of the table
+STEPS = ("ANALYZE", "PLAN", "BLOCK", "SPLIT", "DEBUG", "GROUND")  # the order of the table
 _windows: dict[tuple, int] = {}  # (server, model) -> its context window
 
 

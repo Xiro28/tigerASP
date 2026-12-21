@@ -1,8 +1,52 @@
 # Come funziona tigerASP (v4)
 
-*Aggiornato al 18 dicembre 2026 (branch `main`: encoding sempre diretto, DECOMPOSE solo sulla porzione che esplode nel grounding, niente voti), versione 400 di `bench.py` (tigerASP v4, branch `v4`; la v3 è nel branch `v3`, la v2 nel branch `main`, la v1 nel branch `v1`). I dettagli tecnici sono nella voce "The agent, step by step" (in inglese); la specifica è nella voce "Specifica della v2"; i prompt sono nelle voci qui a sinistra, letti dal disco così come vengono inviati.*
+*Aggiornato al 21 dicembre 2026 per il branch `ast` (il codice come blocchi di regole in JSON, sotto). Prima: 18 dicembre 2026 (branch `main`: encoding sempre diretto, DECOMPOSE solo sulla porzione che esplode nel grounding, niente voti), versione 400 di `bench.py` (tigerASP v4, branch `v4`; la v3 è nel branch `v3`, la v2 nel branch `main`, la v1 nel branch `v1`). I dettagli tecnici sono nella voce "The agent, step by step" (in inglese); la specifica è nella voce "Specifica della v2"; i prompt sono nelle voci qui a sinistra, letti dal disco così come vengono inviati.*
 
 tigerASP prende il testo di un problema e produce un encoding ASP per clingo. Lo fa **un solo agente** (un LLM con dei tool) che lavora nella **cartella del problema**. Lo stato sta solo nei file: ogni passo parte con la lista dei file della cartella e il compito del passo, e tutto quello che l'agente produce viene salvato lì.
+
+**Branch `ast` (21 dicembre): il modello non scrive più ASP, scrive blocchi di regole in JSON.** Parte dal branch `decomposition` (spec, blocchi `% R<n>`, colpa).
+- **Il meta-linguaggio** (`core/blocks.py`). Ogni requisito dello spec è un blocco, e ogni regola del blocco è un oggetto JSON con il suo `type` e le sue parti; i letterali restano scritti in ASP, quindi aggregati, confronti e letterali condizionali non hanno bisogno di una sintassi nuova. I tipi sono sei:
+  - `rule`: `head` e `body`; senza corpo è un fatto.
+  - `choice`: `head` contiene gli elementi come dentro `{ }`, con `lower`, `upper` e `body`.
+  - `constraint`: solo `body`.
+  - `weak`: `body`, `weight`, `priority` e `terms`.
+  - `show`: `head` è `nome/arità`.
+  - `template`: `head` è il nome del template, `renames` le coppie (predicato del template, predicato tuo).
+
+  Lo schema è nella risposta pydantic, quindi la grammatica di Ollama lo impone. Esempio: `{"type": "constraint", "body": ["assign(T,H)", "assign(U,H)", "given_by(T,P)", "given_by(U,P)", "T < U"]}` diventa `:- assign(T,H), assign(U,H), given_by(T,P), given_by(U,P), T < U.`
+- **Due rese dagli stessi blocchi.**
+  - L'ASP che gira: un blocco per requisito, nell'ordine dello spec, aperto da `% R<n>: <testo>`. È lo stesso formato di `decomposition`, quindi la colpa (`core/blame.py`) lo legge com'era.
+  - Una CNL, scritta senza LLM dal `meaning` dei predicati dello spec. PLAN ora scrive il `meaning` nominando gli argomenti con i loro tipi, per esempio "the Talk is given by the Person". La CNL sostituisce ogni tipo con l'argomento: `given_by(T,P)` diventa "the talk T is given by the person P". Le regole diventano "It is forbidden that ...", "For each case where ..., choose exactly 1 of: ...", "... when ...". Un predicato senza `meaning` adatto, un confronto o un aggregato restano scritti così come sono.
+  - Il modello vede la CNL quando un blocco fallisce, e nei soggetti di BLOCK, DEBUG, GROUND e SPLIT.
+- **Il verificatore, senza eseguire niente** (`issues`). Per ogni regola controlla:
+  - i campi del suo tipo;
+  - la sintassi e la safety: clingo fa il grounding della regola da sola, senza fatti; un template viene espanso prima;
+  - l'arità dei predicati contro lo spec.
+
+  Per il blocco intero controlla:
+  - che legga solo gli input e ciò che definiscono i blocchi prima di lui;
+  - che definisca ciò che lo spec gli assegna (`defined_by`);
+  - che non definisca un input o un predicato di un altro blocco (un predicato è definito da un blocco solo);
+  - che i suoi helper abbiano un nome loro, non dichiarato nel piano e senza `__`.
+
+  Gli errori tornano nella stessa conversazione ("The framework checked your rules, without running them, and found these issues"), al massimo `ERROR_FIXES` volte di fila, e non sono tentativi.
+- **BLOCK: un blocco alla volta, con un controllo sulle istanze** (`check`). I blocchi scritti fino a quello nuovo girano su ogni istanza, dalla più piccola, senza ottimizzazione (`--opt-mode=ignore`). Devono fare il grounding entro 30 s e il solving entro 30 s. Su un'istanza che ha un answer set (`.expected` con atomi, o vuoto) devono averne ancora uno, con l'output atteso forzato sui predicati di output che quei blocchi già definiscono: è lo stesso `forced` della colpa, ristretto a quei predicati. Se diventa UNSAT, i vincoli senza i quali c'è un answer set (`unsat_causes`) dicono il blocco colpevole. Se nessun vincolo lo spiega, il messaggio dice che le regole che definiscono l'output derivano atomi in più o in meno. Il controllo trova i blocchi troppo severi, non quelli troppo larghi: un blocco troppo largo si vede solo alla run dell'encoding intero.
+- **Un blocco che fallisce il controllo** riceve, nella stessa conversazione, l'esito per istanza (stato, secondi, regole ground, cosa non va) e le sue regole in CNL ("The framework ran the blocks up to R1 on the instances, and they fail"), fino a `BLOCK_TRIES` (3) risposte. Se fallisce ancora, va in SPLIT. Se il controllo indica solo blocchi precedenti, il blocco passa: li giudicherà la run intera. L'ultima risposta resta comunque come blocco. Ogni risposta, con l'ASP, la CNL, i problemi e il controllo, è salvata in `blocks/R<n>.json`.
+- **SPLIT** riparte dalla conversazione di ANALYZE e PLAN, come faceva DECOMPOSE, e la procedura è in parole, senza ASP. Il modello spezza il requisito in requisiti più piccoli (`R3.1`, `R3.2`, ...) e aggiunge i predicati aux che servono. Il framework fa tre cose:
+  - li mette al posto del requisito nello spec;
+  - assegna i predicati del requisito vecchio ai nuovi `choice`/`derived` che li nominano;
+  - ricontrolla tutto lo spec: nomi delle parti, almeno due parti, solo predicati nuovi e aux, più gli errori dello spec di sempre.
+
+  Lo spec tiene cos'era il requisito spezzato (`split`), e anche `notes/direct.md` lo dice. Il blocco vecchio viene tolto e BLOCK scrive quelli delle parti. Si può spezzare al massimo `MAX_DEPTH` (2) volte (`R3.1.1`). Un requisito che non si riesce a spezzare non viene più spezzato.
+- **La run, DEBUG e GROUND.** Quando ogni requisito ha il suo blocco, l'encoding intero gira come sempre (`runs/`, `kept.json`).
+  - Una run sbagliata, o che non gira, è un tentativo. Va in GROUND se è troppo lenta, altrimenti in DEBUG.
+  - DEBUG e GROUND hanno ciascuno una conversazione nuova. Il soggetto è l'encoding blocco per blocco, in ASP e in CNL, con i tentativi e il report della run. Rispondono solo con i blocchi che cambiano (`blocks`), più `requirement`, il requisito che dicono di correggere. Un id nuovo è un requisito nuovo, con il suo testo, messo prima degli `show`.
+  - Anche i blocchi cambiati passano dal verificatore: un blocco con errori ancora dopo `ERROR_FIXES` correzioni non cambia.
+  - Quando le ultime due run sbagliate indicano lo stesso requisito (la colpa di `decomposition`), si va in SPLIT su quello.
+  - Non c'è più FIX: gli errori di sintassi si fermano nel verificatore del blocco. Un encoding che non gira va in DEBUG con l'errore (`last_error.md`).
+- **Il tool `clingo`** accetta `path` e `code` insieme: prima il file, poi il codice. Così il modello prova le sue regole sopra i blocchi già scritti: `{"path": "blocks/program.lp", "code": "<le sue regole in ASP>"}`.
+- **Via:** WRITE, FIX, DECOMPOSE; le history condivise tra i passi del codice (ogni passo ha la sua conversazione); `parts/`.
+- **Non ancora provato con il LLM vero:** i test (127) girano con un LLM finto; un bench non c'è ancora.
 
 **Branch `decomposition` (20 dicembre): il piano è uno spec, WRITE scrive un blocco per requisito, niente più porzioni.** Il lavoro per una decomposizione utile parte da qui (il criterio, su cui siamo d'accordo con il relatore: si decompone per la correttezza, non per i tempi; si decompone solo una parte che le prove indicano come sbagliata, e un problema semplice resta diretto).
 - **PLAN risponde con uno spec** (`core/spec.py`, risposta pydantic sotto lo schema JSON): i predicati, ognuno con il tipo di oggetto di ogni argomento (`Talk`, `Person`, `Int`), il ruolo (`input`, `output`, `aux`), cosa dice un suo atomo e i requisiti che lo definiscono; i requisiti atomici `R1`, `R2`, ..., ognuno di un tipo (`choice`, `derived`, `constraint`, `optimize`, `show`), con il testo a parole che usa i nomi dei predicati e, quando un template della libreria lo fa tutto, il suo nome (`piece`); le note (come si rappresenta e si limita la soluzione, come si controlla). Il formato viene dal decomposer `spec` della versione del relatore (Agentic ASP Solver), che il relatore considera buono.
@@ -54,11 +98,14 @@ tigerASP prende il testo di un problema e produce un encoding ASP per clingo. Lo
 
 ```
 ANALYZE ─► PLAN: uno spec (predicati, requisiti R1..Rn, ognuno con il template che lo fa, se c'è),
-           controllato dal framework ─► WRITE: un blocco per requisito ─► run sulle istanze
+           controllato dal framework
+   ─► BLOCK, per ogni requisito in ordine: regole in JSON ─► verificatore (errori: di nuovo, max ERROR_FIXES)
+          ─► blocchi fin qui sulle istanze (output atteso forzato) ─► fallisce: di nuovo, max BLOCK_TRIES
+          ─► ancora fallisce: SPLIT in R<n>.1, R<n>.2, ... (max MAX_DEPTH) ─► BLOCK sulle parti
+   ─► run dell'encoding intero sulle istanze
    corretto: DONE
-   errore di clingo: FIX subito (max ERROR_FIXES=3 di fila), non è un tentativo
-   sbagliato: tentativo F<n> ─► DEBUG (risultati sbagliati)
-                             ─► GROUND (grounding o solving troppo lungo)
+   sbagliato o non gira: tentativo F<n> ─► DEBUG (risultati sbagliati) o GROUND (troppo lento),
+                                          che cambiano blocchi; stesso requisito colpevole due volte: SPLIT
    dopo MAX_ATTEMPTS=10 tentativi: STOP, si tiene il migliore (il più giusto sulle istanze viste)
 ```
 
@@ -67,7 +114,10 @@ ANALYZE ─► PLAN: uno spec (predicati, requisiti R1..Rn, ognuno con il templa
 | file | cosa contiene |
 |---|---|
 | `problem.md`, `instances/<nome>.lp`, `instances/<nome>.expected` | il problema e le istanze; l'agente non può scriverli |
-| `notes/direct.md` | il piano: la risposta del modello in PLAN |
+| `notes/direct.md`, `notes/spec.json` | il piano: lo spec della risposta di PLAN, in ordine, con i requisiti spezzati |
+| `blocks/blocks.json` | le regole di ogni requisito, come il modello le ha risposte (JSON) |
+| `blocks/program.lp`, `blocks/program.md` | l'encoding che fanno i blocchi, in ASP, e lo stesso in CNL |
+| `blocks/R<n>.json` | ogni risposta del blocco R<n>: regole, ASP, CNL, errori del verificatore, controllo sulle istanze |
 | `encodings/encoding_K.lp` (+ `.json`) | gli encoding, numerati da 1; il json dice passo, fase, strategia, conversazione e, per DECOMPOSE, la porzione riscritta |
 | `runs/encoding_K.json` | come è andato l'encoding K su ogni istanza: esito, secondi di grounding e solving, regole ground divise per origine |
 | `runs/encoding_K.lp` | il programma che è girato: l'encoding con i template espansi com'erano in quel momento |
@@ -329,11 +379,14 @@ Ogni ruolo ha una cartella in `core/prompts/`. `{nome}` dentro un testo viene so
 |---|---|---|
 | agente | `agent/system.md` | sempre: la cartella, i tool, il formato delle risposte |
 | | `agent/task_analyze.md`, `agent/task_plan.md` | il compito di ANALYZE (leggere e passare a PLAN, a parole) e di PLAN (le sezioni del piano, a parole, con la ricerca dei pezzi di codice) |
-| | `agent/task_code.md` | il compito di WRITE, FIX, DEBUG, GROUND, DECOMPOSE: l'ASP e i suoi tool, le regole su template e codice, cosa chiede il passo, la sua procedura |
-| | `agent/subject_encoding.md`, con `agent/searched_before.md` e `agent/last_wrong.md` | il soggetto di un passo sull'encoding; le ricerche già fatte senza risultato; l'ultimo encoding sbagliato e la sua run |
-| | `agent/subject_error.md`, con `agent/error_repeated.md` e `agent/error_in_template.md` | il soggetto di FIX: l'errore di clingo; quando si ripete nella stessa regola; quando è in un template |
-| | `agent/subject_portion.md` | il soggetto di DECOMPOSE: la porzione da riscrivere (righe, codice, regole ground, cosa legge e definisce) |
-| | `agent/your_plan.md`, con `agent/named_templates.md` | il piano nella history; sotto, la voce di catalogo dei template della libreria che nomina |
-| | `agent/clingo_reminder.md` | il promemoria di clingo (sotto) in WRITE, DEBUG e GROUND |
-| agente (WRITE, DEBUG, GROUND) | `clingo.md` | promemoria di clingo, dove c'è `{clingo}`: dal 19 dicembre nei messaggi di WRITE, DEBUG e GROUND; dal 16 al 19 dicembre solo in WRITE (prima era nel prompt di sistema di ogni conversazione e dei voti, 5.350 dei suoi 10.000 caratteri). Motivo: un risultato sbagliato non è un errore di clingo e non porta regole, e DEBUG non vedeva il promemoria; il 19 dicembre su hashi DEBUG ha accorciato la somma dei ponti a `#sum{ N : ... }` (due ponti singoli contano una volta) e ha perso quattro tentativi, mentre il promemoria dice che le tuple uguali contano una volta |
-| agente | `agent/procedure_write.md`, `procedure_templates.md`, `procedure_fix.md`, `procedure_debug.md`, `procedure_ground.md`, `procedure_decompose.md` | le procedure dei passi, nel compito del passo |
+| | `agent/task_code.md` | il compito di BLOCK, DEBUG, GROUND: le regole in JSON con un esempio per tipo, l'ASP e i suoi tool, i template come regole di tipo template, cosa chiede il passo, la sua procedura, i campi della risposta |
+| | `agent/task_split.md` | il compito di SPLIT, a parole: i requisiti più piccoli e i nuovi predicati aux |
+| | `agent/subject_task.md` | il soggetto di ANALYZE: l'encoding del problema |
+| | `agent/subject_block.md`, con `agent/with_piece.md`, `agent/first.md`, `agent/blocks_before.md` | il soggetto di BLOCK: il requisito, il template che lo fa, i blocchi prima (ASP e CNL), cosa può leggere e cosa deve definire |
+| | `agent/block_issues.md`, `agent/block_check.md` | gli errori del verificatore; il controllo fallito sulle istanze, con le regole in CNL |
+| | `agent/subject_program.md`, con `agent/searched_before.md`, `agent/last_wrong.md`, `agent/last_error.md` | il soggetto di DEBUG e GROUND: l'encoding blocco per blocco (ASP e CNL), le ricerche già fatte senza risultato, l'ultima run sbagliata o l'errore |
+| | `agent/subject_split.md`, `agent/split_issues.md` | il soggetto di SPLIT (il requisito, le sue regole, le prove che è sbagliato); gli errori dello spec che lo split fa |
+| | `agent/your_plan.md`, con `agent/named_templates.md` | il piano; sotto, la voce di catalogo dei template della libreria che nomina |
+| | `agent/clingo_reminder.md` | il promemoria di clingo (sotto) in BLOCK, DEBUG e GROUND |
+| agente (BLOCK, DEBUG, GROUND) | `clingo.md` | promemoria di clingo, dove c'è `{clingo}`: dal 19 dicembre nei messaggi di WRITE, DEBUG e GROUND (nel branch `ast` BLOCK al posto di WRITE); dal 16 al 19 dicembre solo in WRITE (prima era nel prompt di sistema di ogni conversazione e dei voti, 5.350 dei suoi 10.000 caratteri). Motivo: un risultato sbagliato non è un errore di clingo e non porta regole, e DEBUG non vedeva il promemoria; il 19 dicembre su hashi DEBUG ha accorciato la somma dei ponti a `#sum{ N : ... }` (due ponti singoli contano una volta) e ha perso quattro tentativi, mentre il promemoria dice che le tuple uguali contano una volta |
+| agente | `agent/procedure_block.md`, `procedure_templates.md`, `procedure_fix.md`, `procedure_debug.md`, `procedure_ground.md` | le procedure dei passi, nel compito del passo (`procedure_fix` per un encoding che non gira, in DEBUG) |

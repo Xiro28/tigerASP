@@ -169,7 +169,8 @@ def _run_child(code: str, models: int, timeout: float, send, project: bool = Fal
 def _solve(code: str, models: int, timeout: float, result: dict, grounded, project: bool = False, extra: tuple = ()) -> str:
     """Ground and solve, adding the models, clingo's messages and the seconds of grounding and solving (times) to
     result; the status."""
-    options = [str(models), "--opt-mode=optN"] + (["--project=show"] if project else []) + list(extra)
+    mode = [] if any(o.startswith("--opt-mode") for o in extra) else ["--opt-mode=optN"]  # extra may set its own
+    options = [str(models)] + mode + (["--project=show"] if project else []) + list(extra)
     ctl = clingo.Control(options, logger=lambda _, message: result["messages"].append(message.strip()))
     start = time.time()
     ctl.add("base", [], code)

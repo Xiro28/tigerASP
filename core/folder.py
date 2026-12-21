@@ -25,7 +25,7 @@ from support import progress
 
 INTERNAL = {"history.jsonl", "live.jsonl", "running.json", "terminal.log", "conversations"}  # not shown to the agent
 INPUTS = {"problem.md", "instances"}  # the inputs: the agent never writes them
-FRAMEWORK = {"encodings", "runs", "parts", "portions", "failures.json", "subtasks", "templates", "votes", "analysis.json"}  # written only
+FRAMEWORK = {"blocks", "encodings", "runs", "parts", "portions", "failures.json", "subtasks", "templates", "votes", "analysis.json"}  # written only
 # by the framework (the last four: of older versions)
 _lock = threading.Lock()
 

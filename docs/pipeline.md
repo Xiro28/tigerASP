@@ -392,6 +392,56 @@ The framework looked for the requirement at fault (with clingo, on the instances
 
 When the last two wrong runs since the plan (and since the last DECOMPOSE, its own run included) point to the same requirement, the code goes to DECOMPOSE on it: the in-context fix did not repair it. DECOMPOSE goes on from the conversation of ANALYZE and PLAN, kept in memory, so nothing is read or planned again; its message gives the evidence, the requirement, its block, what it reads and defines, and the report, and asks to write the requirement again alone ("Write the rules of this requirement again, alone, so that the encoding is right on every case"), trying it with clingo in the rest of the encoding on the instance of the evidence. The new rules take the place of the block (its mark line stays); rules that no longer define what the block defined are an error of that encoding. The part is saved in `parts/R<n>.lp`, the whole encoding runs again, and it is an attempt. Why: decomposing is useful to solve something simpler or to find a bug in something smaller, and only where the evidence points; a problem that is right at once, or after one DEBUG, is never decomposed.
 
+**The encoding as blocks of rules in JSON (branch `ast`, 2026-12-21).** The model no longer answers ASP text. Each requirement of the spec is a block, and each rule of a block is one JSON object with a `type` (`rule`, `choice`, `constraint`, `weak`, `show`, `template`) and its parts. The literals are still ASP strings, so aggregates, comparisons and conditional literals need no syntax of their own:
+
+```
+{"type": "choice", "head": "assign(T,H) : hour(H)", "lower": "1", "upper": "1", "body": ["talk(T)"]}
+    1 { assign(T,H) : hour(H) } 1 :- talk(T).
+{"type": "weak", "body": ["assign(T,H)", "late(H)"], "weight": "1", "priority": "1", "terms": ["T"]}
+    :~ assign(T,H), late(H). [1@1, T]
+{"type": "template", "head": "@lib/reachability", "renames": [{"template": "link", "yours": "edge"}, ...]}
+    __apply_template__("@lib/reachability", (link, edge), ...).
+```
+
+The framework renders the blocks twice:
+- As the ASP that runs: one block per requirement, in the order of the spec, opened by `% R<n>: <text>`, so the blame reads it unchanged.
+- As a controlled natural language, built from the predicates' meanings. PLAN now writes each meaning with the argument kinds, in order ("the Node is reached"), and the CNL replaces each kind with the argument: `reach(Y) :- reach(X), edge(X,Y).` reads as "the node Y is reached, when the node X is reached and there is an edge from the node X to the node Y."
+
+The checker runs without the LLM and without the instances. For each rule:
+- the fields of its type;
+- clingo grounds the rule alone, without facts, which checks syntax and safety;
+- the arity of each predicate against the spec.
+
+For the block as a whole:
+- it reads only the inputs and what earlier blocks define;
+- it defines what the spec assigns to it, and no input or predicate of another block;
+- each of its helpers has a name of its own.
+
+Issues go back to the same conversation, up to `ERROR_FIXES` in a row.
+
+**BLOCK** writes the requirements one at a time, in order. After the checker passes, the blocks up to the new one run on every instance without optimization (`--opt-mode=ignore`):
+- They must ground and solve within 30 s.
+- An instance that has an answer set must keep one, with its expected output forced on the output predicates the blocks already define (`__expected` facts and two constraints per predicate).
+- On UNSAT, the constraints without which there is an answer set name the block at fault:
+
+```
+- i1: UNSAT, output forced on reach/1; grounding 0.001 s, solving 0.001 s, 46 ground rules
+  there is no answer set with the output the instance must give (reach/1); without these constraints there is one: #false :- reach(c). (line 6, R2)
+```
+
+This check finds blocks that are too strict, not blocks that are too loose; a loose block shows only when the whole encoding runs. A failed check goes back to the same conversation, with the rules of the block in CNL, up to `BLOCK_TRIES` (3) answers. A block that still fails goes to SPLIT. A check that points only to earlier blocks lets the new block pass, and the whole run judges the earlier ones.
+
+**SPLIT** continues the conversation of ANALYZE and PLAN and is written in plain words. The model replaces the requirement with smaller ones (`R3.1`, `R3.2`, ...) plus the aux predicates they need. The predicates of the old requirement go to the new `choice`/`derived` requirements whose text names them. The merged spec is checked like a plan, plus checks on the part ids, at least two parts, and new predicates only. A split goes at most `MAX_DEPTH` (2) levels deep, and a requirement whose split fails is never split again.
+
+When every requirement has a block, the whole encoding runs:
+- A wrong run, or one that does not run, is an attempt and goes to DEBUG or GROUND.
+- DEBUG and GROUND each start a fresh conversation, with the encoding block by block in ASP and in CNL. They answer only the blocks they change, plus the requirement they fix. A new id adds a requirement before the show requirements.
+- When the last two wrong runs blame the same requirement, it goes to SPLIT.
+- FIX, WRITE and DECOMPOSE are gone, along with the history the code steps shared.
+- The tool `clingo` takes a file and code together, so the model can try its rules on top of the blocks written so far.
+
+Not yet run with a real model.
+
 The first steps are ANALYZE and PLAN. The model reads the problem and the instances once, moves to PLAN when it knows enough, and writes one plan (§3). Then the encoding is written directly (§5). In version 2 the choice between writing directly and decomposing was a separate step with a JSON answer `{"decompose": bool, "why": ...}`; in version 3, the model's own `next_step` and later a vote; in version 4 until 2026-12-18, a vote on the difficulty of the plan and a bound on the wrong direct encodings. Now the whole problem is never decomposed (§6).
 
 ---

@@ -17,7 +17,7 @@ from core.asp import analyze
 from core.templater import expand
 from support.runner import output_of, own_rules, unsat_causes
 
-MARK = re.compile(r"^\s*%\s*(R\d+)\b")  # the line that opens the block of a requirement
+MARK = re.compile(r"^\s*%\s*(R\d+(?:\.\d+)*)(?![\w.])")  # the line that opens the block of a requirement
 FEW = 0.5  # the blocks a step changed are evidence when they are at most this share of the blocks
 
 
@@ -73,11 +73,14 @@ def interface(code: str, requirement: str) -> tuple[list[str], list[str]]:
     return sorted(info.used - info.heads), sorted(heads)
 
 
-def forced(expected: str) -> str:
-    """Rules that force an output: every atom of it, and no other atom of its predicates."""
+def forced(expected: str, only: set[str] | None = None) -> str:
+    """Rules that force an output: every atom of it, and no other atom of its predicates (only those of only, name/arity,
+    when given)."""
     atoms = re.findall(r"[a-z_][A-Za-z0-9_']*(?:\((?:[^()]|\([^()]*\))*\))?", expected)
     lines = [f"__expected({a})." for a in atoms if a != "UNSAT"]
     for signature in output_of(expected):
+        if only is not None and signature not in only:
+            continue
         name, arity = signature.rsplit("/", 1)
         args = ",".join(f"X{i}" for i in range(int(arity)))
         atom = f"{name}({args})" if int(arity) else name
