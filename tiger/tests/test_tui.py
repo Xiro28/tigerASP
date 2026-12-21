@@ -281,6 +281,37 @@ def test_a_resumed_session_says_so_however_it_ended():
         "session", "session resumed", "session resumed", "session resumed", "chat", "chat resumed"]
 
 
+def test_a_double_click_selects_a_word_and_a_triple_click_a_line():
+    def work(display):
+        display.session(ROOT, 0, "c.yaml")
+        display.call("write", {"program": "cell(1..3).\nvalue(X) :- cell(X)."})
+        display.result("write", "The draft has 2 lines. 1 of 2 examples pass.\n- a: pass\n- b: fail")
+        display.end(SimpleNamespace(ended="done", turns=1, reason=""))
+
+    async def click():
+        app = TigerApp(work)
+        async with app.run_test(size=(120, 40)) as pilot:
+            for _ in range(60):
+                await pilot.pause(0.05)
+                if app.finished:
+                    break
+            item = app.query_one(".call", Item)
+            folded = item.collapsed
+            line = item.content().plain.split("\n")[0]
+            at = line.index("write") + 2  # in the call's name
+            await pilot.click(item, offset=(at, 0), times=2)
+            await pilot.pause(0.2)
+            word, still = app.screen.get_selected_text(), item.collapsed
+            await pilot.click(item, offset=(at, 0), times=3)
+            await pilot.pause(0.2)
+            whole = app.screen.get_selected_text()
+        return folded, word, still, whole, line
+
+    folded, word, still, whole, line = asyncio.run(click())
+    assert word == "write" and still == folded  # a double click selects, and neither opens nor folds
+    assert whole == line.rstrip() and "write" in whole and len(whole) > len(word)
+
+
 def test_a_turn_waiting_says_what_it_waits_for():
     import threading
     gate, second = threading.Event(), threading.Event()

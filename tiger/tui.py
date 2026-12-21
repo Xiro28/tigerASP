@@ -30,6 +30,8 @@ from rich.text import Text
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.geometry import Offset
+from textual.selection import Selection
 from textual.css.query import NoMatches
 from textual.screen import ModalScreen
 from textual.widgets import Input, Static
@@ -82,6 +84,7 @@ HELP = (  # the help panel: (keys or click, what it does), in groups separated b
     ("l", "the calls: each tool's (or click them)"),
     None,
     ("drag, ctrl+c", "select text, copy it"),
+    ("2 / 3 clicks", "select a word / a line"),
     ("ctrl+c", "stop the session (nothing selected): before its next turn; again: now"),
     ("esc", "go on (after a first ctrl+c)"),
     ("q", "leave (when it ended)"),
@@ -181,7 +184,45 @@ def as_text(renderable, width: int = RENDER_WIDTH) -> Text:
     return shown
 
 
-class Item(Static):
+WORD = re.compile(r"[\w.@/'-]+")  # what a double click selects: a name, a number, an atom's name, a path
+
+
+class Selectable(Static):
+    """Text in which a double click selects a word and a triple click a line (Textual's own select the whole widget
+    and its container)."""
+
+    def unclick(self) -> None:
+        """Undoes what the first click of a double click did (opened or folded it), before the word is selected: the
+        word double-clicked is in what was shown before."""
+
+    def selectable_text(self) -> str:
+        return str(self._render())
+
+    def _on_click(self, event) -> None:  # Textual calls Widget's too, unless the default is prevented
+        if (event.widget is self and event.chain in (2, 3) and self.allow_select and self.screen.allow_select
+                and self.app.ALLOW_SELECT):
+            event.prevent_default()  # neither Textual's selection nor on_click: nothing opens or folds
+            if event.chain == 2:
+                self.unclick()
+            if (offset := event.get_content_offset(self)) is not None:
+                self.select_at(offset, line=event.chain == 3)
+
+    def select_at(self, offset: Offset, line: bool = False) -> None:
+        """Selects the word at offset (column, line of the text), or the whole line."""
+        lines = self.selectable_text().split("\n")
+        if not 0 <= offset.y < len(lines):
+            return
+        text = lines[offset.y]
+        start, end = 0, len(text.rstrip())
+        if not line:
+            found = next((m for m in WORD.finditer(text) if m.start() <= offset.x < m.end()), None)
+            if found is None:
+                return
+            start, end = found.start(), found.end()
+        self.screen.selections = {self: Selection(Offset(start, offset.y), Offset(end, offset.y))}
+
+
+class Item(Selectable):
     """A line that opens on a click: a call (its short form shown under it, the whole when open) or a thought (only
     its line, the reasoning when open)."""
 
@@ -219,8 +260,14 @@ class Item(Static):
         self.opened = not value
         self.refresh_content()
 
-    def on_click(self) -> None:
-        if self.screen.selections:  # the end of a drag that selected text: not a click to open
+    def selectable_text(self) -> str:
+        return self.content().plain
+
+    def unclick(self) -> None:
+        self.collapsed = not self.collapsed
+
+    def on_click(self, event) -> None:
+        if self.screen.selections or event.chain > 1:  # the end of a drag, or a double click: they select
             return
         self.collapsed = not self.collapsed
 
@@ -233,7 +280,7 @@ def _width(widget) -> int:
         return RENDER_WIDTH
 
 
-class Para(Static):
+class Para(Selectable):
     """A line of text after a mark (● what the model says, ◦ a note): wrapped under its own start."""
 
     def __init__(self, mark: Text, text: Text, classes: str = "line"):
@@ -246,6 +293,9 @@ class Para(Static):
         grid.add_column(ratio=1)
         grid.add_row(self.mark, self.text)
         return as_text(grid, _width(self))
+
+    def selectable_text(self) -> str:
+        return self.content().plain
 
     def on_resize(self) -> None:
         self.update(self.content())
@@ -698,8 +748,13 @@ class JumpLine(Static):
         self.app.action_bottom()
 
 
-class SessionTitle(Static):
-    def on_click(self) -> None:
+class SessionTitle(Selectable):
+    def unclick(self) -> None:
+        self.parent.collapsed = not self.parent.collapsed
+
+    def on_click(self, event) -> None:
+        if event.chain > 1:  # a double or triple click selects
+            return
         self.parent.collapsed = not self.parent.collapsed
 
 
