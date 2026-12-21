@@ -53,7 +53,8 @@ SEEN = 2  # instances shown with the example: the smallest and the largest
 REFERENCE_MODELS = 50  # answer sets of the reference enumerated
 REFERENCE_ALL = 10  # with at most this many, the expectation lists them all
 REFERENCE_TIMEOUT = 60.0
-HOLDOUT_TIMEOUT = 60  # seconds per clingo call on a holdout instance
+HOLDOUT_TIMEOUT = 180  # seconds (wall clock) per clingo call on a holdout instance; each instance's time is kept
+# (Run.holdout_times), so a lower limit, or a cactus plot, is computed after
 JUDGE_FOLDER = ".judge"
 HOLDOUT_ONLY = "h_"  # instances named h_*: never shown as examples (added to make the holdout larger)
 LEFT_OUT: dict[str, str] = {}  # criteria tiger cannot score: none now
@@ -306,6 +307,7 @@ class Run:
     examples: str = ""  # passed/total
     holdout_passed: int = 0
     holdout_total: int = 0
+    holdout_times: dict = field(default_factory=dict)  # instance -> [status, seconds of its check]
     nodes: int = 1
     depth: int = 0
     attempts: int = 0
@@ -338,6 +340,7 @@ def measure(run: Run, root: Node) -> None:
     run.examples = f"{sum(o.ok for o in outcomes)}/{len(outcomes)}"
     holdout = checks.check_all(root, holdout=True, fresh=True)  # a timeout kept from the session is checked again
     run.holdout_passed, run.holdout_total = sum(o.ok for o in holdout), len(holdout)
+    run.holdout_times = {o.example: [o.status, round(o.seconds, 1)] for o in holdout}
     if run.agent == "tiger" and run.started:  # the first attempt of the root that passed every example
         passing = [a for a in attempts.all_of(root) if a.info.get("total") and a.info.get("passed") == a.info["total"]]
         if passing:
