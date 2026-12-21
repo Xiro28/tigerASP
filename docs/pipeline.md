@@ -418,6 +418,11 @@ For the block as a whole:
 - each of its helpers has a name of its own.
 
 Issues go back to the same conversation, up to `ERROR_FIXES` in a row.
+- A rule with a clingo error still counts for the predicates it defines, so the checker reports no false missing definitions.
+- An unsafe-variable error comes with the general rule: every variable occurs in a positive atom of the body; in a choice, in the condition of its element or in the body.
+- Issues left after the fixes do not send the block to SPLIT: it stays as it is, and the run of the whole encoding judges it.
+
+Why: on 2026-12-21, on hashi, a block answered the same bodiless choice four times. Its message held only the raw clingo error plus four false issues, and the block went to SPLIT over a syntax error.
 
 **BLOCK** writes the requirements one at a time, in order. After the checker passes, the blocks up to the new one run on every instance without optimization (`--opt-mode=ignore`):
 - They must ground and solve within 30 s.
@@ -429,7 +434,7 @@ Issues go back to the same conversation, up to `ERROR_FIXES` in a row.
   there is no answer set with the output the instance must give (reach/1); without these constraints there is one: #false :- reach(c). (line 6, R2)
 ```
 
-This check finds blocks that are too strict, not blocks that are too loose; a loose block shows only when the whole encoding runs. A failed check goes back to the same conversation, with the rules of the block in CNL, up to `BLOCK_TRIES` (3) answers. A block that still fails goes to SPLIT. A check that points only to earlier blocks lets the new block pass, and the whole run judges the earlier ones.
+This check finds blocks that are too strict, not blocks that are too loose; a loose block shows only when the whole encoding runs. A failed check goes back to the same conversation, with the rules of the block in CNL, up to `BLOCK_TRIES` (3) answers. A block whose check on the instances still fails, and only such a block, goes to SPLIT. A check that points only to earlier blocks lets the new block pass, and the whole run judges the earlier ones.
 
 **SPLIT** continues the conversation of ANALYZE and PLAN and is written in plain words. The model replaces the requirement with smaller ones (`R3.1`, `R3.2`, ...) plus the aux predicates they need. The predicates of the old requirement go to the new `choice`/`derived` requirements whose text names them. The merged spec is checked like a plan, plus checks on the part ids, at least two parts, and new predicates only. A split goes at most `MAX_DEPTH` (2) levels deep, and a requirement whose split fails is never split again.
 

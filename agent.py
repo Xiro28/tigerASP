@@ -580,12 +580,13 @@ class Agent:
     def write_block(self, where: str, requirement) -> bool:
         """The conversation of one block: its answer is checked (issues: back to the same conversation, up to
         ERROR_FIXES in a row), then run with the blocks before it on the instances (a failure: back to the same
-        conversation, up to BLOCK_TRIES). The last answer is the block, also when it fails; whether it passed. A check
-        that points only to blocks before it passes: the run of the whole encoding judges them."""
+        conversation, up to BLOCK_TRIES). The last answer is the block, also when it fails. False only when its check on
+        the instances still fails (a reason to split); issues left after ERROR_FIXES are not: the run of the encoding
+        judges them. A check that points only to blocks before it passes: the run of the whole encoding judges them."""
         id = requirement.id
         self.state(where, "BLOCK", id)
         messages = self.opening(where, "BLOCK", self.block_subject(where, requirement))
-        fixes, tries, passed, rules = 0, 0, False, []
+        fixes, tries, passed, rules, found = 0, 0, False, [], []
         with seeded(self.llm, len(self.folder.read(f"blocks/{id}.json") or [])):
             while True:
                 answer, _ = self.converse(where, "BLOCK", messages, Rules)
@@ -608,9 +609,10 @@ class Agent:
                                                                    words=coded.block_cnl(id, requirement.text, rules, coded.meanings(self.spec())))})
         self.folder.save_conversation(f"{where}_{id}", messages)
         self.save_blocks(self.blocks() | {id: rules})
-        self.folder.event("block", f"{where}: block {id} " + ("passes its check" if passed else "fails its check: kept as it is"),
-                          requirement=id, passed=passed)
-        return passed
+        said = ("passes its check" if passed else "still has issues: kept as it is, the run of the encoding judges it" if found
+                else "fails its check: kept as it is")
+        self.folder.event("block", f"{where}: block {id} {said}", requirement=id, passed=passed)
+        return passed or bool(found)  # issues left are not a reason to split
 
     def block_issues(self, id: str, rules: list, found: dict | None = None, spec: specs.Spec | None = None) -> list[str]:
         """What is wrong in the rules of a block, without running it (core/blocks.py)."""

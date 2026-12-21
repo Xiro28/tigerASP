@@ -221,6 +221,14 @@ def test_a_block_with_issues_is_told_them_in_its_conversation(folder):
     assert not folder.failures() and folder.encodings() == [1]
 
 
+def test_a_block_whose_issues_remain_is_not_split_and_the_run_judges_it(folder, monkeypatch):
+    monkeypatch.setattr(loop, "ERROR_FIXES", 1)
+    assert Agent(folder, FakeLLM(blocks={"R1": [R1_UNSAFE], "R2": [SHOW]}, revisions=[{"R1": R1_RIGHT}])).solve() == 2
+    assert len(folder.read("blocks/R1.json")) == 2 and not events(folder, "split")
+    assert any("block R1 still has issues: kept as it is, the run of the encoding judges it" in e["text"] for e in events(folder, "block"))
+    assert folder.run(1)["status"] == "error" and folder.encoding_info(2)["state"] == "DEBUG" and folder.run(2)["status"] == "correct"
+
+
 def test_a_block_that_fails_its_check_is_fixed_in_its_conversation(folder):
     assert Agent(folder, FakeLLM(blocks={"R1": [R1_WRONG, R1_RIGHT], "R2": [SHOW]})).solve() == 1
     messages = conversation(folder, "direct_R1")
@@ -801,6 +809,8 @@ def test_a_block_is_checked_without_running_it():
     assert "it reads near/1, which no block before it defines and the plan does not declare" in found
     found = coded.issues("R1", [coded.Rule(type="rule", head="start(X)", body=["edge(X,_)"])], spec, {}, library)
     assert "it defines start/1, an input: the instances give it" in found and "the spec says it defines reach/1: no rule of it does" in found
+    unsafe = coded.issues("R1", [coded.Rule(type="choice", head="reach(X)", lower="0", upper="1")], spec, {}, library)
+    assert len(unsafe) == 1 and "clingo says: error: unsafe variables" in unsafe[0] and coded.UNSAFE in unsafe[0]  # reach/1 is still defined
     found = coded.issues("R1", [coded.Rule(type="rule", head="reach(X,Y)", body=["edge(X,Y)"])], spec, {}, library)
     assert any("reach has 1 arguments in the spec (Node), here 2" in f for f in found)
     template = coded.Rule(type="template", head="@lib/reachability", renames=[{"template": "link", "yours": "edge"},

@@ -30,6 +30,9 @@ CHECK_SOLVE = 30  # seconds of solving of the check of a block on an instance
 TYPES = ("rule", "choice", "constraint", "weak", "show", "template")
 SIGNATURE = re.compile(r"^-?[a-z_][A-Za-z0-9_']*/\d+$")
 ATOM = re.compile(r"^(?P<not>(?:not\s+)*)(?P<name>-?[a-z_][A-Za-z0-9_']*)(?:\((?P<args>.*)\))?$", re.S)
+UNSAFE = ("Every variable of a rule must occur in a positive atom of its body: an atom without not, outside a "
+          "comparison and an aggregate. In a choice, the variables of an element occur in its condition (after :) or "
+          "in the body of the rule, which says for which cases the choice is made.")
 NUMBER = ("Int", "Number", "Integer")  # the kinds of argument read as their term alone
 
 
@@ -263,9 +266,8 @@ def issues(id: str, rules: list[Rule], spec, before: dict[str, str], library: se
             error = error or clingo_error(code)
         else:
             error = clingo_error(code)
-        if error:
-            found.append(f"{where}: clingo says: {error}")
-            continue
+        if error:  # its predicates still count: what it defines is not read as missing
+            found.append(f"{where}: clingo says: {error}" + (f"\n  {UNSAFE}" if "unsafe" in error else ""))
         made, read = predicates_of(rule)
         heads |= {s for s in made if not s.startswith("__")}
         used |= {s for s in read if not s.startswith("__")}
