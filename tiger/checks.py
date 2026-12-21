@@ -719,12 +719,14 @@ def holdout_ahead(node: Node, code: str) -> None:
 
 
 def check_all(node: Node, timeout: float | None = None, code: str | None = None, holdout: bool = False,
-              progress=None, until_failure: bool = False) -> list[Outcome]:
+              progress=None, until_failure: bool = False, fresh: bool = False) -> list[Outcome]:
     """Every example (with holdout: every holdout instance), on node's solution (or on code, as if it were it).
     progress(event, name): "start" and "done" of each example (done with its outcome as a third argument), and
     "profile" when the grounding of a timed-out example is profiled: for a display that shows what runs.
     until_failure: one example at a time, up to the first that fails (its outcomes only: whether the program passes
-    every example, as fast as it can be told). The same check asked again in the process is not run again."""
+    every example, as fast as it can be told). The same check asked again in the process is not run again; one kept
+    on disk with an attempt neither (the holdout's even with a timeout: the end of a session and tiger status need
+    not wait for it again), except with fresh, when it had a timeout (a score: maybe the machine's load then)."""
     tell = progress or PROGRESS.get() or (lambda *args: None)
     examples = node.holdout if holdout else node.examples
     code = node.solution if code is None else code
@@ -748,7 +750,9 @@ def check_all(node: Node, timeout: float | None = None, code: str | None = None,
                 _running[key] = threading.Event()
                 break
         running.wait()  # the same check, running in another thread: its outcomes
-    if known is None and not until_failure and (known := _kept(node, code, key, holdout)) is not None:
+    if (known is None and not until_failure and (kept := _kept(node, code, key, holdout)) is not None
+            and not (fresh and any(o.status == TIMEOUT for o in kept))):  # fresh: a timeout kept is checked again
+        known = kept
         with _remembered_lock:
             _remembered[key] = copy.deepcopy(known)
             _running.pop(key).set()
@@ -763,8 +767,8 @@ def check_all(node: Node, timeout: float | None = None, code: str | None = None,
         with _remembered_lock:
             _running.pop(key).set()
         raise
-    if not until_failure and not any(o.status == TIMEOUT for o in outcomes):  # a timeout: maybe the machine's load
-        _keep(node, code, key, outcomes, holdout)
+    if not until_failure and (holdout or not any(o.status == TIMEOUT for o in outcomes)):  # an example's timeout:
+        _keep(node, code, key, outcomes, holdout)  # maybe the machine's load, and the agent would read it
     with _remembered_lock:
         _remembered[key] = copy.deepcopy(outcomes)
         while len(_remembered) > REMEMBERED:

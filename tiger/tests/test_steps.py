@@ -210,3 +210,26 @@ def test_tiger_ticks_the_parts_of_a_plan_written_whole(bench, monkeypatch):
     bench.ended = ""
     bench._plan_todo(passing=False, ended=True)  # done: every part of the plan, not the item of the human's
     assert status() == ["done", "done", "done", "pending"]
+
+
+def test_the_holdout_is_kept_with_a_timeout_too_and_a_score_checks_it_again(bench, monkeypatch):
+    from tiger import attempts, checks
+    if not bench.node.holdout:
+        pytest.skip("no holdout")
+    code = CHOOSE + FIRST + REACH
+    (bench.node.path / "solution.lp").write_text(code)
+    attempts.sync(bench.node)
+    runs = []
+
+    def timing_out(node, example, program=None, timeout=None):
+        runs.append(example.name)
+        return checks.Outcome(example.name, checks.TIMEOUT, "no answer", seconds=1.0)
+    monkeypatch.setattr(checks, "check", timing_out)
+    checks.forget_checks()
+    assert all(o.status == checks.TIMEOUT for o in checks.check_all(bench.node, holdout=True))
+    checks.forget_checks()  # a later run of tiger: the end of a session, tiger status
+    ran = len(runs)
+    assert all(o.status == checks.TIMEOUT for o in checks.check_all(bench.node, holdout=True)) and len(runs) == ran
+    checks.forget_checks()
+    checks.check_all(bench.node, holdout=True, fresh=True)  # a score: the timeouts checked again
+    assert len(runs) == 2 * ran

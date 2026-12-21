@@ -336,7 +336,7 @@ def measure(run: Run, root: Node) -> None:
     # model kept against a solution that passes every example of the human
     outcomes = checks.check_all(root)
     run.examples = f"{sum(o.ok for o in outcomes)}/{len(outcomes)}"
-    holdout = checks.check_all(root, holdout=True)
+    holdout = checks.check_all(root, holdout=True, fresh=True)  # a timeout kept from the session is checked again
     run.holdout_passed, run.holdout_total = sum(o.ok for o in holdout), len(holdout)
     if run.agent == "tiger" and run.started:  # the first attempt of the root that passed every example
         passing = [a for a in attempts.all_of(root) if a.info.get("total") and a.info.get("passed") == a.info["total"]]
