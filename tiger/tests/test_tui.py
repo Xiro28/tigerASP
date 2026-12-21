@@ -70,10 +70,10 @@ def test_the_screen_shows_each_call_as_a_block_and_prints_the_record():
     assert "⎿ The draft has 1 lines. 1 of 2 examples pass.  (+2 lines)" in write[0]
     assert "- 3" in edit[0] and "+ 4" in edit[0]  # an edit's change, as a diff
     assert "⎿ Edited. All 2 examples pass." in edit[0] and "⚑ 1 reminder" in edit[0]
-    assert sessions["session on @tiger/part"][1]  # a session beside, folded once it ended
+    assert sessions["Session on @tiger/part"][1]  # a session beside, folded once it ended
     assert items["✻ thought for 1s, 4 tokens · 1 line"][1]  # the reasoning, folded
     assert "the cells first" not in items["✻ thought for 1s, 4 tokens · 1 line"][0]
-    assert "done after 2 turns" in sessions["session on puzzle (the root)"][0] and opened
+    assert "done after 2 turns" in sessions["Session on puzzle (the root)"][0] and opened
     out = io.StringIO()
     app.record(Console(file=out, width=100, color_system=None))
     text = out.getvalue()
@@ -895,7 +895,7 @@ def test_the_tokens_open_a_panel_of_where_they_went():
     split, opened, panel, closed = asyncio.run(look())
     thinking, text, tools = split
     assert thinking == 30 and text == 5 and set(tools) == {"edit", "run"} and tools["edit"] > tools["run"]
-    assert opened and closed and "thinking" in panel and "edit" in panel and "by session" in panel
+    assert opened and closed and "thinking" in panel and "edit" in panel and "By session" in panel
 
 
 def test_help_opens_a_panel_one_line_per_key():
@@ -927,7 +927,7 @@ def test_help_opens_a_panel_one_line_per_key():
     assert clicked and closed and pressed
     lines = panel.splitlines()
     for keys, what in (row for row in HELP if row):  # each key on a line of its own, with what it does
-        assert any(line.strip().startswith(keys) and what[:30] in line for line in lines), keys
+        assert any(line.strip().startswith(keys) and what[:30].lower() in line.lower() for line in lines), keys
 
 
 def test_the_examples_open_a_panel_of_their_state():
@@ -988,6 +988,39 @@ def test_a_session_that_opens_on_a_draft_shows_its_examples_before_any_call():
     assert "1/2 examples pass" in bar and set(seen) == {"c1", "c2"}
 
 
+def test_esc_leaves_the_box_so_that_the_keys_work_and_enter_goes_back():
+    from tiger.tui import HelpPanel, Prompt
+    gate = __import__("threading").Event()
+    node = SimpleNamespace(path=Path("p"), template_name="p", parent=None, name="p", examples=[1])
+
+    def work(display):
+        display.session(node, 0, "c.yaml")
+        gate.wait(5)
+        display.end(SimpleNamespace(ended="done", turns=1, reason=""))
+
+    async def look():
+        app = TigerApp(work, messages=True)
+        async with app.run_test(size=(120, 30)) as pilot:
+            await pilot.pause(0.3)
+            box = app.query_one("#say", Prompt)
+            box.focus()
+            await pilot.press("escape")
+            out = app.focused is None
+            await pilot.press("question_mark")
+            await pilot.pause(0.2)
+            helped = isinstance(app.screen, HelpPanel)
+            await pilot.press("escape")
+            await pilot.pause(0.1)
+            still_out = app.focused is None  # a panel closed: the box stays left
+            await pilot.press("enter")
+            await pilot.pause(0.1)
+            back = app.focused is box
+            gate.set()
+        return out, helped, still_out, back
+
+    assert asyncio.run(look()) == (True, True, True, True)
+
+
 def test_the_step_in_the_bar_opens_the_plan():
     from tiger.tui import PlanPanel
     gate = __import__("threading").Event()
@@ -1034,10 +1067,10 @@ def test_the_examples_panel_shows_the_solution_and_on_p_the_draft(tmp_path):
     seen = {"p": {"c1": (checks.Outcome("c1", checks.PASS, seconds=0.1), 0.0, "edit")}}
     panel = ExamplesPanel(seen, {"p": node})
     which, code = panel.render_program()
-    assert "the solution" in which.plain and code == "a(1).\n"
+    assert "The solution" in which.plain and code == "a(1).\n"
     panel.draft = True
     which, code = panel.render_program()
-    assert "the draft" in which.plain and "b(2)." in code
+    assert "The draft" in which.plain and "b(2)." in code
     (tmp_path / DRAFT).write_text("a(1).\n")
     assert "the same as the solution" in panel.render_program()[0].plain
 
@@ -1144,7 +1177,7 @@ def test_the_calls_open_a_panel_of_each_tool():
 
     bar, opened, panel = asyncio.run(look())
     assert " turn " not in bar.split("  ")[0]  # the turns: at the bar's right only
-    assert opened and "tool calls: 2" in panel and "edit" in panel and "1 ✓" in panel and "1 ✗" in panel
+    assert opened and "Tool calls: 2" in panel and "edit" in panel and "1 ✓" in panel and "1 ✗" in panel
 
 
 def test_a_resumed_session_shows_its_past_folded_and_its_preparation_moves():
@@ -1176,7 +1209,7 @@ def test_a_resumed_session_shows_its_past_folded_and_its_preparation_moves():
         return history and history[0].title_text, folded, shown, preparing
 
     title, folded, shown, preparing = asyncio.run(look())
-    assert title.startswith("earlier in this session: 1 turn") and not folded  # shown open
+    assert title.startswith("Earlier in this session: 1 turn") and not folded  # shown open
     assert "thought" in shown and "write" in shown and "All 2 examples pass" in shown
     assert "preparing the session" in preparing
 

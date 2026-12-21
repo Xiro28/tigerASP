@@ -175,3 +175,21 @@ def test_the_holdout_runs_ahead_and_is_kept_with_the_attempt(bench, monkeypatch)
     runs = []
     monkeypatch.setattr(checks, "check", lambda *a, **k: runs.append(1))
     assert [o.status for o in checks.check_all(bench.node, holdout=True)] == [o.status for o in first] and not runs
+
+
+def test_the_plan_is_kept_and_a_later_session_goes_on_from_the_step_reached(bench):
+    from tiger import state
+    bench.plan(PARTS, ["a line"], False, "a guess, a start, a check")
+    kept = state.load(bench.node).plan
+    assert kept["stepwise"] and kept["step"] == 0 and kept["reason"] == "a guess, a start, a check"
+    assert [p["name"] for p in kept["parts"]] == ["choose edges", "first node", "connected"]
+    bench.write(CHOOSE_T)
+    bench.next_step("one in, one out")
+    assert state.load(bench.node).plan["step"] == 1
+    later = Workbench(bench.node, draft=CHOOSE_T)  # a new session (a round, a new tiger solve, --resume)
+    assert later.restore_plan() and later.stepping and later.step == 1 and later.restored
+    assert "Step 2 of 3: first node" in later._step_brief()
+    later.set_aside_plan("round 2: another encoding")
+    assert state.load(bench.node).plan["set_aside"] == "round 2: another encoding" and not later.stepping
+    assert not any(i["text"].startswith("step ") for i in __import__("tiger.tools").tools.todo_items(bench.node))
+    assert not Workbench(bench.node, draft=CHOOSE_T).restore_plan()  # set aside: never gone on with

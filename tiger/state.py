@@ -15,6 +15,12 @@
       "splits_checked": {"8": "..."}      a split that did not replace the solution, compared with it again once its
                                           subproblems were solved (the key: their solutions then)
       "twice": ["a line reads as its clue"]   the logic needed more than once, as the node's plan said it
+      "plan": {"parts": [...], "twice": [...], "reason": "...", "split": false, "stepwise": true, "step": 1,
+               "session": "001-session.yaml", "kind": "planning", "kind_refused": true, "set_aside": ""}
+                                          the node's plan as it was accepted: its parts (Workbench steps), the step
+                                          open now (len(parts): all written), the kind of problem it was planned
+                                          for; set_aside says why a later round no longer follows it. A later session
+                                          goes on from the step reached; the screen shows it (the plan panel)
       "unused": ["empty_line_check"]      subproblems set aside: when the node was done, neither its solution nor a
                                           split kept aside applied them (tiger/tree.py: set_aside)
     }
@@ -44,6 +50,7 @@ class State:
     twice: list[str] = field(default_factory=list)  # the logic needed more than once, as the node's plan said it
     derived: list[str] = field(default_factory=list)  # a subproblem's examples taken from its parent's (trusted)
     contested: list[str] = field(default_factory=list)  # the model's examples the independent encoding fails
+    plan: dict = field(default_factory=dict)  # the node's plan, the step reached, or why it was set aside
 
 
 def load(node: Node) -> State:

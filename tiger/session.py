@@ -483,6 +483,8 @@ class Session:
         # a node with no program is planned before its first draft (as in v5): its parts, the logic needed twice
         bench.plan_first = (plan_from_env() and bench.task == "solve" and not resumed and node.solution is None and not node.children
                             and not saved_draft(node).strip())
+        if bench.task == "solve" and not bench.plan_first:  # a plan written step by step, not finished: go on
+            bench.restore_plan()
         return bench
 
     async def session(self, node: Node, hint: str, report: Report, level: int, by: str, task: str = "solve",
@@ -514,6 +516,8 @@ class Session:
         if task == "solve" and not resumed and listen is None:  # a new round: from the best attempt
             slow = timeouts_only(node) if round_ > 1 else []
             if slow:  # the last round changed a program that is too slow, and none of it helped: another encoding
+                bench.set_aside_plan(f"round {round_}: the best attempt fails only by timeouts, another encoding "
+                                     f"and a new plan")
                 bench._set_draft("")
                 bench.plan_first, bench.planned = plan_from_env(), False  # a new plan before the new draft
             elif bench.unsubmitted and node.solution is not None:
@@ -699,6 +703,9 @@ class Session:
             notes.insert(0, went_on + "\n" + bench.results())
         if start:
             notes.insert(0, start)
+        if bench.restored and bench.stepping:  # the plan of an earlier session, from the step it reached
+            notes.append("The plan of an earlier session goes on, written step by step, from the step it reached "
+                         "(the draft is the program so far):\n" + bench._step_brief())
         if (items := todo_items(node)) and any(i.get("status") != "done" for i in items):
             notes.append("Your to-do list, as it was left:\n" + todo_text(items))
         if bench.task == "decompose":

@@ -566,6 +566,7 @@ class Workbench:
     step_calls: set = field(default_factory=set)  # the templates the draft applied when the open step began
     only: tuple[str, ...] | None = None  # the tools of the session, when not all (EXAMPLE_TOOLS)
     kind_refused: bool = False  # plan refused once for naming no template in a problem of a known kind
+    restored: bool = False  # the steps of an earlier session's plan, gone on with (restore_plan)
 
     def __post_init__(self):
         if self.draft is None:
@@ -736,7 +737,15 @@ class Workbench:
             return refused
 
         self.planned, self.split_planned = True, split
-        state.update(self.node, lambda s: setattr(s, "twice", twice))  # a stalled round asks to split it (_flat)
+        kind = self.kind
+        plan = {"parts": [_step(p) for p in given], "twice": twice, "reason": " ".join(str(reason).split()),
+                "split": split, "stepwise": not split and 0 < stepwise_from_env() <= len(given), "step": 0,
+                "session": self.conversation, "kind": kind.name if kind else "", "kind_refused": self.kind_refused,
+                "set_aside": ""}
+
+        def keep(s):
+            s.twice, s.plan = twice, plan  # twice: a stalled round asks to split it (_flat)
+        state.update(self.node, keep)
         items = [f"{p['name']}: {' '.join(str(p.get('does', '')).split())}" for p in given]
         items += [f"written once, applied per use: {t}" for t in twice]
         if len(items) > 1 and not split:
@@ -783,6 +792,43 @@ class Workbench:
         return text
 
     # ------------------------------------------------------------ a plan, step by step
+    def _plan_step(self) -> None:
+        """The step reached, in the node's plan (state.json): a later session goes on from it."""
+        def keep(s):
+            if s.plan:
+                s.plan["step"] = self.step
+        state.update(self.node, keep)
+
+    def restore_plan(self) -> bool:
+        """An earlier session's plan written step by step and not finished: its steps again, from the step reached
+        (a new session, a new round, --resume). False when there is none to go on with."""
+        plan = state.load(self.node).plan
+        parts = plan.get("parts") or []
+        step = plan.get("step", -1)
+        if (not plan.get("stepwise") or plan.get("set_aside") or plan.get("split")
+                or not isinstance(step, int) or not 0 <= step < len(parts)):
+            return False
+        self.steps = [_step(p) for p in parts if isinstance(p, dict) and p.get("name")]
+        if len(self.steps) != len(parts):
+            self.steps = []
+            return False
+        self.step, self.planned, self.restored = step, True, True
+        self.step_calls = set(templates.CALLED.findall(self.draft or ""))
+        self._step_todo()
+        return True
+
+    def set_aside_plan(self, why: str) -> None:
+        """The node's plan no longer followed (a new plan asked for): said in state.json, its steps out of the to-do
+        list."""
+        def keep(s):
+            if s.plan and not s.plan.get("set_aside"):
+                s.plan["set_aside"] = why
+        state.update(self.node, keep)
+        if self.steps:
+            self.steps, self.step = [], -1
+        items = [i for i in todo_items(self.node) if not str(i.get("text", "")).startswith("step ")]
+        self.todo(items)
+
     def _step_todo(self) -> None:
         """The to-do list: the steps, those before the open one done, the open one in progress."""
         self.todo([{"text": f"step {i}: {st['name']}", "status": "done" if i - 1 < self.step else
@@ -934,6 +980,7 @@ class Workbench:
         self.flat, self.stuck, self.step_seen = 0, 0, ""
         self.step_calls = set(templates.CALLED.findall(self.draft))
         self._step_todo()
+        self._plan_step()
         if self.step == len(self.steps):
             return (f"All {len(self.steps)} steps are written. The draft on every example now: "
                     + self.results(record=True))
@@ -948,6 +995,7 @@ class Workbench:
         self.flat, self.stuck, self.step_seen = 0, 0, ""
         self.step_calls = set(templates.CALLED.findall(self.draft))
         self._step_todo()
+        self._plan_step()
         return f"All {len(self.steps)} steps are written: the last one ({st['name']}) is closed with this change."
 
     def _step_template_doubts(self, st: dict) -> list[tuple[str, str]]:
