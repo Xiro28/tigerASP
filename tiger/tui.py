@@ -80,7 +80,7 @@ HELP = (  # the help panel: (keys or click, what it does), in groups separated b
     ("ctrl+end", "the bottom (scrolled up, the screen stays where it is)"),
     None,
     ("t", "the tokens: where they went (or click them in the bar)"),
-    ("x", "the examples: their state (or click them)"),
+    ("x", "the examples: their state, and the solution or the draft (or click them)"),
     ("m", "the time: where it went (or click the clock)"),
     ("l", "the calls: each tool's (or click them)"),
     None,
@@ -493,10 +493,12 @@ class TurnTokens:
 
 
 class ExamplesPanel(ModalScreen):
-    """The examples of each node, as last checked: pass or not, how long, and why not. esc, x or a click closes it."""
+    """The examples of each node, as last checked: pass or not, how long, and why not; under them the node's program,
+    the solution (solution.lp, the best attempt) or, after p, the draft the model works on. esc, x or a click closes
+    it."""
 
     BINDINGS = [Binding("escape", "app.pop_screen", "close"), Binding("x", "app.pop_screen", "close"),
-                Binding("q", "app.pop_screen", "close")]
+                Binding("q", "app.pop_screen", "close"), Binding("p", "program", "the solution or the draft")]
     DEFAULT_CSS = """
     ExamplesPanel { align: center middle; }
     ExamplesPanel > VerticalScroll { width: 110; max-width: 95%; height: auto; max-height: 90%; padding: 1 2;
@@ -504,9 +506,32 @@ class ExamplesPanel(ModalScreen):
     """
     DETAILS = 3  # lines of a failure's details
 
-    def __init__(self, seen: dict[str, dict]):
+    def __init__(self, seen: dict[str, dict], nodes: dict | None = None):
         super().__init__()
         self.seen = seen
+        self.nodes = nodes if nodes is not None else {}  # node -> its Node (its files: the program shown)
+        self.draft = False  # the draft shown, not the solution
+
+    def action_program(self) -> None:
+        self.draft = not self.draft
+        self.query_one("#panel", Static).update(self.render_panel())
+
+    def program(self, node) -> list:
+        """The lines that show node's solution (or draft), coloured, with line numbers."""
+        from tiger.tools import DRAFT
+        try:
+            solution = node.solution or ""
+            file = node.path / DRAFT
+            draft = file.read_text() if file.exists() else ""
+        except Exception:  # noqa: BLE001 - the panel never stops the work
+            return []
+        code, other = (draft, solution) if self.draft else (solution, draft)
+        what = "the draft" if self.draft else "the solution (solution.lp, the best attempt)"
+        same = (" · the same as the " + ("solution" if self.draft else "draft")) if code and code == other else ""
+        if not code.strip():
+            return [Text.assemble((what, "bold"), (": none yet", "dim"))]
+        return [Text.assemble((what, "bold"), (f" · {_n(code.count(chr(10)) + 1, 'line')}{same}", "dim")),
+                highlight.syntax(code.rstrip(), line_numbers=True, word_wrap=True)]
 
     def compose(self) -> ComposeResult:
         with VerticalScroll():
@@ -545,8 +570,10 @@ class ExamplesPanel(ModalScreen):
                               f"{outcome.seconds:.1f}s",
                               why + Text(f"  ({call}, {_clock(now - when)} ago)" if call else "", style="dim"))
             parts += [table, Text("")]
-        parts.append(Text("as last checked in this run (by write, edit, check…), failures first · esc closes",
-                          style="dim"))
+            if (found := self.nodes.get(node)) is not None and (shown := self.program(found)):
+                parts += shown + [Text("")]
+        parts.append(Text("as last checked in this run (by write, edit, check…), failures first · p shows the "
+                          + ("solution" if self.draft else "draft") + " · esc closes", style="dim"))
         return Group(*parts)
 
 
@@ -948,10 +975,11 @@ class TigerApp(App):
         self.said: queue.Queue = queue.Queue()  # the user's messages, for listen (None: the user leaves)
         self.listening = False  # the session waits for the user's message
         self.leaving = False  # the user left (/exit, ctrl+d): the screen closes when the session ends
-        self.token_turns: list[TurnTokens] = []
-        self.examples_seen: dict[str, dict] = {}
+        self.token_turns: list[TurnTokens] = []  # every turn of every session: where its tokens went
+        self.examples_seen: dict[str, dict] = {}  # node -> example -> (its outcome, when, the call that checked it)
+        self.example_nodes: dict = {}  # node -> its Node: the examples panel shows its program
         self.user_seconds, self.listening_since = 0.0, None  # the chat waiting for the user
-        self.ended_at: float | None = None  # when the work ended: the clock stops  # node -> example -> (its outcome, when, the call that checked it)  # every turn of every session: where its tokens went
+        self.ended_at: float | None = None  # when the work ended: the clock stops
         self.starting: Item | None = None  # the block shown until the first session
         self.turn_task = None  # (loop, task) of the root session's turn, set in its thread
         self.last_ctrl_c = 0.0  # when ctrl+c was pressed last: a second one soon after leaves
@@ -1364,10 +1392,11 @@ class TigerApp(App):
                 except Exception:  # noqa: BLE001 - the panel says none were checked
                     return
                 seen = self.examples_seen.setdefault(Rich.name(root), {})
+                self.example_nodes[Rich.name(root)] = root
                 for o in outcomes:
                     seen.setdefault(o.example, (o, time.monotonic(), "the solution"))
             threading.Thread(target=look, daemon=True).start()
-        self.push_screen(ExamplesPanel(self.examples_seen))
+        self.push_screen(ExamplesPanel(self.examples_seen, self.example_nodes))
 
     def action_calls(self) -> None:
         if not isinstance(self.screen, ModalScreen):
@@ -1460,6 +1489,7 @@ class TextualDisplay(Display):
                 if outcome is not None and node is not None:  # the examples panel: the latest of each
                     try:
                         seen = self.app.examples_seen.setdefault(Rich.name(node), {})
+                        self.app.example_nodes[Rich.name(node)] = node
                         seen[outcome.example] = (outcome, time.monotonic(), getattr(self, "tool", ""))
                     except Exception:  # noqa: BLE001 - the panel never stops the work
                         pass

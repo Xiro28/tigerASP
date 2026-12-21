@@ -964,6 +964,32 @@ def test_the_examples_open_a_panel_of_their_state():
     assert panel.index("c2") < panel.index("c1")  # failures first
 
 
+def test_the_examples_panel_shows_the_solution_and_on_p_the_draft(tmp_path):
+    from tiger import checks
+    from tiger.node import SOLUTION, init
+    from tiger.tools import DRAFT
+    from tiger.tui import ExamplesPanel
+    node = init(tmp_path, "p", ["x/1"], ["a/1"])
+    (tmp_path / SOLUTION).write_text("a(1).\n")
+    (tmp_path / DRAFT).parent.mkdir(parents=True, exist_ok=True)
+    (tmp_path / DRAFT).write_text("a(1).\nb(2).\n")
+    seen = {"p": {"c1": (checks.Outcome("c1", checks.PASS, seconds=0.1), 0.0, "edit")}}
+
+    def shown(panel):
+        console = Console(width=130, record=True, file=io.StringIO())
+        console.print(panel.render_panel())
+        return console.export_text()
+
+    panel = ExamplesPanel(seen, {"p": node})
+    solution = shown(panel)
+    panel.draft = True
+    draft = shown(panel)
+    assert "the solution" in solution and "a(1)." in solution and "b(2)." not in solution and "p shows the draft" in solution
+    assert "the draft" in draft and "b(2)." in draft and "p shows the solution" in draft
+    (tmp_path / DRAFT).write_text("a(1).\n")
+    assert "the same as the solution" in shown(panel)
+
+
 def test_each_kind_of_work_moves_its_own_way_and_rests_on_its_symbol():
     from tiger.tui import SPINNERS, spinner
     assert len({frames for frames in SPINNERS.values()}) == len(SPINNERS)  # no two alike
