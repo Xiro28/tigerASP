@@ -250,6 +250,37 @@ def test_a_click_opens_a_call_whole():
     assert "p(9)." in whole and "line 5" in whole
 
 
+def test_a_call_running_opens_whole_on_a_click():
+    import threading
+    gate = threading.Event()
+
+    def work(display):
+        display.session(ROOT, 0, "c.yaml")
+        display.turn(1, 10, 0)
+        display.call("edit", {"old_text": "a.", "new_text": "\n".join(f"p({i})." for i in range(30))})
+        gate.wait(10)  # the edit checks the examples: no result yet
+
+    async def click():
+        app = TigerApp(work)
+        async with app.run_test(size=(120, 60)) as pilot:
+            await pilot.pause(0.3)
+            item = app.query_one(".call", Item)
+            short = item.plain()
+            await pilot.click(item, offset=(3, 0))
+            await pilot.pause(0.3)
+            whole = item.plain()
+            gate.set()
+        return short, whole
+
+    short, whole = asyncio.run(click())
+    assert "p(29)." not in short and "p(29)." in whole  # the whole edit, while it runs
+
+
+def test_a_resumed_session_says_so_however_it_ended():
+    assert [displays.resumed_title(w) for w in ("", "stopped", "done", "ask", "chat ", "chat done")] == [
+        "session", "session resumed", "session resumed", "session resumed", "chat", "chat resumed"]
+
+
 def test_a_turn_waiting_says_what_it_waits_for():
     import threading
     gate, second = threading.Event(), threading.Event()

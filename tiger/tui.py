@@ -35,7 +35,7 @@ from textual.screen import ModalScreen
 from textual.widgets import Input, Static
 
 from tiger import highlight
-from tiger.display import (AGENT_TOOLS, Display, Rich, _split_reminders, call_line,
+from tiger.display import (resumed_title, AGENT_TOOLS, Display, Rich, _split_reminders, call_line,
                            fork as rich_fork)
 
 SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"  # a folded session running (at rest: ▸)
@@ -1311,8 +1311,8 @@ class TextualDisplay(Display):
     # ------------------------------------------------------------ the events
     def session(self, node, level, conversation, went_on=""):
         self._keep("session", node, level, conversation, went_on)
-        how = {"": "session", "stopped": "session resumed", "chat ": "chat", "chat stopped": "chat resumed"}.get(
-            went_on, "session")
+        how = resumed_title(went_on)
+        self.went_on = went_on.removeprefix("chat ").strip()
         title = f"{how} on {Rich.name(node)}" + (" (the root)" if node.parent is None else "") + f"  {conversation}"
         block = Session(title)
         if self.parent is not None or self.stack:  # a subproblem's: under the call that started it
@@ -1374,7 +1374,8 @@ class TextualDisplay(Display):
         if not items:
             return
         block = Session(f"earlier in this session: {_n(turns, 'turn')}", items, collapsed=True)
-        block.ended = " · what the model did before it was stopped"
+        block.ended = " · what the model did before it " + {"done": "called done", "ask": "asked the human"}.get(
+            getattr(self, "went_on", ""), "was stopped")
         block.add_class("history")
         self._ui(self._mount, block, self.inside)
 
@@ -1469,9 +1470,9 @@ class TextualDisplay(Display):
         under = []
         if (checking := self.checking()) is not None:
             under.append(Text.assemble(("⎿ ", "dim"), checking))
-        if self.call_short:
-            under.append(_after(*self.call_short))
-        block.set(title, short=_under(*under) if under else None)
+        short = under + ([_after(*self.call_short)] if self.call_short else [])
+        whole = under + ([_after(*self.call_whole)] if self.call_whole else [])  # opened: the whole edit or program
+        block.set(title, short=_under(*short) if short else None, whole=_under(*whole) if whole else None)
 
     def show_streaming(self, frame: int = 0) -> None:
         """The block of the answer coming (on the screen's timer): what the turn waits for, then the last lines of
@@ -1580,6 +1581,7 @@ class TextualDisplay(Display):
                 [_more(len(lines) - PREVIEW)] if len(lines) > PREVIEW else [])
             self.call_whole = [highlight.syntax(code, theme="ansi_dark")]
         block = Item(self._call_title("working"), short=_after(*self.call_short) if self.call_short else None,
+                     whole=_after(*self.call_whole) if self.call_whole else None,  # opens while it runs too
                      opened=False, classes="call")
         self._ui(self._mount, block)
         self.last_call = block

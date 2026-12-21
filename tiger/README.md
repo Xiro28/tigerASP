@@ -212,7 +212,8 @@ attempts. A round waits at its end for the subagents of the blocks it delegated,
 help, so the next round starts from them.
 
 **Stopping, resuming, compaction.** The draft is saved at every change and the conversation at every turn.
-`tiger solve` after a stop starts a new session from the draft. `--resume` goes on with the conversation itself.
+`tiger solve` after a stop starts a new session from the draft. `--resume` goes on with the conversation itself,
+shown first, however it ended (after done or ask too, on a solved node as well: the session is told how it ended).
 When a call uses 75% of the context window, the model summarizes the conversation (`prompts/compact.md`) and the
 session goes on from the summary (`--resume --compact` does it by hand). An answer cut at the token cap, or caught
 repeating itself, is asked again once.

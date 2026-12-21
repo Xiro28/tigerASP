@@ -26,6 +26,13 @@ AGENT_LINES = 40  # of a tool that ran sessions on subproblems (decompose, subpr
 AGENT_TOOLS = ("decompose", "subproblem")
 
 
+def resumed_title(went_on: str) -> str:
+    """What a session block is called: went_on is "chat " for a chat, then how the conversation gone on with had
+    ended ("stopped", "done", "ask"; "" for a new one)."""
+    return ("chat" if went_on.startswith("chat") else "session") + (
+        " resumed" if went_on.removeprefix("chat ").strip() else "")
+
+
 class Display:
     """Shows nothing: a session with no display (tests, a library use of tiger)."""
 
@@ -238,8 +245,7 @@ class Rich(Display):
     # ------------------------------------------------------------ the events
     def session(self, node, level, conversation, went_on=""):
         self.levels.append((node, time.monotonic()))
-        how = {"": "session", "stopped": "session resumed", "chat ": "chat", "chat stopped": "chat resumed"}.get(
-            went_on, "session")
+        how = resumed_title(went_on)
         where = self.name(node) + (" (the root)" if node.parent is None else "")
         self.print(Text(f"{self.pad}╭ {how} on {where}", style="bold")
                    + Text(f"  {conversation}", style="dim"))

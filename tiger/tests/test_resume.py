@@ -5,6 +5,7 @@ import shutil
 import pytest
 from pydantic_ai.messages import ModelResponse, ToolCallPart
 
+from tiger.display import Display
 from tiger.llm import load_conversation
 from tiger.node import Node
 from tiger.session import Session, last_conversation
@@ -54,7 +55,35 @@ def test_resume_goes_on_with_the_conversation(guess):
     saved = load_conversation(found)
     kinds = [m["kind"] for m in saved["messages"]]
     assert kinds[:3] == ["request", "response", "request"] and saved["system"] and saved["ended"] == "done"
-    assert last_conversation(guess) is None  # it ended with done: nothing to resume
+    assert last_conversation(guess) == found  # it ended with done: --resume still goes on with it
+
+
+class Shown(Display):
+    """Keeps what a session shows of a conversation gone on with."""
+
+    def __init__(self):
+        self.went_on, self.past = [], []
+
+    def session(self, node, level, conversation, went_on=""):
+        self.went_on.append(went_on)
+
+    def history(self, messages):
+        self.past.append(list(messages))
+
+
+def test_resume_goes_on_with_a_conversation_that_ended_with_done(guess):
+    llm = Tools([("write", {"program": GOOD})], [("done", {"reason": "ok"})])
+    assert Session(llm, turns=5).run(guess).ended == "done"
+    found = last_conversation(guess)
+    assert found is not None and load_conversation(found)["ended"] == "done"
+    before = len(load_conversation(found)["messages"])
+    shown = Shown()
+    llm = Tools([("done", {"reason": "still ok"})])
+    report = Session(llm, display=shown, turns=3, resume=found).run(guess, "also say why")
+    assert report.ended == "done" and report.conversation == "_tiger/.trace/conversations/001-session.yaml"
+    assert shown.went_on == ["done"] and len(shown.past) == 1 and len(shown.past[0]) == before  # shown first
+    assert "This session ended with done, and goes on now" in llm.questions[0] and "also say why" in llm.questions[0]
+    assert len(load_conversation(found)["messages"]) > before  # the same file, longer
 
 
 def test_resume_answers_the_calls_left_without_a_result(guess):

@@ -119,7 +119,7 @@ class Report:
 
 
 COMPACT_AT = 0.75  # of the context window (TIGER_NUM_CTX) used by the last call: the conversation is compacted
-RESUMABLE = ("", "stopped", "turns", "minutes", "error")  # how a session ended that --resume continues ('': killed)
+ENDINGS_SAID = ("done", "ask")  # how a session ended that a session going on from it is told (the others: stopped)
 CHAT = ("You work with the user in a chat: they read what you write and answer. Answer with text and no tool call "
         "when you want them to read or to decide something: your turn ends, and they answer; done and ask also give "
         "them the turn. When their message is a question, or asks you to wait, answer it with text alone: they "
@@ -189,13 +189,20 @@ DECOMPOSITION = """- A subproblem's interface is its contract: its input is all 
 """  # in the system prompt, when the node may be split ($decomposition)
 STOPPED = ("This session was stopped, and goes on now where it was (the turns start again). The draft is as it "
            "was; its results now:")
+GOING_ON = {  # how a session that ended goes on (--resume), by how it ended
+    "stopped": STOPPED,
+    "done": ("This session ended with done, and goes on now in the same conversation (the turns start again). The "
+             "draft is as it was; its results now:"),
+    "ask": ("This session ended with a question for the human, and goes on now in the same conversation (the turns "
+            "start again). The draft is as it was; its results now:")}
 
 
 def last_conversation(root: Node) -> Path | None:
-    """The conversation of the tree written last, when its session may go on (it did not end with done or ask)."""
-    found = [f for f in root.path.rglob(f"{CONVERSATIONS}/*{CONVERSATION_SUFFIXES[0]}") if f.name[:3].isdigit()]
-    last = max(found, key=lambda f: f.stat().st_mtime, default=None)
-    return last if last is not None and (load_conversation(last).get("ended") or "") in RESUMABLE else None
+    """The conversation of the tree written last, however its session ended (done and ask too: --resume goes on with
+    it, and shows it first); not one that was compacted, whose summary goes on in the next file."""
+    found = [f for f in root.path.rglob(f"{CONVERSATIONS}/*{CONVERSATION_SUFFIXES[0]}") if f.name[:3].isdigit()
+             and (load_conversation(f).get("ended") or "") != "compacted"]
+    return max(found, key=lambda f: f.stat().st_mtime, default=None)
 
 
 PROPOSE_SECONDS = 90.0  # how long the human waits for a proposed answer before the question comes alone
@@ -337,7 +344,8 @@ class Session:
                 report.ended, report.reason = "waiting", stopped.outcome()
                 return report
         report.lines += tree.reconsider(node)
-        if tree.settled(node) and not hint and task == "solve":
+        resumed_here = self.resume is not None and self.resume.parent == scratch(node)  # --resume: shown, and goes on
+        if tree.settled(node) and not hint and task == "solve" and not resumed_here:
             report.ended, report.reason = "done", "already solved"
         else:
             await self.session(node, hint, report, level, by, task=task)
@@ -437,11 +445,13 @@ class Session:
         return Agent((llm or self.llm).model, deps_type=Workbench, instructions=system, output_type=str, retries=RETRIES,
                      toolsets=[toolset()] if tools else [])
 
-    def _opened(self, node: Node, folder: Path, report: Report) -> tuple[str, Conversation, bool]:
-        """The conversation of the session: the one to go on with (--resume), when it is this node's, else a new one."""
+    def _opened(self, node: Node, folder: Path, report: Report) -> tuple[str, Conversation, str]:
+        """The conversation of the session: the one to go on with (--resume), when it is this node's, else a new one;
+        and how the one gone on with had ended (a key of GOING_ON), "" for a new one."""
         if self.resume is not None and self.resume.parent == folder:
             file, self.resume = self.resume, None
             try:
+                ended = load_conversation(file).get("ended") or ""
                 conversation = Conversation.load(file)
             except (LLMError, ValueError) as e:
                 self.note(f"{file.name} cannot be resumed ({e}): a new session starts")
@@ -449,10 +459,11 @@ class Session:
             else:
                 if conversation.close_calls("Not done: the session was stopped before this call."):
                     self.note("the calls the session was stopped before are answered as not done")
-                return f"{CONVERSATIONS}/{file.name}", conversation, True
-        return self.conversation_file(node), Conversation(), False
+                return (f"{CONVERSATIONS}/{file.name}", conversation,
+                        ended if ended in ENDINGS_SAID else "stopped")
+        return self.conversation_file(node), Conversation(), ""
 
-    def workbench(self, node: Node, level: int, task: str, name: str, resumed: bool,
+    def workbench(self, node: Node, level: int, task: str, name: str, resumed: str,
                   run_child: Callable | None = None, on_result: Callable | None = None) -> Workbench:
         """The tools of a session on node, set as the session's settings say (tiger replay sets them up alike)."""
         only = EXAMPLE_TOOLS if task == "examples" else None
@@ -480,7 +491,7 @@ class Session:
         folder = scratch(node)
         name, conversation, resumed = self._opened(node, folder, report)
         report.conversation = name
-        self.display.session(node, level, name, ("chat " if listen else "") + ("stopped" if resumed else ""))
+        self.display.session(node, level, name, ("chat " if listen else "") + resumed)
         if resumed:  # what it said and did so far, before it goes on
             self.display.history(conversation.messages)
         self.display.preparing("preparing the session: the draft checked on the examples" if task != "examples"
@@ -540,7 +551,7 @@ class Session:
                                   memory=memory.section(node), hint=context.hint_text(hint, by),
                                   count=f"Write at most {count} new examples." if count else "")
         else:
-            text = self.opening(node, bench, hint, by, STOPPED if resumed else "", start=start)
+            text = self.opening(node, bench, hint, by, GOING_ON.get(resumed, ""), start=start)
         if listen is not None:
             text = text + "\n" + reminder(CHAT)
         over = listen is not None  # chat: the turn is the user's (first: their message joins the opening)
@@ -656,7 +667,7 @@ class Session:
     def opening(self, node: Node, bench: Workbench, hint: str = "", by: str = "the user", went_on: str = "",
                 start: str = "") -> str:
         """The first message of a session: the node, its templates, skills and memory, then what tiger finds now,
-        the draft left and the to-do list. went_on: the session goes on from a conversation (stopped: only the
+        the draft left and the to-do list. went_on: the session goes on from a conversation (GOING_ON: only the
         reminder; compacted: the summary comes with the node)."""
         notes = bench.notes()
         if bench.unsubmitted and not went_on:
@@ -674,7 +685,7 @@ class Session:
             notes.insert(0, SPLIT_FIRST)
         elif bench.plan_first and not bench.planned:
             notes.insert(0, PLAN_FIRST)
-        if went_on == STOPPED:
+        if went_on in GOING_ON.values():  # the conversation has the node already
             return reminder("\n\n".join(notes) + (context.hint_text(hint, by) if hint else ""))
         notes = skills.pushed(skills.symptoms(node), bench.skills_given) + notes
         text = context.prompt("session", task=DECOMPOSING if bench.task == "decompose" else SOLVING,

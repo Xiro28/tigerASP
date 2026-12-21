@@ -155,7 +155,7 @@ def test_solve(demo, scripted):
 def test_solve_resume(demo, scripted):
     guess = demo / "sub" / "guess"
     (guess / "solution.lp").unlink()
-    assert "nothing to resume" in run("solve", guess, "--resume", "--turns", "1")  # no conversation yet (the
+    assert "no conversation to resume" in run("solve", guess, "--resume", "--turns", "1")  # none yet (the
     # session then fails: no turn is scripted, so conversation 001 ends with an error)
     scripted.turns = [[("write", {"program": "cycle(X,Y) :- edge(X,Y)."})]]
     run("solve", guess, "--turns", "1")  # ends with its turns: it may go on
@@ -163,7 +163,10 @@ def test_solve_resume(demo, scripted):
     out = run("solve", guess, "--resume")
     assert "resuming _tiger/.trace/conversations/002-session.yaml" in out and "@tiger/guess done" in out
     assert "This session was stopped, and goes on now" in scripted.questions[-1]
-    assert "nothing to resume" in run("solve", guess, "--resume")
+    scripted.turns = [[("done", {"reason": "still passes"})]]  # it ended with done: --resume goes on with it
+    out = run("solve", guess, "--resume")
+    assert "resuming _tiger/.trace/conversations/002-session.yaml" in out
+    assert "This session ended with done, and goes on now" in scripted.questions[-1]
 
 
 def test_ping(monkeypatch):

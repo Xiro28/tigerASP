@@ -629,8 +629,8 @@ def print_report(report, indent: str = "") -> None:
 
 @app.command(rich_help_panel="Agent")
 def solve(path: PathArg = Path("."), hint: HintOpt = "", model: ModelOpt = None, turns: TurnsOpt = None,
-          resume: Annotated[bool, typer.Option("--resume", help="go on with the last conversation of the tree, if it "
-                                                                "did not end with done or ask")] = False,
+          resume: Annotated[bool, typer.Option("--resume", help="go on with the last conversation of the tree, shown "
+                                                                "first (also one that ended with done or ask)")] = False,
           verbose: VerboseOpt = False, decompose: DecomposeOpt = "", auto: AutoOpt = False, plain: PlainOpt = False,
           split: Annotated[bool, typer.Option("--split", help="split the current program as it is (each part's "
                                                                "rules), to find the part that is wrong (implies "
@@ -669,7 +669,7 @@ def compact_last(path: Path, model: str | None) -> None:
     node = node_at(path)
     found = last_conversation(node)
     if found is None:
-        console.print("[yellow]nothing to compact (the last session ended with done or ask)[/yellow]")
+        console.print("[yellow]no conversation to compact[/yellow]")
         raise typer.Exit(1)
     with console.status("compacting") as spinner:
         try:
@@ -774,7 +774,7 @@ def agent(path: Path, hint: str, model: str | None, turns: int | None, resume: b
     if resume:
         found = last_conversation(node)
         console.print(f"resuming {found.relative_to(node.path)}" if found else
-                      "[yellow]nothing to resume (the last session ended with done or ask): a new session[/yellow]")
+                      "[yellow]no conversation to resume: a new session[/yellow]")
     answers = []
     if hint and (waiting := tree.waiting_in(node)):  # the answer to its question: it goes to that node
         tree.answered(waiting, f"hint: {hint}", hint)
