@@ -1,6 +1,7 @@
 """The Textual screen (tiger/tui.py), run headless with a fake session: a line per call that opens on a click, the
 status line at the bottom, and the record printed at the end."""
 
+import re
 import asyncio
 import time
 import io
@@ -1052,7 +1053,8 @@ def test_the_step_in_the_bar_opens_the_plan():
 
     opened, panel, bar = asyncio.run(look())
     assert "step 2/2: goal" in bar
-    assert opened and "✓ 1. moves" in panel and "▸ 2. goal" in panel and "applies @dumbo/goal at horizon" in panel
+    assert opened and re.search(r"✓\s+1\. moves", panel) and re.search(r"▸\s+2\. goal", panel)
+    assert "@dumbo/goal at horizon" in panel and "not applied yet" in panel
 
 
 def test_the_examples_panel_shows_the_solution_and_on_p_the_draft(tmp_path):

@@ -21,6 +21,7 @@ import difflib
 import re
 import threading
 import time
+from pathlib import Path
 
 from rich.console import Console, Group
 from rich.markdown import Heading, Markdown
@@ -195,6 +196,24 @@ class _Markdown(Markdown):
 def _md(text: str, style: str = "") -> Markdown:
     """What the model wrote (its thinking, its text), as markdown: headings, lists, emphasis, code."""
     return _Markdown(text, style=style, code_theme="ansi_dark", inline_code_theme="ansi_dark")
+
+
+WRITTEN = {"ask": ("question", "evidence"), "done": ("reason", "report"), "remember": ("note",)}  # the model's prose
+SKILL_START = re.compile(r"^(?:The skill \S+:|.*: the skill `\S+` applies\.)$", re.M)  # a skill's text follows
+
+
+def _lines(text: str, style: str = "", skill: bool = False) -> list:
+    """A result (or a reminder) to show whole: its lines, coloured as display.Rich colours them; a skill's text in it
+    (the skill tool's answer, or after the line that says a skill applies) as the markdown it is."""
+    if skill:
+        return [_md(text.strip())]
+    m = SKILL_START.search(text)
+    head, tail = (text[:m.end()], text[m.end():]) if m else (text, "")
+    lines = [line for line in head.strip().splitlines() if line.strip()]
+    shown: list = [Text("\n").join(Text(line, style=style or _style(line)) for line in lines)] if lines else []
+    if tail.strip():
+        shown.append(_md(tail.strip(), style))
+    return shown
 
 
 RENDER_WIDTH = 100  # the width a block is laid out at before it is on the screen (then: its own, on each resize)
@@ -708,45 +727,71 @@ class PlanPanel(ModalScreen):
 
     VIEW_LINES = 12  # of what the open step derives
 
+    def draft(self) -> str:
+        """The program the root's session works on (its draft, else its solution): which templates it applies."""
+        from tiger.tools import DRAFT
+        root = self.tiger.root
+        try:
+            file = root.path / DRAFT
+            return (file.read_text() if file.exists() else "") or root.solution or ""
+        except Exception:  # noqa: BLE001 - the panel never stops the work
+            return ""
+
     def render_panel(self):
+        from tiger.templates import CALLED
         kept = self.tiger.plan()
         plan = kept.get("parts") or self.tiger.plan_parts
-        stepwise = kept.get("stepwise", bool(plan and self.tiger.step))
+        stepwise = kept.get("stepwise", bool(plan and self.tiger.step.startswith(("step", "all "))))
         step = kept.get("step", -1) if kept else -1
         if not kept:  # only what the screen saw (a plan of a tiger without state.json)
             m = re.match(r"step (\d+)/", self.tiger.step)
             step = int(m[1]) - 1 if m else len(plan) if self.tiger.step.startswith("all ") else -1
+        applied = set(CALLED.findall(self.draft()))
         parts: list = []
         if plan:
-            how = ("a split" if kept.get("split") else "written step by step" if stepwise else "written whole")
+            how = ("a split into subproblems" if kept.get("split") else "written step by step" if stepwise
+                   else "written whole")
             head = Text.assemble((f"{_n(len(plan), 'part')}, {how}", "bold"))
             if stepwise and 0 <= step < len(plan):
-                head.append(f" · step {step + 1} of {len(plan)} open", style="bold cyan")
+                head.append(f"  ·  step {step + 1} of {len(plan)} open", style="bold cyan")
             elif stepwise and step == len(plan):
-                head.append(" · every step written", style="bold green")
-            if kept.get("session"):
-                head.append(f"   planned in {kept['session']}", style="dim")
+                head.append("  ·  every step written", style="bold green")
+            about = ([f"a {kept['kind']} problem"] if kept.get("kind") else []) + (
+                [f"planned in {Path(str(kept['session'])).name}"] if kept.get("session") else [])
+            if about:
+                head.append("  ·  " + "  ·  ".join(about), style="dim")
             parts.append(head)
             if kept.get("set_aside"):
                 parts.append(Text(f"Set aside: {kept['set_aside']}", style="yellow"))
-            if kept.get("kind"):
-                parts.append(Text.assemble(("Kind of problem: ", "dim"), (kept["kind"], ""),
-                                           (" · a first plan naming no template was refused" if kept.get(
-                                               "kind_refused") else "", "dim")))
-            parts.append(Text(""))
+            if kept.get("kind_refused"):
+                parts.append(Text("A first plan named no template: it was refused once, with the templates of "
+                                  "this kind of problem", style="dim"))
+            table = Table(box=None, padding=(0, 1), show_header=True, header_style="dim", expand=True)
+            table.add_column("", no_wrap=True, width=2)
+            table.add_column("Part", ratio=3)
+            table.add_column("Template", ratio=2)
+            table.add_column("Defines", ratio=1)
             for i, p in enumerate(plan):
                 done, open_ = stepwise and i < step, stepwise and i == step
-                mark, style = ("✓", "green") if done else ("▸", "bold cyan") if open_ else ("·", "dim")
-                line = Text.assemble((f"{mark} {i + 1}. ", style), (str(p.get("name", "")), "bold" if open_ else ""))
+                mark = (Text("✓", "green") if done else Text("▸", "bold cyan") if open_ else Text("·", "dim")
+                        ) if stepwise else Text("")
+                cell = Text.assemble((f"{i + 1}. {p.get('name', '')}", "bold" if open_ or not stepwise else ""))
                 if does := " ".join(str(p.get("does", "")).split()):
-                    line.append(f"\n     {does}", style="" if open_ else "dim")
+                    cell.append("\n" + does, style="dim")
+                template = " ".join(str(p.get("template") or "").split()).strip('"')
+                if template and template.lower() != "none":
+                    used = Text.assemble((template, ""), ("\n✓ applied" if template in applied else
+                                                          "\nnot applied yet", "green" if template in applied
+                                                          else "yellow"))
+                else:
+                    used = Text("rules of its own", style="dim")
                 defines = p.get("defines") or []
-                template = " ".join(str(p.get("template") or "").split())
-                extra = ([f"defines {', '.join(map(str, defines if isinstance(defines, list) else [defines]))}"]
-                         * bool(defines) + [f"applies {template}"] * bool(template and template.lower() != "none"))
-                if extra:
-                    line.append("\n     " + " · ".join(extra), style="dim")
-                parts.append(line)
+                defines = defines if isinstance(defines, list) else [defines]
+                table.add_row(mark, cell, used, Text(", ".join(map(str, defines)) or "-", style="dim"))
+            parts += [Text(""), table]
+            if applied:
+                parts += [Text(""), Text.assemble(("The draft applies  ", "bold"),
+                                                  (", ".join(sorted(applied)), "green"))]
             if twice := kept.get("twice"):
                 parts += [Text(""), Text("Needed more than once", style="bold")]
                 parts += [Text(f"· {t}") for t in twice]
@@ -754,8 +799,10 @@ class PlanPanel(ModalScreen):
                 parts += [Text(""), Text("Why this plan", style="bold"), Text(reason, style="dim")]
             if stepwise and 0 <= step < len(plan):
                 parts += self.open_step(step, len(plan))
-        steps = {f"step {i}: {' '.join(str(p.get('name', '')).split())}" for i, p in enumerate(plan, 1)}
-        todo = [i for i in self.todo() if str(i.get("text", "")) not in steps]  # the steps: shown above already
+        said = {f"step {i}: {' '.join(str(p.get('name', '')).split())}" for i, p in enumerate(plan, 1)}
+        said |= {f"{' '.join(str(p.get('name', '')).split())}: {' '.join(str(p.get('does', '')).split())}"
+                 for p in plan} | {f"written once, applied per use: {t}" for t in kept.get("twice") or []}
+        todo = [i for i in self.todo() if " ".join(str(i.get("text", "")).split()) not in said]  # shown above
         if todo:
             parts += [Text("")] * bool(parts) + [Text("The to-do list", style="bold")]
             for item in todo:
@@ -1669,6 +1716,10 @@ class TigerApp(App):
             self.step = f"step {step + 1}/{len(parts)}: {_short(str(parts[step].get('name', '')), 40)}"
         elif plan.get("stepwise") and parts and step == len(parts):
             self.step = f"all {len(parts)} steps written"
+        elif plan.get("split"):
+            self.step = f"plan: a split in {len(parts)}"
+        elif parts:
+            self.step = f"plan: {_n(len(parts), 'part')}"
 
     def action_plan(self) -> None:
         if not isinstance(self.screen, ModalScreen):
@@ -1906,8 +1957,9 @@ class TextualDisplay(Display):
                     said = Text(_short(first, 140), style=_style(first))
                     if len(lines) > 1:
                         said.append(f"  (+{len(lines) - 1} lines)", style="dim")
-                    every = Text("\n").join(Text(x, style=_style(x)) for x in lines)
-                    items.append(Item(title, short=_under(_hang(said)), whole=_under(_hang(every)),
+                    shown = _lines(content, skill=name == "skill") or [Text("")]
+                    items.append(Item(title, short=_under(_hang(said)),
+                                      whole=_under(_hang(shown[0]), *[_after(x) for x in shown[1:]]),
                                       classes="call"))
             if getattr(message, "kind", "") == "response":
                 turns += 1
@@ -2106,6 +2158,7 @@ class TextualDisplay(Display):
         """The root's plan, from a call and its result: its parts (a plan accepted) and the step written now."""
         if name == "plan" and content.startswith("Planned") and isinstance(arguments.get("parts"), list):
             self.app.plan_parts = [p for p in arguments["parts"] if isinstance(p, dict)]
+            self.app.plan_from_state()  # a plan written whole has no step: the bar says the plan
         if m := STEP.search(content):
             self.app.step = f"step {m[1]}/{m[2]}: {_short(m[3], 40)}"
             self.app.step_brief = content
@@ -2139,6 +2192,9 @@ class TextualDisplay(Display):
             self.call_short = change[:DIFF_LINES] + ([_more(len(change) - DIFF_LINES)] if len(change) > DIFF_LINES
                                                      else [])
             self.call_whole = change
+        elif name in WRITTEN and (said := "\n\n".join(str(a.get(k) or "").strip() for k in WRITTEN[name]
+                                                         if str(a.get(k) or "").strip())):
+            self.call_whole = [_md(said)]
         elif name == "write" and a.get("program"):
             code = str(a["program"]).rstrip()
             lines = code.splitlines()
@@ -2172,8 +2228,9 @@ class TextualDisplay(Display):
         if reminders:
             said.append(f"  ⚑ {len(reminders)} reminder{'s' if len(reminders) != 1 else ''}", style="yellow")
         short = [_hang(said)] + ([_after(*self.call_short)] if self.call_short else [])
-        every = Text("\n").join(Text(line, style=_style(line)) for line in lines)
-        whole = [_hang(every)] + [_after(Text("⚑ " + r.strip(), style="yellow"))
+        shown = _lines(content, skill=name == "skill")
+        whole = [_hang(shown[0] if shown else Text(""))] + [_after(x) for x in shown[1:]] + [
+            _after(*_lines("⚑ " + r.strip(), "yellow"))
                                                         for r in reminders] + (
             [_after(*self.call_whole)] if self.call_whole else [])
         self.after = f"{name}: {_short(first, 60)}"
