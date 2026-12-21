@@ -235,6 +235,15 @@ def schema_of(classes: list[type[Call]], steps: tuple[str, ...] | None = None) -
     return {"anyOf": schemas}
 
 
+def restricted(schema: dict, paths: dict[str, list[str]]) -> dict:
+    """A schema whose "path" of each tool named in paths is one of those paths (a file already read is out of reach)."""
+    for option in schema["anyOf"]:
+        tool = option["properties"]["tool"].get("const")
+        if tool in paths and "path" in option["properties"]:
+            option["properties"]["path"]["enum"] = paths[tool]
+    return schema
+
+
 def inlined(schema: dict) -> dict:
     """A schema with its $defs written in place of their $ref (the grammar of the server needs no references)."""
     defs = schema.pop("$defs", {})
@@ -873,8 +882,10 @@ class Agent:
             if last:
                 messages.append({"role": "user", "content": LAST})
             classes = tools(state) if state == "ANALYZE" else ([] if last else tools(state)) + [answer]  # ANALYZE: commands only
+            paths = self.unread(reads) if state == "ANALYZE" else None  # ANALYZE: the files read are out of reach
+            classes = [c for c in classes if c is not Cat or not paths or paths["cat"]]
             with llm.tagged(where=where, state=state):  # the usage of the turn (support/stats.py)
-                call = self.turn(llm, messages, classes, "last (answer only)" if last else str(calls + 1), self.steps(where, state), state)
+                call = self.turn(llm, messages, classes, "last (answer only)" if last else str(calls + 1), self.steps(where, state), state, paths)
             if isinstance(call, Answer) or (call is None and last):
                 return call, state
             calls += 1
@@ -936,7 +947,7 @@ class Agent:
         return proposed if proposed in self.steps(where, state) and proposed in WORK else state
 
     def turn(self, llm: LLM, messages: list[dict], classes: list[type[Call]], label: str, steps: tuple[str, ...],
-             state: str) -> Call | None:
+             state: str, paths: dict | None = None) -> Call | None:
         """One message of the LLM under the schema, with reasoning at THINK, as much as the model wants (no limit of
         tokens): its call (None when unreadable). An empty message (all reasoning, no answer: qwen3.8 after 10-20 thousand
         tokens) is not kept: the same turn is asked again at once, with that reasoning in a message and without reasoning
@@ -945,7 +956,7 @@ class Agent:
         progress.step("llm", f"turn {label}: waiting for the LLM", status="waiting", turn=label)
         progress.bind()  # the events of the streamed answer (core/llm.py) are of this run
         start, tokens = time.time(), getattr(llm, "tokens", 0)
-        schema = schema_of(classes, steps)
+        schema = restricted(schema_of(classes, steps), paths or {})
         message = native_call(llm.chat(messages, think=level_of(llm), schema=schema), state)
         if not (message.get("content") or "").strip():  # it reasoned and answered nothing: the answer from that reasoning
             reasoning = (message.get("thinking") or message.get("reasoning_content") or "").strip()
@@ -987,9 +998,20 @@ class Agent:
         self.folder.event("tool", f"{call.tool} {json.dumps(args, ensure_ascii=False)[:300]}", tool=call.tool, result=result[:500], echo=False)
         return result
 
+    def files(self) -> list[str]:
+        """The files of the folder the agent sees, now."""
+        return [str(f.relative_to(self.folder.path)) for f in sorted(self.folder.path.rglob("*")) if f.is_file() and self.folder.visible(f)]
+
+    def unread(self, reads: Counter) -> dict[str, list[str]]:
+        """The paths a step may still give, by tool: cat the files it has not read; grep those, its folders, or ""
+        (all)."""
+        files = [f for f in self.files() if not reads[f]]
+        folders = sorted({str(Path(f).parent) for f in self.files() if Path(f).parent != Path(".")})
+        return {"cat": files, "grep": [""] + folders + files}
+
     def checklist(self, reads: Counter) -> str:
         """The files of the folder now, each [x] when the step has read it with cat (its text is above), else [ ]."""
-        files = [str(f.relative_to(self.folder.path)) for f in sorted(self.folder.path.rglob("*")) if f.is_file() and self.folder.visible(f)]
+        files = self.files()
         return ("Files read in this step ([x]: its text is above, do not read it again):\n" +
                 "\n".join(f"[{'x' if reads[f] else ' '}] {f}" for f in files))
 

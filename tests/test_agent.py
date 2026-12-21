@@ -463,6 +463,32 @@ def test_a_file_read_again_in_analyze_is_refused_and_the_call_counts(folder):
     assert all("Not read: you have already read problem.md" in r for r in results[1:])
 
 
+class ReadingAllLLM(FakeLLM):
+    """In ANALYZE it reads every file, one by one, then greps and moves to PLAN."""
+
+    def agent(self, messages, fields):
+        if current(messages) == "ANALYZE":
+            reads = sum(m["content"].startswith("Result of") for m in messages if m["role"] == "user")
+            order = ["problem.md", "instances/i1.lp", "instances/i1.expected"]
+            if reads < len(order):
+                return call("cat", "ANALYZE", path=order[reads])
+            return call("grep", "PLAN", pattern="reach")
+        return super().agent(messages, fields)
+
+
+def test_in_analyze_the_schema_has_only_the_files_not_read_yet(folder):
+    llm = ReadingAllLLM()
+    assert Agent(folder, llm).solve() == 1
+    analyze = [s["anyOf"] for s in llm.schemas[:4]]
+    tools = lambda options: {o["properties"]["tool"]["const"]: o["properties"] for o in options}
+    assert tools(analyze[0])["cat"]["path"]["enum"] == ["instances/i1.expected", "instances/i1.lp", "problem.md"]
+    assert tools(analyze[1])["cat"]["path"]["enum"] == ["instances/i1.expected", "instances/i1.lp"]
+    assert tools(analyze[2])["grep"]["path"]["enum"] == ["", "instances", "instances/i1.expected"]
+    assert "cat" not in tools(analyze[3]) and tools(analyze[3])["grep"]["path"]["enum"] == ["", "instances"]  # all read: no cat
+    plan = tools(llm.schemas[4]["anyOf"])
+    assert "enum" not in plan["cat"]["path"]  # PLAN and the code steps: any file
+
+
 def test_a_file_read_again_says_how_many_times_the_step_read_it(folder):
     from collections import Counter
     agent, reads = Agent(folder, FakeLLM()), Counter()
