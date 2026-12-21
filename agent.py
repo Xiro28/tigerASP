@@ -652,22 +652,36 @@ class Agent:
         self.folder.write(f"blocks/{id}.json", json.dumps(tries, indent=1))
 
     def assembled(self, where: str, state: str, strategy: str, conversation: str = "", requirement: str = "") -> tuple[int, dict]:
-        """The encoding the blocks make (as blocks/program.lp holds it), saved as an encoding and run."""
-        code = coded.program_asp(self.layout())
+        """The encoding the blocks make (as blocks/program.lp holds it), saved as an encoding, with its spec and blocks
+        (encodings/encoding_K_blocks.json, to go back to them), and run."""
+        spec, found = self.spec(), self.blocks()
+        code = coded.program_asp(self.layout(found, spec))
         info = {"step": "code", "phase": where, "state": state, "strategy": strategy, "conversation": conversation,
                 "templates": applied_templates(code)} | ({"requirement": requirement} if requirement else {})
         k = self.folder.add_encoding(code, info)
+        self.folder.write(f"encodings/encoding_{k}_blocks.json", json.dumps(
+            {"spec": spec.model_dump(), "blocks": {id: [r.model_dump() for r in rules] for id, rules in found.items()}}, indent=1))
         self.folder.event("encoding", f"encoding {k} ({state}): {strategy or '-'}", encoding=k, phase=where, state=state)
         with self.llm.tagged(where=where, state=state), self.llm.timed("run"):
             result = runner.run_encoding(self.folder, k)
-        self.keep_best(k, result)
+        self.keep_best(where, k, result)
         return k, result
 
-    def keep_best(self, k: int, result: dict) -> None:
-        """Keep k when it is right on as many instances as the encoding kept, or more."""
+    def keep_best(self, where: str, k: int, result: dict) -> None:
+        """Keep k when it is right on as many instances as the encoding kept, or more. Else the spec and the blocks go
+        back to those of the encoding kept, so the next step changes the best program and not a worse one: until
+        2026-12-21 they stayed as the worse change left them, and only the encoding the round ends with was the best."""
         kept = self.folder.kept()
         if kept is None or kept == k or runner.right(result) >= runner.right(self.folder.run(kept)):
             self.folder.keep(k)
+            return
+        saved = self.folder.read(f"encodings/encoding_{kept}_blocks.json")
+        if not saved:
+            return
+        self.save_spec(where, specs.Spec.model_validate(saved["spec"]))
+        self.save_blocks({id: [coded.Rule.model_validate(r) for r in rules] for id, rules in saved["blocks"].items()})
+        self.folder.event("decision", f"{where}: encoding {k} is right on fewer instances than encoding {kept}: the blocks "
+                                      f"go back to those of encoding {kept}", encoding=k, kept=kept)
 
     # ------------------------------------------------------------ DEBUG and GROUND: blocks changed
 
@@ -791,8 +805,10 @@ class Agent:
         spec = self.spec()
         layout = self.layout(spec=spec)
         keywords = self.searched(where)
+        worse, kept = self.restored(where) or (0, 0)
         return prompt("agent", "subject_program", program=coded.program_asp(layout).strip(), words=coded.program_cnl(layout, coded.meanings(spec)),
-                      searched_before=bool(keywords), keywords="; ".join(keywords), attempts=self.attempts(where), **self.last_fields(where))
+                      searched_before=bool(keywords), keywords="; ".join(keywords), attempts=self.attempts(where),
+                      restored=bool(worse), worse=worse, kept=kept, **self.last_fields(where))
 
     def subject_split(self, where: str, id: str) -> str:
         """The subject of SPLIT: the requirement, its block in ASP and in words, and what says it is wrong (the checks of
@@ -842,9 +858,18 @@ class Agent:
         return [k for k in self.folder.encodings() if self.folder.encoding_info(k).get("phase") == where]
 
     def last_run(self, where: str) -> dict | None:
-        """The run of the last encoding of a phase (None when there is none)."""
+        """The run of the encoding the blocks of a phase are now (the last one, or the one kept when a worse change
+        went back to it; None when there is none)."""
         mine = self.written(where)
-        return self.folder.run(mine[-1]) if mine else None
+        back = self.restored(where)
+        return self.folder.run(back[1] if back else mine[-1]) if mine else None
+
+    def restored(self, where: str) -> tuple[int, int] | None:
+        """(the last encoding of a phase, the one kept) when the last was worse and the blocks went back to the kept one."""
+        mine, kept = self.written(where), self.folder.kept()
+        if mine and kept in mine and kept != mine[-1] and self.folder.read(f"encodings/encoding_{kept}_blocks.json"):
+            return mine[-1], kept
+        return None
 
     def last_fields(self, where: str) -> dict:
         """The fields of last_wrong.md and last_error.md: the last encoding of a phase, when it ran wrong or did not

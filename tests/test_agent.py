@@ -883,3 +883,25 @@ def test_an_empty_answer_is_asked_again_at_once_without_reasoning(folder):
     assert any(m.get("thinking") == "the reach of the start, then along the edges" for m in messages)  # its reasoning, kept
     assert any("an empty answer, asked again from its reasoning" in e["text"] for e in events(folder, "error"))
     assert len(folder.encodings()) == 1 and not folder.failures()  # neither an encoding nor an attempt
+
+
+def test_a_worse_change_goes_back_to_the_blocks_of_the_best_encoding(folder):
+    (folder.path / "instances" / "i2.lp").write_text("start(a).")
+    (folder.path / "instances" / "i2.expected").write_text("reach(a)")
+    agent = Agent(folder, FakeLLM())
+    agent.save_spec("direct", specs.Spec.model_validate(SPEC))
+    rules = lambda found: {id: [coded.Rule.model_validate(r) for r in block] for id, block in found.items()}
+    agent.save_blocks(rules({"R1": R1_WRONG, "R2": SHOW}))  # right on i2 only
+    assert agent.assembled("direct", "BLOCK", "first")[0] == 1 and runner.right(folder.run(1)) == 1
+    assert agent.restored("direct") is None
+    worse = [rule(head="reach(X)", body=["edge(X,_)"])]  # right on none
+    agent.save_blocks(rules({"R1": worse, "R2": SHOW}))
+    assert agent.assembled("direct", "DEBUG", "worse")[0] == 2 and runner.right(folder.run(2)) == 0
+    assert folder.kept() == 1 and folder.read("blocks/blocks.json")["R1"] == [coded.Rule.model_validate(r).model_dump() for r in R1_WRONG]
+    assert "reach(Y)" not in (folder.path / "blocks" / "program.lp").read_text() and "edge(X,_)" not in (folder.path / "blocks" / "program.lp").read_text()
+    assert agent.restored("direct") == (2, 1) and agent.last_run("direct")["encoding"] == 1
+    subject = agent.subject_program("direct", "DEBUG")
+    assert "Encoding 2, the last change, was right on fewer instances than encoding 1" in subject and "encodings/encoding_1.lp" in subject
+    assert any("go back to those of encoding 1" in e["text"] for e in events(folder, "decision"))
+    agent.save_blocks(rules({"R1": R1_RIGHT, "R2": SHOW}))
+    assert agent.assembled("direct", "DEBUG", "right")[0] == 3 and folder.kept() == 3 and agent.restored("direct") is None

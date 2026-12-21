@@ -5,4 +5,4 @@ and as it reads in words:
 {words}
 {searched_before}
 {attempts}
-{last_wrong}{last_error}
+{restored}{last_wrong}{last_error}
