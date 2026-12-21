@@ -61,13 +61,8 @@ small:
   each fluent, from the actions that change it.
 - The goal as a derived `done(T)`; once it holds, no step acts (`not done(T-1)` in the choice above) and
   `:- not done(H), horizon(H).`: the plan is as long as it needs to be, not a length guessed apart.
-- Cut the search, but only where no plan is lost; on a large instance this can decide whether any plan is found in
-  time. Check the condition that makes a cut safe against the text, action by action:
-  - Two actions in a row that one action can replace: forbid the pair when the single action is allowed whenever
-    the pair is, and leaves the same state (or a state at least as good). Two trips in a row with nothing done
-    between are one trip, never longer: `:- go(T,_), go(T+1,_).` Not safe when the second action can do more
-    than the first set up (it takes what was there before as well): then the pair is not one action.
-  - An action that leaves the state as it was, or equal up to things the goal cannot tell apart, does nothing:
-    forbid it (a parcel put down where it was just picked up).
-  - Things the goal cannot tell apart (identical parcels, identical empty places): use them in a fixed order,
-    as the lowest-numbered first, so that the search does not try each permutation.
+- Cut the search only where no plan is lost: a cut that removes every plan of some input turns a solvable input
+  into one with no plan. Before adding a cut, check against the effects the text gives each action that for every
+  plan it removes, a plan it keeps reaches the goal in as many steps or fewer.
+- Things the goal cannot tell apart (identical parcels): use them in a fixed order, the lowest-numbered first, so
+  that the search does not try each permutation.
