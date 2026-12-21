@@ -52,6 +52,7 @@ tigerASP prende il testo di un problema e produce un encoding ASP per clingo. Lo
   - Non c'è più FIX: gli errori di sintassi si fermano nel verificatore del blocco. Un encoding che non gira va in DEBUG con l'errore (`last_error.md`).
 - **Il tool `clingo`** accetta `path` e `code` insieme: prima il file, poi il codice. Così il modello prova le sue regole sopra i blocchi già scritti: `{"path": "blocks/program.lp", "code": "<le sue regole in ASP>"}`. Il framework riscrive `blocks/program.lp` (e `program.md`) ogni volta che salva i blocchi, quindi il file c'è già quando parte il blocco dopo.
   - Motivo: fino al 21 dicembre si scriveva solo quando girava l'encoding intero; su hashi ogni blocco cominciava chiedendo il file che non c'era, un blocco ha provato le sue regole senza i blocchi prima e un altro ha scritto il file da solo.
+  - I campi del tool sono nell'ordine in cui girano (`path`, `code`, `instance`), tutti obbligatori e vuoti quando non servono. Motivo: la grammatica li scrive nell'ordine dello schema; con `code` prima di `path`, una chiamata cominciata dal file non poteva più aggiungere codice, e su hashi un blocco ha ripetuto 11 volte la stessa chiamata senza codice.
 - **Via:** WRITE, FIX, DECOMPOSE; le history condivise tra i passi del codice (ogni passo ha la sua conversazione); `parts/`.
 - **Non ancora provato con il LLM vero:** i test (127) girano con un LLM finto; un bench non c'è ancora.
 

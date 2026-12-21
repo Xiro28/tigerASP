@@ -34,7 +34,7 @@ from functools import cached_property, partial
 from pathlib import Path
 from typing import Literal, get_args
 
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 
 from core import blame as blaming, blocks as coded, spec as specs
@@ -151,10 +151,14 @@ class Echo(Call):
 class Clingo(Call):
     """Run ASP code with clingo on an instance (templates applied with __apply_template__ are expanded by dumbo-asp
     first): status, answer sets, errors, seconds, ground rules."""
+    # The fields in the order they run, all written (empty when not needed): the grammar of the server writes them in
+    # the order of the schema, and with code before path a call that began with the file could no longer add code
+    # (on 2026-12-21, on hashi, the same call without code 11 times in a row).
+    model_config = ConfigDict(json_schema_extra={"required": ["tool", "next_step", "path", "code", "instance"]})
     tool: Literal["clingo"]
-    code: str = Field("", description="the ASP code")
     path: str = Field("", description="a file of the folder with code (blocks/program.lp: the blocks so far), run "
-                                      "before the code")
+                                      "before the code; empty for none")
+    code: str = Field("", description="the ASP code; empty for none")
     instance: str = Field("", description=INSTANCE)
 
 

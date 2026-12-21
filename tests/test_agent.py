@@ -905,3 +905,8 @@ def test_a_worse_change_goes_back_to_the_blocks_of_the_best_encoding(folder):
     assert any("go back to those of encoding 1" in e["text"] for e in events(folder, "decision"))
     agent.save_blocks(rules({"R1": R1_RIGHT, "R2": SHOW}))
     assert agent.assembled("direct", "DEBUG", "right")[0] == 3 and folder.kept() == 3 and agent.restored("direct") is None
+
+
+def test_the_clingo_tool_writes_its_fields_in_the_order_they_run():
+    clingo = schema_of([loop.Clingo])["anyOf"][0]
+    assert list(clingo["properties"]) == clingo["required"] == ["tool", "next_step", "path", "code", "instance"]  # code after the file
