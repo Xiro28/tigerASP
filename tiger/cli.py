@@ -816,8 +816,7 @@ def agent(path: Path, hint: str, model: str | None, turns: int | None, resume: b
             raise typer.Exit(1)
     after: list[str] = []  # said once the screen is gone
     try:
-        report = shown(work, verbose, plain, about=screen_about(task, model),
-                       messages=not (auto or auto_from_env()))  # in auto mode, no human writes
+        report = shown(work, verbose, plain, about=screen_about(task, model), messages=True)  # notes to the model
     except KeyboardInterrupt:
         after.append("[yellow]stopped[/yellow]: the draft and the conversation are saved; `tiger solve --resume` "
                      "goes on with them (`tiger solve` starts a new session from the draft)")

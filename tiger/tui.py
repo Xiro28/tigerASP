@@ -84,7 +84,7 @@ HELP = (  # the help panel: (keys or click, what it does), in groups separated b
     ("m", "the time: where it went (or click the clock)"),
     ("l", "the calls: each tool's (or click them)"),
     None,
-    ("the box below", "write to the model: enter sends; \\ then enter, a new line"),
+    ("the box below", "write to the model: enter sends; alt+enter, a new line"),
     ("/btw TEXT", "a note it reads at its next turn, without stopping (in tiger solve, any text)"),
     None,
     ("drag, ctrl+c", "select text, copy it"),
@@ -281,12 +281,22 @@ class Selectable(Static):
         self.screen.selections = {self: Selection(Offset(x0, y0), Offset(x1, y1))}
 
 
+def _alt_enter() -> None:
+    """alt+enter as a key of its own: a terminal without the kitty keyboard protocol sends it as escape then a carriage
+    return, which Textual reads as enter (the alt lost)."""
+    from types import SimpleNamespace
+    from textual._ansi_sequences import ANSI_SEQUENCES_KEYS
+    ANSI_SEQUENCES_KEYS.setdefault("\x1b\r", (SimpleNamespace(value="alt+enter"),))
+
+
+_alt_enter()
+
+
 class Prompt(TextArea):
     """The box where the user writes (tiger chat, tiger solve), between two lines, as Claude Code's: enter sends;
-    a new line with \\ then enter (as in Claude Code), or shift+enter, alt+enter, ctrl+j where the terminal tells
-    them apart; a paste keeps its lines."""
+    alt+enter a new line (ctrl+j too, and shift+enter where the terminal tells it apart); a paste keeps its lines."""
 
-    NEW_LINE = ("shift+enter", "alt+enter", "ctrl+j")
+    NEW_LINE = ("alt+enter", "ctrl+j", "shift+enter")
 
     class Submitted(Message):
         def __init__(self, prompt: "Prompt", value: str):
@@ -309,11 +319,6 @@ class Prompt(TextArea):
         if event.key == "enter":
             event.stop()
             event.prevent_default()
-            row, column = self.cursor_location
-            line = self.document.get_line(row)
-            if column > 0 and line[:column].endswith("\\"):  # \ then enter: a new line, the \ dropped
-                self.replace("\n", (row, column - 1), (row, column))
-                return
             value, self.value = self.text, ""
             self.post_message(self.Submitted(self, value))
         elif event.key in self.NEW_LINE:
@@ -903,7 +908,7 @@ class TigerApp(App):
     CSS = """
     #bottom { dock: bottom; height: auto; }
     #say { margin: 0 0 0 0; height: auto; max-height: 10; padding: 0 1; background: $surface;
-           border: none; border-top: solid $primary 40%; border-bottom: solid $primary 40%; }
+           border: none; border-top: solid $primary 70%; border-bottom: solid $primary 70%; }
     #say:focus { border-top: solid $primary; border-bottom: solid $primary; }
     #header { height: 1; background: $primary; color: $text; text-style: bold; padding: 0 1; }
     #header.ended { background: $success; }
@@ -978,11 +983,11 @@ class TigerApp(App):
             with Horizontal(id="jumprow"):  # when the user scrolled up, centred: the new blocks below
                 yield JumpLine(id="jump")
             if self.commands is not None:  # tiger chat: what the user writes
-                yield Prompt(id="say", placeholder="your message (enter; \\ enter: a new line) · /btw a note "
+                yield Prompt(id="say", placeholder="your message (enter; alt+enter: a new line) · /btw a note "
                                                    "while it works · /help · /exit")
             elif self.messages:  # tiger solve: a message for the model while it works
-                yield Prompt(id="say", placeholder="a note for the model (enter; \\ enter: a new line): it reads "
-                                                   "it at its next turn")
+                yield Prompt(id="say", placeholder="a note for the model (enter; alt+enter: a new line): it "
+                                                   "reads it at its next turn")
             yield Static(id="header")  # the bar: the stats; at its right, the step and what runs
         yield VerticalScroll(id="log")
 

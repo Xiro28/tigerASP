@@ -727,7 +727,7 @@ def test_the_box_takes_several_lines_and_btw_notes_in_a_chat():
                 if app.listening:
                     break
                 await pilot.pause(0.05)
-            await pilot.press(*"first line\\", "enter", *"second", "ctrl+j", *"third", "enter")
+            await pilot.press(*"first line", "alt+enter", *"second", "ctrl+j", *"third\\", "enter")
             for _ in range(50):
                 if working.is_set():
                     break
@@ -742,7 +742,7 @@ def test_the_box_takes_several_lines_and_btw_notes_in_a_chat():
         return app
 
     asyncio.run(look())
-    assert heard[0] == ("message", "first line\nsecond\nthird")
+    assert heard[0] == ("message", "first line\nsecond\nthird\\")  # a \\ at the end stays as it is
     assert heard[1] == ("notes", ["count per row"])  # read with the next turn, not a message of the chat
 
 
@@ -770,6 +770,18 @@ def test_the_solve_box_takes_btw_and_plain_notes_not_commands():
 
     asyncio.run(look())
     assert notes == ["rows first", "then columns"]
+
+
+def test_alt_enter_is_a_key_of_its_own_in_any_terminal():
+    from textual import events
+    from textual._xterm_parser import XTermParser
+
+    def keys(data):
+        parser = XTermParser()
+        return [e.key for e in [*parser.feed(data), *parser.feed("")] if isinstance(e, events.Key)]
+
+    assert keys("\x1b\r") == ["alt+enter"]  # escape then a carriage return, as a terminal without kitty's protocol
+    assert keys("\r") == ["enter"] and keys("\x1b") == ["escape"] and keys("\x1ba") == ["alt+a"]
 
 
 def _waiting_chat(heard):
