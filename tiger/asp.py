@@ -130,28 +130,6 @@ MAX_STEPS_ENV = "TIGER_MAX_STEPS"
 MAX_STEPS = 100  # the largest horizon of an incremental program (as dumbo-asp's tests have it)
 
 
-# `__any_plan__.` in an incremental program: any plan is accepted, not only the shortest, and the program lets a plan
-# end before its horizon (once the goal holds, a step may do nothing). Then the horizons double (0, 1, 2, 4, ...,
-# up to the largest), each solved for a share of the time (as long as all before it, FIRST_SHARE at least): one that
-# neither finds an answer set nor proves there is none in its share is left for the next. Proving that no shorter
-# plan exists, which the shortest needs, can take much longer than finding a plan at a larger horizon.
-ANY_PLAN = re.compile(r"^[ \t]*__any_plan__[ \t]*\.", re.MULTILINE)
-FIRST_SHARE = 2.0  # seconds, at least, of each horizon of a program that accepts any plan
-
-
-def any_plan(program: str) -> bool:
-    return incremental(program) and bool(ANY_PLAN.search(program))
-
-
-def doubling(steps: int) -> list[int]:
-    """The horizons of a program that accepts any plan: 0, 1, 2, 4, ..., then steps (the largest)."""
-    found, h = [0], 1
-    while h < steps:
-        found.append(h)
-        h *= 2
-    return found + [steps] if steps > 0 else found
-
-
 def incremental(program: str) -> bool:
     """A program with `#program step(t).` or `#program check(t).` parts: solved as clingo's incmode does. Horizon 0
     grounds base and check(0), horizon n > 0 step(n) and check(n); the external query(n) is true at horizon n only;
@@ -202,31 +180,6 @@ def _horizons(ctl: clingo.Control, limit: int):
         yield step
 
 
-def _doubled(ctl: clingo.Control, steps: int, conn=None) -> int | None:
-    """The first horizon of doubling(steps) with an answer set, each solved for its share of the time (the last one
-    without a limit); every horizon up to it grounded, query true at it only. None: no answer set at the largest."""
-    start, grounded = time.monotonic(), 0
-    ctl.ground([("base", []), ("check", [clingo.Number(0)])])
-    for h in doubling(steps):
-        if h > grounded:
-            ctl.ground([(part, [clingo.Number(n)]) for n in range(grounded + 1, h + 1) for part in ("step", "check")])
-        for n in range(grounded, h):
-            ctl.release_external(clingo.Function("query", [clingo.Number(n)]))
-        grounded = h
-        ctl.assign_external(clingo.Function("query", [clingo.Number(h)]), True)
-        if conn is not None:
-            conn.send((HORIZON, h))
-        with ctl.solve(on_model=lambda m: False, async_=True) as handle:
-            if h == steps:
-                handle.wait()
-            elif not handle.wait(max(FIRST_SHARE, time.monotonic() - start)):
-                handle.cancel()
-                continue
-            if handle.get().satisfiable:
-                return h
-    return None
-
-
 def _ground(ctl: clingo.Control, program: str, steps: int, conn=None, horizon: int | None = None) -> int | None:
     """Grounds program; an incremental one up to its first horizon with an answer set (None: none up to steps,
     every horizon grounded), telling conn of each horizon. With horizon, an incremental program is grounded at that
@@ -240,8 +193,6 @@ def _ground(ctl: clingo.Control, program: str, steps: int, conn=None, horizon: i
                    + [(part, [clingo.Number(n)]) for n in range(1, horizon + 1) for part in ("step", "check")])
         ctl.assign_external(clingo.Function("query", [clingo.Number(horizon)]), True)
         return horizon
-    if any_plan(program):
-        return _doubled(ctl, steps, conn)
     for step in _horizons(ctl, steps):
         if conn is not None:
             conn.send((HORIZON, step))
@@ -733,10 +684,8 @@ def solve(program: str, models: int = 1, timeout: float = TIMEOUT, options: tupl
             return message
         if grounded is None and horizon is not None:  # an incremental program, still looking for its horizon
             return Result("TIMEOUT", found, [f"no answer within {timeout:g}s: an incremental program, at horizon "
-                                             f"{horizon} with no answer set before it " + (
-                                                 "(__any_plan__: the horizons doubled, each solved for a share of "
-                                                 "the time)" if any_plan(program) else
-                                                 "(each horizon grounded and solved in turn)")])
+                                             f"{horizon} with no answer set before it (each horizon grounded and "
+                                             f"solved in turn)"])
         return Result("TIMEOUT", found, [f"no answer within {timeout:g}s: " + (
             "grounding did not end (too many ground rules, or a recursion whose numbers grow without bound)"
             if grounded is None else f"grounding ended in {grounded:.1f}s, the search did not")], horizon)

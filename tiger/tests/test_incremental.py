@@ -57,32 +57,3 @@ def test_a_node_with_an_incremental_program_is_checked_at_its_horizon(tmp_path):
     node = Node(tmp_path)
     assert [o.status for o in checks.check_all(node)] == ["pass", "pass"]
     assert not [i for i in lint.lint(node) if "query/1" in i.message]  # #external declares it
-
-
-def test_the_horizons_of_a_program_that_accepts_any_plan_double():
-    assert asp.doubling(100) == [0, 1, 2, 4, 8, 16, 32, 64, 100] and asp.doubling(8) == [0, 1, 2, 4, 8]
-    assert asp.doubling(0) == [0] and not asp.any_plan("__any_plan__.\n") and asp.any_plan("__any_plan__.\n" + WALK)
-
-
-STAY = "__any_plan__.\ndir(1;-1;0).\n" + WALK  # a step may stay: a plan may end before its horizon
-
-
-def test_any_plan_is_found_at_a_doubled_horizon_and_may_end_before_it():
-    result = asp.solve(asp.closed(STAY), 1, 20)
-    assert (result.status, result.horizon) == ("SAT", 4)  # 3 steps are enough: 4 is the first doubled horizon
-    assert "pos(4,3)" in result.models[0].atoms
-
-
-HARD = """{ hard }.
-{ in(P,H) : hole(H) } = 1 :- pigeon(P), hard.
-:- in(P,H), in(Q,H), P < Q.
-pigeon(1..13). hole(1..12).
-"""  # below horizon 4, a pigeonhole problem: no answer set, which takes long to prove
-BELOW_4 = ":- query(t), t < 4, not hard.\n"
-
-
-def test_a_horizon_not_decided_in_its_share_of_the_time_is_left_for_the_next():
-    result = asp.solve(asp.closed(HARD + STAY.replace("not pos(t,3)", "not pos(t,1)") + BELOW_4), 1, 40)
-    assert (result.status, result.horizon) == ("SAT", 4)
-    shortest = HARD + "dir(1;-1;0).\n" + WALK.replace("not pos(t,3)", "not pos(t,1)") + BELOW_4
-    assert asp.solve(asp.closed(shortest), 1, 6).status == "TIMEOUT"  # each horizon in turn: the first never ends
