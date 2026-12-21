@@ -212,8 +212,9 @@ attempts. A round waits at its end for the subagents of the blocks it delegated,
 help, so the next round starts from them.
 
 **Stopping, resuming, compaction.** The draft is saved at every change and the conversation at every turn.
-While `tiger solve` works at a terminal, the box at the bottom of its screen takes a message for the model:
-it reads it with its next turn (one written as it calls done keeps the session going); not in `--auto`.
+While `tiger solve` works at a terminal, the box at the bottom of its screen takes a note for the model, as
+`/btw TEXT` does in `tiger chat`: it reads it with its next turn, without stopping (one written as it calls done
+keeps the session going); not in `--auto`. Enter sends; `\` then enter starts a new line.
 `tiger solve` after a stop starts a new session from the draft. `--resume` goes on with the conversation itself,
 shown first, however it ended (after done or ask too, on a solved node as well: the session is told how it ended).
 When a call uses 75% of the context window, the model summarizes the conversation (`prompts/compact.md`) and the

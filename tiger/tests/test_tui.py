@@ -704,6 +704,74 @@ def test_solve_has_a_box_whose_messages_reach_the_session():
     assert got == ["use rows"] and "use rows" in shown and "next turn" in shown
 
 
+def test_the_box_takes_several_lines_and_btw_notes_in_a_chat():
+    import threading
+    heard, gate, working = [], threading.Event(), threading.Event()
+
+    def work(display):
+        display.session(ROOT, 0, "c.yaml", "chat ")
+        said = display.app.listen()  # the first message: then the model works until the gate opens
+        heard.append(("message", said))
+        working.set()
+        gate.wait(5)
+        heard.append(("notes", display.heard()))
+        while (said := display.app.listen()) is not None:
+            heard.append(("message", said))
+        display.end(SimpleNamespace(ended="stopped", turns=1, reason=""))
+        return "report"
+
+    async def look():
+        app = TigerApp(work, commands=lambda said: ("show", ""))
+        async with app.run_test(size=(120, 40)) as pilot:
+            for _ in range(50):
+                if app.listening:
+                    break
+                await pilot.pause(0.05)
+            await pilot.press(*"first line\\", "enter", *"second", "ctrl+j", *"third", "enter")
+            for _ in range(50):
+                if working.is_set():
+                    break
+                await pilot.pause(0.05)
+            await pilot.click("#say")
+            await pilot.press(*"/btw count per row", "enter")
+            await pilot.pause(0.3)
+            gate.set()
+            await pilot.pause(0.3)
+            await pilot.press(*"/exit", "enter")
+            await pilot.pause(0.5)
+        return app
+
+    asyncio.run(look())
+    assert heard[0] == ("message", "first line\nsecond\nthird")
+    assert heard[1] == ("notes", ["count per row"])  # read with the next turn, not a message of the chat
+
+
+def test_the_solve_box_takes_btw_and_plain_notes_not_commands():
+    import threading
+    gate = threading.Event()
+    notes = []
+
+    def work(display):
+        display.session(ROOT, 0, "c.yaml")
+        gate.wait(5)
+        notes.extend(display.heard())
+        display.end(SimpleNamespace(ended="done", turns=1, reason=""))
+
+    async def look():
+        app = TigerApp(work, messages=True)
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.pause(0.3)
+            for text in ("/btw rows first", "then columns", "/check"):
+                await pilot.click("#say")
+                await pilot.press(*text, "enter")
+                await pilot.pause(0.1)
+            gate.set()
+            await pilot.pause(0.3)
+
+    asyncio.run(look())
+    assert notes == ["rows first", "then columns"]
+
+
 def _waiting_chat(heard):
     """A chat whose turns wait for ever (as on a server reading the prompt), and stop as the session does."""
     import asyncio as aio

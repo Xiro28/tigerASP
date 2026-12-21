@@ -840,6 +840,7 @@ CHAT_COMMANDS = (  # /help: one line per command
     ("/memory", "the memory of the tree"),
     ("/decompose [TEXT]", "ask the model to split the node into subproblems (TEXT: how)"),
     ("/split [TEXT]", "ask the model to split the current program as it is, to find the part that is wrong"),
+    ("/btw TEXT", "a note the model reads at its next turn, without stopping (while it waits for you: a message)"),
     ("/compact", "summarize the conversation"),
     ("/exit", "leave (also Ctrl-D); `tiger chat --resume` goes on later"),
     ("Ctrl-C", "stop the model's turn"),
@@ -945,6 +946,8 @@ def chat(path: PathArg = Path("."), model: ModelOpt = None, turns: TurnsOpt = No
                             pass
                     elif (message := chat_sends(command)) is not None:
                         return message
+                    elif command.split(maxsplit=1)[:1] == ["/btw"]:  # the model waits for the user: a message
+                        return command.removeprefix("/btw").strip()
                     elif command.startswith("/") and command != "/compact":
                         console.print(f"[yellow]unknown command {command}[/yellow] (/help)")
                     else:

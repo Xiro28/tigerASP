@@ -34,7 +34,8 @@ from textual.geometry import Offset
 from textual.selection import Selection
 from textual.css.query import NoMatches
 from textual.screen import ModalScreen
-from textual.widgets import Input, Static
+from textual.message import Message
+from textual.widgets import Static, TextArea
 
 from tiger import highlight
 from tiger.display import (resumed_title, AGENT_TOOLS, Display, Rich, _split_reminders, call_line,
@@ -83,7 +84,8 @@ HELP = (  # the help panel: (keys or click, what it does), in groups separated b
     ("m", "the time: where it went (or click the clock)"),
     ("l", "the calls: each tool's (or click them)"),
     None,
-    ("the box below", "tiger solve: click it and write to the model; it reads it at its next turn"),
+    ("the box below", "write to the model: enter sends; \\ then enter, a new line"),
+    ("/btw TEXT", "a note it reads at its next turn, without stopping (in tiger solve, any text)"),
     None,
     ("drag, ctrl+c", "select text, copy it"),
     ("2 / 3 clicks", "select a word / a line; held and dragged: whole words / whole lines"),
@@ -277,6 +279,47 @@ class Selectable(Static):
             x0 = first.start() if first else x0
             x1 = last.end() if last else x1
         self.screen.selections = {self: Selection(Offset(x0, y0), Offset(x1, y1))}
+
+
+class Prompt(TextArea):
+    """The box where the user writes (tiger chat, tiger solve), between two lines, as Claude Code's: enter sends;
+    a new line with \\ then enter (as in Claude Code), or shift+enter, alt+enter, ctrl+j where the terminal tells
+    them apart; a paste keeps its lines."""
+
+    NEW_LINE = ("shift+enter", "alt+enter", "ctrl+j")
+
+    class Submitted(Message):
+        def __init__(self, prompt: "Prompt", value: str):
+            super().__init__()
+            self.prompt, self.value = prompt, value
+
+    def __init__(self, placeholder: str = "", id: str | None = None):
+        super().__init__(id=id, soft_wrap=True, show_line_numbers=False, compact=True, placeholder=placeholder,
+                         tab_behavior="focus")
+
+    @property
+    def value(self) -> str:
+        return self.text
+
+    @value.setter
+    def value(self, text: str) -> None:
+        self.load_text(text)
+
+    async def _on_key(self, event) -> None:  # before TextArea's own (Textual calls the subclass's first)
+        if event.key == "enter":
+            event.stop()
+            event.prevent_default()
+            row, column = self.cursor_location
+            line = self.document.get_line(row)
+            if column > 0 and line[:column].endswith("\\"):  # \ then enter: a new line, the \ dropped
+                self.replace("\n", (row, column - 1), (row, column))
+                return
+            value, self.value = self.text, ""
+            self.post_message(self.Submitted(self, value))
+        elif event.key in self.NEW_LINE:
+            event.stop()
+            event.prevent_default()
+            self.insert("\n")
 
 
 class Item(Selectable):
@@ -859,8 +902,9 @@ class TigerApp(App):
 
     CSS = """
     #bottom { dock: bottom; height: auto; }
-    #say { margin: 0 0 0 0; border: tall $primary 40%; }
-    #say:focus { border: tall $primary; }
+    #say { margin: 0 0 0 0; height: auto; max-height: 10; padding: 0 1; background: $surface;
+           border: none; border-top: solid $primary 40%; border-bottom: solid $primary 40%; }
+    #say:focus { border-top: solid $primary; border-bottom: solid $primary; }
     #header { height: 1; background: $primary; color: $text; text-style: bold; padding: 0 1; }
     #header.ended { background: $success; }
     #header.failed { background: $error; }
@@ -934,9 +978,11 @@ class TigerApp(App):
             with Horizontal(id="jumprow"):  # when the user scrolled up, centred: the new blocks below
                 yield JumpLine(id="jump")
             if self.commands is not None:  # tiger chat: what the user writes
-                yield Input(id="say", placeholder="your message (enter) · /help · /exit")
+                yield Prompt(id="say", placeholder="your message (enter; \\ enter: a new line) · /btw a note "
+                                                   "while it works · /help · /exit")
             elif self.messages:  # tiger solve: a message for the model while it works
-                yield Input(id="say", placeholder="a message for the model (enter): it reads it at its next turn")
+                yield Prompt(id="say", placeholder="a note for the model (enter; \\ enter: a new line): it reads "
+                                                   "it at its next turn")
             yield Static(id="header")  # the bar: the stats; at its right, the step and what runs
         yield VerticalScroll(id="log")
 
@@ -1147,7 +1193,7 @@ class TigerApp(App):
         if self.commands is not None:  # tiger chat, as Claude Code: ctrl+c stops the turn; twice in a row leaves
             now, again = time.monotonic(), time.monotonic() - self.last_ctrl_c < 2.0
             self.last_ctrl_c = now
-            box = self.query_one("#say", Input)
+            box = self.query_one("#say", Prompt)
             if self.listening and box.value and not again:
                 box.value = ""  # first: what was being written
                 return
@@ -1213,18 +1259,30 @@ class TigerApp(App):
 
     def _prompt(self) -> None:
         if self.commands is not None:
-            self.query_one("#say", Input).focus()
+            self.query_one("#say", Prompt).focus()
 
-    def on_input_submitted(self, event: Input.Submitted) -> None:
+    def _btw(self, text: str) -> None:
+        """A note the model reads with its next turn, without stopping (/btw; any message of tiger solve)."""
+        self._you(text, after="(the model reads it at its next turn)")
+        self.heard.put(text)
+
+    def on_prompt_submitted(self, event: Prompt.Submitted) -> None:
         said = event.value
-        event.input.value = ""
         command = said.strip()
-        if self.commands is None:  # tiger solve: a message the model reads at its next turn
-            if command:
-                self._you(command, after="(the model reads it at its next turn)")
-                self.heard.put(command)
+        note = command.removeprefix("/btw").strip() if command.split(maxsplit=1)[:1] == ["/btw"] else None
+        if self.commands is None:  # tiger solve: a note the model reads at its next turn (/btw or not)
+            if command.startswith("/") and note is None:
+                self.notify("tiger solve takes notes for the model (/btw or plain text); the commands are the chat's",
+                            timeout=3)
+            elif note if note is not None else command:
+                self._btw(note if note is not None else command)
             self.set_focus(None)  # the keys are the screen's again
             return
+        if note is not None:  # the chat: /btw while the model works; while it waits, a message as any other
+            if note and not self.listening:
+                self._btw(note)
+                return
+            said = command = note
         if not command:
             if self.listening:  # an empty line: the model goes on
                 self._you("(go on)", style="dim")
