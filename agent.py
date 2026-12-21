@@ -322,6 +322,7 @@ class Agent:
     start: dict = field(default_factory=dict)  # the last encoding before the plan
     splitting: dict = field(default_factory=dict)  # the requirement SPLIT splits
     unsplit: set = field(default_factory=set)  # the requirements whose split failed: never split again
+    blocks_history: dict = field(default_factory=dict)  # the history the blocks of a plan share (write_block)
 
     @cached_property
     def hidden(self) -> list[str]:
@@ -513,6 +514,7 @@ class Agent:
         if kept:
             self.save_spec(where, specs.Spec(predicates=kept.predicates, requirements=kept.requirements, notes=kept.notes))
             self.save_blocks({})
+            self.blocks_history.pop(where, None)  # a new plan: its blocks start a new history
             self.planning[where] = messages
         self.since[where] = len(self.folder.failures(where))
         plan = self.plan(where) if kept else ""
@@ -589,14 +591,18 @@ class Agent:
         return None
 
     def write_block(self, where: str, requirement) -> bool:
-        """The conversation of one block: its answer is checked (issues: back to the same conversation, up to
+        """The conversation of one block, after the history the blocks of the plan share (remember_block): its answer is checked (issues: back to the same conversation, up to
         ERROR_FIXES in a row), then run with the blocks before it on the instances (a failure: back to the same
         conversation, up to BLOCK_TRIES). The last answer is the block, also when it fails. False only when its check on
         the instances still fails (a reason to split); issues left after ERROR_FIXES are not: the run of the encoding
         judges them. A check that points only to blocks before it passes: the run of the whole encoding judges them."""
         id = requirement.id
         self.state(where, "BLOCK", id)
-        messages = self.opening(where, "BLOCK", self.block_subject(where, requirement))
+        subject = self.block_subject(where, requirement)
+        first = where not in self.blocks_history
+        before = self.blocks_history.get(where) or (list(self.planning[where]) if self.planning.get(where) else None)
+        messages = (before + [{"role": "user", "content": self.told(where, "BLOCK", subject, plan=first) + self.decide(where, "BLOCK")}]
+                    if before else self.opening(where, "BLOCK", subject))
         fixes, tries, passed, rules, found = 0, 0, False, [], []
         with seeded(self.llm, len(self.folder.read(f"blocks/{id}.json") or [])):
             while True:
@@ -619,11 +625,38 @@ class Agent:
                 messages.append({"role": "user", "content": prompt("agent", "block_check", requirement=id, check=coded.check_text(checked),
                                                                    words=coded.block_cnl(id, requirement.text, rules, coded.meanings(self.spec())))})
         self.folder.save_conversation(f"{where}_{id}", messages)
+        self.remember_block(where, before, subject, messages, first)
         self.save_blocks(self.blocks() | {id: rules})
         said = ("passes its check" if passed else "still has issues: kept as it is, the run of the encoding judges it" if found
                 else "fails its check: kept as it is")
         self.folder.event("block", f"{where}: block {id} {said}", requirement=id, passed=passed)
         return passed or bool(found)  # issues left are not a reason to split
+
+    def remember_block(self, where: str, before: list[dict] | None, subject: str, messages: list[dict], first: bool) -> None:
+        """The history the next block starts from: the one before (the first time, the conversation of ANALYZE and
+        PLAN, else the system prompt), then this block's requirement (with the plan the first time) and its last answer;
+        the instructions, the tool calls and the checks are left out (the next block's message says what the blocks
+        before it are now)."""
+        answered = next((m for m in reversed(messages) if m.get("role") == "assistant"), None)
+        if not answered:
+            return
+        asked = subject.split("\n", 1)[0]  # the requirement, as the subject names it
+        head = before or messages[:1]
+        told = self.told(where, "BLOCK", asked, files=False) if first else asked
+        self.blocks_history[where] = head + [{"role": "user", "content": told}, {"role": "assistant", "content": answered["content"]}]
+
+    def read_in_planning(self, where: str) -> Counter:
+        """The files ANALYZE and PLAN read with cat: their text is in the history the blocks go on from."""
+        reads = Counter()
+        for m in self.planning.get(where) or []:
+            if m.get("role") == "assistant":
+                try:
+                    call = json.loads(m.get("content") or "")
+                except ValueError:
+                    continue
+                if isinstance(call, dict) and call.get("tool") == "cat" and call.get("path"):
+                    reads[call["path"]] += 1
+        return reads
 
     def block_issues(self, id: str, rules: list, found: dict | None = None, spec: specs.Spec | None = None) -> list[str]:
         """What is wrong in the rules of a block, without running it (core/blocks.py)."""
@@ -917,7 +950,8 @@ class Agent:
             if last:
                 messages.append({"role": "user", "content": LAST})
             classes = tools(state) if state == "ANALYZE" else ([] if last else tools(state)) + [answer]  # ANALYZE: commands only
-            paths = self.unread(reads) if state == "ANALYZE" else None  # ANALYZE: the files read are out of reach
+            paths = (self.unread(reads) if state == "ANALYZE" else  # ANALYZE: the files read are out of reach
+                     self.unread(reads + self.read_in_planning(where)) if state == "BLOCK" and self.planning.get(where) else None)  # BLOCK: those read since ANALYZE too
             classes = [c for c in classes if c is not Cat or not paths or paths["cat"]]
             with llm.tagged(where=where, state=state):  # the usage of the turn (support/stats.py)
                 call = self.turn(llm, messages, classes, "last (answer only)" if last else str(calls + 1), self.steps(where, state), state, paths)

@@ -74,7 +74,7 @@ def current(messages: list[dict]) -> str:
 
 def requirement_of(messages: list[dict]) -> str:
     """The requirement a BLOCK conversation writes."""
-    return re.search(r"one requirement of your plan, (R[\d.]+)", messages[1]["content"]).group(1)
+    return re.findall(r"one requirement of your plan, (R[\d.]+)", "\n".join(m["content"] for m in messages if m["role"] == "user"))[-1]
 
 
 class FakeLLM:
@@ -118,7 +118,8 @@ class FakeLLM:
             return answer("PLAN", **SPEC)
         if step == "SPLIT":
             return answer("SPLIT", **self.parts)
-        tried = any(m["content"].startswith("Result of clingo") for m in messages if m["role"] == "user")
+        start = max((i for i, m in enumerate(messages) if m["role"] == "user" and any(mark in m["content"] for mark in MARKS)), default=0)
+        tried = any(m["content"].startswith("Result of clingo") for m in messages[start:] if m["role"] == "user")
         if step == "BLOCK":
             if not tried:
                 return call("clingo", "BLOCK", code=RIGHT + "\n#show reach/1.", instance="i1")
@@ -212,17 +213,26 @@ def test_every_message_is_a_tool_or_the_answer_with_its_next_step(folder):
     assert '"next_step"' in system and '- cat: Read a whole file' in system and '"path" (optional): a file or folder in it' in system
 
 
-def test_a_block_starts_from_the_task_the_plan_and_the_blocks_before_it(folder):
-    Agent(folder, FakeLLM()).solve()
+def test_the_blocks_go_on_from_analyze_and_plan_in_one_shared_history(folder):
+    llm = FakeLLM()
+    Agent(folder, llm).solve()
     first, second = conversation(folder, "direct_R1"), conversation(folder, "direct_R2")
-    assert [m["role"] for m in first][:2] == ["system", "user"] and not any("Result of cat" in m["content"] for m in first)
-    task = first[1]["content"]
+    planning = conversation(folder, "direct_plan_1")
+    assert first[:len(planning)] == planning and any("Result of cat" in m["content"] for m in planning)  # what ANALYZE read is there
+    task = first[len(planning)]["content"]
     assert "one requirement of your plan, R1 (derived)" in task and "It is the first block" in task and "Your plan (saved in" in task
     assert "It must define reach/1" in task and "Writing a block, step by step" in task and '"head": "1 { assign(T,H) : hour(H) } 1"' in task
-    task = second[1]["content"]
+    shared = second[:len(planning) + 2]  # the history, then the requirement R1 with the plan, and its answer
+    assert shared[:len(planning)] == planning and shared[-2]["content"].startswith("This step writes the block of one requirement of your plan, R1")
+    assert "Your plan (saved in" in shared[-2]["content"] and "The files of the problem folder" not in shared[-2]["content"]
+    assert '"tool": "answer"' in shared[-1]["content"] and not any("Result of clingo" in m["content"] for m in shared)  # no tool calls of R1
+    task = second[len(planning) + 2]["content"]
     assert "The blocks before it (blocks/program.lp holds them)" in task and "reach(Y) :- reach(X), edge(X,Y)." in task
     assert "the node Y is reached, when the node X is reached" in task and "what the blocks before it define (reach/1)" in task
-    assert "It must define nothing the plan declares" in task
+    assert "It must define nothing the plan declares" in task and "Your plan (saved in" not in task
+    block = [sc for sc in llm.schemas if sc["anyOf"][0]["properties"]["next_step"]["enum"][0] == "BLOCK"]
+    cat = next(o for o in block[0]["anyOf"] if o["properties"]["tool"].get("const") == "cat")
+    assert "problem.md" not in cat["properties"]["path"]["enum"] and "instances/i1.lp" in cat["properties"]["path"]["enum"]
 
 
 def test_a_block_with_issues_is_told_them_in_its_conversation(folder):
