@@ -1,5 +1,5 @@
 ---
-description: "Planning over time steps: states, one action per step, preconditions, effects, what does not change, the goal; the bound on the steps from the instance; the shortest plan, also incremental."
+description: "Planning over time steps: states, one action per step, preconditions, effects, what does not change, the goal; the bound on the steps from the instance, the length chosen by the solver; cuts that lose no plan; the shortest plan, also incremental."
 kind: "Find a sequence of moves or actions, one after another over time steps, that takes a starting configuration to a goal: each action is allowed only in some states and changes part of the state, the rest stays as it was; often the plan must be as short as possible."
 topics: [planning]
 ---
@@ -17,17 +17,21 @@ time (where a thing is, what a place holds), as `value(Fluent,Value,T)`. Their e
 - The bound on the steps: the one the text gives; else, when any plan is accepted, one derived from the instance's
   size (`horizon(H) :- things(N), H = 3*N.`: from what the plan must move or change), with room to spare, not a
   constant fitted to the examples: a larger instance needs more steps, and with too few there is no plan, which
-  takes the whole time to prove. Once the goal holds no step acts (below): some room costs little, but every step
-  grounds its whole transition, so not many times the steps a plan needs. The shortest plan costs much more (every
-  shorter length proved to have none): look for it only when the text asks.
-- Steps from the bound: `step(1..H) :- horizon(H).` The state at step 0 comes from the input; the state at T from
-  the state at T-1 and the action at T.
+  takes the whole time to prove. Some room costs little, but every step grounds its whole transition, so not many
+  times the steps a plan needs. The shortest plan costs much more (every shorter length proved to have none): look
+  for it only when the text asks.
+- Any plan accepted: the solver chooses how many steps, up to the bound, with no gaps:
+  `{ step(1..H) } :- horizon(H).` and `:- step(T), T > 1, not step(T-1).`, with `time(0). time(T) :- step(T).`
+  One search over every length up to the bound: no length fixed apart, none proved to have no plan.
+- A number of steps the text fixes: `step(1..H) :- horizon(H).`
+- The state at step 0 comes from the input; the state at T from the state at T-1 and the action at T.
 - One action per step: `{ do(T,A) : action(A) } = 1 :- step(T).`
 - A precondition is a constraint on the step before: `:- do(T,move(X,Y)), not at(T-1,X).`
 - An effect derives the new state: `at(T,Y) :- do(T,move(X,Y)).`
 - What no action changes stays (inertia): `holds(T,F) :- holds(T-1,F), step(T), not changed(T,F).`, with
   `changed(T,F)` derived from the action at T. Without it, the state is forgotten after one step.
-- The goal at the end: `:- goal(F), not holds(H,F), horizon(H).`
+- The goal at the last step: `:- goal(F), time(T), not step(T+1), not holds(T,F).` (a fixed number of steps:
+  `:- goal(F), not holds(H,F), horizon(H).`)
 - The shortest plan, under a bound: allow a `wait` action, only at the end (`:- do(T,wait), do(T+1,A), A != wait.`),
   and minimize the steps that act: `#minimize { 1,T : do(T,A), A != wait }.`
 - Grounding grows with the steps times the state: keep the state small and derive the rest.
@@ -36,9 +40,12 @@ time (where a thing is, what a place holds), as `value(Fluent,Value,T)`. Their e
   `charge(T,C-D) :- charge(T-1,C), trip(T,D).` A rule that joins the action with every value it might meet (every
   floor, every charge, every distance) grounds for every possible action at every step, and most of it is never
   used.
-- When an action and its reverse always give back the state before them, forbid one right after the other
-  (the lift sent straight back: `:- do(T,go(F)), do(T+1,go(G)), floor(T-1,G).`): the search explores fewer
-  plans, and no shorter plan is lost.
+- When two actions in a row can always be replaced by one, forbid the pair: the search explores far fewer plans,
+  and every plan it drops has one as good that it keeps (below: when a cut is safe). The lift sent to F, then
+  straight on to G with nothing done at F: one trip to G leaves the same state, in fewer steps and with no more
+  charge, so `:- do(T,go(_)), do(T+1,go(_)).` An action and its reverse, which give back the state before them,
+  are the simplest such pair (the lift sent straight back). Of the cuts, this is the one that saves the most
+  search on long plans.
 
 ## The shortest plan with no bound: incremental
 
@@ -69,15 +76,15 @@ carries parcels: a trip costs charge by its length, a load needs room in the cab
 small (incremental: as `initiated`/`terminated` for `@dumbo/incremental inertia`, above; a number such as a charge
 that each step computes from the last, with rules of the step):
 - Guess the action alone, then reject it with constraints on the state before it; do not derive every legal
-  action with all its details first: `{ go(T,F) : floor(F) } = 1 :- step(T), not done(T-1).` then
+  action with all its details first: `{ go(T,F) : floor(F) } = 1 :- step(T).` then
   `:- go(T,F), at(T-1,F).` and `:- go(T,F), at(T-1,G), charge(T-1,C), C < |F-G|.`
 - Carry what the preconditions read as a fluent the action updates (a charge, a load, a position); do not
   recount it with an aggregate at every step: `load(T,N+1) :- pick(T,_), load(T-1,N).`, and the room from it:
   `:- pick(T,_), load(T-1,N), capacity(K), N >= K.`
 - Only what the action touches changes: `charge(T,C) :- charge(T-1,C), step(T), not go(T,_).` and the same for
   each fluent, from the actions that change it.
-- The goal as a derived `done(T)`; once it holds, no step acts (`not done(T-1)` in the choice above) and
-  `:- not done(H), horizon(H).`: the plan is as long as it needs to be, not a length guessed apart.
+- The goal as a derived `done(T)`, at the last step the solver chose: `:- time(T), not step(T+1), not done(T).`:
+  the plan is as long as it needs to be, not a length guessed apart.
 - Incremental (the shortest plan, with no bound): the state at 0 in the base part; in `#program step(t).` the choice
   `{ go(t,F) : floor(F) } = 1.`, the constraints and fluents with `t` and `t-1`; in `#program check(t).`,
   `#external query(t).` and `:- query(t), not done(t).`
