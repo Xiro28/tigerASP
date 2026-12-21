@@ -279,7 +279,12 @@ def _definitions(node: Node) -> list[dict]:
               - An empty new_text deletes old_text.""",
               {"old_text": _string("the exact text to replace"), "new_text": _string("the text to put instead")},
               ["old_text", "new_text"]),
-        _tool("read", """The draft, with line numbers.""", {}, []),
+        _tool("read", """The draft, with line numbers.
+              - expanded true: the program as clingo gets it, each template call's rules under the call they come
+              from: to see what a template does with your arguments, when its rules ground too much or reject an
+              answer set. Read it, never copy it into the draft: change the call's arguments, or your own rules.""",
+              {"expanded": {"type": "boolean", "description": "true: the template calls expanded (default false)"}},
+              []),
         _tool("check", """Run the draft on every example, as `tiger check` does, and get the results: pass or fail
               for each, and for a failure what is wrong. write and edit do it after each change: call check after
               add_examples, or to see the results again.
@@ -1102,9 +1107,16 @@ class Workbench:
         self.runs = 0
         return "Edited. " + self.results(record=True)
 
-    def read(self) -> str:
+    def read(self, expanded: bool = False) -> str:
         if not self.draft.strip():
             return "The draft is empty."
+        if expanded is True or str(expanded).lower() == "true":
+            try:
+                view = templates.expanded_view(self.node, self.draft)
+            except ValueError as e:
+                return f"The draft does not expand: {e}"
+            return ("The draft as clingo gets it, its template calls expanded (to read: the calls stay in the draft; "
+                    "a template's rules change through its arguments):\n" + view)
         return "\n".join(f"{i:>4}  {line}" for i, line in enumerate(self.draft.splitlines(), 1))
 
     def check(self) -> str:
@@ -2451,7 +2463,8 @@ def run_program(node: Node, program: str, given: str, show: list[str] | None = N
     if result.status in ("ERROR", "TIMEOUT"):
         error = f"{result.status.lower()}: {result.error}"
         if result.status == "TIMEOUT" and not lint.unbounded_recursion(program):  # else lint says why already
-            error = "\n".join([error, *asp.profile(expanded + "\n" + facts + "\n", RUN_TIMEOUT, program).lines()])
+            error = "\n".join([error, *asp.profile(expanded + "\n" + facts + "\n", RUN_TIMEOUT, program,
+                                                    templates.origins(node, program)).lines()])
         if result.status == "ERROR":
             explained = checks.error_lines(result.error, program, expanded + "\n" + facts)  # clingo ran both
             error = ("error:\n" + "\n".join(f"- {e}" if e.startswith("line ") else e for e in explained)

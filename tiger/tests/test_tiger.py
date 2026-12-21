@@ -475,3 +475,32 @@ def test_an_implied_constraint_that_cuts_the_search_is_not_untested(tmp_path):
     assert re.fullmatch(r"e: \d+ conflicts and choices without it, 1 with it", cuts[next(iter(cuts))])
     assert untested == ["#false :- hole(H); 1 < #count { P: in(P,H) }."]  # implied by the other, and cuts nothing
     assert mutants.untested(n) == untested
+
+
+CLOSURE = """node(1..40).
+link(X,Y) :- node(X), node(Y), X != Y.
+__apply_template__("@dumbo/transitive closure", (relation, link), (closure, reach)).
+"""
+
+
+def test_the_rules_a_template_adds_are_shown_expanded_with_their_call(tmp_path):
+    n = init(tmp_path / "n", "N", [], ["reach/2"])
+    n.write_solution(CLOSURE)
+    where = templates.origins(n)
+    assert where and set(where.values()) == {("@dumbo/transitive closure", 3)}
+    view = templates.expanded_view(n)
+    assert "% @dumbo/transitive closure, applied at line 3:" in view and "reach(" in view
+    found = asp.profile(templates.expand(n), 20, CLOSURE, where)
+    line = found.lines()[0]
+    assert "reach/2" in line and "expanded from @dumbo/transitive closure, applied at line 3: `reach(" in line
+    assert templates.origins(n, "a.\n") == {}
+
+
+def test_the_read_tool_shows_the_draft_expanded(tmp_path):
+    from tiger.tools import Workbench
+    n = init(tmp_path / "n", "N", [], ["reach/2"])
+    bench = Workbench(n)
+    bench.draft = CLOSURE
+    said = bench.read(expanded=True)
+    assert said.startswith("The draft as clingo gets it") and "applied at line 3" in said
+    assert bench.read().startswith("   1  node(1..40).")

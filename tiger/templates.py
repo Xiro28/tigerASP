@@ -331,6 +331,81 @@ def expand(node: Node, code: str | None = None) -> str:
     return asp.closed(head + "\n".join(str(r) for r in expansion.program) + "\n")
 
 
+def _call_spans(code: str) -> list[tuple[int, int, int, str]]:
+    """The template calls of code: (start, end, line, template), end just after the call's period; none in a
+    comment."""
+    found = []
+    for m in CALLED.finditer(code):
+        start = m.start()
+        line_start = code.rfind("\n", 0, start) + 1
+        if "%" in code[line_start:start]:
+            continue
+        depth, i, quoted = 0, code.index("(", start), False
+        while i < len(code):
+            c = code[i]
+            if c == '"':
+                quoted = not quoted
+            elif not quoted and c == "(":
+                depth += 1
+            elif not quoted and c == ")":
+                depth -= 1
+                if depth == 0:
+                    break
+            i += 1
+        end = code.find(".", i)
+        if end < 0:
+            continue
+        found.append((start, end + 1, code.count("\n", 0, start) + 1, m.group(1)))
+    return found
+
+
+def origins(node: Node, code: str | None = None) -> dict[int, tuple[str, int]]:
+    """The lines of expand(node, code) that a template call adds: line -> (the template, the line of its call in
+    code). Found by expanding code with its first calls only (later ones blanked, so each call keeps its number and
+    its own predicates their names): the lines the k-th call adds are those that appear with it. {} when code
+    applies no template, or does not expand."""
+    code = node.solution if code is None else code
+    calls_ = _call_spans(code or "")
+    if not calls_:
+        return {}
+    try:
+        stages = []
+        for k in range(len(calls_) + 1):
+            staged = code
+            for start, end, _, _ in reversed(calls_[k:]):
+                staged = staged[:start] + "".join(c if c == "\n" else " " for c in staged[start:end]) + staged[end:]
+            stages.append({" ".join(line.split()) for line in expand(node, staged).splitlines()})
+        full = expand(node, code).splitlines()
+    except ValueError:
+        return {}
+    found = {}
+    for number, line in enumerate(full, 1):
+        text = " ".join(line.split())
+        if not text or text.startswith("#program") or text.startswith("%") or text in stages[0]:
+            continue
+        k = next((k for k in range(1, len(stages)) if text in stages[k]), None)
+        if k is not None:
+            found[number] = (calls_[k - 1][3], calls_[k - 1][2])
+    return found
+
+
+def expanded_view(node: Node, code: str | None = None) -> str:
+    """The program as clingo gets it, its templates expanded, each call's rules under a comment that names it."""
+    code = node.solution if code is None else code
+    full, where, last = expand(node, code).splitlines(), origins(node, code), None
+    shown = []
+    for number, line in enumerate(full, 1):
+        origin = where.get(number)
+        if origin and origin != last:
+            shown.append(f"% {origin[0]}, applied at line {origin[1]}:")
+        elif not origin and last and line.strip() and not line.startswith("#program"):
+            shown.append("% your rules:")
+        if line.strip() and not line.startswith("#program"):
+            last = origin
+        shown.append(line)
+    return "\n".join(shown)
+
+
 def option_conflicts(node: Node, code: str) -> tuple[str, ...]:
     """The clingo options that the program and the templates it applies suggest with equally good values (left to
     clingo's default), as dumbo-asp resolves `__clingo_option__`."""

@@ -45,7 +45,7 @@ from clingo import ast
 
 from tiger import asp
 from tiger.node import Example, Node
-from tiger.templates import CALLED, expand
+from tiger.templates import CALLED, expand, origins
 
 PROGRESS = contextvars.ContextVar("progress", default=None)  # check_all's progress when its caller gives none: a
 # session's display, so that what runs after a tool call is shown (set by the session, for its own tool calls)
@@ -812,9 +812,10 @@ def _check_all(node: Node, examples: list[Example], program: str, code: str, tim
         given = next(e for e in examples if e.name == slow.example)
         tell("profile", slow.example)
         seconds = min(asp.PROFILE_SECONDS, timeout or spec_of(given).timeout or asp.PROFILE_SECONDS)
-        slow.details += asp.profile(program + "\n" + given.input.read_text() + "\n", seconds, code).lines()
+        slow.details += asp.profile(program + "\n" + given.input.read_text() + "\n", seconds, code,
+                                    origins(node, code)).lines()
     elif not holdout and not endless:
-        _warn_slow(examples, outcomes, program, timeout, tell, code)
+        _warn_slow(examples, outcomes, program, timeout, tell, code, lambda: origins(node, code))
     if not holdout and not endless:  # the test blocks written in the solution, dumbo-asp's: checks too
         from tiger import testblocks
         outcomes += testblocks.run_written(node, code, timeout)
@@ -828,7 +829,7 @@ SLOW = "slow:"  # the start of the warning, a detail of the passing example
 
 
 def _warn_slow(examples: list[Example], outcomes: list[Outcome], program: str, timeout: float | None, tell,
-               code: str = "") -> None:
+               code: str = "", where=lambda: {}) -> None:
     """A passing example near its time limit: the instances a program is scored on can be larger, and time out
     there. The slowest such example gets a warning: its grounding profile when some predicate has far more ground
     rules than atoms, else the time alone (the search)."""
@@ -841,7 +842,7 @@ def _warn_slow(examples: list[Example], outcomes: list[Outcome], program: str, t
     if slowest.seconds < SLOW_SHARE * limit:
         return
     tell("profile", slowest.example)
-    found = asp.profile(program + "\n" + given.input.read_text() + "\n", min(asp.PROFILE_SECONDS, limit), code)
+    found = asp.profile(program + "\n" + given.input.read_text() + "\n", min(asp.PROFILE_SECONDS, limit), code, where())
     took = f"{SLOW} it passes, but its check took {slowest.seconds:.0f}s against a limit of {limit:g}s per clingo call"
     if heavy := found.heavy(BLOWUP, BLOWUP_RULES):
         slowest.details.append(

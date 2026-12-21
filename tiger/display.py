@@ -127,6 +127,7 @@ def call_line(name: str, arguments: dict) -> str:
             f"+ {lines('rules')}" if a.get("rules") else "",
             "rules alone" if str(a.get("draft", "")).lower() == "false" else "") if x),
         "template": lambda: str(a.get("name", "")),
+        "read": lambda: "expanded" if str(a.get("expanded", "")).lower() == "true" else "",
         "find_templates": lambda: f"\"{a.get('query', '')}\"",
         "skill": lambda: str(a.get("name", "")),
         "todo": lambda: f"{len(a['items'])} items" if isinstance(a.get("items"), list) else "",

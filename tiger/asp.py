@@ -532,17 +532,34 @@ class Profile:
     atoms: list = field(default_factory=list)  # (predicate, ground atoms), most first
     error: str = ""
     code: str = ""  # the program as the model wrote it: the rules behind each predicate, with their lines
+    program: str = ""  # the program profiled (expanded), and the lines of it that template calls add: line ->
+    origins: dict = field(default_factory=dict)  # (the template, the line of its call in code)
+
+    def _expanded(self, key: str, most: int) -> tuple[str, int]:
+        """The rules behind a key that template calls add, as they are expanded, up to most: `expanded from @x,
+        applied at line n: `rule`; `rule``; and how many there are."""
+        if not self.origins or most <= 0:
+            return "", 0
+        found = [(self.origins[line], text) for line, text in rule_lines(self.program, key) if line in self.origins]
+        by: dict = {}
+        for origin, text in found[:most]:
+            by.setdefault(origin, []).append(f"`{text if len(text) <= 100 else text[:97] + '...'}`")
+        return "; ".join(f"expanded from {name}, applied at line {line}: " + "; ".join(texts)
+                         for (name, line), texts in by.items()), len(found)
 
     def _described(self, key: str, n: int) -> str:
         atoms = dict(self.atoms)
         what = (f"constraints on {key[3:]} {_count(n)}" if key.startswith(":- ") else
                 f"{key} {_count(n)} rules" + (f" for {_count(atoms[key])} atoms" if key in atoms else ""))
         if key.removeprefix(":- ").startswith("__"):
-            return what + f" ({_applied(self.code, key)})"
+            expanded, many = self._expanded(key, LINES_SHOWN)
+            return what + f" ({_applied(self.code, key)}" + (f"; {expanded}" if expanded else "") + (
+                "; ...)" if many > LINES_SHOWN else ")")
         found = rule_lines(self.code, key) if self.code else []
-        shown = "; ".join(f"line {line}: `{text if len(text) <= 100 else text[:97] + '...'}`"
-                          for line, text in found[:LINES_SHOWN])
-        return what + (f" ({shown}{'; ...' if len(found) > LINES_SHOWN else ''})" if shown else "")
+        expanded, many = self._expanded(key, LINES_SHOWN - len(found))
+        shown = "; ".join([f"line {line}: `{text if len(text) <= 100 else text[:97] + '...'}`"
+                           for line, text in found[:LINES_SHOWN]] + ([expanded] if expanded else []))
+        return what + (f" ({shown}{'; ...' if len(found) + many > LINES_SHOWN else ''})" if shown else "")
 
     def heavy(self, ratio: float, least: int) -> str:
         """The head predicates with at least least ground rules, and ratio times more rules than atoms, as text
@@ -571,12 +588,14 @@ class Profile:
                 f"bound its domains; the skill grounding"]
 
 
-def profile(program: str, seconds: float = PROFILE_SECONDS, code: str = "") -> Profile:
+def profile(program: str, seconds: float = PROFILE_SECONDS, code: str = "", origins: dict | None = None) -> Profile:
     """Where the grounding of program goes: its ground rules per head predicate, within seconds; when it does not
     end, the totals so far, and what grows by TEXT_SECONDS of clingo --text. code: the program as the model wrote it
-    (before its templates are expanded), for the lines of the rules behind each predicate."""
+    (before its templates are expanded), for the lines of the rules behind each predicate; origins: the lines of
+    program that template calls add (templates.origins), for the rules a template adds, as they are expanded."""
     found = _profile(program, seconds)
-    found.code = code
+    found.code, found.origins = code, origins or {}
+    found.program = program if origins else ""
     if not found.ended and not found.error:
         found.by_head = _text_counts(program, TEXT_SECONDS)[0]
     return found

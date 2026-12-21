@@ -58,7 +58,7 @@ def test_a_best_attempt_that_fails_only_by_timeouts_is_told(tmp_path):
 def test_a_slow_grounding_with_no_blowup_says_so(tmp_path, monkeypatch):
     node = problem(tmp_path)
     monkeypatch.setattr(checks, "SLOW_SHARE", 0.0)
-    monkeypatch.setattr(checks.asp, "profile", lambda program, seconds, code="": checks.asp.Profile(
+    monkeypatch.setattr(checks.asp, "profile", lambda program, seconds, code="", origins=None: checks.asp.Profile(
         True, 1e9, 10, 0, [("reach/1", 10)], [("reach/1", 10)], code=code))
     [warning] = [d for o in checks.check_all(node, code=RIGHT) for d in o.details if d.startswith(checks.SLOW)]
     assert "the grounding is slow; the most: reach/1 10 rules for 10 atoms (line" in warning
