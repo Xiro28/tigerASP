@@ -831,11 +831,18 @@ def agent(path: Path, hint: str, model: str | None, turns: int | None, resume: b
     status(path, run=True)
 
 
-CHAT_HELP = """/check   the examples on the solution        /draft   the draft and its results
-/todo    the model's to-do list                /memory  the memory of the tree
-/decompose [TEXT]  ask the model to split the node into subproblems (TEXT: how)
-/compact summarize the conversation            /exit    leave (Ctrl-D); `tiger chat --resume` goes on
-Ctrl-C stops the model's turn; an empty line tells it to go on."""
+CHAT_COMMANDS = (  # /help: one line per command
+    ("/check", "the examples on the solution"),
+    ("/draft", "the draft and its results"),
+    ("/todo", "the model's to-do list"),
+    ("/memory", "the memory of the tree"),
+    ("/decompose [TEXT]", "ask the model to split the node into subproblems (TEXT: how)"),
+    ("/compact", "summarize the conversation"),
+    ("/exit", "leave (also Ctrl-D); `tiger chat --resume` goes on later"),
+    ("Ctrl-C", "stop the model's turn"),
+    ("an empty line", "tell the model to go on"),
+)
+CHAT_HELP = "\n".join(f"{keys:<19}{what}" for keys, what in CHAT_COMMANDS)
 CHAT_DECOMPOSE = ("Decompose this node: split it into subproblems with the decompose tool (names, texts and "
                   "interfaces; examples and code are optional), each solved in a session of its own, then write this "
                   "node's program applying them. Do not write one program for the whole node.")
