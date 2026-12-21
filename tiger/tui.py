@@ -16,6 +16,7 @@ its scrollback keeps the record. Ctrl-C stops the session (KeyboardInterrupt in 
 import ctypes
 import io
 import queue
+import random
 import difflib
 import re
 import threading
@@ -38,6 +39,14 @@ from tiger.display import (AGENT_TOOLS, Display, Rich, _split_reminders, call_li
                            fork as rich_fork)
 
 SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"  # a folded session running (at rest: ▸)
+# what the line of the reasoning says while the model reasons (a turn keeps its verb): nothing else is playful
+REASONING_VERBS = ("pondering", "mulling", "noodling", "untangling", "zigzagging", "musing", "puzzling",
+                   "weighing", "chewing on it", "turning it over", "percolating", "brewing", "sifting", "piecing",
+                   "tinkering", "deliberating", "ruminating", "sketching", "connecting dots", "wrangling",
+                   "unknotting", "simmering", "scheming", "figuring", "reckoning", "cogitating", "contemplating",
+                   "hatching", "juggling", "circling")
+STILL_AFTER = 60.0  # seconds of reasoning after which the verb says still
+
 SPINNERS = {  # each kind of work moves its own way, and at rest is the same kind of symbol, still
     "waiting": "◜◝◞◟",  # the server reads the prompt (then the thinking takes the block)
     "thinking": "·✢✳✶✻✽✻✶✳✢",  # at rest: ✻ thought for…
@@ -1438,9 +1447,16 @@ class TextualDisplay(Display):
         return " · ".join(x for x in (turn, doing) if x)
 
     def streaming_title(self) -> Text:
-        doing = "thinking" if self.kind == "thinking" else "writing"
+        doing = self.reasoning_verb() if self.kind == "thinking" else "writing"
         return Text.assemble(("✻ ", "cyan"), (f"{doing}… ", "italic"),
                              (f"({self.seconds:.0f}s · ↓ {_tokens(self.tokens)} tokens)", "dim"))
+
+    def reasoning_verb(self) -> str:
+        """The line of the reasoning only: a verb picked once per turn (the bar, the panels and the thought once done
+        say thinking), and still ... past a minute."""
+        if not getattr(self, "verb", None):
+            self.verb = random.choice(REASONING_VERBS)
+        return ("still " if self.seconds >= STILL_AFTER else "") + self.verb
 
     def show_running(self, spin: str) -> None:
         """The line of the call running, animated (on the screen's timer): a spinner for its bullet, its time, and
@@ -1508,7 +1524,7 @@ class TextualDisplay(Display):
             record.first_token = self.first_token if self.first_token is not None else None
             record.seconds = self.seconds
             record.answered = time.monotonic()
-        block, self.streaming = self.streaming, None
+        block, self.streaming, self.verb = self.streaming, None, None
         if thought:
             title = Text("✻ ", style="dim") + Text(f"thought for {self.seconds:.0f}s, {self.tokens} tokens",
                                                      style="italic dim") + Text(

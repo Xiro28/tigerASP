@@ -10,7 +10,7 @@ from types import SimpleNamespace
 from rich.console import Console
 
 from tiger import display as displays
-from tiger.tui import Item, Session, TigerApp, diff_lines
+from tiger.tui import REASONING_VERBS, Item, Session, TextualDisplay, TigerApp, diff_lines
 
 def bottom(app) -> str:
     """What the bar at the bottom shows, and the blocks of the answers coming (the wait, the thinking)."""
@@ -318,7 +318,8 @@ def test_the_thinking_streams_in_its_block_and_folds_at_the_answer():
         return live, done
 
     live, done = asyncio.run(look())
-    assert len(live) == 1 and "thinking…" in live[0][0] and "then the walls" in live[0][0]  # its last lines
+    verb = next(v for v in REASONING_VERBS if f"{v}…" in live[0][0])  # the reasoning's line: a verb of the turn
+    assert len(live) == 1 and verb and "then the walls" in live[0][0]  # its last lines
     assert len(done) == 1 and "thought for 3s" in done[0][0] and "the walls" not in done[0][0] and done[0][1]
 
 
@@ -846,3 +847,14 @@ def test_a_starting_block_moves_until_the_first_session():
 
     before, after = asyncio.run(look())
     assert before.startswith(tuple("◜◝◞◟")) and "starting: the tree checked" in before and after is None
+
+
+def test_the_reasoning_line_keeps_its_verb_for_the_turn_and_says_still_past_a_minute():
+    display = TextualDisplay.__new__(TextualDisplay)
+    display.kind, display.seconds, display.verb, display.tokens = "thinking", 5.0, None, 9
+    first = display.reasoning_verb()
+    assert first in REASONING_VERBS and display.reasoning_verb() == first
+    display.seconds = 75.0
+    assert display.reasoning_verb() == f"still {first}"
+    display.kind = "text"
+    assert "writing…" in display.streaming_title().plain  # what is written stays literal
