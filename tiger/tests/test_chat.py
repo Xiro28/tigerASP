@@ -93,3 +93,13 @@ def test_decompose_in_the_chat_asks_the_model_to_split(tmp_path, monkeypatch):
     out = run("chat", node.path, input="/help\n/decompose by rows and columns\n/exit\n")
     assert "/decompose [TEXT]" in out
     assert model.questions[0].endswith(cli.CHAT_DECOMPOSE + " by rows and columns")
+
+
+def test_split_in_the_chat_asks_the_model_to_split_the_program_as_it_is(tmp_path, monkeypatch):
+    node = guess(tmp_path)
+    model = Tools("Splitting the program.")
+    monkeypatch.setattr(cli, "session_for", lambda model_, shown, turns=None, resume=None, decompose="", auto=False: Session(model, shown, 5))
+    out = run("chat", node.path, input="/help\n/split the counts apart\n/exit\n")
+    assert "/split [TEXT]" in out
+    assert model.questions[0].endswith(cli.CHAT_SPLIT + " the counts apart") and "split_program true" in cli.CHAT_SPLIT
+    assert cli.chat_command(node.path, "/split")[0] == "send" and cli.chat_sends("/splitting") is None

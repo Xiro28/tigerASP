@@ -837,6 +837,7 @@ CHAT_COMMANDS = (  # /help: one line per command
     ("/todo", "the model's to-do list"),
     ("/memory", "the memory of the tree"),
     ("/decompose [TEXT]", "ask the model to split the node into subproblems (TEXT: how)"),
+    ("/split [TEXT]", "ask the model to split the current program as it is, to find the part that is wrong"),
     ("/compact", "summarize the conversation"),
     ("/exit", "leave (also Ctrl-D); `tiger chat --resume` goes on later"),
     ("Ctrl-C", "stop the model's turn"),
@@ -846,6 +847,16 @@ CHAT_HELP = "\n".join(f"{keys:<19}{what}" for keys, what in CHAT_COMMANDS)
 CHAT_DECOMPOSE = ("Decompose this node: split it into subproblems with the decompose tool (names, texts and "
                   "interfaces; examples and code are optional), each solved in a session of its own, then write this "
                   "node's program applying them. Do not write one program for the whole node.")
+CHAT_SPLIT = ("Split the current program as it is: call decompose with split_program true (each part's code is its "
+              "rules as they are, and this node's code applies them; the split must behave as the program on the "
+              "examples). Then the part that fails its own examples is the wrong one.")
+CHAT_SENDS = {"/decompose": CHAT_DECOMPOSE, "/split": CHAT_SPLIT}  # commands that are a message to the model
+
+
+def chat_sends(command: str) -> str | None:
+    """The message to the model that a /command sends (its words after it added), None when it sends none."""
+    name, _, rest = command.strip().partition(" ")
+    return " ".join([CHAT_SENDS[name], rest.strip()]).strip() if name in CHAT_SENDS else None
 
 
 def tui_run(work, verbose: bool, about: str, commands):
@@ -857,8 +868,8 @@ def chat_command(path: Path, said: str) -> tuple[str, str]:
     """A /command of the chat on the screen: ("show", what it prints), ("send", the message to the model) or
     ("unknown", why not). Run in a thread of its own: /check runs the examples."""
     command = said.strip()
-    if command.split(" ", 1)[0] == "/decompose":
-        return "send", " ".join([CHAT_DECOMPOSE, command.removeprefix("/decompose").strip()]).strip()
+    if (message := chat_sends(command)) is not None:
+        return "send", message
     if command == "/help":
         return "show", CHAT_HELP
     shown = {"/check": lambda: check(path, recursive=False, timeout=None, mutations=False),
@@ -930,8 +941,8 @@ def chat(path: PathArg = Path("."), model: ModelOpt = None, turns: TurnsOpt = No
                             shown()
                         except typer.Exit:  # it found nothing to show, or a failure: said already
                             pass
-                    elif command.split(" ", 1)[0] == "/decompose":
-                        return " ".join([CHAT_DECOMPOSE, command.removeprefix("/decompose").strip()]).strip()
+                    elif (message := chat_sends(command)) is not None:
+                        return message
                     elif command.startswith("/") and command != "/compact":
                         console.print(f"[yellow]unknown command {command}[/yellow] (/help)")
                     else:

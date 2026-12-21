@@ -494,7 +494,7 @@ class Session:
         self.display.session(node, level, name, ("chat " if listen else "") + resumed)
         if resumed:  # what it said and did so far, before it goes on
             self.display.history(conversation.messages)
-        self.display.preparing("preparing the session: the draft checked on the examples" if task != "examples"
+        self.display.preparing("preparing the session: checking the draft on the examples" if task != "examples"
                                else "preparing the session")
 
         async def child_session(child: Node, note: str, alone: bool = True) -> str:

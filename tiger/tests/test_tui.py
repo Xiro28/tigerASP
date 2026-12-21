@@ -572,6 +572,32 @@ def test_the_chat_on_the_screen_reads_the_box_and_shows_commands():
     assert heard == ["hello"] and "hello" in text and "3 of 3 pass" in text and outcome == "report"
 
 
+def test_a_chat_prepared_says_it_is_ready_not_preparing():
+    def work(display):
+        display.session(ROOT, 0, "c.yaml", "chat ")
+        display.preparing("preparing the session: checking the draft on the examples")
+        while display.app.listen() is not None:
+            pass
+        display.end(SimpleNamespace(ended="stopped", turns=0, reason=""))
+        return "report"
+
+    async def look():
+        app = TigerApp(work, commands=lambda said: ("show", ""))
+        async with app.run_test() as pilot:
+            for _ in range(50):
+                if app.listening:
+                    break
+                await pilot.pause(0.05)
+            await pilot.pause(0.5)  # the screen's timer: the block redrawn
+            shown = " ".join(i.plain() for i in app.query(".streaming").results(Item))
+            await pilot.press(*"/exit", "enter")
+            await pilot.pause(0.3)
+        return shown
+
+    shown = asyncio.run(look())
+    assert "ready" in shown and "waits for your message" in shown and "preparing" not in shown
+
+
 def _waiting_chat(heard):
     """A chat whose turns wait for ever (as on a server reading the prompt), and stop as the session does."""
     import asyncio as aio

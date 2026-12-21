@@ -1524,6 +1524,11 @@ class TextualDisplay(Display):
         block = self.streaming
         if block is None:
             return
+        if not self.kind and self.parent is None and self.app.listening:  # a chat, prepared: it waits for the user
+            block.short = None  # the examples checked: no line under it
+            block.set(Text.assemble(("✓ ", "green"), ("ready", "bold"),
+                                    (" · the draft is checked; the model waits for your message below", "dim")))
+            return
         if not self.kind:
             what = self.wait_line() if self.waiting else Text.assemble(
                 (f"{self.status} ", "bold"), (f"({time.monotonic() - self.since:.0f}s)", "dim"))
