@@ -666,18 +666,30 @@ class Agent:
 
     def check_block(self, where: str, id: str, rules: list) -> dict:
         """The blocks up to id, with these rules, on the instances (core/blocks.py): the output forced on the output
-        predicates they define."""
+        predicates they define. When they fail, judged only where the blocks before id pass (coded.excused)."""
         found = self.blocks() | {id: rules}
         upto = []
         for block in self.layout(found):
             upto.append(block)
             if block[0] == id:
                 break
-        defined = set().union(*(coded.defined(r) for _, _, r in upto))
-        outputs = {f"{p.name}/{len(p.arguments)}" for p in self.spec().predicates if p.role == "output"} & defined
+        output = {f"{p.name}/{len(p.arguments)}" for p in self.spec().predicates if p.role == "output"}
         instances = self.folder.instances()
-        with self.llm.tagged(where=where, state="BLOCK"), self.llm.timed("run"):
-            return coded.check(coded.program_asp(upto), instances, {n: self.folder.expected(n) for n in instances}, outputs)
+        expected = {n: self.folder.expected(n) for n in instances}
+
+        def checked(blocks: list) -> dict:
+            outputs = output & set().union(set(), *(coded.defined(r) for _, _, r in blocks))
+            with self.llm.tagged(where=where, state="BLOCK"), self.llm.timed("run"):
+                return coded.check(coded.program_asp(blocks), instances, expected, outputs)
+
+        result = checked(upto)
+        if result["ok"] or len(upto) < 2 or not result["instances"]:
+            return result
+        result = coded.excused(result, checked(upto[:-1]))  # judged only where the blocks before it pass
+        if result["excused"]:
+            self.folder.event("block", f"{where}: the blocks before {id} already fail on {', '.join(result['excused'])}: "
+                                       f"{id} is not judged there", requirement=id)
+        return result
 
     def record(self, id: str, rules: list, answer, issues: list[str], checked: dict | None) -> None:
         """An answer of a block and how it was checked, in blocks/<id>.json."""

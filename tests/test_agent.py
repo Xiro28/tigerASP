@@ -924,3 +924,29 @@ def test_the_clingo_tool_writes_its_fields_in_the_order_they_run():
     clingo = schema_of([loop.Clingo])["anyOf"][0]
     assert list(clingo["properties"]) == clingo["required"] == ["tool", "next_step", "path", "code", "instance"]  # code after the file
 
+
+
+def test_a_solving_over_the_time_is_not_judged_a_grounding_over_it_is(monkeypatch):
+    right = coded.program_asp([("R1", "reach", [coded.Rule(**r) for r in R1_RIGHT])])
+    slow = {"status": "UNKNOWN", "error": "", "messages": [], "times": {"ground": 0.1, "solve": 30.0}, "rules": 9}
+    monkeypatch.setattr(coded, "run_limited", lambda *args, **kwargs: slow)
+    found = coded.check(right, {"i1": FACTS}, {"i1": EXPECTED}, {"reach/1"})
+    assert found["ok"] and not found["instances"]["i1"]["judged"] and "not judged here" in found["instances"]["i1"]["problem"]
+    monkeypatch.setattr(coded, "run_limited", lambda *args, **kwargs: slow | {"messages": ["grounding over 30 s"]})
+    assert not coded.check(right, {"i1": FACTS}, {"i1": EXPECTED}, {"reach/1"})["ok"]
+
+
+def test_a_block_is_not_judged_where_the_blocks_before_it_already_fail(folder):
+    (folder.path / "instances" / "i2.lp").write_text("start(a).")
+    (folder.path / "instances" / "i2.expected").write_text("reach(a)")
+    agent = Agent(folder, FakeLLM())
+    agent.save_spec("direct", specs.Spec.model_validate(SPEC))
+    broken = [coded.Rule.model_validate(r) for r in R1_RIGHT] + [coded.Rule(type="constraint", body=["edge(X,Y)"])]  # no answer with an edge
+    agent.save_blocks({"R1": broken})
+    show = [coded.Rule.model_validate(r) for r in SHOW]
+    found = agent.check_block("direct", "R2", show)
+    assert found["ok"] and found["excused"] == ["i1"] and not found["instances"]["i1"]["judged"]
+    assert "already fail here: not judged" in found["instances"]["i1"]["problem"] and found["instances"]["i2"]["status"] == "SAT"
+    assert any("the blocks before R2 already fail on i1" in e["text"] for e in events(folder, "block"))
+    first = agent.check_block("direct", "R1", broken)  # the first block: nothing before it to excuse it
+    assert not first["ok"] and "excused" not in first

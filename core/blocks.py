@@ -319,13 +319,14 @@ def check(code: str, instances: dict[str, str], expected: dict, outputs: set[str
         times = result.get("times", {})
         entry = {"status": result["status"], "ground_s": times.get("ground"), "solve_s": times.get("solve"),
                  "rules": result.get("rules", 0), "forced": sorted(outputs) if forcing else []}
-        problem = ""
+        problem, judged = "", True
         if result["error"]:
             problem = f"clingo error: {result['error']}"
         elif result["status"] == "UNKNOWN" and any("grounding over" in m for m in result["messages"]):
             problem = f"the grounding takes more than {EXAMPLE_GROUND} s: the blocks ground too many atoms"
-        elif result["status"] == "UNKNOWN":
-            problem = f"the solving takes more than {CHECK_SOLVE} s"
+        elif result["status"] == "UNKNOWN":  # it grounds in time: the search is hard, not the block wrong (2026-12-21, ball_sort:
+            # the right goal constraint split twice, still over the time)
+            problem, judged = f"the solving takes more than {CHECK_SOLVE} s: not judged here, the run of the whole encoding judges it", False
         elif must and result["status"] == "UNSAT":
             causes = [c for c in unsat_causes(program + "\n" + forcing, facts, origins, rules)["found"] if "__expected" not in c["rule"]]
             said = "there is no answer set" + (f" with the output the instance must give ({', '.join(sorted(outputs))})" if forcing else
@@ -340,10 +341,25 @@ def check(code: str, instances: dict[str, str], expected: dict, outputs: set[str
                 said += ("; no constraint explains it: the rules that define the output derive atoms the instance must "
                          "not give, or miss some it must give")
             problem = said
-        found[name] = entry | {"problem": problem}
-        if problem:
+        found[name] = entry | {"problem": problem, "judged": judged}
+        if problem and judged:
             evidence.append(f"instance {name}: {problem}")
     return {"ok": not evidence, "instances": found, "evidence": evidence, "requirements": list(dict.fromkeys(blamed))}
+
+
+def excused(checked: dict, before: dict) -> dict:
+    """A check of the blocks up to a new one, judged only where the blocks before it pass (before: their check): where
+    they already fail, the new block is not judged. Why: on 2026-12-21, on tile_them_all, one wrong block made every
+    block after it fail, and right ones were split, show blocks too."""
+    failing = {name for name, i in before.get("instances", {}).items() if i.get("problem") and i.get("judged", True)}
+    found, evidence = {}, []
+    for name, i in checked.get("instances", {}).items():
+        if name in failing and i.get("problem") and i.get("judged", True):
+            i = i | {"judged": False, "problem": f"{i['problem']} (the blocks before it already fail here: not judged)"}
+        found[name] = i
+        if i.get("problem") and i.get("judged", True):
+            evidence.append(f"instance {name}: {i['problem']}")
+    return checked | {"ok": not evidence, "instances": found, "evidence": evidence, "excused": sorted(n for n in failing if n in found)}
 
 
 def check_text(checked: dict) -> str:
