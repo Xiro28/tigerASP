@@ -1,5 +1,7 @@
 ---
 description: "Grids: cells, neighbours, rows, columns and diagonals as lines, cells in order along a line, points between cells."
+kind: "A puzzle or layout on a rectangular grid of cells: fill the cells, place things in cells, or draw regions and lines, with rules on rows, columns, neighbouring cells and areas."
+topics: [grids, Latin squares]
 ---
 # Grids
 

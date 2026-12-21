@@ -37,6 +37,7 @@ failures, a subproblem that cannot give what the node needs (blame).
 """
 
 import asyncio
+import functools
 import inspect
 import os
 import re
@@ -564,10 +565,19 @@ class Workbench:
     step_seen: str = ""  # what the open step derived after the last change (a change that leaves it: a stall)
     step_calls: set = field(default_factory=set)  # the templates the draft applied when the open step began
     only: tuple[str, ...] | None = None  # the tools of the session, when not all (EXAMPLE_TOOLS)
+    kind_refused: bool = False  # plan refused once for naming no template in a problem of a known kind
 
     def __post_init__(self):
         if self.draft is None:
             self.draft = saved_draft(self.node).strip() and saved_draft(self.node) or self.node.solution or ""
+
+    @functools.cached_property
+    def kind(self):
+        """The skill of the kind of problem the node is (skills.kind_of its text), or None."""
+        try:
+            return skills.kind_of(self.node.description)
+        except Exception:  # noqa: BLE001 - no kind: the plan goes as without one
+            return None
 
     @property
     def unsubmitted(self) -> bool:
@@ -722,6 +732,8 @@ class Workbench:
         twice = [_said(t) for t in (twice if isinstance(twice, list) else [twice] if twice else []) if _said(t)]
         if split and not self.can_split:
             return "Not planned: this node cannot be split (too deep, or decomposition is off): plan with split false."
+        if not split and (refused := self._kind_first(given)):
+            return refused
 
         self.planned, self.split_planned = True, split
         state.update(self.node, lambda s: setattr(s, "twice", twice))  # a stalled round asks to split it (_flat)
@@ -748,6 +760,28 @@ class Workbench:
         return ("Planned: one program for this node" + (", its parts in the to-do list" if len(items) > 1 else "")
                 + "." + once + self._templates_for(given) + " Write the draft now.")
 
+    def _kind_first(self, parts: list[dict]) -> str:
+        """A plan that names no template, for a problem of a kind with templates of its own: refused once, with
+        them (and the kind's skill, when the session has not had it). '' when the plan goes on."""
+        kind = self.kind
+        if kind is None or not kind.topics or self.kind_refused or any(_step(p)["template"] for p in parts):
+            return ""
+        found = context.topic_templates(self.node, kind.topics)
+        if not found:
+            return ""
+        self.kind_refused = True
+        text = (f"Not planned yet: no part names a template, and this problem looks like one of the kind {kind.name} "
+                f"({kind.description.rstrip('.')}). Its templates (dumbo-asp, {', '.join(kind.topics)}): tested pieces that do "
+                f"parts of such problems, with the data mapped to their predicates:\n"
+                + "\n".join(context._line(n, s) for n, s in found)
+                + "\nFor each part, see whether one does it (`template` NAME shows its interface and an example "
+                  "call), and plan again naming it in the part's template. To keep the plan as it is, call plan "
+                  "again with the same parts and say why in reason.")
+        if kind.name not in self.skills_given:
+            self.skills_given.add(kind.name)
+            text += f"\n\nThe skill {kind.name}:\n{skills.text(kind.name)}"
+        return text
+
     # ------------------------------------------------------------ a plan, step by step
     def _step_todo(self) -> None:
         """The to-do list: the steps, those before the open one done, the open one in progress."""
@@ -770,7 +804,18 @@ class Workbench:
                 lines.append(f"It applies {name}:\n{context.cut(doc, 2000)}")
         else:
             query = f"{st['name']}: {st['does']}"
-            if found := context.matching(self.node, query, PLAN_FOUND, context.SIMILAR_PLAN):
+            kind = self.kind
+            if kind is not None and kind.topics and (found := context.matching(self.node, query, PLAN_FOUND + 1,
+                                                                               topics=kind.topics)):
+                lines.append(f"No template planned; of the templates for problems of this kind ({kind.name}), the "
+                             f"closest to the step (`template` NAME shows the interface; apply one that does it, "
+                             f"with the data mapped to its predicates): "
+                             + "; ".join(f"{t} ({' '.join(summary.split())[:90]})" for t, summary in found) + ".")
+                if found := [f for f in context.matching(self.node, query, PLAN_FOUND, context.SIMILAR_PLAN)
+                             if f[0] not in {t for t, _ in found}]:
+                    lines.append("Other templates that may do it: "
+                                 + "; ".join(f"{t} ({' '.join(summary.split())[:90]})" for t, summary in found) + ".")
+            elif found := context.matching(self.node, query, PLAN_FOUND, context.SIMILAR_PLAN):
                 lines.append("No template planned; these may do it (tested: `template` NAME shows the interface): "
                              + "; ".join(f"{t} ({' '.join(summary.split())[:90]})" for t, summary in found) + ".")
             elif found := context.matching(self.node, query, PLAN_FOUND):

@@ -98,3 +98,42 @@ def test_a_draft_with_its_own_template_is_not_pushed_to_split(tmp_path):
     assert bench._twice_unsplit()
     bench.write('__template__("t").\n  ok(X) :- node(X).\n__end__.\n__apply_template__("t").\n' + GOOD)
     assert not bench._twice_unsplit()
+
+
+def test_a_problem_of_a_known_kind_is_matched_clearly_or_not_at_all(monkeypatch):
+    from tiger import semantic, skills
+    kinds = [s for s in skills.available().values() if s.kind]
+    assert {"planning"} <= {s.name for s in kinds} and all(s.topics for s in kinds)
+    first = kinds.index(next(s for s in kinds if s.name == "planning"))
+    scores = [0.5] * len(kinds)
+    monkeypatch.setattr(semantic, "rank", lambda q, texts, **kw: scores)
+    scores[first] = 0.62
+    assert skills.kind_of("a text").name == "planning"
+    scores[(first + 1) % len(kinds)] = 0.6  # another kind as close: neither
+    assert skills.kind_of("a text") is None
+    monkeypatch.setattr(semantic, "rank", lambda q, texts, **kw: None)  # no semantic search: no kind
+    assert skills.kind_of("a text") is None
+
+
+def test_a_plan_naming_no_template_for_a_problem_of_a_known_kind_is_refused_once(tmp_path, monkeypatch):
+    from tiger import skills
+    monkeypatch.setattr(skills, "kind_of", lambda text: skills.available()["planning"])
+    bench = Workbench(guess(tmp_path), plan_first=True)
+    parts = [{"name": "moves", "does": "one move per step", "template": "none"}]
+    said = bench.plan(parts=parts, twice=[])
+    assert said.startswith("Not planned yet") and "@dumbo/inertia" in said and "The skill planning" in said
+    assert "planning" in bench.skills_given and not bench.planned
+    assert bench.plan(parts=parts, twice=[], reason="mine").startswith("Planned: one program")  # kept: once only
+
+
+def test_a_plan_naming_a_template_goes_on_and_steps_see_their_kinds_templates_first(tmp_path, monkeypatch):
+    from tiger import skills
+    from tiger.tools import _step
+    monkeypatch.setattr(skills, "kind_of", lambda text: skills.available()["planning"])
+    bench = Workbench(guess(tmp_path), plan_first=True)
+    assert bench.plan(parts=[{"name": "moves", "does": "one move per step", "template": "@dumbo/one action per step"},
+                             {"name": "goal", "does": "every thing at its place at the end", "template": "none"}],
+                      twice=[]).startswith("Planned: one program")
+    bench.steps, bench.step = [_step({"name": "goal", "does": "the goal holds at the last time step"})], 0
+    brief = bench._step_brief()
+    assert "of the templates for problems of this kind (planning)" in brief and "@dumbo/goal at horizon" in brief

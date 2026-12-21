@@ -1,5 +1,7 @@
 ---
 description: "Reachability, connectivity, paths and cycles written by hand: recursive rules from a start, constraints on what is not reached."
+kind: "Connections between places or nodes: paths, routes, connected regions, cycles, what can be reached from where."
+topics: [graphs, closures]
 ---
 # Reachability and connectivity
 

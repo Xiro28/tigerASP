@@ -153,13 +153,14 @@ def vectors(texts: list[str], model: str | None = None) -> list[list[float]] | N
     return [known[k] for k in keys]
 
 
-def rank(query: str, texts: list[str], model: str | None = None) -> list[float] | None:
+def rank(query: str, texts: list[str], model: str | None = None, instruction: str = INSTRUCTION) -> list[float] | None:
     """The similarity of query to each of texts (cosine, -1 to 1), or None when there is no semantic search (the
-    caller searches by words)."""
+    caller searches by words). instruction: what the query is for (qwen3-embedding reads it; others take the query
+    alone)."""
     model = model_from_env() if model is None else model
     if not model or not texts:
         return None
-    asked = (INSTRUCTION if "qwen" in model.lower() else "") + " ".join(query.split())
+    asked = (instruction if "qwen" in model.lower() else "") + " ".join(query.split())
     found = vectors([asked] + texts, model)
     if found is None:
         return None

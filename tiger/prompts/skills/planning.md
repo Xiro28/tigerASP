@@ -1,5 +1,7 @@
 ---
 description: "Planning over time steps: states, one action per step, preconditions, effects, what does not change, the goal, the shortest plan (also incremental, with no bound)."
+kind: "Find a sequence of moves or actions, one after another over time steps, that takes a starting configuration to a goal: each action is allowed only in some states and changes part of the state, the rest stays as it was; often the plan must be as short as possible."
+topics: [planning]
 ---
 # Planning
 
@@ -7,8 +9,10 @@ Templates first (dumbo-asp, planning): `@dumbo/one action per step`, `@dumbo/act
 `@dumbo/action effects`, `@dumbo/inertia`, `@dumbo/goal at horizon`; `@dumbo/actions without gaps` with
 `@dumbo/minimize plan length` for the shortest plan under a bound, `@dumbo/parallel actions` when actions that do not
 conflict may share a step; `@dumbo/STRIPS state transition` for init, effects, inertia and preconditions in one
-call, `@dumbo/earliest goal time` when the goals must hold together at the earliest step. Their effects are fluents
-added and deleted by the chosen action alone, which grounds little. Write by hand what none does, as below.
+call, `@dumbo/earliest goal time` when the goals must hold together at the earliest step;
+`@dumbo/inertia of multi-valued fluents` with `@dumbo/multi-valued action effects` when a fluent has one value at a
+time (where a thing is, what a place holds), as `value(Fluent,Value,T)`. Their effects are fluents added and deleted
+(or values set) by the chosen action alone, which grounds little. Write by hand what none does, as below.
 
 - Steps from a bound: `step(1..H) :- horizon(H).` The state at step 0 comes from the input; the state at T from
   the state at T-1 and the action at T.

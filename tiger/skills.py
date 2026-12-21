@@ -14,7 +14,12 @@ The skills are tiger/prompts/skills/NAME.md, with front matter:
     ---
     description: one line, what the skill is for and when it helps
     push: timeout            (optional)
+    kind: the kind of problem, as a problem's text would say it  (optional: kind_of matches a problem to it)
+    topics: [planning]       (optional: dumbo-asp's topics of templates for that kind)
     ---
+
+A skill with a kind is a family of problems: tiger matches the text of a problem with the kinds (kind_of), and a plan
+of such a problem sees that family's templates first (Workbench.plan, _step_brief).
 
 A folder of prompts in TIGER_PROMPTS replaces them file by file (its skills/NAME.md); an empty file there leaves a
 skill out (an ablation).
@@ -42,6 +47,8 @@ class Skill:
     description: str
     text: str
     push: str = ""
+    kind: str = ""  # the kind of problem it is for, in a problem's words: kind_of matches problems to it
+    topics: tuple[str, ...] = ()  # dumbo-asp's topics of the templates for that kind
 
 
 def _parse(name: str, source: str) -> Skill | None:
@@ -54,7 +61,10 @@ def _parse(name: str, source: str) -> Skill | None:
             front = yaml.safe_load(head) or {}
         except yaml.YAMLError as e:
             raise ValueError(f"the skill {name}: its front matter is not YAML ({e})") from e
-    return Skill(name, " ".join(str(front.get("description", "")).split()), body.strip(), str(front.get("push", "")))
+    topics = front.get("topics") or ()
+    return Skill(name, " ".join(str(front.get("description", "")).split()), body.strip(), str(front.get("push", "")),
+                 " ".join(str(front.get("kind", "")).split()),
+                 tuple(str(t) for t in ([topics] if isinstance(topics, str) else topics)))
 
 
 def available() -> dict[str, Skill]:
@@ -78,6 +88,28 @@ def listing(without: tuple[str, ...] = ()) -> str:
     return ("## Skills\n\nNotes on ASP for kinds of problems: call `skill` with a name for the whole note, when the "
             "problem is of that kind or a result shows the issue.\n\n"
             + "\n".join(f"- {s.name}: {s.description}" for s in skills.values()) + "\n")
+
+
+KIND_INSTRUCTION = "Instruct: Given the text of a problem, retrieve the kind of problem it is\nQuery: "
+KIND_SIMILAR = 0.55  # a problem's text this similar to a kind (qwen3-embedding) may be of that kind...
+KIND_MARGIN = 0.05  # ...when no other kind comes this close: a problem that fits two kinds alike is of neither
+
+
+def kind_of(problem: str) -> Skill | None:
+    """The skill of the kind of problem the text is (its kind the most similar, clearly), or None: no kind close
+    enough, two alike, or no semantic search."""
+    from tiger import semantic
+    kinds = [s for s in available().values() if s.kind]
+    if not kinds or not problem.strip():
+        return None
+    scores = semantic.rank(problem, [s.kind for s in kinds], instruction=KIND_INSTRUCTION)
+    if not scores:
+        return None
+    ranked = sorted(zip(scores, range(len(kinds))), reverse=True)
+    best, i = ranked[0]
+    if best < KIND_SIMILAR or (len(ranked) > 1 and best - ranked[1][0] < KIND_MARGIN):
+        return None
+    return kinds[i]
 
 
 def text(name: str) -> str:
