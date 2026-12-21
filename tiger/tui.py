@@ -84,7 +84,7 @@ HELP = (  # the help panel: (keys or click, what it does), in groups separated b
     ("l", "the calls: each tool's (or click them)"),
     None,
     ("drag, ctrl+c", "select text, copy it"),
-    ("2 / 3 clicks", "select a word / a line"),
+    ("2 / 3 clicks", "select a word / a line; held and dragged: whole words / whole lines"),
     ("ctrl+c", "stop the session (nothing selected): before its next turn; again: now"),
     ("esc", "go on (after a first ctrl+c)"),
     ("q", "leave (when it ended)"),
@@ -188,8 +188,13 @@ WORD = re.compile(r"[\w.@/'-]+")  # what a double click selects: a name, a numbe
 
 
 class Selectable(Static):
-    """Text in which a double click selects a word and a triple click a line (Textual's own select the whole widget
-    and its container)."""
+    """Text in which a double click selects a word and a triple click a line, and a drag after them selects whole
+    words or whole lines (Textual's own select the whole widget and its container, and drag by characters)."""
+
+    _drag: tuple[bool, Offset] | None = None  # a drag by words (False) or lines (True), from this offset
+    _moved = False  # the drag moved: the click that ends it selects nothing more
+    _unclicked = False  # the first click's toggle undone already (at the second press)
+    last_click: tuple[int, float, Offset] | None = None  # of any of them: its chain, when, where on the screen
 
     def unclick(self) -> None:
         """Undoes what the first click of a double click did (opened or folded it), before the word is selected: the
@@ -198,28 +203,78 @@ class Selectable(Static):
     def selectable_text(self) -> str:
         return str(self._render())
 
-    def _on_click(self, event) -> None:  # Textual calls Widget's too, unless the default is prevented
-        if (event.widget is self and event.chain in (2, 3) and self.allow_select and self.screen.allow_select
-                and self.app.ALLOW_SELECT):
-            event.prevent_default()  # neither Textual's selection nor on_click: nothing opens or folds
-            if event.chain == 2:
-                self.unclick()
-            if (offset := event.get_content_offset(self)) is not None:
-                self.select_at(offset, line=event.chain == 3)
+    def _selecting(self) -> bool:
+        return self.allow_select and self.screen.allow_select and self.app.ALLOW_SELECT
 
-    def select_at(self, offset: Offset, line: bool = False) -> None:
-        """Selects the word at offset (column, line of the text), or the whole line."""
-        lines = self.selectable_text().split("\n")
-        if not 0 <= offset.y < len(lines):
+    def _chain_coming(self, event) -> int:
+        """Which click of a chain this press starts (Textual counts the chain at the release: 2 for a double click),
+        from the last click, as Textual counts it: at the same place, soon enough."""
+        last = Selectable.last_click
+        if (last is None or last[2] != event.screen_offset
+                or time.monotonic() - last[1] > self.app.CLICK_CHAIN_TIME_THRESHOLD):
+            return 1
+        return last[0] + 1
+
+    def _on_mouse_down(self, event) -> None:
+        self._drag, self._moved, self._unclicked = None, False, False
+        if not self._selecting() or (chain := self._chain_coming(event)) < 2:
             return
-        text = lines[offset.y]
-        start, end = 0, len(text.rstrip())
-        if not line:
-            found = next((m for m in WORD.finditer(text) if m.start() <= offset.x < m.end()), None)
-            if found is None:
+        if chain == 2:
+            self.unclick()
+            self._unclicked = True
+        if (offset := event.get_content_offset(self)) is None:
+            return
+        self.screen._selecting, self.screen._select_state = False, None  # not Textual's drag by characters
+        self._drag = (chain >= 3, offset)
+        self.capture_mouse()
+        self.select_between(offset, offset, line=chain >= 3)
+
+    def _on_mouse_move(self, event) -> None:
+        if self._drag is None:
+            return
+        line, anchor = self._drag
+        at = event.get_content_offset_capture(self)
+        self._moved = self._moved or at != anchor
+        self.select_between(anchor, at, line=line)
+
+    def _on_mouse_up(self, event) -> None:
+        if self._drag is not None:
+            self._drag = None
+            self.release_mouse()
+
+    def _on_click(self, event) -> None:  # Textual calls Widget's too, unless the default is prevented
+        Selectable.last_click = (event.chain, time.monotonic(), event.screen_offset)
+        if event.widget is self and event.chain in (2, 3) and self._selecting():
+            event.prevent_default()  # neither Textual's selection nor on_click: nothing opens or folds
+            if event.chain == 2 and not self._unclicked:
+                self.unclick()
+            self._unclicked = False
+            if not self._moved and (offset := event.get_content_offset(self)) is not None:
+                self.select_between(offset, offset, line=event.chain == 3)
+
+    def select_between(self, one: Offset, other: Offset, line: bool = False) -> None:
+        """Selects from one offset (column, line of the text) to the other, widened to whole words, or whole lines;
+        offsets outside the text are taken at its start or end."""
+        lines = self.selectable_text().split("\n")
+
+        def at(o: Offset) -> tuple[int, int]:
+            if o.y < 0:
+                return 0, 0
+            if o.y >= len(lines):
+                return len(lines) - 1, len(lines[-1])
+            return o.y, max(0, min(o.x, len(lines[o.y])))
+
+        (y0, x0), (y1, x1) = sorted((at(one), at(other)))
+        if line:
+            x0, x1 = 0, len(lines[y1].rstrip())
+        else:
+            first = next((m for m in WORD.finditer(lines[y0]) if m.start() <= x0 < m.end()), None)
+            last = next((m for m in WORD.finditer(lines[y1]) if m.start() <= x1 < m.end()), None)
+            if (y0, x0) == (y1, x1) and first is None:  # a double click off any word: nothing
                 return
-            start, end = found.start(), found.end()
-        self.screen.selections = {self: Selection(Offset(start, offset.y), Offset(end, offset.y))}
+            x0 = first.start() if first else x0
+            x1 = last.end() if last else x1
+        self.screen.selections = {self: Selection(Offset(x0, y0), Offset(x1, y1))}
 
 
 class Item(Selectable):

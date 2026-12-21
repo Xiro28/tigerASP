@@ -312,6 +312,43 @@ def test_a_double_click_selects_a_word_and_a_triple_click_a_line():
     assert whole == line.rstrip() and "write" in whole and len(whole) > len(word)
 
 
+def test_a_drag_after_a_double_click_selects_words_after_a_triple_click_lines():
+    def work(display):
+        display.session(ROOT, 0, "c.yaml")
+        display.call("write", {"program": "cell(1..3)."})
+        display.result("write", "The draft has 1 lines. 1 of 2 examples pass.\n- alpha: pass\n- beta: fail")
+        display.end(SimpleNamespace(ended="done", turns=1, reason=""))
+
+    async def drag():
+        app = TigerApp(work)
+        async with app.run_test(size=(120, 40)) as pilot:
+            for _ in range(60):
+                await pilot.pause(0.05)
+                if app.finished:
+                    break
+            item = app.query_one(".call", Item)
+            item.collapsed = False
+            await pilot.pause(0.1)
+            lines = item.content().plain.split("\n")
+            y = next(i for i, l in enumerate(lines) if "The draft" in l)
+            x0, x1 = lines[y].index("draft") + 1, lines[y + 1].index("alpha") + 2  # inside a word on each line
+            got = []
+            for times in (1, 2):  # a double click, then a triple click, each held and dragged
+                await pilot.click(item, offset=(x0, y), times=times)
+                await pilot.mouse_down(item, offset=(x0, y))
+                await pilot.hover(item, offset=(x1, y + 1))
+                await pilot.mouse_up(item, offset=(x1, y + 1))
+                await pilot.pause(0.2)
+                got.append(app.screen.get_selected_text())
+                app.screen.clear_selection()
+                await pilot.pause(0.6)  # the chain ends
+        return got, lines, y
+
+    (words, whole), lines, y = asyncio.run(drag())
+    assert words.startswith("draft has 1 lines.") and words.endswith("alpha"), words
+    assert whole.startswith(lines[y].strip()) and whole.endswith("alpha: pass"), whole
+
+
 def test_a_turn_waiting_says_what_it_waits_for():
     import threading
     gate, second = threading.Event(), threading.Event()
