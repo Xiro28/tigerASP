@@ -87,7 +87,6 @@ HELP = (  # the help panel: (keys or click, what it does), in groups separated b
     ("m", "the time: where it went (or click the clock)"),
     ("l", "the calls: each tool's (or click them)"),
     ("p", "the plan: its parts, the step written now, the to-do list (or click the step)"),
-    ("d", "the to-do list above the box: whole, or its open item and a count (or click it)"),
     None,
     ("the box below", "write to the model: enter sends; alt+enter, a new line"),
     ("esc  /  enter", "out of the box (then the keys here work)  /  back into it (or click it)"),
@@ -194,9 +193,24 @@ class _Markdown(Markdown):
     elements = {**Markdown.elements, "heading_open": _Heading}
 
 
+def _lines_kept(text: str) -> str:
+    """Markdown whose line breaks stay (a model writes one thought per line): each one a hard break, but in fenced
+    code (kept as it is) and at the end of a block (a blank line next)."""
+    out, fenced = [], False
+    lines = text.split("\n")
+    for i, line in enumerate(lines):
+        if line.lstrip().startswith(("```", "~~~")):
+            fenced = not fenced
+        elif not fenced and line.strip() and i + 1 < len(lines) and lines[i + 1].strip():
+            line = line.rstrip() + "  "  # two spaces: a hard break
+        out.append(line)
+    return "\n".join(out)
+
+
 def _md(text: str, style: str = "") -> Markdown:
-    """What the model wrote (its thinking, its text), as markdown: headings, lists, emphasis, code."""
-    return _Markdown(text, style=style, code_theme="ansi_dark", inline_code_theme="ansi_dark")
+    """What the model wrote (its thinking, its text), as markdown: headings, lists, emphasis, code; its line breaks
+    kept."""
+    return _Markdown(_lines_kept(text), style=style, code_theme="ansi_dark", inline_code_theme="ansi_dark")
 
 
 WRITTEN = {"ask": ("question", "evidence"), "done": ("reason", "report"), "remember": ("note",)}  # the model's prose
@@ -1213,48 +1227,6 @@ def checklist(items: list[dict]) -> Text:
                             for i in items)
 
 
-class TodoStrip(Static):
-    """Above the box: the to-do list's open item and how many are done; whole, when asked (d, or a click)."""
-
-    whole = False
-    shown: tuple = ()
-
-    def on_resize(self) -> None:
-        self.shown = ()  # cut again, to the new width
-        self.show(self.app.todo_list())
-
-    def show(self, items: list[dict]) -> None:
-        key = (self.whole, tuple((str(i.get("text", "")), str(i.get("status"))) for i in items))
-        if key == self.shown:
-            return
-        self.shown = key
-        self.set_class(bool(items), "shown")
-        if not items:
-            return
-        done = sum(i.get("status") == "done" for i in items)
-        count = Text(f"  {done}/{len(items)} done", style="dim")
-        if self.whole:
-            self.update(Text.assemble(("To-do", "bold"), count, ("  ·  d: the open item only", "dim"), "\n",
-                                      checklist(items)))
-            return
-        now = next((i for i in items if i.get("status") == "in_progress"), None) or next(
-            (i for i in items if i.get("status") != "done"), None)
-        if now is None:
-            line = Text.assemble(("✓ ", "green"), (f"all {len(items)} done", "dim"))
-        else:
-            mark, style = TODO_MARKS.get(str(now.get("status")), TODO_MARKS["pending"])
-            room = (self.size.width or 120) - 2 - 2 - len(count) - len("  ·  d: all")  # one row: padding, mark
-            line = Text.assemble((f"{mark} ", style), (_short(" ".join(str(now.get("text", "")).split()),
-                                                              max(room, 20)),
-                                                       "bold" if now.get("status") == "in_progress" else ""))
-        line.append_text(count)
-        line.append("  ·  d: all", style="dim")
-        self.update(line)
-
-    def on_click(self) -> None:
-        self.app.action_todo()
-
-
 class TigerApp(App):
     """The screen: a dim line of stats, the work, a status line per session running."""
 
@@ -1262,8 +1234,6 @@ class TigerApp(App):
 
     CSS = """
     #bottom { dock: bottom; height: auto; }
-    #todo { height: auto; max-height: 12; padding: 0 1; display: none; }
-    #todo.shown { display: block; }
     #sayrow { height: auto; background: $surface; border-top: wide $primary 70%; }
     #sayrow:focus-within { border-top: wide $primary; }
     #mark { width: 3; height: 1; padding: 0 0 0 1; color: $primary 70%; text-style: bold; }
@@ -1299,7 +1269,6 @@ class TigerApp(App):
                 Binding("ctrl+d", "leave_chat", "leave the chat"), Binding("escape", "undo_stop", "go on"), Binding("t", "tokens", "the tokens"),
                 Binding("x", "examples", "the examples"), Binding("m", "time", "the time"),
                 Binding("l", "calls", "the calls"), Binding("p", "plan", "the plan"),
-                Binding("d", "todo", "the to-do list, whole or its open item"),
                 Binding("enter", "write", "write to the model")]
 
     def __init__(self, work, verbose: bool = False, about: str = "", commands=None, messages: bool = False):
@@ -1347,7 +1316,6 @@ class TigerApp(App):
         with Vertical(id="bottom"):  # docked together: docked one by one, they would overlap
             with Horizontal(id="jumprow"):  # when the user scrolled up, centred: the new blocks below
                 yield JumpLine(id="jump")
-            yield TodoStrip(id="todo")  # the to-do list: its open item and a count (d: whole)
             placeholder = ("your message (enter; alt+enter: a new line) · /btw a note while it works · /help · /exit"
                            if self.commands is not None  # tiger chat: what the user writes
                            else "a note for the model (enter; alt+enter: a new line): it reads it at its next turn"
@@ -1499,8 +1467,6 @@ class TigerApp(App):
                     "starting: the tree checked (which nodes are solved), the model's server asked ", "bold"),
                     (f"({time.monotonic() - self.start:.0f}s)", "dim")))
         self.copier.serve()
-        if self.frame % 5 == 1:  # each second: the to-do list, as the session keeps it
-            self.query_one("#todo", TodoStrip).show(self.todo_list())
         spin = spinner("session", self.frame)
         if not self.finished and self.stopping < 2:
             for display in self.displays:
@@ -1792,20 +1758,6 @@ class TigerApp(App):
             self.step = f"plan: a split in {len(parts)}"
         elif parts:
             self.step = f"plan: {_n(len(parts), 'part')}"
-
-    def action_todo(self) -> None:
-        if not isinstance(self.screen, ModalScreen):
-            strip = self.query_one("#todo", TodoStrip)
-            strip.whole = not strip.whole
-            strip.show(self.todo_list())
-
-    def todo_list(self) -> list[dict]:
-        """The root's to-do list ([] when none, or unreadable)."""
-        from tiger.tools import todo_items
-        try:
-            return [i for i in todo_items(self.root) if isinstance(i, dict)] if self.root else []
-        except Exception:  # noqa: BLE001 - the screen never stops the work
-            return []
 
     def action_plan(self) -> None:
         if not isinstance(self.screen, ModalScreen):
@@ -2181,15 +2133,16 @@ class TextualDisplay(Display):
         spin = spinner("thinking" if thinking else "writing", frame)
         text, thought = "".join(self.text).strip(), "".join(self.thinking).strip()
         lines = LIVE_LINES * (3 if self.verbose else 1)
-        every = [Text(thought, style="italic dim")] if thought else []
-        every += [Text(text)] if text else []
+        every = [_md(thought, "italic dim")] if thought else []  # as markdown while it streams too
+        every += [_md(text)] if text else []
         parts = []
         if thought:
             kept = thought.splitlines()
-            parts.append(Text(("…\n" if len(kept) > lines and not text else "")
-                              + "\n".join(kept[-(lines if not text else 3):]), style="italic dim"))
+            if len(kept) > lines and not text:
+                parts.append(Text("…", style="italic dim"))
+            parts.append(_md("\n".join(kept[-(lines if not text else 3):]), "italic dim"))
         if text:
-            parts.append(Text("\n".join(text.splitlines()[-lines:])))
+            parts.append(_md("\n".join(text.splitlines()[-lines:])))
         total = len(thought.splitlines()) + len(text.splitlines())
         shown = min(total, lines if not (thought and text) else 3 + lines)
         scope = (f" · all {_n(total, 'line')}" if block.opened or shown >= total else

@@ -1247,32 +1247,3 @@ def test_the_reasoning_line_keeps_its_verb_for_the_turn_and_says_still_past_a_mi
     display.kind = "text"
     assert "writing…" in display.streaming_title().plain  # what is written stays literal
 
-
-def test_the_to_do_list_above_the_box_its_open_item_and_on_d_whole(tmp_path):
-    from tiger.node import init
-    from tiger.tools import Workbench
-    node = init(tmp_path, "p", ["x/1"], ["a/1"])
-    Workbench(node).todo([{"text": "the moves", "status": "done"}, {"text": "the goal", "status": "in_progress"},
-                          {"text": "the output", "status": "pending"}])
-    gate = __import__("threading").Event()
-
-    def work(display):
-        display.session(node, 0, "c.yaml")
-        gate.wait(5)
-        display.end(SimpleNamespace(ended="done", turns=1, reason=""))
-
-    async def look():
-        app = TigerApp(work, messages=True)
-        async with app.run_test(size=(140, 30)) as pilot:
-            await pilot.pause(1.5)
-            strip = app.query_one("#todo")
-            one = str(strip.content) if strip.has_class("shown") else ""
-            await pilot.press("d")
-            await pilot.pause(0.3)
-            whole = str(strip.content)
-            gate.set()
-        return one, whole
-
-    one, whole = asyncio.run(look())
-    assert "▸ the goal" in one and "1/3 done" in one and "the moves" not in one
-    assert "✓ the moves" in whole and "▸ the goal" in whole and "· the output" in whole

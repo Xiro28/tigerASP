@@ -18,10 +18,10 @@
     per time step (Item none when the farmer crosses alone), that bring everything to the other bank.
 - kind: planning
   text: >-
-    Delivery robot. A robot moves between rooms connected by doors (door(R1,R2)), can pick up one parcel at a time in
-    its room and drop it. Parcels start in rooms given by at(Parcel, Room) and must reach their destinations
-    dest(Parcel, Room). Compute a plan of actions do(T, Action) with Action among go(R), pick(P), drop(P), as short
-    as possible.
+    Ferry. A ferry with room for one car sails between two harbours. Cars wait at the harbours given by
+    waiting(Car, Harbour) and must reach the harbours given by bound(Car, Harbour). At each time step the ferry
+    boards a car, sails to the other harbour, or unloads its car. Find the actions act(T, Action) of a plan with as
+    few steps as possible.
 - kind: planning
   text: >-
     Eight puzzle. Tiles numbered 1 to 8 and one blank fill a three by three board. A move slides a tile next to the
@@ -29,9 +29,9 @@
     tile moved at each step.
 - kind: planning
   text: >-
-    Switches and lamps. Each switch toggles a given set of lamps (toggles(S, L)). Some lamps are on at the start.
-    At every step exactly one switch is pressed. Find a sequence of presses press(T, S), of length at most k, after
-    which every lamp is off.
+    Peg solitaire. Pegs fill some holes of a board, peg(Hole), and holes are joined in lines, line(A, B, C). A move
+    jumps a peg from A over a peg in B into the empty hole C, and the peg in B is removed. Find a sequence of moves
+    jump(T, A, B, C) that leaves exactly one peg on the board.
 - kind: planning
   text: >-
     Logistics. Trucks drive between cities on given roads and carry packages; loading and unloading take one step
@@ -61,8 +61,9 @@
     included.
 - kind: grids
   text: >-
-    Number path. Fill a rectangular board with the numbers 1 to R*C, each once, so that consecutive numbers are in
-    cells that share a side; some cells are given, given(R, C, N). Output value(R, C, N).
+    Battleships. A fleet of ships of given lengths, ship(Id, Len), lies hidden in a square grid, each ship
+    horizontal or vertical, no two ships touching, not even diagonally. The clues give how many cells of each row and
+    of each column ships occupy. Output occupied(R, C).
 - kind: reachability
   text: >-
     Flights. Given direct flights flight(From, To) between airports, compute every airport reachable from a home
@@ -73,12 +74,12 @@
     disconnects server s from server t: after removing them, no path of remaining links joins s and t.
 - kind: reachability
   text: >-
-    Shortest route. Roads road(A, B, Km) join towns. Compute the length of a shortest route from town a to every
-    other town, dist(T, D), and the towns that cannot be reached at all.
+    Rumour. People pass news to those they talk to, talks(A, B). Starting from one person, compute who eventually
+    hears the news, and after how few retellings each of them can hear it at the earliest: hears(P, N).
 - kind: reachability
   text: >-
-    Tour. A salesperson must visit every city exactly once, travelling only along given connections, and come back
-    to the first city: a cycle through all the cities. Output next(A, B) for the tour.
+    Ancestry. Given parent(P, C) facts, compute every ancestor of each person, the pairs of people who share an
+    ancestor, and whether anyone is recorded as their own ancestor.
 - kind: reachability
   text: >-
     Dependencies. Software packages depend on others, depends(P, Q). Report the packages that depend, directly or
