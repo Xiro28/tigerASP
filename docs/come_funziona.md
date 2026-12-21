@@ -5,15 +5,16 @@
 tigerASP prende il testo di un problema e produce un encoding ASP per clingo. Lo fa **un solo agente** (un LLM con dei tool) che lavora nella **cartella del problema**. Lo stato sta solo nei file: ogni passo parte con la lista dei file della cartella e il compito del passo, e tutto quello che l'agente produce viene salvato lì.
 
 **Branch `ast` (21 dicembre): il modello non scrive più ASP, scrive blocchi di regole in JSON.** Parte dal branch `decomposition` (spec, blocchi `% R<n>`, colpa).
-- **Il meta-linguaggio** (`core/blocks.py`). Ogni requisito dello spec è un blocco, e ogni regola del blocco è un oggetto JSON con il suo `type` e le sue parti; i letterali restano scritti in ASP, quindi aggregati, confronti e letterali condizionali non hanno bisogno di una sintassi nuova. I tipi sono sei:
-  - `rule`: `head` e `body`; senza corpo è un fatto.
-  - `choice`: `head` contiene gli elementi come dentro `{ }`, con `lower`, `upper` e `body`.
+- **Il meta-linguaggio** (`core/blocks.py`). Ogni requisito dello spec è un blocco, e ogni regola del blocco è un oggetto JSON con il suo `type` e le sue parti; i letterali restano scritti in ASP, quindi aggregati, confronti e letterali condizionali non hanno bisogno di una sintassi nuova. I tipi sono cinque:
+  - `rule`: `head` e `body`; senza corpo è un fatto. Una scelta è una `rule` con la testa scritta come in ASP, limiti compresi (`1 { assign(T,H) : hour(H) } 1`), e il corpo dice per quali casi si sceglie.
   - `constraint`: solo `body`.
   - `weak`: `body`, `weight`, `priority` e `terms`.
   - `show`: `head` è `nome/arità`.
   - `template`: `head` è il nome del template, `renames` le coppie (predicato del template, predicato tuo).
 
-  Lo schema è nella risposta pydantic, quindi la grammatica di Ollama lo impone. Esempio: `{"type": "constraint", "body": ["assign(T,H)", "assign(U,H)", "given_by(T,P)", "given_by(U,P)", "T < U"]}` diventa `:- assign(T,H), assign(U,H), given_by(T,P), given_by(U,P), T < U.`
+  Lo schema è nella risposta pydantic, quindi la grammatica di Ollama lo impone. I campi sono nell'ordine in cui si legge una regola (`type`, `head`, `body`, poi `weight`, `priority`, `terms`, `renames`), e `head` e `body` sono obbligatori: vuoti quando non servono.
+  - Motivo: la grammatica scrive i campi nell'ordine dello schema, e un campo saltato non si può più scrivere dopo quelli che lo seguono. Il 21 dicembre su hashi c'era un tipo `choice` con i limiti in due campi `lower` e `upper` dopo `body`: il modello scriveva i limiti prima (l'ordine dell'ASP), così il corpo restava fuori o finiva in `terms`, e un blocco ha scritto la stessa scelta senza corpo per tutti i tentativi. Nel tool clingo, in ASP, la stessa scelta la scriveva giusta.
+  - Esempio: `{"type": "constraint", "head": "", "body": ["assign(T,H)", "assign(U,H)", "given_by(T,P)", "given_by(U,P)", "T < U"]}` diventa `:- assign(T,H), assign(U,H), given_by(T,P), given_by(U,P), T < U.`
 - **Due rese dagli stessi blocchi.**
   - L'ASP che gira: un blocco per requisito, nell'ordine dello spec, aperto da `% R<n>: <testo>`. È lo stesso formato di `decomposition`, quindi la colpa (`core/blame.py`) lo legge com'era.
   - Una CNL, scritta senza LLM dal `meaning` dei predicati dello spec. PLAN ora scrive il `meaning` nominando gli argomenti con i loro tipi, per esempio "the Talk is given by the Person". La CNL sostituisce ogni tipo con l'argomento: `given_by(T,P)` diventa "the talk T is given by the person P". Le regole diventano "It is forbidden that ...", "For each case where ..., choose exactly 1 of: ...", "... when ...". Un predicato senza `meaning` adatto, un confronto o un aggregato restano scritti così come sono.
@@ -31,7 +32,7 @@ tigerASP prende il testo di un problema e produce un encoding ASP per clingo. Lo
 
   Gli errori tornano nella stessa conversazione ("The framework checked your rules, without running them, and found these issues"), al massimo `ERROR_FIXES` volte di fila, e non sono tentativi.
   - Una regola con un errore di clingo conta lo stesso per i predicati che definisce, così non nascono errori falsi ("it reads chosen/4, which no block before it defines").
-  - Un errore di safety porta con sé la regola generale: ogni variabile in un atomo positivo del corpo, e in una scelta nella condizione dell'elemento o nel corpo.
+  - Un errore di safety porta con sé la regola generale: ogni variabile in un atomo positivo del corpo, e in una testa che sceglie nella condizione dell'elemento o nel corpo.
   - Gli errori rimasti dopo `ERROR_FIXES` correzioni non mandano in SPLIT: il blocco resta com'è e lo giudica la run dell'encoding intero.
   - Motivo: nella run del 21 dicembre su hashi un blocco ha scritto 4 volte la stessa scelta senza corpo. Il messaggio aveva il solo errore grezzo di clingo e 4 errori falsi. Il blocco è finito in SPLIT per un errore di sintassi.
 - **BLOCK: un blocco alla volta, con un controllo sulle istanze** (`check`). I blocchi scritti fino a quello nuovo girano su ogni istanza, dalla più piccola, senza ottimizzazione (`--opt-mode=ignore`). Devono fare il grounding entro 30 s e il solving entro 30 s. Su un'istanza che ha un answer set (`.expected` con atomi, o vuoto) devono averne ancora uno, con l'output atteso forzato sui predicati di output che quei blocchi già definiscono: è lo stesso `forced` della colpa, ristretto a quei predicati. Se diventa UNSAT, i vincoli senza i quali c'è un answer set (`unsat_causes`) dicono il blocco colpevole. Se nessun vincolo lo spiega, il messaggio dice che le regole che definiscono l'output derivano atomi in più o in meno. Il controllo trova i blocchi troppo severi, non quelli troppo larghi: un blocco troppo largo si vede solo alla run dell'encoding intero.

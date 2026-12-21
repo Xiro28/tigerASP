@@ -703,7 +703,8 @@ class Agent:
         for id, block in changes.items():
             found[id] = block.rules
             if id not in ids:
-                types = {r.type for r in block.rules}
+                types = {r.type for r in block.rules} | ({"choice"} if any(coded.CHOICE.match(coded.clean(r.head)) for r in block.rules
+                                                                            if r.type == "rule") else set())
                 kind = ("choice" if "choice" in types else "optimize" if "weak" in types else "show" if types == {"show"}
                         else "constraint" if types == {"constraint"} else "derived")
                 new = specs.Requirement(id=id, kind=kind, text=block.text or id)

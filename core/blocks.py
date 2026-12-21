@@ -18,7 +18,7 @@ import re
 from typing import Literal
 
 import clingo
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from core.asp import EXAMPLE_GROUND, analyze, run_limited
 from core.blame import block_of, forced
@@ -27,12 +27,13 @@ from core.validate import is_unsat
 from support.runner import own_rules, split_arguments, unsat_causes
 
 CHECK_SOLVE = 30  # seconds of solving of the check of a block on an instance
-TYPES = ("rule", "choice", "constraint", "weak", "show", "template")
+TYPES = ("rule", "constraint", "weak", "show", "template")
+CHOICE = re.compile(r"^(?P<lower>[^{}]*?)\s*\{(?P<elements>.*)\}\s*(?P<upper>[^{}]*)$", re.S)  # a head that chooses
 SIGNATURE = re.compile(r"^-?[a-z_][A-Za-z0-9_']*/\d+$")
 ATOM = re.compile(r"^(?P<not>(?:not\s+)*)(?P<name>-?[a-z_][A-Za-z0-9_']*)(?:\((?P<args>.*)\))?$", re.S)
 UNSAFE = ("Every variable of a rule must occur in a positive atom of its body: an atom without not, outside a "
-          "comparison and an aggregate. In a choice, the variables of an element occur in its condition (after :) or "
-          "in the body of the rule, which says for which cases the choice is made.")
+          "comparison and an aggregate. In a head that chooses, the variables of an element occur in its condition "
+          "(after :) or in the body of the rule, which says for which cases the choice is made.")
 NUMBER = ("Int", "Number", "Integer")  # the kinds of argument read as their term alone
 
 
@@ -43,21 +44,22 @@ class Rename(BaseModel):
 
 
 class Rule(BaseModel):
-    """One rule of a block."""
-    type: Literal["rule", "choice", "constraint", "weak", "show", "template"] = Field(
-        description="rule: the head holds when the body holds (a fact: no body); choice: the solution chooses among the "
-                    "elements of the head, between lower and upper of them, for each case of the body; constraint: the "
-                    "body is forbidden; weak: each case of the body costs weight at level priority, once per terms; "
-                    "show: the predicate of the head is shown; template: the library template named in the head is "
-                    "applied with renames")
-    head: str = Field("", description="rule: one atom (busy(P,H)); choice: the elements, as written inside { } "
-                                      "(assign(T,H) : hour(H)); show: name/arity (assign/2); template: its name "
-                                      "(@lib/...); constraint and weak: empty")
+    """One rule of a block. Its fields come in the order a rule is read, and head and body are always written (empty
+    when not needed): the grammar of the server writes the fields in the order of the schema, so a field left out can
+    no longer be written after the ones that follow it (on 2026-12-21 a choice with its bounds in fields of their own
+    lost its body four times)."""
+    model_config = ConfigDict(json_schema_extra={"required": ["type", "head", "body"]})
+    type: Literal["rule", "constraint", "weak", "show", "template"] = Field(
+        description="rule: the head holds when the body holds (a fact: no body), or the head chooses (a choice, with its "
+                    "bounds, as ASP writes it) for each case of the body; constraint: the body is forbidden; weak: each "
+                    "case of the body costs weight at level priority, once per terms; show: the predicate of the head is "
+                    "shown; template: the library template named in the head is applied with renames")
+    head: str = Field("", description="rule: one atom (busy(P,H)), or a choice with its bounds (1 { assign(T,H) : "
+                                      "hour(H) } 1); show: name/arity (assign/2); template: its name (@lib/...); "
+                                      "constraint and weak: empty")
     body: list[str] = Field(default_factory=list, description="the literals of the body, each one as ASP: an atom, not "
                                                               "and an atom, a comparison (T < U), an aggregate "
-                                                              "(N = #count{ T : assign(T,H) })")
-    lower: str = Field("", description="choice: the least number of elements chosen (empty: no bound)")
-    upper: str = Field("", description="choice: the most (empty: no bound)")
+                                                              "(N = #count{ T : assign(T,H) }); empty for a fact")
     weight: str = Field("", description="weak: the cost of one case (a number, or a variable of the body)")
     priority: str = Field("", description="weak: its level (empty: 0)")
     terms: list[str] = Field(default_factory=list, description="weak: the terms that make two cases distinct costs "
@@ -86,9 +88,6 @@ def rule_asp(rule: Rule) -> str:
     tail, head = (f" :- {body}" if body else ""), clean(rule.head)
     if rule.type == "rule":
         return f"{head}{tail}."
-    if rule.type == "choice":
-        lower, upper = clean(rule.lower), clean(rule.upper)
-        return f"{lower + ' ' if lower else ''}{{ {head} }}{' ' + upper if upper else ''}{tail}."
     if rule.type == "constraint":
         return f":- {body}."
     if rule.type == "weak":
@@ -155,15 +154,15 @@ def element_cnl(element: str, predicates: dict) -> str:
 def rule_cnl(rule: Rule, predicates: dict) -> str:
     """A rule in words."""
     body = " and ".join(literal_cnl(b, predicates) for b in rule.body if clean(b))
+    if rule.type == "rule" and (choice := CHOICE.match(clean(rule.head))):
+        lower, upper = clean(choice.group("lower")), clean(choice.group("upper"))
+        bound = (f"exactly {lower}" if lower and lower == upper else f"between {lower} and {upper}" if lower and upper
+                 else f"at least {lower}" if lower else f"at most {upper}" if upper else "any number")
+        elements = "; ".join(element_cnl(e, predicates) for e in clean(choice.group("elements")).split(";") if e.strip())
+        return (f"For each case where {body}, choose" if body else "Choose") + f" {bound} of: {elements}."
     if rule.type == "rule":
         head = " or ".join(literal_cnl(h, predicates) for h in clean(rule.head).split(";"))
         return f"{head}, when {body}." if body else f"{head}, always."
-    if rule.type == "choice":
-        lower, upper = clean(rule.lower), clean(rule.upper)
-        bound = (f"exactly {lower}" if lower and lower == upper else f"between {lower} and {upper}" if lower and upper
-                 else f"at least {lower}" if lower else f"at most {upper}" if upper else "any number")
-        elements = "; ".join(element_cnl(e, predicates) for e in clean(rule.head).split(";") if e.strip())
-        return (f"For each case where {body}, choose" if body else "Choose") + f" {bound} of: {elements}."
     if rule.type == "constraint":
         return f"It is forbidden that {body}."
     if rule.type == "weak":
@@ -199,8 +198,8 @@ def shape_issues(rule: Rule, library: set[str]) -> list[str]:
     found, head, body = [], clean(rule.head), [b for b in map(clean, rule.body) if b]
     if any(":-" in b for b in body + [head]):
         found.append("a part holds \":-\": write the head in \"head\" and each literal of the body in \"body\"")
-    if rule.type in ("rule", "choice") and not head:
-        found.append(f"a {rule.type} needs its head")
+    if rule.type == "rule" and not head:
+        found.append("a rule needs its head")
     if rule.type in ("constraint", "weak"):
         if not body:
             found.append(f"a {rule.type} needs its body")

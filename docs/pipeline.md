@@ -392,16 +392,18 @@ The framework looked for the requirement at fault (with clingo, on the instances
 
 When the last two wrong runs since the plan (and since the last DECOMPOSE, its own run included) point to the same requirement, the code goes to DECOMPOSE on it: the in-context fix did not repair it. DECOMPOSE goes on from the conversation of ANALYZE and PLAN, kept in memory, so nothing is read or planned again; its message gives the evidence, the requirement, its block, what it reads and defines, and the report, and asks to write the requirement again alone ("Write the rules of this requirement again, alone, so that the encoding is right on every case"), trying it with clingo in the rest of the encoding on the instance of the evidence. The new rules take the place of the block (its mark line stays); rules that no longer define what the block defined are an error of that encoding. The part is saved in `parts/R<n>.lp`, the whole encoding runs again, and it is an attempt. Why: decomposing is useful to solve something simpler or to find a bug in something smaller, and only where the evidence points; a problem that is right at once, or after one DEBUG, is never decomposed.
 
-**The encoding as blocks of rules in JSON (branch `ast`, 2026-12-21).** The model no longer answers ASP text. Each requirement of the spec is a block, and each rule of a block is one JSON object with a `type` (`rule`, `choice`, `constraint`, `weak`, `show`, `template`) and its parts. The literals are still ASP strings, so aggregates, comparisons and conditional literals need no syntax of their own:
+**The encoding as blocks of rules in JSON (branch `ast`, 2026-12-21).** The model no longer answers ASP text. Each requirement of the spec is a block, and each rule of a block is one JSON object with a `type` (`rule`, `constraint`, `weak`, `show`, `template`) and its parts. A choice is a `rule` whose head is written as in ASP, bounds included, and whose body says for which cases. The literals are still ASP strings, so aggregates, comparisons and conditional literals need no syntax of their own:
 
 ```
-{"type": "choice", "head": "assign(T,H) : hour(H)", "lower": "1", "upper": "1", "body": ["talk(T)"]}
+{"type": "rule", "head": "1 { assign(T,H) : hour(H) } 1", "body": ["talk(T)"]}
     1 { assign(T,H) : hour(H) } 1 :- talk(T).
-{"type": "weak", "body": ["assign(T,H)", "late(H)"], "weight": "1", "priority": "1", "terms": ["T"]}
+{"type": "weak", "head": "", "body": ["assign(T,H)", "late(H)"], "weight": "1", "priority": "1", "terms": ["T"]}
     :~ assign(T,H), late(H). [1@1, T]
-{"type": "template", "head": "@lib/reachability", "renames": [{"template": "link", "yours": "edge"}, ...]}
+{"type": "template", "head": "@lib/reachability", "body": [], "renames": [{"template": "link", "yours": "edge"}, ...]}
     __apply_template__("@lib/reachability", (link, edge), ...).
 ```
+
+The fields come in the order a rule is read (`type`, `head`, `body`, then `weight`, `priority`, `terms`, `renames`), and `head` and `body` are required, empty when not needed. Why: the grammar writes the properties in the order of the schema, so a field skipped cannot be written after the ones that follow it. Until 2026-12-21 there was a `choice` type with the bounds in `lower` and `upper` after `body`; on hashi qwen wrote the bounds first (the order of ASP), so the body was left out or went into `terms`, and one block answered the same bodiless choice in every attempt, while its clingo tool calls wrote `0 { chosen(R1,C1,R2,C2) } 1 :- candidate(R1,C1,R2,C2).` right.
 
 The framework renders the blocks twice:
 - As the ASP that runs: one block per requirement, in the order of the spec, opened by `% R<n>: <text>`, so the blame reads it unchanged.
@@ -419,7 +421,7 @@ For the block as a whole:
 
 Issues go back to the same conversation, up to `ERROR_FIXES` in a row.
 - A rule with a clingo error still counts for the predicates it defines, so the checker reports no false missing definitions.
-- An unsafe-variable error comes with the general rule: every variable occurs in a positive atom of the body; in a choice, in the condition of its element or in the body.
+- An unsafe-variable error comes with the general rule: every variable occurs in a positive atom of the body; in a head that chooses, in the condition of its element or in the body.
 - Issues left after the fixes do not send the block to SPLIT: it stays as it is, and the run of the whole encoding judges it.
 
 Why: on 2026-12-21, on hashi, a block answered the same bodiless choice four times. Its message held only the raw clingo error plus four false issues, and the block went to SPLIT over a syntax error.

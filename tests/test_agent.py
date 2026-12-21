@@ -40,7 +40,7 @@ STEP = rule(head="reach(Y)", body=["reach(X)", "edge(X,Y)"])
 SHOW = [rule("show", head="reach/1")]
 R1_RIGHT, R1_WRONG = [BASE, STEP], [BASE]  # the wrong one misses the edges
 R1_UNSAFE = [rule(head="reach(Y)", body=["start(X)"])]
-R1_LOOSE = [BASE, rule("choice", head="reach(Y) : edge(X,Y)", body=["reach(X)"])]  # keeps the right answer, and others
+R1_LOOSE = [BASE, rule(head="{ reach(Y) : edge(X,Y) }", body=["reach(X)"])]  # keeps the right answer, and others
 RIGHT_BLOCKS = {"R1": [R1_RIGHT], "R2": [SHOW]}
 PARTS = {"predicates": [{"name": "next", "arguments": ["Node", "Node"], "role": "aux", "meaning": "the Node follows the Node",
                          "defined_by": ["R1.1"]}],
@@ -192,7 +192,8 @@ def test_every_message_is_a_tool_or_the_answer_with_its_next_step(folder):
     assert [o["properties"]["tool"]["const"] for o in block] == tools + ["answer"]
     assert block[-1]["required"] == ["tool", "next_step", "strategy", "rules"]
     rules = block[-1]["properties"]["rules"]["items"]
-    assert rules["properties"]["type"]["enum"] == ["rule", "choice", "constraint", "weak", "show", "template"] and rules["required"] == ["type"]
+    assert rules["properties"]["type"]["enum"] == ["rule", "constraint", "weak", "show", "template"]
+    assert list(rules["properties"])[:3] == rules["required"] == ["type", "head", "body"]  # the body is never skipped
     assert block[0]["properties"]["next_step"]["enum"] == ["BLOCK", "DONE"]
     system = conversation(folder, "direct_R1")[0]["content"]
     assert '"next_step"' in system and '- cat: Read a whole file' in system and '"path" (optional): a file or folder in it' in system
@@ -204,7 +205,7 @@ def test_a_block_starts_from_the_task_the_plan_and_the_blocks_before_it(folder):
     assert [m["role"] for m in first][:2] == ["system", "user"] and not any("Result of cat" in m["content"] for m in first)
     task = first[1]["content"]
     assert "one requirement of your plan, R1 (derived)" in task and "It is the first block" in task and "Your plan (saved in" in task
-    assert "It must define reach/1" in task and "Writing a block, step by step" in task and '{"type": "choice"' in task
+    assert "It must define reach/1" in task and "Writing a block, step by step" in task and '"head": "1 { assign(T,H) : hour(H) } 1"' in task
     task = second[1]["content"]
     assert "The blocks before it (blocks/program.lp holds them)" in task and "reach(Y) :- reach(X), edge(X,Y)." in task
     assert "the node Y is reached, when the node X is reached" in task and "what the blocks before it define (reach/1)" in task
@@ -775,7 +776,7 @@ def test_a_spec_is_ordered_by_what_each_requirement_reads_and_split_in_place():
 
 def test_each_type_of_rule_is_written_as_asp_and_in_words():
     meanings = coded.meanings(specs.Spec.model_validate(SPEC))
-    rules = [coded.Rule(type="choice", head="reach(Y) : edge(X,Y)", lower="1", upper="2", body=["reach(X)."]),
+    rules = [coded.Rule(type="rule", head="1 { reach(Y) : edge(X,Y) } 2", body=["reach(X)."]),
              coded.Rule(type="constraint", body=["reach(X)", "not start(X)", "X != b"]),
              coded.Rule(type="weak", body=["reach(X)"], weight="2", priority="1", terms=["X"]),
              coded.Rule(type="show", head="reach/1"),
@@ -809,7 +810,7 @@ def test_a_block_is_checked_without_running_it():
     assert "it reads near/1, which no block before it defines and the plan does not declare" in found
     found = coded.issues("R1", [coded.Rule(type="rule", head="start(X)", body=["edge(X,_)"])], spec, {}, library)
     assert "it defines start/1, an input: the instances give it" in found and "the spec says it defines reach/1: no rule of it does" in found
-    unsafe = coded.issues("R1", [coded.Rule(type="choice", head="reach(X)", lower="0", upper="1")], spec, {}, library)
+    unsafe = coded.issues("R1", [coded.Rule(type="rule", head="0 { reach(X) } 1")], spec, {}, library)
     assert len(unsafe) == 1 and "clingo says: error: unsafe variables" in unsafe[0] and coded.UNSAFE in unsafe[0]  # reach/1 is still defined
     found = coded.issues("R1", [coded.Rule(type="rule", head="reach(X,Y)", body=["edge(X,Y)"])], spec, {}, library)
     assert any("reach has 1 arguments in the spec (Node), here 2" in f for f in found)
