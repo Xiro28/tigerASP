@@ -71,12 +71,22 @@ TITLE_CHARS = 110  # of a call's line
 CHARS_PER_TOKEN = 3.5  # of the tool results sent: to guess how many new tokens the model reads
 READ_SPEEDS = 8  # the latest turns whose reading speed (new tokens / seconds to the first token) is kept
 STATE_COLOUR = {"working": "cyan", "good": "green", "bad": "red", "warned": "yellow", "plain": "white"}
-HELP = ("click a call, a thought or a session to open or fold it · click the tokens (or t): where they went · "
-        "click the examples (or x): their state · click the clock (or m): where the time went · "
-        "click the calls (or l): each tool's · "
-        "drag to select, ctrl+c to copy · "
-        "ctrl+end the bottom (scrolled up, the screen stays there) · e open all · "
-        "c fold all · ctrl+c stop (nothing selected) · q leave (when it ended) · ? this help")
+HELP = (  # the help panel: (keys or click, what it does), in groups separated by None
+    ("click", "open or fold a call, a thought or a session"),
+    ("e  /  c", "open all  /  fold all"),
+    ("ctrl+end", "the bottom (scrolled up, the screen stays where it is)"),
+    None,
+    ("t", "the tokens: where they went (or click them in the bar)"),
+    ("x", "the examples: their state (or click them)"),
+    ("m", "the time: where it went (or click the clock)"),
+    ("l", "the calls: each tool's (or click them)"),
+    None,
+    ("drag, ctrl+c", "select text, copy it"),
+    ("ctrl+c", "stop the session (nothing selected): before its next turn; again: now"),
+    ("esc", "go on (after a first ctrl+c)"),
+    ("q", "leave (when it ended)"),
+    ("?", "this help (or click ? help)"),
+)
 
 
 def _style(line: str) -> str:
@@ -384,6 +394,38 @@ class ExamplesPanel(ModalScreen):
         parts.append(Text("as last checked in this run (by write, edit, check…), failures first · esc closes",
                           style="dim"))
         return Group(*parts)
+
+
+class HelpPanel(ModalScreen):
+    """The keys and clicks of the screen, one per line. esc, ?, q or a click closes it."""
+
+    BINDINGS = [Binding("escape", "app.pop_screen", "close"), Binding("question_mark", "app.pop_screen", "close"),
+                Binding("q", "app.pop_screen", "close")]
+    DEFAULT_CSS = """
+    HelpPanel { align: center middle; }
+    HelpPanel > VerticalScroll { width: 80; max-width: 95%; height: auto; max-height: 90%; padding: 1 2;
+                                 background: $panel; border: round $primary; }
+    """
+
+    def compose(self) -> ComposeResult:
+        with VerticalScroll():
+            yield Static(self.render_panel(), id="panel")
+
+    def on_click(self) -> None:
+        self.app.pop_screen()
+
+    @staticmethod
+    def render_panel() -> Group:
+        table = Table(box=None, padding=(0, 2), show_header=False)
+        table.add_column(style="bold cyan", no_wrap=True)
+        table.add_column()
+        for row in HELP:
+            if row is None:
+                table.add_row("", "")
+            else:
+                table.add_row(*row)
+        return Group(Text("tiger: keys and clicks", style="bold"), Text(""), table,
+                     Text("\nesc, ? or a click closes this", style="dim"))
 
 
 class CallsPanel(ModalScreen):
@@ -953,7 +995,7 @@ class TigerApp(App):
         stats = [state, self.passing, clock,
                  _n(self.tally['tokens'] + streaming, "token"), _n(self.tally['calls'], "call"), name,
                  f"tiger {self.about}".strip()]  # the most telling first: the end is cut on a narrow screen
-        right = " · ".join(x for x in (self.step, doing) if x) + "   ? help"
+        right = " · ".join(x for x in (self.step, doing) if x)
         bar = Table.grid(expand=True, padding=(0, 0, 0, 3))
         bar.add_column(ratio=1, no_wrap=True, overflow="ellipsis")
         bar.add_column(justify="right", no_wrap=True)
@@ -964,8 +1006,9 @@ class TigerApp(App):
                       "app.calls" if p.endswith(("call", "calls")) else "")
             return Text(p, style=Style(underline=True, meta={"@click": action})) if action else Text(p)
         left = Text(" · ").join(stat(p) for p in stats if p)
-        bar.add_row(left, Text(right, style="not bold"))
-        self.bar_text = " · ".join(p for p in stats if p) + "  " + right  # for tests and the record
+        helped = Text("? help", style=Style(underline=True, meta={"@click": "app.help"}))  # opens the help panel
+        bar.add_row(left, Text(right, style="not bold") + Text("   ") + helped)
+        self.bar_text = " · ".join(p for p in stats if p) + "  " + right + "   ? help"  # for tests and the record
         header.update(bar)
         header.set_class(self.finished and self.ended_ok and self.error is None, "ended")
         header.set_class(self.finished and not (self.ended_ok and self.error is None), "failed")
@@ -1152,7 +1195,8 @@ class TigerApp(App):
             self.push_screen(TokensPanel(self.token_turns))
 
     def action_help(self) -> None:
-        self.notify(HELP, title="tiger", timeout=8)
+        if not isinstance(self.screen, ModalScreen):
+            self.push_screen(HelpPanel())
 
     def action_expand(self) -> None:
         for item in self.query(Item):

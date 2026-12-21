@@ -686,6 +686,38 @@ def test_the_tokens_open_a_panel_of_where_they_went():
     assert opened and closed and "thinking" in panel and "edit" in panel and "by session" in panel
 
 
+def test_help_opens_a_panel_one_line_per_key():
+    from tiger.tui import HELP, HelpPanel
+
+    def work(display):
+        display.session(ROOT, 0, "c.yaml")
+        display.end(SimpleNamespace(ended="done", turns=0, reason=""))
+
+    async def look():
+        app = TigerApp(work)
+        async with app.run_test(size=(140, 30)) as pilot:
+            await pilot.pause(0.3)
+            header = app.query_one("#header")
+            await pilot.click("#header", offset=(header.content_region.width - 3, 0))  # "? help", at the right
+            await pilot.pause(0.2)
+            clicked = isinstance(app.screen, HelpPanel)
+            console = Console(width=100, record=True, file=io.StringIO())
+            console.print(app.screen.render_panel()) if clicked else None
+            await pilot.click(offset=(1, 1))
+            await pilot.pause(0.1)
+            closed = not isinstance(app.screen, HelpPanel)
+            await pilot.press("question_mark")
+            await pilot.pause(0.1)
+            pressed = isinstance(app.screen, HelpPanel)
+        return clicked, console.export_text(), closed, pressed
+
+    clicked, panel, closed, pressed = asyncio.run(look())
+    assert clicked and closed and pressed
+    lines = panel.splitlines()
+    for keys, what in (row for row in HELP if row):  # each key on a line of its own, with what it does
+        assert any(line.strip().startswith(keys) and what[:30] in line for line in lines), keys
+
+
 def test_the_examples_open_a_panel_of_their_state():
     from tiger import checks
     from tiger.tui import ExamplesPanel
