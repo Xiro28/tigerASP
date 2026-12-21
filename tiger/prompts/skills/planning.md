@@ -48,27 +48,26 @@ no horizon to guess, and the grounding grows only as far as needed.
 
 ## When what an action does depends on the state
 
-The templates above fit actions with fixed effects. When the effect depends on the state at that step (move the
-top item of one stack onto another: which item, and where it lands, depend on the heights now), write the
-transition by hand, small:
+The templates above fit actions with fixed effects. When the effect depends on the state at that step (a lift that
+carries parcels: a trip costs charge by its length, a load needs room in the cabin), write the transition by hand,
+small:
 - Guess the action alone, then reject it with constraints on the state before it; do not derive every legal
-  action with all its details first: `{ mv(T,A,B) : stack(A), stack(B), A != B } = 1 :- step(T), not done(T-1).`
-  then `:- mv(T,A,_), height(T-1,A,0).`
-- Carry what the preconditions read as a fluent the action updates (a height, a count, a position); do not
-  recount it with an aggregate at every step: `height(T,A,N-1) :- mv(T,A,_), height(T-1,A,N).`,
-  `height(T,B,N+1) :- mv(T,_,B), height(T-1,B,N).`, and the top from it:
-  `top(T,S,I) :- height(T,S,N), N > 0, at(T,S,N,I).`
-- Only what the action touches changes: `moved(T,S) :- mv(T,S,_).`, `moved(T,S) :- mv(T,_,S).`, then
-  `height(T,S,N) :- height(T-1,S,N), step(T), not moved(T,S).` and the same for the items; on a moved stack, the
-  items below the old top stay, and the item taken lands at the new top.
+  action with all its details first: `{ go(T,F) : floor(F) } = 1 :- step(T), not done(T-1).` then
+  `:- go(T,F), at(T-1,F).` and `:- go(T,F), at(T-1,G), charge(T-1,C), C < |F-G|.`
+- Carry what the preconditions read as a fluent the action updates (a charge, a load, a position); do not
+  recount it with an aggregate at every step: `load(T,N+1) :- pick(T,_), load(T-1,N).`, and the room from it:
+  `:- pick(T,_), load(T-1,N), capacity(K), N >= K.`
+- Only what the action touches changes: `charge(T,C) :- charge(T-1,C), step(T), not go(T,_).` and the same for
+  each fluent, from the actions that change it.
 - The goal as a derived `done(T)`; once it holds, no step acts (`not done(T-1)` in the choice above) and
   `:- not done(H), horizon(H).`: the plan is as long as it needs to be, not a length guessed apart.
-- Cut the search where no plan is lost; on a large instance this decides whether any plan is found in time:
-  - Two actions in a row that move the same item are one action: taking from the stack the previous action put
-    onto takes the item it put there, which could have gone straight to its second place. Forbid it, which also
-    forbids undoing the previous action: `:- mv(T,_,B), mv(T+1,B,_).`
-  - An action that leaves a state equal to the one before, up to things that are interchangeable, does nothing:
-    when the goal does not say which stack holds what, moving the only item of a stack onto an empty one just
-    swaps two stacks: `:- mv(T,A,B), height(T-1,A,1), height(T-1,B,0).`
-  - Treat interchangeable things as one: of several empty stacks, move only to the first:
-    `:- mv(T,_,B), height(T-1,B,0), height(T-1,C,0), C < B.`
+- Cut the search, but only where no plan is lost; on a large instance this can decide whether any plan is found in
+  time. Check the condition that makes a cut safe against the text, action by action:
+  - Two actions in a row that one action can replace: forbid the pair when the single action is allowed whenever
+    the pair is, and leaves the same state (or a state at least as good). Two trips in a row with nothing done
+    between are one trip, never longer: `:- go(T,_), go(T+1,_).` Not safe when the second action can do more
+    than the first set up (it takes what was there before as well): then the pair is not one action.
+  - An action that leaves the state as it was, or equal up to things the goal cannot tell apart, does nothing:
+    forbid it (a parcel put down where it was just picked up).
+  - Things the goal cannot tell apart (identical parcels, identical empty places): use them in a fixed order,
+    as the lowest-numbered first, so that the search does not try each permutation.
