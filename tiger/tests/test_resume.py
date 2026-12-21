@@ -128,3 +128,43 @@ def test_a_message_written_as_the_model_calls_done_keeps_the_session_going(guess
     report = Session(llm, display=Writes({3: "say why it is right"}), turns=5).run(guess)
     assert report.ended == "done" and report.reason == "still ok"
     assert "say why it is right" in llm.questions[-1] and "You had called done" in llm.questions[-1]
+
+
+def _conversation(node: Node, name: str, at: float):
+    """A stopped conversation of node, written at the time at."""
+    import os
+    file = node.path / "_tiger/.trace/conversations" / name
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text("format: 2\nended: stopped\nmessages: []\n")
+    os.utime(file, (at, at))
+    return file
+
+
+def test_resume_takes_the_session_that_delegated_the_ones_stopped_with_it(tmp_path):
+    shutil.copytree(DEMO, tmp_path / "demo")
+    root = Node(tmp_path / "demo")
+    child = root.children[0]
+    outer = _conversation(root, "002-session.yaml", 1000.0)
+    _conversation(child, "001-session.yaml", 1000.3)  # delegated, stopped with it a moment later
+    assert last_conversation(root) == outer
+    later = _conversation(child, "002-session.yaml", 1100.0)  # a session of its own, later
+    assert last_conversation(root) == later
+
+
+def test_a_resumed_session_goes_on_first_and_a_subproblem_beside_others_keeps_its_own(tmp_path, monkeypatch):
+    shutil.copytree(DEMO, tmp_path / "demo")
+    root = Node(tmp_path / "demo")
+    ran = []
+
+    async def session(self, node, *args, **kwargs):
+        ran.append((node.path.name, self.resume is not None and self.resume.parent.parent.parent.parent == node.path))
+    monkeypatch.setattr(Session, "session", session)
+    monkeypatch.setattr("tiger.tree.settled", lambda node: False)  # every subproblem open
+    resumed = Session(Tools(), turns=1, resume=_conversation(root, "001-session.yaml", 1000.0))
+    resumed.run(root)
+    assert ran == [(root.path.name, True)]  # not its subproblems first: the session they were delegated by goes on
+    child = root.children[0]
+    on = Session(Tools(), turns=1, resume=_conversation(child, "001-session.yaml", 2000.0))
+    assert on.beside_on(root.children[1]).resume is None and on.resume is not None
+    beside = on.beside_on(child)
+    assert beside.resume is not None and on.resume is None

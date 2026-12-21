@@ -197,12 +197,23 @@ GOING_ON = {  # how a session that ended goes on (--resume), by how it ended
             "start again). The draft is as it was; its results now:")}
 
 
+STOPPED_TOGETHER = 10.0  # seconds: conversations written this close stopped together (a delegate's, with its caller's)
+
+
 def last_conversation(root: Node) -> Path | None:
     """The conversation of the tree written last, however its session ended (done and ask too: --resume goes on with
-    it, and shows it first); not one that was compacted, whose summary goes on in the next file."""
-    found = [f for f in root.path.rglob(f"{CONVERSATIONS}/*{CONVERSATION_SUFFIXES[0]}") if f.name[:3].isdigit()
-             and (load_conversation(f).get("ended") or "") != "compacted"]
-    return max(found, key=lambda f: f.stat().st_mtime, default=None)
+    it, and shows it first); not one that was compacted, whose summary goes on in the next file. Of the sessions
+    stopped together (a subproblem's, delegated, with the session that delegated it), the outermost one's: it goes on,
+    and delegates again what it needs."""
+    found = {f: f.stat().st_mtime for f in root.path.rglob(f"{CONVERSATIONS}/*{CONVERSATION_SUFFIXES[0]}")
+             if f.name[:3].isdigit() and (load_conversation(f).get("ended") or "") != "compacted"}
+    if not found:
+        return None
+    last = max(found, key=found.get)
+    up = len(Path(CONVERSATIONS).parts)  # a conversation's node: that many folders above its folder
+    outer = [f for f, at in found.items() if at >= found[last] - STOPPED_TOGETHER
+             and f.parents[up] in last.parents[up].parents]  # a node above the last one's, stopped with it
+    return min(outer, key=lambda f: (len(f.parents[up].parts), -found[f])) if outer else last
 
 
 PROPOSE_SECONDS = 90.0  # how long the human waits for a proposed answer before the question comes alone
@@ -310,6 +321,13 @@ class Session:
         other.resume = None
         return other
 
+    def beside_on(self, child: Node) -> "Session":
+        """beside, for the session on child: the conversation to resume goes with it when it is in child's tree."""
+        other = self.beside()
+        if self.resume is not None and child.path in self.resume.parents:
+            other.resume, self.resume = self.resume, None
+        return other
+
     def run(self, node: Node, hint: str = "", level: int = 0, by: str = "the user", task: str = "solve") -> Report:
         """A session on node: its subproblems that are not settled first (each in a session of its own), then the
         node itself, unless it is solved already (and no hint or task asks for more) or waits for a human. task:
@@ -324,14 +342,17 @@ class Session:
             report.ended = "waiting"
             report.reason = f"{waiting.template_name} waits for a human ({waiting.path / tree.QUESTION})"
             return report
-        if level < self.depth and not self.late():
+        resumed_here = self.resume is not None and self.resume.parent == scratch(node)  # --resume: shown, and goes on
+        if level < self.depth and not self.late() and not resumed_here:  # resumed: the session goes on first (it
+            # delegates its subproblems again when it needs them)
             open_ = [c for c in tree.in_use(node) if not tree.settled(c)]
             if len(open_) > 1 and subagents_from_env() > 1:  # at once, as subagents, each with its own display
                 limit = asyncio.Semaphore(subagents_from_env())
 
                 async def one(child: Node) -> Report:
                     async with limit:
-                        return await self.beside().arun(child, level=level + 1)
+                        return await on[child].arun(child, level=level + 1)
+                on = {c: self.beside_on(c) for c in open_}  # before any runs: the resume goes to its own
                 done_all = list(await asyncio.gather(*(one(c) for c in open_)))
             else:
                 done_all = []
@@ -344,7 +365,6 @@ class Session:
                 report.ended, report.reason = "waiting", stopped.outcome()
                 return report
         report.lines += tree.reconsider(node)
-        resumed_here = self.resume is not None and self.resume.parent == scratch(node)  # --resume: shown, and goes on
         if tree.settled(node) and not hint and task == "solve" and not resumed_here:
             report.ended, report.reason = "done", "already solved"
         else:
