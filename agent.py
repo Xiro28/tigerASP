@@ -52,7 +52,6 @@ DECOMPOSE = env("DECOMPOSE", "on") != "off"  # "off": a grounding that takes too
 # ANALYZE and PLAN reason in plain words: a system prompt without ASP, no clingo; PLAN searches the templates as pieces of
 # code that solve parts of problems; ASP (tools, templates, code) comes in the task of a code step. (Until 2026-12-20 this
 # was ADAPTIVE=on; off, the turns did not reason and the agent had a think tool.)
-LOOP_SEED = 1000  # added to the seed of a call whose reasoning went in a loop, when it is asked again
 REMINDED = ("WRITE", "DEBUG", "GROUND")  # the steps whose message has the whole clingo reminder
 MODELS, ATOMS = 3, 80  # answer sets shown by the tool clingo, atoms shown of each
 LIBRARY = ROOT / "core" / "library" / "templates.yaml"
@@ -743,11 +742,6 @@ class Agent:
         start, tokens = time.time(), getattr(llm, "tokens", 0)
         schema = restricted(schema_of(classes, steps), paths or {})
         free = native_call(llm.chat(messages, think=level_of(llm)), state)
-        if free.get("looped"):  # stopped (core/llm.py): asked again once with another seed, then written from the reasoning before the loop
-            self.folder.event("error", f"turn {label}: the reasoning went in a loop ({len(free.get('thinking') or '')} characters "
-                                       f"before it, then again and again: {free['looped'][:120]}): asked again with another seed")
-            with seeded(llm, LOOP_SEED):
-                free = native_call(llm.chat(messages, think=level_of(llm)), state)
         reasoning = (free.get("thinking") or free.get("reasoning_content") or "").strip()
         words = (free.get("content") or "").strip()
         if words:

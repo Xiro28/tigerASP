@@ -25,7 +25,7 @@ ENV = {  # field of LLM -> (variable, default, meaning)
     "model": ("MODEL_NAME", "gpt-oss:20b", "the model"),
     "base_url": ("PROVIDER_BASE_URL", "http://localhost:11434", "the URL of the LLM server"),
     "api_key": ("PROVIDER_API_KEY", "ollama", "the key of the LLM server"),
-    "temperature": ("TEMPERATURE", "0.6", "sampling temperature"),
+    "temperature": ("TEMPERATURE", "1.0", "sampling temperature"),
     "top_p": ("TOP_P", "0.95", "sampling top_p"),
     "top_k": ("TOP_K", "20", "sampling top_k"),
     "num_ctx": ("NUM_CTX", "131072", "context window of Ollama, in tokens"),
@@ -34,13 +34,10 @@ ENV = {  # field of LLM -> (variable, default, meaning)
     "think": ("THINK", "high", "reasoning: true, false, low, medium, high (empty: the model's)"),
     "seed": ("SEED", "0", "seed of the sampling"),
     "stream": ("LLM_STREAM", "1", "0: Ollama answers in one piece, without progress"),
-    "loop_repeats": ("LOOP_REPEATS", "6", "a sentence of prose the reasoning says this many times: a loop, the answer is stopped (0: never)"),
 }
 
 
 STREAM_EVERY = 4  # seconds between two progress events of a streamed answer
-SENTENCE = re.compile(r"[^.!?\n]{25,}?[.!?:\n]")  # a sentence of the reasoning, 25 characters or more
-CODE = re.compile(r":-|[{}#`]|\)\.$|^%")  # a line of code: said again and again while writing a program, not a loop
 
 
 SERVER_RETRIES = (30, 120, 300)  # seconds waited before sending a call again after a server failure
@@ -136,20 +133,6 @@ def without_old_reasoning(messages: list[dict]) -> list[dict]:
             for i, m in enumerate(messages)]
 
 
-def looping(text: str, repeats: int) -> tuple[str, int] | None:
-    """The sentence of prose (not code) a reasoning says repeats times, and where it says it the second time (the
-    reasoning before is kept); None when there is none."""
-    seen: dict[str, list[int]] = {}
-    for m in SENTENCE.finditer(text):
-        sentence = m.group().strip()
-        if len(sentence) < 25 or CODE.search(sentence):
-            continue
-        seen.setdefault(sentence, []).append(m.start() + len(m.group()) - len(m.group().lstrip()))
-        if len(seen[sentence]) >= repeats:
-            return sentence, seen[sentence][1]
-    return None
-
-
 def env(name: str, default: str) -> str:
     """An environment variable without its # comment, else the default."""
     return os.getenv(name, default).split("#")[0].strip() or default
@@ -163,7 +146,9 @@ class LLM:
     model: str = "gpt-oss:20b"
     base_url: str = "http://localhost:11434"
     api_key: str = "ollama"
-    temperature: float = 0.6  # with top_p and top_k: the sampling Qwen advises with reasoning (greedy decoding degrades it)
+    temperature: float = 1.0  # with top_p and top_k: the sampling of qwen3.8:27b on Ollama (its own parameters); 0.6 until
+    # 2026-12-22, every bench of v4-v6: the reasoning went in loops (one sentence said again and again to its end), and a low
+    # temperature makes a reasoning model repeat itself
     top_p: float = 0.95
     top_k: int = 20
     num_ctx: int = 131072
@@ -172,7 +157,6 @@ class LLM:
     think: str = "high"
     seed: int = 0
     stream: str = "1"  # "0" (LLM_STREAM=0, --no-stream): Ollama answers in one piece, without progress events while it comes
-    loop_repeats: int = 6  # a sentence of prose said this many times in the reasoning of a streamed answer: stopped (0: never)
     tokens: int = 0
     calls: int = 0
     cut: bool = False  # the last answer was cut by MAX_TOKENS (or by the server), reasoning included
@@ -259,7 +243,7 @@ class LLM:
         """The streamed answer of Ollama, put together as one; a progress event every STREAM_EVERY seconds. None after
         the timeout."""
         start, parts = time.time(), {"content": [], "thinking": [], "tool_calls": []}
-        told, tokens, last, looped = start, 0, {}, None
+        told, tokens, last = start, 0, {}
         try:
             with httpx.stream("POST", url, json=body | {"stream": True}, headers=self._headers(), timeout=self.timeout) as response:
                 if response.status_code >= 400:
@@ -277,8 +261,6 @@ class LLM:
                     last = chunk if chunk.get("done") else last
                     if time.time() - told >= STREAM_EVERY:
                         told = streaming(parts, tokens, start)
-                        if self.loop_repeats and not parts["content"] and (looped := looping("".join(parts["thinking"]), self.loop_repeats)):
-                            break  # the stream is closed: the server stops
                     if time.time() - start > self.timeout:
                         raise httpx.ReadTimeout("over the timeout in all")
             streaming(parts, tokens, start)  # the text that came after the last event
@@ -287,11 +269,6 @@ class LLM:
         self.calls += 1
         message = {"role": "assistant", "content": "".join(parts["content"])}
         message |= {"thinking": "".join(parts["thinking"])} if parts["thinking"] else {}
-        if looped:  # its reasoning up to the loop, and the sentence it says again and again
-            log.warning("the reasoning went in a loop after %d tokens, saying %d times: %s", tokens, self.loop_repeats, looped[0][:120])
-            progress.step("llm", f"the reasoning went in a loop after {tokens} tokens: stopped", status="answered")
-            message |= {"thinking": message["thinking"][:looped[1]], "looped": looped[0]}
-            last = {"done_reason": "loop", "eval_count": tokens}
         return last | {"message": message | ({"tool_calls": parts["tool_calls"]} if parts["tool_calls"] else {})}
 
     @staticmethod
@@ -332,7 +309,7 @@ class LLM:
         message, reason = (data["message"], data.get("done_reason")) if ollama else (data["choices"][0]["message"], data["choices"][0].get("finish_reason"))
         self.cut = reason == "length"
         empty = not (message.get("content") or "").strip() and not message.get("tool_calls")
-        self.counted = {"read": read, "generated": generated, "cut": self.cut, "empty": empty} | ({"looped": True} if message.get("looped") else {})
+        self.counted = {"read": read, "generated": generated, "cut": self.cut, "empty": empty}
         if empty:
             log.warning("empty LLM answer: done_reason %s, %s tokens generated, %s of prompt, %d characters of reasoning, "
                         "stream ended %s", reason, data.get("eval_count"), data.get("prompt_eval_count"),

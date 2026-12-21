@@ -773,22 +773,6 @@ def test_an_empty_answer_is_written_from_its_reasoning(folder):
     assert len(folder.encodings()) == 1 and not folder.failures()  # neither an encoding nor an attempt
 
 
-def test_a_reasoning_gone_in_a_loop_is_asked_again_with_another_seed(folder):
-    class Looping(FakeLLM):
-        """Its first free call in WRITE goes in a loop (stopped by core/llm.py)."""
-        def chat(self, messages, think=None, schema=None):
-            if not schema and "Write the code now" in messages[-1]["content"] and "looped" not in self.__dict__:
-                self.looped, self.calls = self.seed, self.calls + 1
-                return {"role": "assistant", "content": "", "thinking": "the reach of the start", "looped": "Let me try again."}
-            if not schema and "looped" in self.__dict__ and "again" not in self.__dict__:
-                self.again = self.seed
-            return super().chat(messages, think, schema)
-    llm = Looping()
-    assert Agent(folder, llm).solve() == 1 and folder.run(1)["status"] == "correct"
-    assert llm.again == llm.looped + loop.LOOP_SEED and llm.seed == 0  # asked again with another seed, then the seed is back
-    assert any("the reasoning went in a loop" in e["text"] and "Let me try again." in e["text"] for e in events(folder, "error"))
-
-
 def test_a_file_read_in_the_conversation_is_out_of_reach(folder):
     llm = FakeLLM()
     Agent(folder, llm).solve()
