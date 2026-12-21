@@ -19,6 +19,6 @@ A requirement that many problems share may already be done by a tested piece of 
 with this tool, and when one does a requirement whole, give its name in that requirement's "piece" (the code that uses
 it is written in WRITE):
 {pieces}
-You can still read what you need. Then answer, with "tool": "answer", "next_step": "PLAN" and the fields of the spec.
+You can still read what you need. Then answer, with "tool": "answer", the fields of the spec and "next_step": "PLAN".
 The framework checks the spec (the names, the roles, which requirement defines what) and tells you what to fix. The plan
 is saved in {notes}, and every later step on this code starts from it.

@@ -146,10 +146,12 @@ def test_every_message_is_a_tool_or_the_answer_with_its_next_step(folder):
     tools = ["cat", "grep", "echo", "clingo", "search_templates"]
     assert [o["properties"]["tool"]["const"] for o in analyze] == tools[:3]  # ANALYZE: only reads
     assert analyze[0]["properties"]["next_step"]["enum"] == ["ANALYZE", "PLAN"]
-    assert plan[-1]["required"] == ["tool", "next_step", "predicates", "requirements", "notes"] and plan[0]["properties"]["next_step"]["enum"] == ["PLAN"]
+    assert plan[-1]["required"] == ["tool", "predicates", "requirements", "notes", "next_step"] and plan[0]["properties"]["next_step"]["enum"] == ["PLAN"]
     assert [o["properties"]["tool"]["const"] for o in write] == tools + ["answer"]
-    assert all(o["required"][:2] == ["tool", "next_step"] for o in write)
-    assert write[-1]["required"] == ["tool", "next_step", "strategy", "code"]
+    # next_step last, every field required: the grammar of the server writes the required fields first
+    assert all(o["required"][0] == "tool" and o["required"][-1] == "next_step" == list(o["properties"])[-1] for o in write)
+    assert write[3]["required"] == ["tool", "code", "path", "instance", "next_step"]
+    assert write[-1]["required"] == ["tool", "strategy", "code", "next_step"]
     assert write[0]["properties"]["next_step"]["enum"] == ["WRITE", "FIX", "DONE"]  # nothing wrong yet: no DEBUG, no GROUND
     system = saved(folder, 1)[0]["content"]
     assert '"next_step"' in system and '- cat: Read a whole file' in system and '"path" (optional): a file or folder in it' in system

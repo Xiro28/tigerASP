@@ -200,12 +200,17 @@ def name_of(call: type[Call]) -> str:
 
 def schema_of(classes: list[type[Call]], steps: tuple[str, ...] | None = None) -> dict:
     """The JSON schema of a message: one of the classes (anyOf), each an object with its "tool" constant; its
-    "next_step" one of the steps (all when None). Its text fields have no length bound: a message is bounded by
+    "next_step" one of the steps (all when None), the last field: the step after is chosen once the call is written.
+    Every field is required (one left out is written empty): the grammar of the server writes the required fields
+    first, so an optional one would come after next_step. Its text fields have no length bound: a message is bounded by
     the timeout (Ollama 0.40.11 ignores a maxLength above 2000, and cuts a string at a smaller one leaving garbage)."""
     schemas = [inlined(c.model_json_schema()) for c in classes]
-    if steps:
-        for schema in schemas:
-            schema["properties"]["next_step"]["enum"] = list(steps)
+    for schema in schemas:
+        fields = schema["properties"]
+        fields["next_step"] = fields.pop("next_step")
+        if steps:
+            fields["next_step"]["enum"] = list(steps)
+        schema["required"] = list(fields)
     return {"anyOf": schemas}
 
 

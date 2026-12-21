@@ -4,8 +4,8 @@ of its files, as they are then, each kind with what it holds, and a task; read w
 you answer.
 
 Each message of yours is one JSON object: the call of one tool, with its arguments, for example
-{"tool": "cat", "next_step": "ANALYZE", "path": "problem.md"}, whose result comes in the next message; or your answer,
-{"tool": "answer", "next_step": ..., ...}, with the fields the task asks for, which ends the step. The tools:
+{"tool": "cat", "path": "problem.md", "next_step": "ANALYZE"}, whose result comes in the next message; or your answer,
+{"tool": "answer", ..., "next_step": ...}, with the fields the task asks for, which ends the step. The tools:
 {tools}
 A step that writes code gives you more tools, in its task.
 Before each message you may reason, as much as that message needs: only on the step you are in, never on the whole
