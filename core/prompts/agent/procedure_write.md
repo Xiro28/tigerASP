@@ -1,7 +1,7 @@
 Writing an encoding, step by step:
-1. Input and output: the predicates of the spec of your plan, with the names and arguments it gives them. Use the
-   inputs as the instances give them; never assume a fact an instance does not give.
-2. Write the requirements of the spec in their order, each with the rules below for its kind.
+1. Input: list the predicates the instance gives, the meaning of each argument and its values (read an instance).
+   Use them as they are; never assume a fact the instance does not give.
+2. Output: list the predicates the solution must show, with their arguments, as the problem names them.
 3. Choices: what the solution decides. Each one is a choice rule over the values the input allows:
        1 { out(X,V) : option(V) } 1 :- item(X).
    When the solution is a sequence (of moves, actions, positions), its position is one more argument of the choice,

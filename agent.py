@@ -31,7 +31,6 @@ from pydantic import BaseModel, Field, ValidationError
 
 
 from core import decomposition
-from core import spec as specs
 from core.fsm import FSM, State
 from support import progress, runner
 from core.asp import directive_error, run_limited, shorten, strip_think
@@ -162,11 +161,8 @@ class Answer(Call):
 
 
 class Planned(Answer):
-    """Your answer, which ends the step: the plan, as a spec of the code."""
-    predicates: list[specs.Predicate] = Field(description="every predicate of the code: the inputs as the instances give "
-                                                          "them, the output the problem asks for, and those the code needs")
-    requirements: list[specs.Requirement] = Field(description="the problem as atomic requirements, one thing each")
-    notes: str = Field(description="how the solution is represented and bounded, and how the code will be checked")
+    """Your answer, which ends the step: the plan."""
+    plan: str = Field(description="your plan, in the sections the task asks for")
 
 
 class Code(Answer):
@@ -471,47 +467,30 @@ class Agent:
         return state_of(procedures, "WRITE")
 
     def planned(self, where: str, subject: str) -> str:
-        """ANALYZE, then the plan, a spec, written in notes/<where>.md (and notes/spec.json). The framework checks the
-        spec (core/spec.py): its issues go back to PLAN in the same conversation, which answers again; an answer without
-        a plan starts again from the analysis. 1 + ERROR_FIXES tries in all, each with its seed; after them the last spec
-        is kept with its issues. The code steps go on from the analysis alone (planning: up to its last result, without
-        the message that asks the plan nor any spec), the plan kept coming as text in their first message. The failures
-        shown from then on are those after it."""
+        """ANALYZE, then the plan, in plain words in sections, written in notes/<where>.md; an answer without a plan
+        does not count (1 + ERROR_FIXES tries, each with its seed, from the analysis). The code steps go on from the
+        analysis alone (planning: up to its last result, without the message that asks the plan nor the plan), the plan
+        coming as text in their first message. The failures shown from then on are those after it."""
         self.histories.pop(where, None)  # a new plan: its code steps start a new history
         self.planning.pop(where, None)
-        history = self.analyzed(where, subject)
-        messages, kept, n = list(history), None, 0
-        while n <= ERROR_FIXES:
+        history, plan, n = self.analyzed(where, subject), "", 0
+        while not plan and n <= ERROR_FIXES:
             n += 1
             if n > 1:  # the first plan goes on in the PLAN the analysis moved to
                 self.state(where, "PLAN", f"plan {n}")
+            messages = list(history)
             with seeded(self.llm, n - 1):
                 answer, _ = self.converse(where, "PLAN", messages, Planned)
             self.folder.save_conversation(f"{where}_plan_{n}", messages)
-            if not isinstance(answer, Planned):
+            plan = answer.plan.strip() if isinstance(answer, Planned) else ""
+            if not plan:
                 self.folder.event("error", f"{where}: plan {n} has no plan: another one is asked")
-                messages = list(history)
-                continue
-            kept, found = answer, self.spec_issues(answer)
-            if not found:
-                break
-            self.folder.event("error", f"{where}: the spec of plan {n} has {len(found)} issues" +
-                              (": it is asked again" if n <= ERROR_FIXES else ": it is kept as it is"), issues=found)
-            messages.append({"role": "user", "content": prompt("agent", "spec_issues", issues="\n".join(f"- {i}" for i in found))})
-        plan = specs.text(kept, kept.notes) if kept else ""
-        if kept:
+        if plan:
             self.folder.write(notes_of(where), plan)
-            self.folder.write("notes/spec.json", kept.model_dump_json(include={"predicates", "requirements", "notes"}, indent=1))
             self.planning[where] = history[:-1]  # the analysis, without the message that asks the plan
         self.since[where] = len(self.folder.failures(where))
         self.folder.event("step", f"{where}: " + (f"the plan is written in {notes_of(where)}" if plan else "no plan"))
         return plan
-
-    def spec_issues(self, spec: Planned) -> list[str]:
-        """What is wrong in a spec, checked on the instances, what they must give and the library (core/spec.py)."""
-        instances = self.folder.instances()
-        return specs.issues(spec, list(instances.values()), [self.folder.expected(n) for n in instances],
-                            {t.call.lower() for t in self.library})
 
     def analyzed(self, where: str, subject: str) -> list[dict]:
         """ANALYZE: the conversation, up to the message that asks the plan."""

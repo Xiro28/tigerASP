@@ -21,13 +21,7 @@ RIGHT = "reach(X) :- start(X).\nreach(Y) :- reach(X), edge(X,Y)."
 WRONG = "reach(X) :- start(X)."
 BROKEN = "reach(X) :- start(X)"
 REACH = '__apply_template__("@lib/reachability", (link, edge), (start, start), (reach, reach)).'
-SPEC = {"predicates": [{"name": "edge", "arguments": ["Node", "Node"], "role": "input", "meaning": "an edge", "defined_by": []},
-                       {"name": "start", "arguments": ["Node"], "role": "input", "meaning": "a start node", "defined_by": []},
-                       {"name": "reach", "arguments": ["Node"], "role": "output", "meaning": "a node reached", "defined_by": ["R1"]}],
-        "requirements": [{"id": "R1", "kind": "derived", "text": "reach holds for each start node and for the end of an edge from a node in reach"},
-                         {"id": "R2", "kind": "show", "text": "show reach"}],
-        "notes": "recursion"}
-ANALYSIS = loop.specs.text(loop.Planned(tool="answer", next_step="PLAN", **SPEC), SPEC["notes"])
+ANALYSIS = "## Input\nedge/2, start/1\n## Output\nreach/1\n## Choices\nnone\n## Derived\nreach\n## Conditions\nnone\n## Plan\nrecursion"
 
 
 def said(content: dict) -> dict:
@@ -96,7 +90,7 @@ class FakeLLM:
         if "This is the step ANALYZE" in last:
             return call("cat", "PLAN", path="problem.md")
         if "This is the step PLAN" in last:
-            return answer("PLAN", **SPEC)
+            return answer("PLAN", plan=ANALYSIS)
         if "This step writes the encoding of the problem" in task and not last.startswith("Result of clingo"):
             return call("clingo", current(messages), code=self.codes[0], instance="i1")
         if "This step writes the encoding of the problem" in task or "does not run" in task:
@@ -148,7 +142,7 @@ def test_every_message_is_a_tool_or_the_answer_with_its_next_step(folder):
     tools = ["cat", "grep", "echo", "clingo", "search_templates"]
     assert [o["properties"]["tool"]["const"] for o in analyze] == tools[:3]  # ANALYZE: only reads
     assert analyze[0]["properties"]["next_step"]["enum"] == ["ANALYZE", "PLAN"]
-    assert plan[-1]["required"] == ["tool", "predicates", "requirements", "notes", "next_step"] and plan[0]["properties"]["next_step"]["enum"] == ["PLAN"]
+    assert plan[-1]["required"] == ["tool", "plan", "next_step"] and plan[0]["properties"]["next_step"]["enum"] == ["PLAN"]
     assert [o["properties"]["tool"]["const"] for o in write] == tools + ["answer"]
     # next_step last, every field required: the grammar of the server writes the required fields first
     assert all(o["required"][0] == "tool" and o["required"][-1] == "next_step" == list(o["properties"])[-1] for o in write)
@@ -171,7 +165,7 @@ def test_after_the_plan_the_code_goes_on_from_the_analysis_alone(folder):
     write = saved(folder, 1)  # after the plan: the analysis, then the step, with the plan as text
     assert [m["role"] for m in write][:PLANNING + 1] == ["system", "user", "assistant", "user", "user"]
     assert write[3]["content"].startswith("Result of cat:\n")
-    assert not any("This is the step PLAN" in m["content"] or '"requirements"' in m["content"] for m in write)  # no PLAN, no spec
+    assert not any("This is the step PLAN" in m["content"] or m["content"].startswith('{"tool": "answer", "plan"') for m in write)  # no PLAN
     step = write[PLANNING]["content"]
     assert "This step writes the encoding" in step and "Your plan (saved in" in step and ANALYSIS in step and "Write the code now" in step
     assert "Writing an encoding, step by step" in step and folder.encoding_info(1)["state"] == "WRITE"
@@ -292,7 +286,7 @@ def test_every_turn_reasons_at_think_and_there_is_no_think_tool(folder, one_atte
         assert any("in plain words" in q for q in llm.asked if step in q)
     analyze = [json.dumps(s) for s in llm.schemas if '"ANALYZE"' in json.dumps(s)]
     assert analyze and not any('"clingo"' in s or '"search_templates"' in s for s in analyze)  # ANALYZE: read only
-    plan = [json.dumps(s) for s in llm.schemas if '"requirements"' in json.dumps(s) and '"ANALYZE"' not in json.dumps(s)]
+    plan = [json.dumps(s) for s in llm.schemas if '"plan"' in json.dumps(s) and '"ANALYZE"' not in json.dumps(s)]
     assert plan and all('"search_templates"' in s and '"clingo"' not in s for s in plan)  # PLAN: also the pieces of code
     asked = next(q for q in llm.asked if "This is the step PLAN" in q)
     assert "tested pieces of code" in asked and "search_templates" in asked and "ASP" not in asked and "__apply_template__" not in asked
@@ -712,53 +706,24 @@ def test_without_a_portion_or_with_decompose_off_a_grounding_too_long_goes_to_gr
     assert agent.after(heavy) == "DECOMPOSE" and folder.read("portions/P1.json")["spans"] == [[1, 1], [2, 2]]
 
 
-# ---------------------------------------------------------------- the spec, empty answers, files read, the best encoding
+# ---------------------------------------------------------------- the plan, empty answers, files read, the best encoding
 
 
-def test_the_spec_is_checked_on_the_instances_what_they_must_give_and_the_library():
-    from core import spec as specs
-    good = loop.Planned(tool="answer", next_step="PLAN", **SPEC)
-    assert specs.issues(good, [FACTS], [EXPECTED], {"@lib/reachability"}) == []
-    none = json.loads(json.dumps(SPEC))
-    none["requirements"][0]["piece"] = "none"  # the model's way of saying there is none
-    assert specs.issues(loop.Planned(tool="answer", next_step="PLAN", **none), [FACTS], [EXPECTED], set()) == []
-    bad = json.loads(json.dumps(SPEC))
-    bad["predicates"][0]["name"] = "edges"  # not what the instances give
-    bad["predicates"][2]["defined_by"] = ["R2"]  # a show does not define
-    bad["requirements"][0]["piece"] = "@lib/no such piece"
-    bad["requirements"].pop()  # nothing shows reach
-    found = specs.issues(loop.Planned(tool="answer", next_step="PLAN", **bad), [FACTS], [EXPECTED], {"@lib/reachability"})
-    assert "input edges/2 is not in the instances, which give edge/2, start/1" in found
-    assert "the instances give edge/2, which is not an input of the spec" in found
-    assert "reach/1 is defined by R2, which is not a requirement" in found
-    assert "output reach/1 is shown by no requirement of kind show" in found
-    assert "R1: there is no piece @lib/no such piece in the library (search it, or leave piece empty)" in found
-    other = dict(SPEC, predicates=[p for p in SPEC["predicates"] if p["name"] != "reach"])  # the output the instances must give
-    assert "the instances must give reach/1 (their .expected files), which is not an output of the spec" in \
-        specs.issues(loop.Planned(tool="answer", next_step="PLAN", **other), [FACTS], [EXPECTED], set())
-
-
-def test_the_issues_of_the_spec_go_back_to_plan_and_only_the_plan_kept_stays(folder):
-    class Sloppy(FakeLLM):
-        """Its first spec names an input the instances do not give."""
+def test_a_plan_without_text_is_asked_again_and_the_code_goes_on_from_the_analysis_alone(folder):
+    class Blank(FakeLLM):
+        """Its first plan is empty."""
         def agent(self, messages, fields):
-            if "This is the step PLAN" in messages[-1]["content"]:
-                wrong = json.loads(json.dumps(SPEC))
-                wrong["predicates"][0]["name"] = "edges"
-                return answer("PLAN", **wrong)
-            if "found these issues" in messages[-1]["content"]:
-                return answer("PLAN", **SPEC)
+            if "This is the step PLAN" in messages[-1]["content"] and not self.__dict__.get("blank"):
+                self.blank = True
+                return answer("PLAN", plan=" ")
             return super().agent(messages, fields)
-    agent = Agent(folder, Sloppy())
-    assert agent.solve() == 1
+    agent = Agent(folder, Blank())
+    assert agent.solve() == 1 and agent.plan("direct") == ANALYSIS
+    assert not (folder.path / "notes" / "spec.json").exists()
     plan = folder.read(next(f"conversations/{f.name}" for f in (folder.path / "conversations").glob("*_plan_2.json")))
-    issues = next(m["content"] for m in plan if m["role"] == "user" and "found these issues" in m["content"])
-    assert "- input edges/2 is not in the instances" in issues and plan[-1]["role"] == "assistant"
-    assert "- edge(Node, Node): input" in agent.plan("direct")  # the corrected spec, also in notes/spec.json
-    assert json.loads((folder.path / "notes" / "spec.json").read_text())["predicates"][0]["name"] == "edge"
-    kept = agent.planning["direct"]  # the analysis alone: no spec, no issues, not the message that asks the plan
+    assert not any('"plan": " "' in m["content"] for m in plan)  # the second plan starts again from the analysis
+    kept = agent.planning["direct"]  # the analysis alone: not the message that asks the plan, nor the plan
     assert len(kept) == PLANNING and kept == plan[:PLANNING] and kept[-1]["content"].startswith("Result of cat:\n")
-    assert not any("found these issues" in m["content"] or '"edges"' in m["content"] for m in saved(folder, 1))
 
 
 def test_a_turn_says_in_words_what_it_does_then_writes_it_as_json_without_reasoning(folder):
