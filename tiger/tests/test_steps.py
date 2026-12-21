@@ -193,3 +193,20 @@ def test_the_plan_is_kept_and_a_later_session_goes_on_from_the_step_reached(benc
     assert state.load(bench.node).plan["set_aside"] == "round 2: another encoding" and not later.stepping
     assert not any(i["text"].startswith("step ") for i in __import__("tiger.tools").tools.todo_items(bench.node))
     assert not Workbench(bench.node, draft=CHOOSE_T).restore_plan()  # set aside: never gone on with
+
+
+def test_tiger_ticks_the_parts_of_a_plan_written_whole(bench, monkeypatch):
+    from tiger.tools import todo_items
+    monkeypatch.setenv("TIGER_STEPWISE", "0")
+    bench.plan(PARTS, [], False, "a guess, a start, a check")
+    bench.todo(todo_items(bench.node) + [{"text": "mine", "status": "pending"}])
+    status = lambda: [i["status"] for i in todo_items(bench.node)]  # noqa: E731
+    assert status() == ["pending"] * 4
+    bench.write(CHOOSE + FIRST + ":- node(X), not reached(X).\nreached(X) :- first(X).\n"
+                "reached(Y) :- reached(X), cycle(X,Y).\n")  # passes, but the template planned is not applied
+    assert status() == ["pending"] * 4
+    bench.write(CHOOSE + FIRST + REACH)  # passes, and applies the template of the third part
+    assert status() == ["pending", "pending", "done", "pending"]
+    bench.ended = ""
+    bench._plan_todo(passing=False, ended=True)  # done: every part of the plan, not the item of the human's
+    assert status() == ["done", "done", "done", "pending"]

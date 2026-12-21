@@ -829,6 +829,27 @@ class Workbench:
         items = [i for i in todo_items(self.node) if not str(i.get("text", "")).startswith("step ")]
         self.todo(items)
 
+    def _plan_todo(self, passing: bool, ended: bool = False) -> None:
+        """The items of a plan written whole, kept by tiger as _step_todo keeps a stepwise plan's: a part done when
+        every example passes and the draft applies its template; every one of them done when the session ends with
+        done. The other items (the model's, the human's) stay as they are; an item done is never undone."""
+        if self.stepping or not (passing or ended):
+            return
+        plan = state.load(self.node).plan or {}
+        if not plan or plan.get("split") or plan.get("stepwise") or plan.get("set_aside"):
+            return
+        applied = set(templates.CALLED.findall(self.draft or "")) if passing else set()
+        ready = {f"written once, applied per use: {t}" for t in plan.get("twice") or [] if ended}
+        for p in plan.get("parts") or []:
+            name = " ".join(str(p.get("template") or "").split()).strip('"')
+            if ended or (name and name.lower() != "none" and name in applied):
+                ready.add(f"{p.get('name', '')}: {' '.join(str(p.get('does', '')).split())}")
+        items = todo_items(self.node)
+        if not any(isinstance(i, dict) and i.get("text") in ready and i.get("status") != "done" for i in items):
+            return
+        self.todo([dict(i, status="done") if isinstance(i, dict) and i.get("text") in ready else i
+                   for i in items if isinstance(i, dict)])
+
     def _step_todo(self) -> None:
         """The to-do list: the steps, those before the open one done, the open one in progress."""
         self.todo([{"text": f"step {i}: {st['name']}", "status": "done" if i - 1 < self.step else
@@ -1107,6 +1128,8 @@ class Workbench:
         if record and passed == len(outcomes) and self.stepping and self.step == len(self.steps) - 1:
             head += " " + self._close_last_step()  # no turn spent on next_step: the whole program passes
         recorded = self._record(outcomes) if record else None
+        if record and passed == len(outcomes):
+            self._plan_todo(passing=True)
         if record:
             self.flat = 0 if recorded is not None or passed == len(outcomes) else self.flat + 1
             self.stuck = 0 if not self.flat else self.stuck + 1
@@ -2095,6 +2118,7 @@ class Workbench:
             if now is not None and mutants.untested_cached(node):  # its untested constraints were seen: reviewed
                 state.update(node, lambda s: setattr(s, "reviewed", sorted(set(s.reviewed) | {now.number})))
             self.ended = "done"
+            self._plan_todo(passing=False, ended=True)
             said = "Done." + self._set_aside()
             self._facts()
             return said
@@ -2104,6 +2128,7 @@ class Workbench:
             node.log(f"## Accepted attempt {now.number}, against the examples the model kept "
                      f"({', '.join(sorted(failing))})\n{str(reason).strip()}")
             self.ended = "done"
+            self._plan_todo(passing=False, ended=True)
             said = (f"Done: attempt {now.number} is accepted; {', '.join(sorted(failing))} stay disputed."
                     + self._set_aside())
             self._facts()
