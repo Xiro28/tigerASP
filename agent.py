@@ -309,7 +309,7 @@ class Agent:
     errors: dict = field(default_factory=dict)
     since: dict = field(default_factory=dict)  # the failures before the last plan (not shown)
     histories: dict = field(default_factory=dict)  # the history the code steps share since the plan
-    planning: dict = field(default_factory=dict)  # the analysis and the plan kept: the code steps go on from it
+    planning: dict = field(default_factory=dict)  # the analysis: the code steps go on from it, with the plan as text
     portions: dict = field(default_factory=dict)  # encoding -> the portion taken out of it (None: none can be)
 
     @cached_property
@@ -474,12 +474,13 @@ class Agent:
         """ANALYZE, then the plan, a spec, written in notes/<where>.md (and notes/spec.json). The framework checks the
         spec (core/spec.py): its issues go back to PLAN in the same conversation, which answers again; an answer without
         a plan starts again from the analysis. 1 + ERROR_FIXES tries in all, each with its seed; after them the last spec
-        is kept with its issues. The code steps go on from the analysis and the plan kept (planning), without the rounds
-        that fixed it. The failures shown from then on are those after it."""
+        is kept with its issues. The code steps go on from the analysis alone (planning: up to its last result, without
+        the message that asks the plan nor any spec), the plan kept coming as text in their first message. The failures
+        shown from then on are those after it."""
         self.histories.pop(where, None)  # a new plan: its code steps start a new history
         self.planning.pop(where, None)
         history = self.analyzed(where, subject)
-        messages, kept, answered, n = list(history), None, None, 0
+        messages, kept, n = list(history), None, 0
         while n <= ERROR_FIXES:
             n += 1
             if n > 1:  # the first plan goes on in the PLAN the analysis moved to
@@ -491,7 +492,7 @@ class Agent:
                 self.folder.event("error", f"{where}: plan {n} has no plan: another one is asked")
                 messages = list(history)
                 continue
-            kept, answered, found = answer, messages[-1], self.spec_issues(answer)
+            kept, found = answer, self.spec_issues(answer)
             if not found:
                 break
             self.folder.event("error", f"{where}: the spec of plan {n} has {len(found)} issues" +
@@ -501,7 +502,7 @@ class Agent:
         if kept:
             self.folder.write(notes_of(where), plan)
             self.folder.write("notes/spec.json", kept.model_dump_json(include={"predicates", "requirements", "notes"}, indent=1))
-            self.planning[where] = history + [{"role": "assistant", "content": answered["content"]}]
+            self.planning[where] = history[:-1]  # the analysis, without the message that asks the plan
         self.since[where] = len(self.folder.failures(where))
         self.folder.event("step", f"{where}: " + (f"the plan is written in {notes_of(where)}" if plan else "no plan"))
         return plan
@@ -642,7 +643,7 @@ class Agent:
 
     def step(self, where: str, state: str, subject: str, answer: type[Answer]) -> tuple[Answer | None, str, str]:
         """One conversation on the encoding (where), from a step. WRITE, FIX, DEBUG and GROUND share one history, which
-        goes on from the analysis and the plan kept (when this run wrote it: else from the system prompt); DECOMPOSE
+        goes on from the analysis (when this run wrote the plan: else from the system prompt); DECOMPOSE
         starts its own, on the portion alone. The answer (None when there is none), the step it ended in, the path of
         the saved conversation."""
         self.state(where, state)
@@ -650,7 +651,7 @@ class Agent:
         planning = self.planning.get(where) if state in SHARED and not before else None
         if before:  # a code step after another: the same history, then the files now, its subject and what it asks
             messages = before + [{"role": "user", "content": self.told(where, state, subject, plan=False) + self.decide(where, state)}]
-        elif planning:  # the first code step after the plan: the analysis and the plan, then the step with the plan
+        elif planning:  # the first code step after the plan: the analysis, then the step with the plan
             messages = planning + [{"role": "user", "content": self.told(where, state, subject) + self.decide(where, state)}]
         else:
             messages = self.opening(where, state, subject)

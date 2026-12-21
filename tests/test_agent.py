@@ -159,19 +159,19 @@ def test_every_message_is_a_tool_or_the_answer_with_its_next_step(folder):
     assert '"next_step"' in system and '- cat: Read a whole file' in system and '"path" (optional): a file or folder in it' in system
 
 
-PLANNING = 6  # the messages of the analysis and the plan kept: system, task, cat, its result, PLAN, the spec
+PLANNING = 4  # the messages of the analysis the code steps go on from: system, task, cat, its result
 
 
-def test_after_the_plan_the_code_goes_on_from_the_analysis_and_the_plan_kept(folder):
+def test_after_the_plan_the_code_goes_on_from_the_analysis_alone(folder):
     Agent(folder, FakeLLM()).solve()
     analysis = folder.read(str(next((folder.path / "conversations").glob("*_direct_plan_1.json")).relative_to(folder.path)))
     users = [m["content"] for m in analysis if m["role"] == "user"]
     assert "This is the step ANALYZE" in users[0] and "This step writes the encoding" in users[0] and "DECOMPOSE" not in users[0]
     assert users[1].startswith("Result of cat:\n") and "This is the step PLAN" in users[2]  # PLAN still has what was read
-    write = saved(folder, 1)  # after the plan: the analysis and the plan kept, then the step, with the plan
-    assert [m["role"] for m in write][:PLANNING + 1] == ["system", "user", "assistant", "user", "user", "assistant", "user"]
-    assert write[3]["content"].startswith("Result of cat:\n") and "This is the step PLAN" in write[4]["content"]
-    assert json.loads(write[5]["content"])["requirements"] == SPEC["requirements"]
+    write = saved(folder, 1)  # after the plan: the analysis, then the step, with the plan as text
+    assert [m["role"] for m in write][:PLANNING + 1] == ["system", "user", "assistant", "user", "user"]
+    assert write[3]["content"].startswith("Result of cat:\n")
+    assert not any("This is the step PLAN" in m["content"] or '"requirements"' in m["content"] for m in write)  # no PLAN, no spec
     step = write[PLANNING]["content"]
     assert "This step writes the encoding" in step and "Your plan (saved in" in step and ANALYSIS in step and "Write the code now" in step
     assert "Writing an encoding, step by step" in step and folder.encoding_info(1)["state"] == "WRITE"
@@ -228,7 +228,7 @@ def test_a_wrong_encoding_is_an_attempt_and_it_is_fixed(folder):
 def test_after_wrong_results_debug_and_after_a_clingo_error_fix_with_their_procedures(folder):
     assert Agent(folder, FakeLLM(codes=[WRONG, BROKEN, RIGHT])).solve() == 3
     assert [folder.encoding_info(k)["state"] for k in (1, 2, 3)] == ["WRITE", "DEBUG", "FIX"]
-    debug = saved(folder, 2)  # the analysis and the plan, the history of WRITE, then the DEBUG step
+    debug = saved(folder, 2)  # the analysis, the history of WRITE, then the DEBUG step
     assert debug[:PLANNING] == saved(folder, 1)[:PLANNING]
     assert [m["role"] for m in debug[PLANNING:PLANNING + 3]] == ["user", "assistant", "user"] and debug[0]["role"] == "system"
     assert sum(m["role"] == "system" for m in debug) == 1
@@ -756,8 +756,8 @@ def test_the_issues_of_the_spec_go_back_to_plan_and_only_the_plan_kept_stays(fol
     assert "- input edges/2 is not in the instances" in issues and plan[-1]["role"] == "assistant"
     assert "- edge(Node, Node): input" in agent.plan("direct")  # the corrected spec, also in notes/spec.json
     assert json.loads((folder.path / "notes" / "spec.json").read_text())["predicates"][0]["name"] == "edge"
-    kept = agent.planning["direct"]  # the analysis and the plan kept: not the spec with issues, nor the issues
-    assert len(kept) == PLANNING and kept[-1]["content"] == plan[-1]["content"]
+    kept = agent.planning["direct"]  # the analysis alone: no spec, no issues, not the message that asks the plan
+    assert len(kept) == PLANNING and kept == plan[:PLANNING] and kept[-1]["content"].startswith("Result of cat:\n")
     assert not any("found these issues" in m["content"] or '"edges"' in m["content"] for m in saved(folder, 1))
 
 
