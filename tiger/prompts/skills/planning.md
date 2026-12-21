@@ -1,5 +1,5 @@
 ---
-description: "Planning over time steps: states, one action per step, preconditions, effects, what does not change, the goal; with no bound on the steps, incremental (no horizon to guess); the shortest plan."
+description: "Planning over time steps: states, one action per step, preconditions, effects, what does not change, the goal; the bound on the steps from the instance; the shortest plan, also incremental."
 kind: "Find a sequence of moves or actions, one after another over time steps, that takes a starting configuration to a goal: each action is allowed only in some states and changes part of the state, the rest stays as it was; often the plan must be as short as possible."
 topics: [planning]
 ---
@@ -14,12 +14,14 @@ call, `@dumbo/earliest goal time` when the goals must hold together at the earli
 time (where a thing is, what a place holds), as `value(Fluent,Value,T)`. Their effects are fluents added and deleted
 (or values set) by the chosen action alone, which grounds little. Write by hand what none does, as below.
 
-- No bound on the steps in the text (any plan, or the shortest): write the program incrementally (below), with no
-  horizon to guess. A constant horizon fitted to the examples is too short for a larger instance (no plan, and
-  proving it takes the whole time) or a search far bigger than needed. The rules below are written with a step `T`
-  and a bound `H`; in the incremental form the same rules go in `#program step(t).`, with `t` for `T` and no `H`.
-- Steps from a bound the text gives: `step(1..H) :- horizon(H).` The state at step 0 comes from the input; the
-  state at T from the state at T-1 and the action at T.
+- The bound on the steps: the one the text gives; else, when any plan is accepted, one derived from the instance's
+  size (`horizon(H) :- things(N), H = 3*N.`: from what the plan must move or change), with room to spare, not a
+  constant fitted to the examples: a larger instance needs more steps, and with too few there is no plan, which
+  takes the whole time to prove. Once the goal holds no step acts (below): some room costs little, but every step
+  grounds its whole transition, so not many times the steps a plan needs. The shortest plan costs much more (every
+  shorter length proved to have none): look for it only when the text asks.
+- Steps from the bound: `step(1..H) :- horizon(H).` The state at step 0 comes from the input; the state at T from
+  the state at T-1 and the action at T.
 - One action per step: `{ do(T,A) : action(A) } = 1 :- step(T).`
 - A precondition is a constraint on the step before: `:- do(T,move(X,Y)), not at(T-1,X).`
 - An effect derives the new state: `at(T,Y) :- do(T,move(X,Y)).`
@@ -28,8 +30,7 @@ time (where a thing is, what a place holds), as `value(Fluent,Value,T)`. Their e
 - The goal at the end: `:- goal(F), not holds(H,F), horizon(H).`
 - The shortest plan, under a bound: allow a `wait` action, only at the end (`:- do(T,wait), do(T+1,A), A != wait.`),
   and minimize the steps that act: `#minimize { 1,T : do(T,A), A != wait }.`
-- Grounding grows with the steps times the state: keep the state small and derive the rest; a tight bound helps.
-- A bound the text gives, as it gives it: every step costs its whole transition.
+- Grounding grows with the steps times the state: keep the state small and derive the rest.
 - The effect of an action: derive the new state from the chosen action alone, through helpers on few variables.
   A lift sent to floor F: `trip(T,D) :- do(T,go(F)), floor(T-1,G), D = |F-G|.` then
   `charge(T,C-D) :- charge(T-1,C), trip(T,D).` A rule that joins the action with every value it might meet (every
@@ -39,13 +40,14 @@ time (where a thing is, what a place holds), as `value(Fluent,Value,T)`. Their e
   (the lift sent straight back: `:- do(T,go(F)), do(T+1,go(G)), floor(T-1,G).`): the search explores fewer
   plans, and no shorter plan is lost.
 
-## No bound on the steps: incremental
+## The shortest plan with no bound: incremental
 
-When the text gives no bound on the number of steps (it accepts any plan, or asks for the shortest), or a bound
-much larger than plans need, write the program in parts, as clingo's incremental mode solves it: tiger grounds and
-solves step 1, then 2, and so on, and answers with the first number of steps that has an answer set. That plan is
-as short as any, with no `#minimize` and no horizon to guess, and the grounding grows only as far as needed. `run`,
-`check` and the examples solve such a program this way: a small input shows its first plan.
+When the text asks for the fewest steps and gives no bound, or a bound much larger than plans need, write the
+program in parts, as clingo's incremental mode solves it: tiger grounds and solves step 1, then 2, and so on, and
+answers with the first number of steps that has an answer set: the shortest plan, with no `#minimize` and no
+horizon to guess. Each length before it must be proved to have no plan: when plans are long, that costs more than
+any plan under a bound (above), so use it only for the shortest. `run`, `check` and the examples solve such a
+program this way: a small input shows its first plan. The rules above go in `#program step(t).`, with `t` for `T`.
 - `#program step(t).` holds the rules of step t (the constant `t`, not a variable: `pos(t,P) :- pos(t-1,Q), ...`);
   the rules before it are for the state at step 0. `#program check(t).` with `#external query(t).` holds the goal,
   asked at the last step only: `:- query(t), goal(F), not holds(F,t).`
@@ -76,7 +78,7 @@ that each step computes from the last, with rules of the step):
   each fluent, from the actions that change it.
 - The goal as a derived `done(T)`; once it holds, no step acts (`not done(T-1)` in the choice above) and
   `:- not done(H), horizon(H).`: the plan is as long as it needs to be, not a length guessed apart.
-- Incremental, with no bound: the state at 0 in the base part; in `#program step(t).` the choice
+- Incremental (the shortest plan, with no bound): the state at 0 in the base part; in `#program step(t).` the choice
   `{ go(t,F) : floor(F) } = 1.`, the constraints and fluents with `t` and `t-1`; in `#program check(t).`,
   `#external query(t).` and `:- query(t), not done(t).`
 - Cut the search only where no plan is lost: a cut that removes every plan of some input turns a solvable input
