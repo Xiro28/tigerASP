@@ -233,3 +233,15 @@ def test_the_holdout_is_kept_with_a_timeout_too_and_a_score_checks_it_again(benc
     checks.forget_checks()
     checks.check_all(bench.node, holdout=True, fresh=True)  # a score: the timeouts checked again
     assert len(runs) == 2 * ran
+
+
+def test_an_incremental_draft_with_no_goal_yet_is_seen_at_a_few_steps(bench):
+    parts = [{"name": "moves", "does": "one move per step", "defines": ["do/2"],
+              "template": "@dumbo/incremental one action per step"},
+             {"name": "effects", "does": "what a move changes", "defines": ["holds/2"], "template": "none"},
+             {"name": "goal", "does": "the goal at the end", "defines": [], "template": "@dumbo/incremental goal"}]
+    bench.plan(parts, [], False, "incremental")
+    said = bench.write('act(a). act(b).\n'
+                       '__apply_template__("@dumbo/incremental one action per step", (action, act), (occurs, do)).\n')
+    assert "at 2 steps (incremental" in said and ("do(a,1)" in said or "do(b,1)" in said)
+    assert "has no atom" not in bench.next_step("the moves")

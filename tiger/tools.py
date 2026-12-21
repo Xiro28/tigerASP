@@ -115,6 +115,7 @@ def split_levels_from_env() -> int:
     return int(value) if value.isdigit() else SPLIT_LEVELS
 
 
+STEP_HORIZON = 2  # the steps an incremental draft is solved at while it has no goal yet (what its step rules derive)
 STEPWISE = 3  # parts of a plan (one program) from which they are written one step at a time (TIGER_STEPWISE)
 STEP_ATOMS = 12  # atoms of each predicate a step defines, shown on the smallest example
 
@@ -898,6 +899,18 @@ class Workbench:
                         " This is the last step: the draft now answers to every example."))
         return "\n".join(lines)
 
+    @staticmethod
+    def _partial(program: str) -> "asp.Result":
+        """A draft not complete yet, solved for what its steps derive: an incremental one that has an answer set at
+        0 steps (no goal yet: its step rules never run) at STEP_HORIZON steps instead, when it has one there."""
+        result = asp.solve(program, 1, RUN_TIMEOUT)
+        if asp.incremental(program) and result.status == "SAT" and result.horizon == 0 and STEP_HORIZON:
+            fixed = asp.solve(program, 1, RUN_TIMEOUT, horizon=STEP_HORIZON)
+            if fixed.status == "SAT" and fixed.models:
+                fixed.horizon = STEP_HORIZON
+                return fixed
+        return result
+
     def _step_view(self) -> str:
         """What the step open now derives on the smallest example: the atoms of each predicate it defines (some),
         the assertions that fire. The draft before the last step is not the whole program: this is what tells."""
@@ -909,8 +922,10 @@ class Workbench:
             program = templates.expand(self.node, self.draft)
         except ValueError as e:
             return f"Step {self.step + 1} ({st['name']}): the draft does not expand: {e}"
-        result = asp.solve(program + "\n" + example.input.read_text(), 1, RUN_TIMEOUT)
-        head = f"Step {self.step + 1} of {len(self.steps)} ({st['name']}), on the smallest example ({example.name}):"
+        result = self._partial(program + "\n" + example.input.read_text())
+        head = f"Step {self.step + 1} of {len(self.steps)} ({st['name']}), on the smallest example ({example.name})" + (
+            f" at {STEP_HORIZON} steps (incremental: the first number of steps with an answer set is 0 while no goal "
+            f"asks for more)" if result.horizon == STEP_HORIZON and asp.incremental(program) else "") + ":"
         if result.status == "UNSAT":
             if found := self._rejecting(example.name):
                 return (head + " no answer set: the rules so far reject every answer there. Without any one of these "
@@ -973,8 +988,7 @@ class Workbench:
         everywhere = set()
         for e in self.node.examples:
             try:
-                result = asp.solve(templates.expand(self.node, self.draft) + "\n" + e.input.read_text(), 1,
-                                   RUN_TIMEOUT)
+                result = self._partial(templates.expand(self.node, self.draft) + "\n" + e.input.read_text())
             except ValueError:
                 continue
             if result.models:
