@@ -62,3 +62,40 @@ def test_tigerasp_does_not_start_without_its_server_its_model_or_its_embedder(mo
     monkeypatch.setattr(httpx, "get", down)
     with pytest.raises(SystemExit, match="tigerASP cannot start:\n- the LLM: no server answers at http://localhost:11434"):
         run.ready(Workers([LLM()]))
+
+
+def test_a_loop_is_a_sentence_of_prose_said_again_and_again_not_a_line_of_code():
+    from core.llm import looping
+    said = "Let me try a different approach to the horizon. "
+    assert looping("First I read the bottles. " + said * 5, 6) is None
+    sentence, at = looping("First I read the bottles. " + said * 6, 6)
+    assert sentence == "Let me try a different approach to the horizon." and at == len("First I read the bottles. ") + len(said)
+    assert looping("move(T,F,TO) :- step(T), bottle(F), bottle(TO).\n" * 9, 6) is None  # a draft of code, written again
+
+
+def test_a_streamed_answer_whose_reasoning_loops_is_stopped_with_the_reasoning_before_the_loop(monkeypatch):
+    import json
+    from contextlib import contextmanager
+    import core.llm as llm_module
+    said = "I keep going in circles on the horizon. "
+    chunks = [{"message": {"thinking": "Read it first. "}}] + [{"message": {"thinking": said}}] * 40 + [{"message": {"content": "never"}, "done": True}]
+    sent = []
+
+    class Response:
+        status_code = 200
+
+        def iter_lines(self):
+            for chunk in chunks:
+                sent.append(chunk)
+                yield json.dumps(chunk)
+
+    @contextmanager
+    def stream(*args, **kwargs):
+        yield Response()
+    monkeypatch.setattr(llm_module.httpx, "stream", stream)
+    monkeypatch.setattr(llm_module, "STREAM_EVERY", 0)
+    llm = LLM(loop_repeats=6)
+    message = llm.chat([{"role": "user", "content": "x"}], think="low")
+    assert message["looped"] == "I keep going in circles on the horizon." and message["content"] == ""
+    assert message["thinking"] == "Read it first. " + said  # up to where the sentence comes the second time
+    assert len(sent) < len(chunks) and llm.usage[-1]["looped"] and llm.usage[-1]["empty"]  # stopped before its end

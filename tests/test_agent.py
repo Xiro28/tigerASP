@@ -661,6 +661,8 @@ def test_a_portion_is_the_heaviest_rules_and_those_that_read_them_with_what_the_
     assert portion.code == "pair(X,Y,Z) :- num(X), num(Y), num(Z), X < Y.\nsum(X,Y) :- pair(X,Y,_)."  # and the rule that reads it
     assert portion.inputs == ["num/1"] and portion.outputs == ["sum/2"]  # pair/3 is inside: it may change
     assert decomposing.portion_of(HEAVY, {"encoding": 3, "instances": {"big": {"errors": ["wrong"]}}}, [], 1) is None
+    few = {"encoding": 3, "instances": {"big": TIMED_OUT["instances"]["big"] | {"heaviest": [{"key": "pair", "ground": 10000, "lines": [3], "rules": ["..."]}]}}}
+    assert decomposing.portion_of(HEAVY, few, [], 1) is None  # 10,000 counted: the rules that explode were not reached
     new = "pair2(X,Y) :- num(X), num(Y), X < Y.\nsum(X,Y) :- pair2(X,Y)."
     assert decomposing.mismatch(new, portion, HEAVY) == ""
     assert "do not define sum/2" in decomposing.mismatch("pair2(X,Y) :- num(X), num(Y).", portion, HEAVY)
@@ -697,7 +699,11 @@ def test_without_a_portion_or_with_decompose_off_a_grounding_too_long_goes_to_gr
     slow = {"encoding": k, "status": "wrong", "instances": {"i1": {"errors": ["the grounding takes more than 1 s: ..."], "heaviest": []}}}
     folder.save_run(k, slow)
     assert agent.after(slow) == "GROUND" and not (folder.path / "portions").exists()  # no rule of its own is heavy
-    heavy = dict(slow, instances={"i1": slow["instances"]["i1"] | {"heaviest": [{"key": "reach", "ground": 9, "lines": [1, 2], "rules": []}]}})
+    few = dict(slow, instances={"i1": slow["instances"]["i1"] | {"heaviest": [{"key": "reach", "ground": 9, "lines": [1, 2], "rules": []}]}})
+    folder.save_run(k, few)
+    agent.portions.clear()
+    assert agent.after(few) == "GROUND"  # 9 ground rules counted: not what grounds too much
+    heavy = dict(slow, instances={"i1": slow["instances"]["i1"] | {"heaviest": [{"key": "reach", "ground": 900000, "lines": [1, 2], "rules": []}]}})
     folder.save_run(k, heavy)
     agent.portions.clear()
     monkeypatch.setattr(loop, "DECOMPOSE", False)
@@ -765,6 +771,22 @@ def test_an_empty_answer_is_written_from_its_reasoning(folder):
     assert any(m.get("thinking") == "the reach of the start, then along the edges" for m in conversation)  # its reasoning, kept
     assert any("an empty answer, written from its reasoning" in e["text"] for e in events(folder, "error"))
     assert len(folder.encodings()) == 1 and not folder.failures()  # neither an encoding nor an attempt
+
+
+def test_a_reasoning_gone_in_a_loop_is_asked_again_with_another_seed(folder):
+    class Looping(FakeLLM):
+        """Its first free call in WRITE goes in a loop (stopped by core/llm.py)."""
+        def chat(self, messages, think=None, schema=None):
+            if not schema and "Write the code now" in messages[-1]["content"] and "looped" not in self.__dict__:
+                self.looped, self.calls = self.seed, self.calls + 1
+                return {"role": "assistant", "content": "", "thinking": "the reach of the start", "looped": "Let me try again."}
+            if not schema and "looped" in self.__dict__ and "again" not in self.__dict__:
+                self.again = self.seed
+            return super().chat(messages, think, schema)
+    llm = Looping()
+    assert Agent(folder, llm).solve() == 1 and folder.run(1)["status"] == "correct"
+    assert llm.again == llm.looped + loop.LOOP_SEED and llm.seed == 0  # asked again with another seed, then the seed is back
+    assert any("the reasoning went in a loop" in e["text"] and "Let me try again." in e["text"] for e in events(folder, "error"))
 
 
 def test_a_file_read_in_the_conversation_is_out_of_reach(folder):

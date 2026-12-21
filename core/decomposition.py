@@ -19,6 +19,10 @@ from support.runner import head_predicates, predicates
 GROUNDING = "the grounding takes more than"  # the error of an instance whose grounding was stopped (support/runner.py)
 COVER = 0.8  # the heaviest rules taken until they make this share of the ground rules counted
 KEYS = 3  # at most this many of them (a predicate's rules, or the constraints on a predicate)
+HEAVY = 100_000  # ground rules counted, at least, to take a portion: under it the count (stopped after GROUND_COUNT s)
+# has not reached the rules that explode (a component still grounding prints nothing, choice rules are not counted),
+# and the rules it names are not what grounds too much (in the runs up to 2026-12-21 such portions counted 3,000-31,000
+# ground rules, the right ones 240,000 or more)
 SHOW = re.compile(r"#show\s+(-?[a-z_][\w']*)\s*/\s*(\d+)\s*\.")
 START, END = "% portion {id}, rewritten to ground less: reads {inputs}; defines {outputs}", "% end of portion {id}"
 
@@ -46,7 +50,7 @@ def portion_of(code: str, run: dict, expected: list[str], n: int) -> Portion | N
     (KEYS at most, until they make COVER of the ground rules counted) and those that read what they define (a heavy
     predicate is then inside the portion, and can change: its interface is what the rest reads of it), with its
     interface. expected: the texts an instance must give (their predicates are output). None when the run says no rule
-    of the encoding is heavy."""
+    of the encoding is heavy, or counts fewer than HEAVY ground rules (the rules that explode were not reached)."""
     instances = timed_out(run)
     ground, about = Counter(), {}
     for name in instances:
@@ -54,6 +58,8 @@ def portion_of(code: str, run: dict, expected: list[str], n: int) -> Portion | N
             ground[h["key"]] += h["ground"]
             about[h["key"]] = h
     total, chosen = sum(ground.values()), []
+    if total < HEAVY:
+        return None
     for key, count in ground.most_common(KEYS):
         if chosen and sum(ground[k] for k in chosen) >= COVER * total:
             break
