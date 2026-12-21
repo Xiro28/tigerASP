@@ -93,6 +93,15 @@ class ServerError(LLMError):
     """The server failed for a while (a 5xx status, or too many requests): the turn is asked again after a wait."""
 
 
+class UnknownTool(LLMError):
+    """The model called a tool that is not offered now, and the server failed the request for it (Ollama checks the
+    name on its side): asked again at once, told which tools are offered."""
+
+    def __init__(self, message: str, name: str):
+        super().__init__(message)
+        self.name = name
+
+
 class Malformed(LLMError):
     """The server could not parse the model's answer (Ollama parses a tool call's JSON on its side, and fails the
     whole request when the model writes it wrong): a mistake of the model, the turn asked again at once."""
@@ -102,6 +111,11 @@ MALFORMED = re.compile(r"invalid character|after (?:array element|object key|top
                        r"looking for beginning of|error parsing tool call|cannot unmarshal|failed to parse",
                        re.IGNORECASE)
 MALFORMED_TRIES = 2  # a turn the server could not parse, asked again at most this many times
+UNKNOWN_TOOL = re.compile(r"tool '([^']+)' not found")  # Ollama fails the request on a call to a tool not sent
+CUT_TRIES = 2  # an answer cut (reasoning, talking, tracing), asked again at most this many times
+CUT_AGAIN = ("<system-reminder>\nYour answer was cut again before any tool call{kept}. Do not reason further: call "
+             "a tool now with what you have (write or edit the draft, run a part, check), and let the result show "
+             "what to change.\n</system-reminder>")
 
 
 SERVER_WAITS = (10, 30, 60)  # seconds before asking again a turn the server failed, each time
@@ -529,11 +543,23 @@ class Client:
         caught looping is asked again once, with a penalty against repetition; one that reasoned until it was cut
         (at the cap, or past the budget on reasoning, with no tool call), once, without reasoning and with a
         reminder to act. A stopped answer is kept in conversation.stopped, never sent."""
-        penalty, think, retried, failed, garbled = None, None, False, 0, 0
+        penalty, think, retried, failed, garbled, cuts = None, None, False, 0, 0, 0
         while True:
             try:
                 return await self._turn(agent, conversation, text, deps, progress, answered, penalty, think,
                                         watch=not retried)
+            except UnknownTool as e:  # a call to a tool not offered now: asked again, told what is offered
+                garbled += 1
+                if garbled > MALFORMED_TRIES:
+                    raise LLMError(str(e)) from None
+                names = [d["function"]["name"] for d in (deps.offered(getattr(deps, "only", None))
+                                                         if hasattr(deps, "offered") else [])]
+                note = (f"<system-reminder>\n{e.name} is not a tool offered now"
+                        + (f": call one of {', '.join(names)}" if names else "") + ".\n</system-reminder>")
+                text = "\n\n".join(x for x in (text, note) if x)
+                if progress is not None:
+                    progress(WAITING, f"the model called {e.name}, not offered now: asking again, try {garbled + 1} "
+                                      f"of {MALFORMED_TRIES + 1}", 0, 0.0)
             except Malformed as e:  # the model wrote a call the server could not parse: sampled again, at once
                 garbled += 1
                 if garbled > MALFORMED_TRIES:
@@ -557,10 +583,16 @@ class Client:
                     raise
                 retried, penalty = True, PENALTY
             except Cut as e:
-                if retried or e.window:
+                cuts += 1
+                if e.window or cuts > CUT_TRIES or (retried and cuts == 1):
                     raise
-                retried, think = True, False
-                text = "\n\n".join(x for x in (text, e.reminder or CUT_REMINDER) if x)
+                if cuts == 1:
+                    retried, think = True, False
+                    text = "\n\n".join(x for x in (text, e.reminder or CUT_REMINDER) if x)
+                else:  # cut again (a server that reasons when asked not to): where it had got, given back
+                    last = conversation.stopped[-1] if conversation.stopped else {}
+                    kept = kept_of_cut((last.get("thinking") or "") + "\n" + (last.get("content") or ""))
+                    text = "\n\n".join(x for x in (text, CUT_AGAIN.format(kept=kept)) if x)
 
     async def _turn(self, agent: Agent, conversation: Conversation, text: str | None, deps, progress, answered,
                     penalty, think, watch: bool = True) -> Turn:
@@ -658,10 +690,14 @@ class Client:
                 conversation.messages = messages
                 return Turn(response, text_only=Agent.is_end_node(after))
         except ModelHTTPError as e:
+            if unknown := UNKNOWN_TOOL.search(str(e)):
+                raise UnknownTool(f"the server at {s.url}: {e}", unknown.group(1)) from None
             error = (Malformed if MALFORMED.search(str(e)) else
                      ServerError if e.status_code >= 500 or e.status_code == 429 else LLMError)
             raise error(f"the server at {s.url}: {e}") from None
         except (ModelAPIError, UnexpectedModelBehavior, UserError, AgentRunError) as e:
+            if isinstance(e, ModelAPIError) and (unknown := UNKNOWN_TOOL.search(str(e))):
+                raise UnknownTool(f"the server at {s.url}: {e}", unknown.group(1)) from None
             error = Malformed if isinstance(e, ModelAPIError) and MALFORMED.search(str(e)) else LLMError
             raise error(f"the server at {s.url}: {e}") from None
 

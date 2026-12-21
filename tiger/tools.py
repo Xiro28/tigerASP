@@ -41,6 +41,7 @@ import inspect
 import os
 import re
 import shutil
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Awaitable, Callable
@@ -63,6 +64,7 @@ from tiger.node import BRIEF, CONVERSATIONS, EXAMPLES, QUESTION, REPORT, SUB, No
 RUN_MODELS = 3  # answer sets shown by run
 RUN_CHARS = 1500  # of each one
 RUN_TIMEOUT = 10.0
+REJECTING_SECONDS = 30.0  # the search for the constraints that reject every answer, at most
 TOOL_CHARS = 6000  # a tool's answer, at most
 SCRATCH = CONVERSATIONS  # in a node's folder, out of git: the conversations and the draft
 DRAFT = f"{SCRATCH}/draft.lp"  # the draft, saved at each change: a session stopped loses nothing
@@ -798,6 +800,10 @@ class Workbench:
         result = asp.solve(program + "\n" + example.input.read_text(), 1, RUN_TIMEOUT)
         head = f"Step {self.step + 1} of {len(self.steps)} ({st['name']}), on the smallest example ({example.name}):"
         if result.status == "UNSAT":
+            if found := self._rejecting(example.name):
+                return (head + " no answer set: the rules so far reject every answer there. Without any one of these "
+                        "constraints of the draft there is an answer set: " + "; ".join(found) + ". Fix the one that "
+                        "is wrong (run, with show, its body's atoms) before going on.")
             return (head + " no answer set: the rules so far reject every answer there. Find the constraint (run, "
                     "with show) before going on.")
         if result.status != "SAT" or not result.models:
@@ -1212,20 +1218,27 @@ class Workbench:
         removal gives one (up to a few), with how to run the rules alone."""
         said = ("The draft ran too (draft true), with your rules: its constraints apply. To try your rules alone, "
                 "run with draft false.")
+        if found := self._rejecting(input, rules):
+            said += " Without any one of these constraints of the draft there is an answer set: " + "; ".join(found)
+        return said
+
+    def _rejecting(self, input: str, rules: str = "", seconds: float = REJECTING_SECONDS) -> list[str]:
+        """The constraints of the draft whose removal gives an answer set on input (with rules), up to a few, tried
+        for at most seconds in all (one clingo run each)."""
         try:
             statements = templates.statements(self.draft)
         except ValueError:
-            return said
-        found = []
+            return []
+        found, start = [], time.monotonic()
         for i, s in enumerate(statements):
             if not mutants.removable(s) or len(found) >= 3:
                 continue
+            if time.monotonic() - start > seconds:
+                break
             rest = "\n".join(str(t) for j, t in enumerate(statements) if j != i)
             if not run_program(self.node, rest + "\n" + rules, input, None).startswith("No answer set"):
                 found.append(f"`{s}`")
-        if found:
-            said += " Without any one of these constraints of the draft there is an answer set: " + "; ".join(found)
-        return said
+        return found
 
     def template(self, name: str = "") -> str:
         return context.template_doc(self.node, str(name).strip().strip('"'))

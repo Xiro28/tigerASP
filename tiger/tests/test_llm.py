@@ -211,13 +211,13 @@ def test_an_answer_that_acts_is_not_cut_by_the_budget():
     assert not turn(client).text_only and len(client.asked) == 1
 
 
-def test_a_cut_answer_is_asked_again_once_then_an_error():
+def test_a_cut_answer_is_asked_again_twice_then_an_error():
     class Cutting(Streamed):
         async def _turn(self, *args, **kwargs):
             self.answers.pop(0)
             raise Cut("cut at the cap")
     with pytest.raises(Cut, match="cut at the cap"):
-        turn(Cutting([], []))
+        turn(Cutting([], [], []))
 
     class Window(Cutting):
         async def _turn(self, *args, **kwargs):
@@ -487,3 +487,51 @@ def test_an_answer_cut_for_reasoning_is_given_back_where_it_got():
     assert len(kept) < llm.KEPT_END + 300
     reminder = llm.TALK_REMINDER.format(chars=9000, start="I will...", kept=llm.kept_of_cut(planning))
     assert "rule0(X)" in reminder and reminder.rstrip().endswith("</system-reminder>")
+
+
+def test_an_answer_cut_again_gets_where_it_got_and_acts(monkeypatch):
+    from tiger import llm
+    texts = []
+
+    async def cutting(self, agent, conversation, text, deps, progress, answered, penalty, think, watch):
+        texts.append((text, think))
+        if len(texts) <= 2:  # the server reasons even when asked not to: cut twice
+            conversation.stopped.append({"stopped": "reasoning", "content": "",
+                                         "thinking": "the moves need a horizon; I will bound the heights"})
+            raise llm.Cut("the answer reasoned 8000 tokens without acting")
+        return "acted"
+
+    monkeypatch.setattr(llm.Client, "_turn", cutting)
+    client = llm.Client.__new__(llm.Client)
+    assert asyncio.run(client.turn(None, llm.Conversation(), "q", None)) == "acted"
+    assert texts[1][1] is False and "reasoned until it was cut" in texts[1][0]
+    assert "cut again before any tool call" in texts[2][0] and "bound the heights" in texts[2][0]
+
+
+def test_a_call_to_a_tool_not_offered_is_asked_again_with_the_tools_offered(monkeypatch):
+    from tiger import llm
+    texts = []
+
+    async def unknown(self, agent, conversation, text, deps, progress, answered, penalty, think, watch):
+        texts.append(text)
+        if len(texts) <= failures:
+            raise llm.UnknownTool("the server at x: tool 'plan' not found", "plan")
+        return "answered"
+
+    class Deps:
+        only = None
+
+        def offered(self, only):
+            return [{"function": {"name": "write"}}, {"function": {"name": "edit"}}]
+
+    monkeypatch.setattr(llm.Client, "_turn", unknown)
+    client = llm.Client.__new__(llm.Client)
+    failures = 1
+    assert asyncio.run(client.turn(None, llm.Conversation(), None, Deps())) == "answered"
+    assert texts[0] is None and "plan is not a tool offered now: call one of write, edit" in texts[1]
+    texts.clear()
+    failures = 5
+    with pytest.raises(llm.LLMError):
+        asyncio.run(client.turn(None, llm.Conversation(), None, Deps()))
+    assert len(texts) == llm.MALFORMED_TRIES + 1
+    assert llm.UNKNOWN_TOOL.search("status_code: 500, tool 'plan' not found").group(1) == "plan"

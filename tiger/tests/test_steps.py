@@ -85,6 +85,8 @@ def test_a_step_whose_rules_reject_everything_says_so(bench):
     bench.plan(PARTS, [], False, "r")
     said = bench.write(CHOOSE + ":- cycle(1,2).\n:- cycle(1,3).\n")
     assert "no answer set: the rules so far reject every answer there" in said
+    assert "Without any one of these constraints of the draft there is an answer set" in said, said
+    assert ":- cycle(1,2)." in said or "#false :- cycle(1,2)." in said  # the culprits named, as run names them
 
 
 def test_a_short_plan_or_stepwise_off_is_written_whole(bench, monkeypatch):

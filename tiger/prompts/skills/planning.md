@@ -63,6 +63,12 @@ transition by hand, small:
   items below the old top stay, and the item taken lands at the new top.
 - The goal as a derived `done(T)`; once it holds, no step acts (`not done(T-1)` in the choice above) and
   `:- not done(H), horizon(H).`: the plan is as long as it needs to be, not a length guessed apart.
-- Cut the search: forbid an action that undoes the previous one (`:- mv(T,A,B), mv(T+1,B,A).`), and treat
-  things that are interchangeable in the state as one (of several empty stacks, move only to the first:
-  `:- mv(T,_,B), height(T-1,B,0), height(T-1,C,0), C < B.`).
+- Cut the search where no plan is lost; on a large instance this decides whether any plan is found in time:
+  - Two actions in a row that move the same item are one action: taking from the stack the previous action put
+    onto takes the item it put there, which could have gone straight to its second place. Forbid it, which also
+    forbids undoing the previous action: `:- mv(T,_,B), mv(T+1,B,_).`
+  - An action that leaves a state equal to the one before, up to things that are interchangeable, does nothing:
+    when the goal does not say which stack holds what, moving the only item of a stack onto an empty one just
+    swaps two stacks: `:- mv(T,A,B), height(T-1,A,1), height(T-1,B,0).`
+  - Treat interchangeable things as one: of several empty stacks, move only to the first:
+    `:- mv(T,_,B), height(T-1,B,0), height(T-1,C,0), C < B.`
