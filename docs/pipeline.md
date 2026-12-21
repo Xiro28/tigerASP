@@ -87,17 +87,40 @@ The code's moves after a run: from `PLAN` to a state of the code; from `WRITE`, 
 
 Each step is an event; a move made by the model reads `direct: PLAN (the model moved)`.
 
-**The history and the plan.** ANALYZE and PLAN are one conversation. In ANALYZE the history fills with what the model reads, and in PLAN it is still there. The answer of PLAN is the plan, `{"tool": "answer", "next_step": "PLAN", "plan": "## Input\n..."}`.
+**The history and the plan.** ANALYZE and PLAN are one conversation. In ANALYZE the history fills with what the model reads, and in PLAN it is still there. Since 2026-12-21 the answer of PLAN is a spec of the code (after the spec decomposer of the Agentic ASP Solver), checked by the code before it is kept:
 
-**One plan.** ANALYZE and PLAN are one conversation, and its answer is the plan. An answer without a plan does not count: the plan is asked again from the same analysis, with another seed, up to `ERROR_FIXES` (3) more times (`<n>_direct_plan_1.json`, `_plan_2.json`, ...; the event `direct: PLAN (plan 2)`). Until 2026-12-18 `PLANS` (3) plans went on from one analysis, each with its seed and asked to differ from the one before, and a vote (`{"best": N}`, `VOTES` asks with short reasoning) chose the best. Why removed: in the benchmarks of 2026-12-18 the plans were written with `PLANS=1`, so the vote never ran.
+```json
+{"tool": "answer", "next_step": "PLAN",
+ "predicates": [{"name": "edge", "arguments": ["Node", "Node"], "role": "input", "meaning": "an edge", "defined_by": []},
+                {"name": "reach", "arguments": ["Node"], "role": "output", "meaning": "a node reached", "defined_by": ["R1"]}],
+ "requirements": [{"id": "R1", "kind": "derived", "text": "reach holds for each start node and ...", "piece": ""},
+                  {"id": "R2", "kind": "show", "text": "show reach", "piece": ""}],
+ "notes": "how the solution is represented and bounded, and how the code will be checked"}
+```
 
-The code writes the plan in `notes/direct.md`. Then the history is reset: WRITE starts from the system prompt and one message with the files, the task of the step, the plan and what WRITE asks. Since 2026-12-16 the later code steps on the same piece (WRITE, FIX, DEBUG, GROUND) share one compact history: the system prompt once, then for each finished step its subject (the first with the plan; after a run, the clingo error or the report of the wrong instances) and the answer it gave (its code). The instructions of a finished step and its tool calls are left out. The step under way adds the files as they are now, its subject and what it asks. A new plan starts a new history. The first step starts with the plan:
+A predicate has the kind of object of each argument (one capitalized word, `Int` for a number), its role (`input`, `output`, `aux`), what one of its atoms says and the requirements that define it. A requirement is one thing only, of a kind (`choice`, `derived`, `constraint`, `optimize`, `show`), each after the requirements it reads from; `piece` names a template of the library that does it whole. The code checks the spec without the LLM: an input is a predicate the instances give, with their arity, and every predicate of the instances is an input; the predicates of the `.expected` files are outputs; an output is shown by a `show` requirement; a predicate is defined by requirements that exist and are of kind `choice` or `derived` (an input by none); a piece is a template of the library. The issues go back to PLAN in the same conversation:
+
+```
+The framework checked your spec and found these issues:
+- input edges/2 is not in the instances, which give edge/2, start/1
+- the instances give edge/2, which is not an input of the spec
+Answer again, with "tool": "answer", "next_step": "PLAN" and the whole spec, corrected.
+```
+
+up to `ERROR_FIXES` (3) times; after them the last spec is kept with its issues. The code writes the spec as text in `notes/direct.md` (`## Predicates`, `## Requirements`, `## Notes`) and as JSON in `notes/spec.json`. Until 2026-12-21 the plan was free text in six sections (`## Input`, `## Output`, `## Choices`, `## Derived`, `## Conditions`, `## Plan`) that the code did not check.
+
+**One plan.** ANALYZE and PLAN are one conversation, and its answer is the plan. An answer without a plan does not count: the plan is asked again from the same analysis (without the answers before it), with another seed, up to `ERROR_FIXES` (3) more times (`<n>_direct_plan_1.json`, `_plan_2.json`, ...; the event `direct: PLAN (plan 2)`). Until 2026-12-18 `PLANS` (3) plans went on from one analysis, each with its seed and asked to differ from the one before, and a vote (`{"best": N}`, `VOTES` asks with short reasoning) chose the best. Why removed: in the benchmarks of 2026-12-18 the plans were written with `PLANS=1`, so the vote never ran.
+
+The code writes the plan in `notes/direct.md`. Since 2026-12-21 the code steps go on from the analysis: WRITE starts from the conversation of ANALYZE and PLAN (the files read, the request of the plan) followed by the plan kept alone, as the model answered it: the specs with issues and the messages that listed them are left out. Then one message with the files, the task of the step, the plan as text and what WRITE asks. The later code steps on the same piece (WRITE, FIX, DEBUG, GROUND) share one compact history (since 2026-12-16): that start, then for each finished step its subject (the first with the plan; after a run, the clingo error or the report of the wrong instances) and the answer it gave (its code). The instructions of a finished step and its tool calls are left out. The step under way adds the files as they are now, its subject and what it asks. A new plan starts a new history. A `code` command on a folder that already has a plan (another process wrote it) starts from the system prompt and the plan, as before. The first step has the plan:
 
 ```
 Your plan (saved in notes/direct.md): follow it.
-## Input
+## Predicates
+- edge(Node, Node): input. an edge
 ...
 ```
+
+Why: until 2026-12-21 WRITE started from the system prompt and the plan alone, and read again what ANALYZE had read. In the validation of 2026-12-20 (v6g), 140 of the 235 `cat` calls read a file the conversation had read before: 53 in ANALYZE, 66 in WRITE, 21 in DEBUG.
 
 **The difficulty of the plan** (until 2026-12-18). After the plan of the whole problem, a vote estimated how hard its encoding was to get right in one piece (`{"difficulty": 1..5}`, `VOTES` asks), and from `DECOMPOSE_FROM` (4) the problem was decomposed at once. With `DECOMPOSE_FROM=5` in the benchmarks of v4j and v4k no problem reached it (hot_pots, hashi, fortress [3, 3, 3]; slant [4, 3, 4]): the vote cost three calls per run and decided nothing. It is gone with the decomposition of the whole problem.
 
@@ -123,7 +146,7 @@ Why, and what came before. From 2026-12-18 to 2026-12-20 this was the setting `A
 
 Until 2026-12-18 the decomposer, its checker and the test generator reasoned as `THINK` says, and the votes at `VOTE_THINK` (low). Until 2026-12-11 the votes did not reason (`think: false`), because on 2026-12-09 (v3j, ball_sort) gemma4:31b reasoned 10 minutes on the vote between writing directly and decomposing (removed in version 4); two of its three answers were cut at 8192 tokens and came back empty, an empty vote counts as `false`, and the run decomposed on the one readable vote, `true`. But gpt-oss cannot turn reasoning off: told `false`, it reasons at its default level, and on 2026-12-11 (ball_sort) one difficulty vote of three reasoned 8192 tokens and came back empty. With `low` its three votes answered ([5, 4, 4]). `low` turns reasoning on for qwen3, which with `false` did not reason.
 
-**Repeated calls.** A call identical to an earlier one in the step runs again and gets its normal result. Until 2026-12-16 it was not run when no file was written since, and its result was "Not run: you made this same call before (and no file changed since), so its result is the same as above. Change the code or the arguments, or answer."; in v4c and v4cfreeze that reply came 121 times in 395 conversations, and the model still repeated the same call up to 9 times in a row. `TOOL_CALLS` bounds the calls of a step. A file read again with `cat` in the same step starts its result with how many times the step has read it: "(you have read this file 3 times in this step)". Every `cat` result ends with a checklist of the files of the folder as they are then, each marked `[x]` when the step has already read it with `cat` (its text is above in the conversation) or `[ ]`:
+**Repeated calls.** A call identical to an earlier one in the step runs again and gets its normal result. Until 2026-12-16 it was not run when no file was written since, and its result was "Not run: you made this same call before (and no file changed since), so its result is the same as above. Change the code or the arguments, or answer."; in v4c and v4cfreeze that reply came 121 times in 395 conversations, and the model still repeated the same call up to 9 times in a row. `TOOL_CALLS` bounds the calls of a step. A file read again with `cat` in the same step starts its result with how many times the step has read it: "(you have read this file 3 times in this step)". Every `cat` result ends with a checklist of the files of the folder as they are then, each marked `[x]` when the step has already read it with `cat` (its text is above in the conversation) or `[ ]`. Since 2026-12-21 a file whose text is in the conversation cannot be read again with `cat`: in every turn the schema gives `path` of `cat` as an enum of the files of the folder the conversation has not read (its `cat` calls, those of ANALYZE included when a code step goes on from it; the tool calls of finished code steps are left out of the shared history, so their files can be read again). `grep` keeps every file and folder, and `""` for all: a file cut at 20,000 characters is read on with it. When every file has been read, `cat` is not offered. The checklist:
 
 ```
 Files read in this step ([x]: its text is above, do not read it again):
@@ -155,7 +178,18 @@ __apply_template__("@dumbo/transitive closure", (relation, rel), (closure, tc)).
 linked(D,X,Y) :- tc((D,X),(D,Y)).
 ```
 
-Why: in the run of 2026-12-06 with reasoning on every turn, most steps of ball_sort ended empty. The model reasoned for 5–10 minutes (up to 60,000 characters) and the reasoning stopped mid-sentence, with no answer. Asked again without reasoning, the model called tools instead of answering. Every empty answer became an encoding that does not run, and some counted as attempts:
+**An empty answer.** A message with reasoning and no content is not kept: the same turn is asked again at once, without reasoning (`think: false`), with the reasoning it did in one more message:
+
+```
+You reasoned as follows, and then wrote no message:
+<the reasoning>
+
+Write now the message that follows from this reasoning, as one JSON object, without reasoning again.
+```
+
+The answer keeps that reasoning as its own, the extra message is not kept, and the turn counts as one (event `turn 3: an empty answer, asked again from its reasoning, without reasoning again (21345 characters of reasoning; not counted)`). Until 2026-12-21 an empty message was an unreadable one ("Your message could not be read as one JSON object (it was cut): nothing ran. Write it again, shorter."), and the model reasoned it all again; in v6g it happened 3 times.
+
+Before the JSON schema, in the run of 2026-12-06 with reasoning on every turn, most steps of ball_sort ended empty. The model reasoned for 5–10 minutes (up to 60,000 characters) and the reasoning stopped mid-sentence, with no answer. Asked again without reasoning, the model called tools instead of answering. Every empty answer became an encoding that does not run, and some counted as attempts:
 
 ```
 05:20 step code: started
@@ -226,7 +260,7 @@ Until 2026-12-09 the procedures were skills: files with a one-line description, 
 | state | when the code enters it | conversation | procedure in the task | counts as an attempt |
 |---|---|---|---|---|
 | ANALYZE | there is no plan yet | new | none | no |
-| PLAN | the model moves to it from ANALYZE (or `TOOL_CALLS` commands of ANALYZE) | the same | none: the plan's sections | no |
+| PLAN | the model moves to it from ANALYZE (or `TOOL_CALLS` commands of ANALYZE) | the same | none: the fields of the spec | no |
 | WRITE | after the plan; or from the plan, when the last encoding did not run or had no code | the shared history | write (templates when the plan names a template of the library) | no |
 | FIX | clingo or dumbo-asp error; new rules of a portion that cannot take its place | the shared history | fix; templates for a template call; both for an error inside a template's rules | no (`ERROR_FIXES` in a row) |
 | DEBUG | wrong results | the shared history | debug | yes |
@@ -249,27 +283,35 @@ Why "as soon as": in the runs of 2026-12-09, in ANALYZE, gemma4:31b and qwen3.8:
 When the model moves to PLAN, the next message is:
 
 ```
-This is the step PLAN: write your plan, in these sections, each under its own heading:
-## Input
-...
-## Plan
-the parts of the code in the order you will write them, the pieces of the library you will use (by name, each with
-the part of the problem it solves and what of the problem it reads and gives), and how you will check it.
+This is the step PLAN: write your plan as a spec of the code, in plain words.
+- "predicates": every predicate the code will have: the inputs, with the names and arguments the instances give them;
+the output, as the problem asks for it; and those the code needs in between (aux). For each, the kind of object of
+each argument, its role, what one of its atoms says, and the requirements that define it.
+- "requirements": the problem split into atomic requirements, R1, R2, ..., each one thing only:
+  a choice: what the solution decides, over the values the input allows (...);
+  derived: what follows from the input and the choices without choosing: ...;
+  a constraint: one rule of the problem, "it is wrong when ...", with its exact scope;
+  optimize: what the problem asks to minimize or maximize;
+  show: the output printed.
+  Each comes after the requirements it reads from.
+- "notes": how the solution is represented and bounded, and how the code will be checked.
 Here you reason and write in plain words, ...
-A part that many problems share may already be solved by a tested piece of code of the library: you can search it
-with this tool, and name in the plan the pieces you will use (the code that uses them is written in WRITE):
+A requirement that many problems share may already be done by a tested piece of code of the library: you can search it
+with this tool, and when one does a requirement whole, give its name in that requirement's "piece" (...):
 - search_templates: Search a library of tested pieces of code, ...
-You can still read what you need. Then answer, with "tool": "answer", "next_step": "PLAN" and "plan": the sections.
-The plan is saved in notes/direct.md, and every later step on this code starts from it.
+You can still read what you need. Then answer, with "tool": "answer", "next_step": "PLAN" and the fields of the spec.
+The framework checks the spec (the names, the roles, which requirement defines what) and tells you what to fix. The plan
+is saved in notes/direct.md, and every later step on this code starts from it.
 ```
 
-The sections are an instruction: the code does not check them. Until 2026-12-20 (without `ADAPTIVE`), the message of PLAN held, in the form `search_templates` gives, the templates the searches of the conversation found, then the 8 (`PLAN_TEMPLATES`) closest to the text of the problem. From 2026-12-11 to 2026-12-15 it held the whole library, so that the plan did not depend on the keywords of a search (on 2026-12-11, ball_sort, gpt-oss:20b, ANALYZE searched "stack, move, planning, ball sort" up to nine times); with the supplementary templates the library grew to 77, about 21,000 characters of the 22,000 of the message of PLAN (graeco_latin, v4d), while the kept encodings of v4c and v4cfreeze applied 5 library templates in all. On graeco_latin ANALYZE had already found `@dumbo/Graeco-Latin squares` with its own search, then spent 5 calls trying to read its code with `cat` and `grep`: the result of `search_templates` in a code step now says that a template is applied, not read. WRITE starts from the task and the plan (above), followed by:
+The fields are those of the spec above, and the code checks them. Until 2026-12-20 (without `ADAPTIVE`), the message of PLAN held, in the form `search_templates` gives, the templates the searches of the conversation found, then the 8 (`PLAN_TEMPLATES`) closest to the text of the problem. From 2026-12-11 to 2026-12-15 it held the whole library, so that the plan did not depend on the keywords of a search (on 2026-12-11, ball_sort, gpt-oss:20b, ANALYZE searched "stack, move, planning, ball sort" up to nine times); with the supplementary templates the library grew to 77, about 21,000 characters of the 22,000 of the message of PLAN (graeco_latin, v4d), while the kept encodings of v4c and v4cfreeze applied 5 library templates in all. On graeco_latin ANALYZE had already found `@dumbo/Graeco-Latin squares` with its own search, then spent 5 calls trying to read its code with `cat` and `grep`: the result of `search_templates` in a code step now says that a template is applied, not read. WRITE starts from the task and the plan (above), followed by:
 
 ```
 Write the code now, following your analysis.
 Follow this procedure:
 Writing an encoding, step by step:
-1. Input: list the predicates the instance gives, ...
+1. Input and output: the predicates of the spec of your plan, with the names and arguments it gives them. ...
+2. Write the requirements of the spec in their order, each with the rules below for its kind.
 ...
 Run your code with the tool clingo before you answer. Then answer, with "tool": "answer" ("next_step": "DONE" when
 you think it is right):
@@ -488,6 +530,17 @@ The task also shows the last wrong encoding with its run, and asks for a fix tha
 **When to decompose.** Until 2026-12-18, after `DIRECT_ATTEMPTS` (3) wrong direct encodings the agent decomposed the whole problem. Why 3: in v3m (qwen3.8:27b, 2026-12-10), with 5 and a vote after each wrong encoding, the vote said "continue" every time in 4 runs, which spent 38 to 66 minutes each on direct attempts. Now a wrong encoding goes on to DEBUG, GROUND or DECOMPOSE (§6) until `MAX_ATTEMPTS` (5) attempts, then STOP.
 
 **The best encoding.** The round ends with the encoding kept: after each run, the new encoding is kept when it is right on as many instances as the one kept, or more. A round that stops ends with it, not with the last one.
+
+Since 2026-12-21 the steps also go back to it. When a failed attempt is right on fewer instances than the encoding kept (event `encoding 5 is right on fewer instances than encoding 3: the next step works on encoding 3`), the next step works on the encoding kept: the code chooses it from the run of the kept one (DEBUG, GROUND or DECOMPOSE), its task shows that encoding with its run, and says:
+
+```
+Encoding 5, your last change, was right on fewer instances than encoding 3: this step starts again from
+encoding 3.
+Your last encoding, encodings/encoding_3.lp, runs but gives wrong results (runs/encoding_3.json):
+...
+```
+
+A clingo error is not a step back: FIX fixes the last encoding, and only an encoding that still fails after `ERROR_FIXES` fixes goes back. Until 2026-12-21 the next step worked on the last encoding, even when it was worse than the kept one.
 
 ---
 

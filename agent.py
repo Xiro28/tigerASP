@@ -31,6 +31,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 
 from core import decomposition
+from core import spec as specs
 from core.fsm import FSM, State
 from support import progress, runner
 from core.asp import directive_error, run_limited, shorten, strip_think
@@ -161,8 +162,11 @@ class Answer(Call):
 
 
 class Planned(Answer):
-    """Your answer, which ends the step: the plan."""
-    plan: str = Field(description="your plan, in the sections the task asks for")
+    """Your answer, which ends the step: the plan, as a spec of the code."""
+    predicates: list[specs.Predicate] = Field(description="every predicate of the code: the inputs as the instances give "
+                                                          "them, the output the problem asks for, and those the code needs")
+    requirements: list[specs.Requirement] = Field(description="the problem as atomic requirements, one thing each")
+    notes: str = Field(description="how the solution is represented and bounded, and how the code will be checked")
 
 
 class Code(Answer):
@@ -203,6 +207,29 @@ def schema_of(classes: list[type[Call]], steps: tuple[str, ...] | None = None) -
         for schema in schemas:
             schema["properties"]["next_step"]["enum"] = list(steps)
     return {"anyOf": schemas}
+
+
+def restricted(schema: dict, paths: dict[str, list[str]]) -> dict:
+    """A schema whose "path" of each tool named in paths is one of those paths (a file already read is out of reach)."""
+    for option in schema["anyOf"]:
+        tool = option["properties"]["tool"].get("const")
+        if tool in paths and "path" in option["properties"]:
+            option["properties"]["path"]["enum"] = paths[tool]
+    return schema
+
+
+def read_in(messages: list[dict]) -> Counter:
+    """The files a conversation read with cat (its assistant messages): their text is in it."""
+    reads = Counter()
+    for m in messages:
+        if m.get("role") == "assistant":
+            try:
+                call = json.loads(m.get("content") or "")
+            except ValueError:
+                continue
+            if isinstance(call, dict) and call.get("tool") == "cat" and isinstance(call.get("path"), str):
+                reads[call["path"].strip().removeprefix("./")] += 1
+    return reads
 
 
 def inlined(schema: dict) -> dict:
@@ -277,6 +304,7 @@ class Agent:
     errors: dict = field(default_factory=dict)
     since: dict = field(default_factory=dict)  # the failures before the last plan (not shown)
     histories: dict = field(default_factory=dict)  # the history the code steps share since the plan
+    planning: dict = field(default_factory=dict)  # the analysis and the plan kept: the code steps go on from it
     portions: dict = field(default_factory=dict)  # encoding -> the portion taken out of it (None: none can be)
 
     @cached_property
@@ -398,10 +426,14 @@ class Agent:
         return self.portions[k]
 
     def keep_best(self, k: int, result: dict) -> None:
-        """Keep k when it is right on as many instances as the encoding kept, or more."""
+        """Keep k when it is right on as many instances as the encoding kept, or more; else the steps after it work on
+        the encoding kept (restored)."""
         kept = self.folder.kept()
         if kept is None or kept == k or runner.right(result) >= runner.right(self.folder.run(kept)):
             self.folder.keep(k)
+        elif result["status"] != "error":
+            self.folder.event("decision", f"encoding {k} is right on fewer instances than encoding {kept}: the next step "
+                                          f"works on encoding {kept}", encoding=k, kept=kept)
 
     def corrected(self, where: str, proposed: str, k: int | None, result: dict | None) -> tuple[str, bool]:
         """The step after an answer, corrected by its run, and whether it is a failed attempt: right, DONE; a clingo
@@ -419,7 +451,7 @@ class Agent:
                               " (not an attempt)", encoding=k)
             return ("WRITE" if no_code else "FIX"), False
         self.errors[where] = 0
-        return self.after(result), True
+        return self.after(self.last_run(where)), True
 
     def start_state(self, where: str) -> str:
         """The step the encoding starts in after its plan: the one after its last run when wrong, else WRITE."""
@@ -434,26 +466,46 @@ class Agent:
         return state_of(procedures, "WRITE")
 
     def planned(self, where: str, subject: str) -> str:
-        """ANALYZE, then the plan, written in notes/<where>.md; an answer without a plan does not count (1 + ERROR_FIXES
-        tries, each with its seed). The failures shown from then on are those after it."""
+        """ANALYZE, then the plan, a spec, written in notes/<where>.md (and notes/spec.json). The framework checks the
+        spec (core/spec.py): its issues go back to PLAN in the same conversation, which answers again; an answer without
+        a plan starts again from the analysis. 1 + ERROR_FIXES tries in all, each with its seed; after them the last spec
+        is kept with its issues. The code steps go on from the analysis and the plan kept (planning), without the rounds
+        that fixed it. The failures shown from then on are those after it."""
         self.histories.pop(where, None)  # a new plan: its code steps start a new history
-        history, plan, n = self.analyzed(where, subject), "", 0
-        while not plan and n <= ERROR_FIXES:
+        self.planning.pop(where, None)
+        history = self.analyzed(where, subject)
+        messages, kept, answered, n = list(history), None, None, 0
+        while n <= ERROR_FIXES:
             n += 1
             if n > 1:  # the first plan goes on in the PLAN the analysis moved to
                 self.state(where, "PLAN", f"plan {n}")
-            messages = list(history)
             with seeded(self.llm, n - 1):
                 answer, _ = self.converse(where, "PLAN", messages, Planned)
             self.folder.save_conversation(f"{where}_plan_{n}", messages)
-            plan = answer.plan.strip() if answer else ""
-            if not plan:
+            if not isinstance(answer, Planned):
                 self.folder.event("error", f"{where}: plan {n} has no plan: another one is asked")
-        if plan:
+                messages = list(history)
+                continue
+            kept, answered, found = answer, messages[-1], self.spec_issues(answer)
+            if not found:
+                break
+            self.folder.event("error", f"{where}: the spec of plan {n} has {len(found)} issues" +
+                              (": it is asked again" if n <= ERROR_FIXES else ": it is kept as it is"), issues=found)
+            messages.append({"role": "user", "content": prompt("agent", "spec_issues", issues="\n".join(f"- {i}" for i in found))})
+        plan = specs.text(kept, kept.notes) if kept else ""
+        if kept:
             self.folder.write(notes_of(where), plan)
+            self.folder.write("notes/spec.json", kept.model_dump_json(include={"predicates", "requirements", "notes"}, indent=1))
+            self.planning[where] = history + [{"role": "assistant", "content": answered["content"]}]
         self.since[where] = len(self.folder.failures(where))
         self.folder.event("step", f"{where}: " + (f"the plan is written in {notes_of(where)}" if plan else "no plan"))
         return plan
+
+    def spec_issues(self, spec: Planned) -> list[str]:
+        """What is wrong in a spec, checked on the instances, what they must give and the library (core/spec.py)."""
+        instances = self.folder.instances()
+        return specs.issues(spec, list(instances.values()), [self.folder.expected(n) for n in instances],
+                            {t.call.lower() for t in self.library})
 
     def analyzed(self, where: str, subject: str) -> list[dict]:
         """ANALYZE: the conversation, up to the message that asks the plan."""
@@ -545,17 +597,28 @@ class Agent:
         return [k for k in self.folder.encodings() if self.folder.encoding_info(k).get("phase") == where]
 
     def last_run(self, where: str) -> dict | None:
-        """The run of the last encoding of a phase (None when there is none)."""
-        mine = self.written(where)
-        return self.folder.run(mine[-1]) if mine else None
+        """The run of the encoding the steps of a phase work on: the last one, or the one kept when the last was worse
+        (restored); None when there is none."""
+        mine, back = self.written(where), self.restored(where)
+        return self.folder.run(back[1] if back else mine[-1]) if mine else None
+
+    def restored(self, where: str) -> tuple[int, int] | None:
+        """(the last encoding of a phase, the one kept) when the last, a failed attempt, is right on fewer instances
+        than the one kept: the next step works on the one kept, not on a worse change. Not while a clingo error of the
+        last is being fixed (FIX)."""
+        mine, kept = self.written(where), self.folder.kept()
+        if not mine or kept not in mine or kept == mine[-1] or self.errors.get(where, 0):
+            return None
+        return mine[-1], kept
 
     def last_fields(self, where: str) -> dict:
         """The fields of last_wrong.md: the last encoding of a phase, when it ran with wrong results."""
         run = self.last_run(where)
         if not run or run["status"] != "wrong":
-            return {"last_wrong": False}
-        k = run["encoding"]
-        return {"last_wrong": True, "path": f"encodings/encoding_{k}.lp", "run_path": f"runs/encoding_{k}.json", "report": runner.report(run)}
+            return {"last_wrong": False, "went_back": False}
+        k, back = run["encoding"], self.restored(where)
+        return {"last_wrong": True, "path": f"encodings/encoding_{k}.lp", "run_path": f"runs/encoding_{k}.json", "report": runner.report(run),
+                "went_back": bool(back), "worse": str(back[0]) if back else "", "kept": str(k)}
 
     def searched(self, where: str) -> list[str]:
         """The keywords searched in a phase, when none of its encodings applies a library template."""
@@ -573,18 +636,22 @@ class Agent:
     # ------------------------------------------------------------ the conversation of a step
 
     def step(self, where: str, state: str, subject: str, answer: type[Answer]) -> tuple[Answer | None, str, str]:
-        """One conversation on the encoding (where), from a step. WRITE, FIX, DEBUG and GROUND share one history since
-        the plan; DECOMPOSE starts its own, on the portion alone. The answer (None when there is none), the step it ended
-        in, the path of the saved conversation."""
+        """One conversation on the encoding (where), from a step. WRITE, FIX, DEBUG and GROUND share one history, which
+        goes on from the analysis and the plan kept (when this run wrote it: else from the system prompt); DECOMPOSE
+        starts its own, on the portion alone. The answer (None when there is none), the step it ended in, the path of
+        the saved conversation."""
         self.state(where, state)
         before = self.histories.get(where) if state in SHARED else None
+        planning = self.planning.get(where) if state in SHARED and not before else None
         if before:  # a code step after another: the same history, then the files now, its subject and what it asks
             messages = before + [{"role": "user", "content": self.told(where, state, subject, plan=False) + self.decide(where, state)}]
+        elif planning:  # the first code step after the plan: the analysis and the plan, then the step with the plan
+            messages = planning + [{"role": "user", "content": self.told(where, state, subject) + self.decide(where, state)}]
         else:
             messages = self.opening(where, state, subject)
         call, state = self.converse(where, state, messages, answer)
         if state in SHARED:
-            self.remember(where, before or messages[:1], subject if before else self.told(where, "WRITE", subject, files=False), call, messages)
+            self.remember(where, before or planning or messages[:1], subject if before else self.told(where, "WRITE", subject, files=False), call, messages)
         return call, state, self.folder.save_conversation(where, messages)
 
     def remember(self, where: str, before: list[dict], subject: str, call, messages: list[dict]) -> None:
@@ -609,9 +676,11 @@ class Agent:
             last = calls >= TOOL_CALLS
             if last:
                 messages.append({"role": "user", "content": LAST})
+            paths = self.unread(read_in(messages))  # a file whose text is in the conversation is out of reach
             classes = tools(state) if state == "ANALYZE" else ([] if last else tools(state)) + [answer]  # ANALYZE: commands only
+            classes = [c for c in classes if c is not Cat or paths["cat"]]
             with llm.tagged(where=where, state=state):  # the usage of the turn (support/stats.py)
-                call = self.turn(llm, messages, classes, "last (answer only)" if last else str(calls + 1), self.steps(where, state), state)
+                call = self.turn(llm, messages, classes, "last (answer only)" if last else str(calls + 1), self.steps(where, state), state, paths)
             if isinstance(call, Answer) or (call is None and last):
                 return call, state
             calls += 1
@@ -675,14 +744,24 @@ class Agent:
         return proposed if proposed in self.steps(where, state) and proposed in WORK else state
 
     def turn(self, llm: LLM, messages: list[dict], classes: list[type[Call]], label: str, steps: tuple[str, ...],
-             state: str) -> Call | None:
+             state: str, paths: dict | None = None) -> Call | None:
         """One message of the LLM under the schema, with reasoning at THINK, as much as the model wants (no limit of
-        tokens): its call (None when unreadable). state: the step it is in, the next step of a native tool call that
-        names none."""
+        tokens): its call (None when unreadable). paths: the paths cat and grep may still give. An empty message (all
+        reasoning, no answer) is not kept: the same turn is asked again at once, with that reasoning in a message and
+        without reasoning again, and the answer keeps it as its reasoning; it counts as one turn. state: the step it is
+        in, the next step of a native tool call that names none."""
         progress.step("llm", f"turn {label}: waiting for the LLM", status="waiting", turn=label)
         progress.bind()  # the events of the streamed answer (core/llm.py) are of this run
         start, tokens = time.time(), getattr(llm, "tokens", 0)
-        message = native_call(llm.chat(messages, think=level_of(llm), schema=schema_of(classes, steps)), state)
+        schema = restricted(schema_of(classes, steps), paths or {})
+        message = native_call(llm.chat(messages, think=level_of(llm), schema=schema), state)
+        if not (message.get("content") or "").strip():  # it reasoned and answered nothing: the answer from that reasoning
+            reasoning = (message.get("thinking") or message.get("reasoning_content") or "").strip()
+            self.folder.event("error", f"turn {label}: an empty answer, asked again from its reasoning, without reasoning again "
+                                       f"({len(reasoning)} characters of reasoning; not counted)")
+            told = [{"role": "user", "content": prompt("agent", "empty_answer", reasoning=reasoning)}] if reasoning else []
+            message = native_call(llm.chat(messages + told, think="false", schema=schema), state)
+            message |= {"thinking": reasoning} if reasoning else {}  # kept as the reasoning of the answer
         messages.append(message)
         call = read(message.get("content") or "", classes)
         progress.step("llm", f"turn {label}: answered ({call.tool if call else 'unreadable'}, next step {call.next_step if call else '-'})",
@@ -711,9 +790,20 @@ class Agent:
         self.folder.event("tool", f"{call.tool} {json.dumps(args, ensure_ascii=False)[:300]}", tool=call.tool, result=result[:500], echo=False)
         return result
 
+    def files(self) -> list[str]:
+        """The files of the folder the agent sees, now."""
+        return [str(f.relative_to(self.folder.path)) for f in sorted(self.folder.path.rglob("*")) if f.is_file() and self.folder.visible(f)]
+
+    def unread(self, reads: Counter) -> dict[str, list[str]]:
+        """The paths a step may still give, by tool: cat the files it has not read; grep those, its folders, or ""
+        (all)."""
+        files = self.files()
+        folders = sorted({str(Path(f).parent) for f in files if Path(f).parent != Path(".")})
+        return {"cat": [f for f in files if not reads[f]], "grep": [""] + folders + files}
+
     def checklist(self, reads: Counter) -> str:
         """The files of the folder now, each [x] when the step has read it with cat (its text is above), else [ ]."""
-        files = [str(f.relative_to(self.folder.path)) for f in sorted(self.folder.path.rglob("*")) if f.is_file() and self.folder.visible(f)]
+        files = self.files()
         return ("Files read in this step ([x]: its text is above, do not read it again):\n" +
                 "\n".join(f"[{'x' if reads[f] else ' '}] {f}" for f in files))
 
