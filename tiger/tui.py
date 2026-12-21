@@ -1489,8 +1489,8 @@ class TextualDisplay(Display):
             self._ui(self._mount, self.streaming)
 
     def history(self, messages):
-        """A resumed session's conversation so far, folded: what the model thought and said, its calls and their
-        results (its opening and tiger's reminders left out)."""
+        """A resumed session's conversation so far, open (each call on its line, as it was shown): what the model
+        thought and said, its calls and their results (its opening and tiger's reminders left out)."""
         items, calls, turns = [], {}, 0
         for message in messages or []:
             for part in getattr(message, "parts", []):
@@ -1527,7 +1527,7 @@ class TextualDisplay(Display):
                 turns += 1
         if not items:
             return
-        block = Session(f"earlier in this session: {_n(turns, 'turn')}", items, collapsed=True)
+        block = Session(f"earlier in this session: {_n(turns, 'turn')}", items, collapsed=False)  # seen: a click folds it
         block.ended = " · what the model did before it " + {"done": "called done", "ask": "asked the human"}.get(
             getattr(self, "went_on", ""), "was stopped")
         block.add_class("history")

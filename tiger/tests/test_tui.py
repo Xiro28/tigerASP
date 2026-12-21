@@ -980,7 +980,7 @@ def test_a_resumed_session_shows_its_past_folded_and_its_preparation_moves():
         return history and history[0].title_text, folded, shown, preparing
 
     title, folded, shown, preparing = asyncio.run(look())
-    assert title.startswith("earlier in this session: 1 turn") and folded
+    assert title.startswith("earlier in this session: 1 turn") and not folded  # shown open
     assert "thought" in shown and "write" in shown and "All 2 examples pass" in shown
     assert "preparing the session" in preparing
 
