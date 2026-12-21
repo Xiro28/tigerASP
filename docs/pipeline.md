@@ -445,7 +445,7 @@ When every requirement has a block, the whole encoding runs:
 - DEBUG and GROUND each start a fresh conversation, with the encoding block by block in ASP and in CNL. They answer only the blocks they change, plus the requirement they fix. A new id adds a requirement before the show requirements.
 - When the last two wrong runs blame the same requirement, it goes to SPLIT.
 - FIX, WRITE and DECOMPOSE are gone, along with the history the code steps shared.
-- The tool `clingo` takes a file and code together, so the model can try its rules on top of the blocks written so far.
+- The tool `clingo` takes a file and code together, so the model can try its rules on top of the blocks written so far. The framework writes the encoding of the blocks so far (and its words) every time it saves the blocks, so the file is there when the next block starts. Why: until 2026-12-21 it was written only when the whole encoding ran; on hashi every block opened by asking for the missing file, one block tried its rules without the blocks before it, and one wrote the file itself.
 
 Not yet run with a real model.
 

@@ -546,7 +546,14 @@ class Agent:
         return {id: [coded.Rule.model_validate(r) for r in rules] for id, rules in found.items()}
 
     def save_blocks(self, found: dict[str, list[coded.Rule]]) -> None:
+        """The blocks, and the encoding they make so far (blocks/program.lp, and its words in program.md): the next
+        block tries its rules with it. Until 2026-12-21 program.lp was written only when the whole encoding ran, and on
+        hashi each block opened by reading it in vain, tried its rules without the blocks before, or wrote it itself."""
         self.folder.write("blocks/blocks.json", json.dumps({id: [r.model_dump() for r in rules] for id, rules in found.items()}, indent=1))
+        spec = self.spec()
+        layout = self.layout(found, spec)
+        self.folder.write("blocks/program.lp", coded.program_asp(layout) if layout else "")
+        self.folder.write("blocks/program.md", coded.program_cnl(layout, coded.meanings(spec)) + "\n")
 
     def layout(self, found: dict | None = None, spec: specs.Spec | None = None) -> list[tuple[str, str, list]]:
         """The blocks in the order of the spec: (id, text, rules), only the requirements with a block."""
@@ -645,12 +652,8 @@ class Agent:
         self.folder.write(f"blocks/{id}.json", json.dumps(tries, indent=1))
 
     def assembled(self, where: str, state: str, strategy: str, conversation: str = "", requirement: str = "") -> tuple[int, dict]:
-        """The encoding the blocks make, saved (also as blocks/program.lp and its words, program.md) and run."""
-        spec = self.spec()
-        layout = self.layout(spec=spec)
-        code = coded.program_asp(layout)
-        self.folder.write("blocks/program.lp", code)
-        self.folder.write("blocks/program.md", coded.program_cnl(layout, coded.meanings(spec)) + "\n")
+        """The encoding the blocks make (as blocks/program.lp holds it), saved as an encoding and run."""
+        code = coded.program_asp(self.layout())
         info = {"step": "code", "phase": where, "state": state, "strategy": strategy, "conversation": conversation,
                 "templates": applied_templates(code)} | ({"requirement": requirement} if requirement else {})
         k = self.folder.add_encoding(code, info)

@@ -178,6 +178,19 @@ def test_a_right_plan_writes_each_block_and_the_encoding_runs(folder):
     plan = (folder.path / "notes" / "direct.md").read_text()  # the spec the model answered, as the later steps read it
     assert plan.startswith("## Predicates\n- edge(Node, Node): input. there is an edge") and "- reach(Node): output, defined by R1. the Node is reached" in plan
     assert "- R2 (show): show reach" in plan and plan.endswith("## Notes\nrecursion")
+
+
+def test_each_block_finds_the_blocks_before_it_in_program_lp(folder, monkeypatch):
+    seen, original = {}, Agent.write_block
+
+    def spy(self, where, requirement):
+        seen[requirement.id] = (folder.path / "blocks" / "program.lp").read_text()
+        return original(self, where, requirement)
+
+    monkeypatch.setattr(Agent, "write_block", spy)
+    Agent(folder, FakeLLM()).solve()
+    assert seen["R1"] == "" and seen["R2"].startswith("% R1: reach holds") and "reach(Y) :- reach(X), edge(X,Y)." in seen["R2"]
+    assert "#show reach/1." not in seen["R2"]
     assert json.loads((folder.path / "notes" / "spec.json").read_text())["requirements"][0]["id"] == "R1"
 
 

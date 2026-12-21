@@ -49,7 +49,8 @@ tigerASP prende il testo di un problema e produce un encoding ASP per clingo. Lo
   - Anche i blocchi cambiati passano dal verificatore: un blocco con errori ancora dopo `ERROR_FIXES` correzioni non cambia.
   - Quando le ultime due run sbagliate indicano lo stesso requisito (la colpa di `decomposition`), si va in SPLIT su quello.
   - Non c'è più FIX: gli errori di sintassi si fermano nel verificatore del blocco. Un encoding che non gira va in DEBUG con l'errore (`last_error.md`).
-- **Il tool `clingo`** accetta `path` e `code` insieme: prima il file, poi il codice. Così il modello prova le sue regole sopra i blocchi già scritti: `{"path": "blocks/program.lp", "code": "<le sue regole in ASP>"}`.
+- **Il tool `clingo`** accetta `path` e `code` insieme: prima il file, poi il codice. Così il modello prova le sue regole sopra i blocchi già scritti: `{"path": "blocks/program.lp", "code": "<le sue regole in ASP>"}`. Il framework riscrive `blocks/program.lp` (e `program.md`) ogni volta che salva i blocchi, quindi il file c'è già quando parte il blocco dopo.
+  - Motivo: fino al 21 dicembre si scriveva solo quando girava l'encoding intero; su hashi ogni blocco cominciava chiedendo il file che non c'era, un blocco ha provato le sue regole senza i blocchi prima e un altro ha scritto il file da solo.
 - **Via:** WRITE, FIX, DECOMPOSE; le history condivise tra i passi del codice (ogni passo ha la sua conversazione); `parts/`.
 - **Non ancora provato con il LLM vero:** i test (127) girano con un LLM finto; un bench non c'è ancora.
 
@@ -121,7 +122,7 @@ ANALYZE ─► PLAN: uno spec (predicati, requisiti R1..Rn, ognuno con il templa
 | `problem.md`, `instances/<nome>.lp`, `instances/<nome>.expected` | il problema e le istanze; l'agente non può scriverli |
 | `notes/direct.md`, `notes/spec.json` | il piano: lo spec della risposta di PLAN, in ordine, con i requisiti spezzati |
 | `blocks/blocks.json` | le regole di ogni requisito, come il modello le ha risposte (JSON) |
-| `blocks/program.lp`, `blocks/program.md` | l'encoding che fanno i blocchi, in ASP, e lo stesso in CNL |
+| `blocks/program.lp`, `blocks/program.md` | l'encoding che fanno i blocchi scritti finora, in ASP, e lo stesso in CNL (riscritti a ogni salvataggio dei blocchi) |
 | `blocks/R<n>.json` | ogni risposta del blocco R<n>: regole, ASP, CNL, errori del verificatore, controllo sulle istanze |
 | `encodings/encoding_K.lp` (+ `.json`) | gli encoding, numerati da 1; il json dice passo, fase, strategia, conversazione e, per DECOMPOSE, la porzione riscritta |
 | `runs/encoding_K.json` | come è andato l'encoding K su ogni istanza: esito, secondi di grounding e solving, regole ground divise per origine |
