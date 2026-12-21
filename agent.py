@@ -87,6 +87,8 @@ ANSWER = {"BLOCK": {"it": "the rules", "field": '"rules": all the rules of this 
                                                   'with its text;'}}
 ANSWER["GROUND"] = ANSWER["DEBUG"]
 LAST = 'You reached the limit of tool calls: answer now, with "tool": "answer", with what you have.'
+READ_ONCE = ("Not read: you have already read {path} in this step, and its text is above in this conversation. In ANALYZE "
+             "each file is read once: read another file, or move to PLAN.")
 UNREAD = "Your message could not be read as one JSON object (it was cut): nothing ran. Write it again, shorter."
 ADAPT = ("\n\nA template whose predicates have other arguments than yours (a pair (D,X) where you have D,X, a size where "
          "you have another number) still applies: rename its predicates to predicates of your own and write rules around "
@@ -880,7 +882,7 @@ class Agent:
                 messages.append({"role": "user", "content": UNREAD})
                 continue
             with llm.tagged(where=where, state=state):
-                result = self.execute(call, llm, reads)
+                result = self.execute(call, llm, reads, state)
             messages.append({"role": "user", "content": f"Result of {call.tool}:\n{result}"})
             moved = self.moved(where, state, call.next_step)
             if moved != state:  # PLAN counts its calls again; the other moves go on counting
@@ -960,18 +962,23 @@ class Agent:
 
     # ------------------------------------------------------------ the execution of a tool call
 
-    def execute(self, call: Call, llm: LLM, reads: Counter | None = None) -> str:
+    def execute(self, call: Call, llm: LLM, reads: Counter | None = None, state: str = "") -> str:
         """The result of a tool call (a repeated call runs again). A file read again with cat says how many times the
-        step has read it (reads: the counts of the step), and every cat ends with the checklist of the files it has read."""
+        step has read it (reads: the counts of the step), and every cat ends with the checklist of the files it has read.
+        In ANALYZE a file is read once: cat of a file the step has read is refused, and the call still counts."""
         args = call.model_dump(exclude={"tool", "next_step"})
         progress.step("tool", f"{call.tool}: {args.get('code') or args.get('keywords') or json.dumps(args)}", tool=call.tool)
+        path = call.path.strip().removeprefix("./") if isinstance(call, Cat) else ""
+        if state == "ANALYZE" and reads is not None and reads[path]:
+            result = READ_ONCE.format(path=path) + f"\n\n{self.checklist(reads)}"
+            self.folder.event("tool", f"cat {path}: refused, already read in ANALYZE", tool=call.tool, result=result[:500], echo=False)
+            return result
         with llm.timed("tool", tool=call.tool):
             if isinstance(call, Pieces):  # PLAN: the pieces found, without how a template is applied
                 result = self.search(call.keywords) if call.keywords.strip() else "give some keywords, comma separated"
             else:
                 result = self.tool(call.tool, args)
         if isinstance(call, Cat) and reads is not None:
-            path = call.path.strip().removeprefix("./")
             reads[path] += 1
             n = reads[path]
             result = f"(you have read this file {n} times in this step)\n{result}" if n > 1 else result

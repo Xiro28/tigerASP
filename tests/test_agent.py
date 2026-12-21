@@ -435,6 +435,34 @@ def test_the_clingo_reminder_is_in_block_debug_and_ground_only(folder):
     assert all(reminder not in agent.decide("direct", s) for s in ("ANALYZE", "PLAN", "SPLIT"))
 
 
+def test_in_analyze_a_file_is_read_once(folder):
+    from collections import Counter
+    agent, reads = Agent(folder, FakeLLM()), Counter()
+    read = lambda path, state: agent.execute(loop.Cat(tool="cat", next_step="ANALYZE", path=path), agent.llm, reads, state)
+    assert read("instances/i1.lp", "ANALYZE").startswith(FACTS)
+    again = read("./instances/i1.lp", "ANALYZE")
+    assert again.startswith("Not read: you have already read instances/i1.lp in this step") and FACTS not in again
+    assert "[x] instances/i1.lp" in again and reads["instances/i1.lp"] == 1
+    assert read("instances/i1.lp", "PLAN").startswith("(you have read this file 2 times in this step)")  # other steps: read again
+
+
+class RereadingLLM(FakeLLM):
+    """In ANALYZE it reads problem.md twice, then moves to PLAN."""
+
+    def agent(self, messages, fields):
+        if current(messages) == "ANALYZE":
+            reads = sum(m["content"].startswith("Result of") for m in messages if m["role"] == "user")
+            return call("cat", "ANALYZE" if reads < 2 else "PLAN", path="problem.md")
+        return super().agent(messages, fields)
+
+
+def test_a_file_read_again_in_analyze_is_refused_and_the_call_counts(folder):
+    assert Agent(folder, RereadingLLM()).solve() == 1
+    results = [m["content"] for m in conversation(folder, "direct_plan_1") if m["role"] == "user" and m["content"].startswith("Result of cat")]
+    assert len(results) == 3 and results[0].startswith("Result of cat:\n" + PROBLEM.splitlines()[0])
+    assert all("Not read: you have already read problem.md" in r for r in results[1:])
+
+
 def test_a_file_read_again_says_how_many_times_the_step_read_it(folder):
     from collections import Counter
     agent, reads = Agent(folder, FakeLLM()), Counter()
