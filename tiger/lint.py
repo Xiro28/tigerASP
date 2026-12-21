@@ -252,6 +252,8 @@ def _solution(node: Node, code: str | None, inputs: set, outputs: set, issues: l
     for line in asp.DIRECTIVE.findall(code):
         for why in asp.parse_options(line)[1]:
             issues.append(Issue(ERROR, "solution.lp", f"%! clingo: {why}"))
+    if asp.preferred(program):
+        issues += [Issue(ERROR, "solution.lp", why) for why in preferred_errors(program)]
     for rule, unfinished in commented_rules(code):
         if unfinished:
             issues.append(Issue(ERROR if node.parent is not None else WARNING, "solution.lp",
@@ -507,6 +509,22 @@ def _hidden(root: Node, issues: list[Issue]) -> None:
         if not any(fnmatch.fnmatchcase(n, pattern) for n in names):
             issues.append(Issue(WARNING, "problem.md", f"{templates.HIDE}: {pattern!r} matches no template "
                                                        f"(tiger templates lists them)"))
+
+
+def preferred_errors(program: str) -> list[str]:
+    """Why a program that declares `__preferred__.` cannot keep its preferred answer sets (as dumbo-asp's tests have
+    it): no #heuristic to prefer by, or a part clingo's domRec does not take."""
+    why = []
+    if not re.search(r"#heuristic\b", program):
+        why.append("`__preferred__.` keeps the answer sets preferred by the #heuristic directives, and there is none: "
+                   "add one (`#heuristic p(X). [1,false]` keeps those whose p atoms are subset-minimal), or remove "
+                   "`__preferred__.`")
+    if re.search(r":~|#minimi[sz]e\b|#maximi[sz]e\b", program):
+        why.append("`__preferred__.` does not go with weak constraints: prefer with #heuristic, or optimize with weak "
+                   "constraints, not both")
+    if asp.incremental(program):
+        why.append("`__preferred__.` does not go with incremental parts (#program step/check)")
+    return why
 
 
 def lint(node: Node, code: str | None = None, holdout: bool = False) -> list[Issue]:

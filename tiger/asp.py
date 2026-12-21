@@ -77,8 +77,23 @@ def merged(*groups) -> list[str]:
 
 
 def requested(program: str) -> list[str]:
-    """The search options program runs with: TIGER_CLINGO's, then its own directives'."""
-    return merged(parse_options(os.environ.get(CLINGO_ENV, ""))[0], directives(program))
+    """The options program runs with: TIGER_CLINGO's, then its own directives'; and, when it declares
+    `__preferred__.`, the two that keep only its preferred answer sets."""
+    return merged(parse_options(os.environ.get(CLINGO_ENV, ""))[0], directives(program),
+                  PREFERRED_OPTIONS if preferred(program) else ())
+
+
+# `__preferred__.` (as in dumbo-asp's tests): the answer sets of the program are its preferred ones by its #heuristic
+# directives, those clingo gives with --heuristic=Domain --enum-mode=domRec (one per preferred assignment of the atoms
+# in #heuristic); `#heuristic p(X). [1,false]` keeps those whose p atoms are subset-minimal. What the program means,
+# so checks, runs and the holdout all solve it so.
+PREFERRED = re.compile(r"^[ \t]*__preferred__[ \t]*\.", re.MULTILINE)
+PREFERRED_OPTIONS = ("--heuristic=Domain", "--enum-mode=domRec")
+CONSEQUENCES = ("--enum-mode=brave", "--enum-mode=cautious")
+
+
+def preferred(program: str) -> bool:
+    return bool(PREFERRED.search(program))
 
 
 @dataclass
@@ -595,10 +610,24 @@ def effort(program: str, timeout: float = EFFORT_TIMEOUT, options: tuple[str, ..
         child.join()
 
 
+def _consequences(result: Result, brave: bool) -> Result:
+    """The brave (in some) or cautious (in all) atoms of the answer sets of result, as clingo gives them: one model
+    (domRec, which keeps the preferred answer sets, cannot be combined with clingo's consequence modes)."""
+    if result.status != "SAT" or not result.models:
+        return result
+    sets = [set(m.atoms) for m in result.models]
+    atoms = set().union(*sets) if brave else set.intersection(*sets)
+    return Result("SAT", [Model(sorted(atoms))], result.messages, result.horizon)
+
+
 def solve(program: str, models: int = 1, timeout: float = TIMEOUT, options: tuple[str, ...] = (),
           horizon: int | None = None) -> Result:
     """Ground and solve program: up to `models` answer sets (0: all), with clingo's options. An incremental program
-    is solved at its first horizon with an answer set, or at horizon, when given."""
+    is solved at its first horizon with an answer set, or at horizon, when given. A program that declares
+    `__preferred__.`: its preferred answer sets (the brave or cautious consequences of those, when asked)."""
+    if preferred(program) and (asked := [o for o in options if o in CONSEQUENCES]):
+        return _consequences(solve(program, 0, timeout, tuple(o for o in options if o not in CONSEQUENCES), horizon),
+                             asked[-1] == "--enum-mode=brave")
     context = _CONTEXT
     receive, send = context.Pipe(duplex=False)
     mine = [o for o in requested(program) if option_name(o) not in {option_name(t) for t in options}]
