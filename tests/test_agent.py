@@ -72,17 +72,19 @@ class FakeLLM:
     tagged, timed, note = LLM.tagged, LLM.timed, LLM.note  # the usage, as the real one (support/stats.py)
 
     def __init__(self, codes=(RIGHT,), portion=""):
-        self.codes, self.asked, self.schemas, self.portion, self.turn_thinks = list(codes), [], [], portion, []
+        self.codes, self.asked, self.schemas, self.portion, self.turn_thinks, self.json_thinks = list(codes), [], [], portion, [], []
         self.tag, self.usage = {}, []
 
     def chat(self, messages, think=None, schema=None):
         self.calls += 1
         last = messages[-1]
         self.asked.append(last.get("content", ""))
-        if schema and "anyOf" in schema:
+        if schema and "anyOf" in schema:  # the second call of a turn: the message as JSON (scripted on the conversation)
             self.schemas.append(schema)
-            self.turn_thinks.append(think)
-            return self.agent(messages, schema["anyOf"][-1]["properties"])
+            self.json_thinks.append(think)
+            asked = last["role"] == "user" and last["content"].startswith(("You wrote:", "You reasoned as follows"))
+            return self.agent(messages[:-1] if asked else messages, schema["anyOf"][-1]["properties"])
+        self.turn_thinks.append(think)  # the first call of a turn: free, it says nothing here
         return {"role": "assistant", "content": ""}
 
     def agent(self, messages, fields):
@@ -282,6 +284,7 @@ def test_every_turn_reasons_at_think_and_there_is_no_think_tool(folder, one_atte
     llm.think = "high"
     k = Agent(folder, llm).solve()
     assert k == 1 and set(llm.turn_thinks) == {"high"} and not any('"think"' in json.dumps(s) for s in llm.schemas)
+    assert set(llm.json_thinks) == {"false"} and len(llm.json_thinks) == len(llm.turn_thinks)  # the JSON, without reasoning
     system = folder.read(folder.encoding_info(1)["conversation"])[0]["content"]
     assert "Before each message you may reason" in system and "call think first" not in system
     assert not any(w in system for w in ("ASP", "clingo", "__apply_template__", "dumbo"))  # no ASP before a code step
@@ -758,25 +761,44 @@ def test_the_issues_of_the_spec_go_back_to_plan_and_only_the_plan_kept_stays(fol
     assert not any("found these issues" in m["content"] or '"edges"' in m["content"] for m in saved(folder, 1))
 
 
-def test_an_empty_answer_is_asked_again_at_once_without_reasoning(folder):
-    class Empty(FakeLLM):
-        """Its first answer in WRITE is empty (all reasoning), unless it may not reason."""
+def test_a_turn_says_in_words_what_it_does_then_writes_it_as_json_without_reasoning(folder):
+    class Wordy(FakeLLM):
+        """Its free call says what it does, after a reasoning."""
         def chat(self, messages, think=None, schema=None):
-            if schema and "Write the code now" in messages[-1]["content"] and think != "false" and not self.__dict__.get("emptied"):
+            if not schema:
+                super().chat(messages, think, schema)
+                return {"role": "assistant", "content": "I read the problem first.", "thinking": "the input first"}
+            return super().chat(messages, think, schema)
+    llm = Wordy()
+    assert Agent(folder, llm).solve() == 1 and folder.run(1)["status"] == "correct"
+    asked = [q for q in llm.asked if q.startswith("You wrote:")]
+    assert asked and all("I read the problem first." in q and "without reasoning again" in q for q in asked)
+    assert set(llm.json_thinks) == {"false"} and set(llm.turn_thinks) != {"false"}  # reasoning only in the free call
+    conversation = saved(folder, 1)
+    assert not any(m["role"] == "user" and m["content"].startswith("You wrote:") for m in conversation)  # not kept
+    calls = [m for m in conversation if m["role"] == "assistant" and json.loads(m["content"])["tool"] != "answer"]  # not the plan kept
+    assert calls and all(m.get("thinking") == "the input first\n\nI read the problem first." for m in calls)
+    assert all(json.loads(m["content"]) for m in conversation if m["role"] == "assistant")  # the messages kept: the JSON
+
+
+def test_an_empty_answer_is_written_from_its_reasoning(folder):
+    class Empty(FakeLLM):
+        """Its first free call in WRITE says nothing (all reasoning)."""
+        def chat(self, messages, think=None, schema=None):
+            if not schema and "Write the code now" in messages[-1]["content"] and not self.__dict__.get("emptied"):
                 self.emptied, self.calls = True, self.calls + 1
                 self.turn_thinks.append(think)
                 return {"role": "assistant", "content": "", "thinking": "the reach of the start, then along the edges"}
             return super().chat(messages, think, schema)
     llm = Empty()
     assert Agent(folder, llm).solve() == 1 and folder.run(1)["status"] == "correct"
-    assert "false" in llm.turn_thinks  # the turn again, without reasoning again
-    asked = next(q for q in llm.asked if q.startswith("You reasoned as follows"))  # but from the reasoning it did
+    asked = next(q for q in llm.asked if q.startswith("You reasoned as follows"))  # the JSON from the reasoning it did
     assert "the reach of the start, then along the edges" in asked and "without reasoning again" in asked
     conversation = saved(folder, 1)
     assert not any(m["role"] == "assistant" and not m["content"] for m in conversation)  # the empty one is not kept
     assert not any(m["role"] == "user" and m["content"].startswith("You reasoned as follows") for m in conversation)
     assert any(m.get("thinking") == "the reach of the start, then along the edges" for m in conversation)  # its reasoning, kept
-    assert any("an empty answer, asked again from its reasoning" in e["text"] for e in events(folder, "error"))
+    assert any("an empty answer, written from its reasoning" in e["text"] for e in events(folder, "error"))
     assert len(folder.encodings()) == 1 and not folder.failures()  # neither an encoding nor an attempt
 
 

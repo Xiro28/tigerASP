@@ -750,23 +750,28 @@ class Agent:
 
     def turn(self, llm: LLM, messages: list[dict], classes: list[type[Call]], label: str, steps: tuple[str, ...],
              state: str, paths: dict | None = None) -> Call | None:
-        """One message of the LLM under the schema, with reasoning at THINK, as much as the model wants (no limit of
-        tokens): its call (None when unreadable). paths: the paths cat and grep may still give. An empty message (all
-        reasoning, no answer) is not kept: the same turn is asked again at once, with that reasoning in a message and
-        without reasoning again, and the answer keeps it as its reasoning; it counts as one turn. state: the step it is
-        in, the next step of a native tool call that names none."""
+        """One message of the LLM in two calls: first free (no schema), with reasoning at THINK, as much as the model
+        wants (no limit of tokens), where it says in plain words what it does; then, without reasoning, that message as
+        one JSON object under the schema (some models, as mistral, do not reason at all under a schema). Its call (None
+        when unreadable). paths: the paths cat and grep may still give. When the first says nothing (all reasoning), the
+        second starts from that reasoning. The message kept is the JSON one, with the reasoning and the words of the
+        first as its reasoning; it counts as one turn. state: the step it is in, the next step of a native tool call
+        that names none."""
         progress.step("llm", f"turn {label}: waiting for the LLM", status="waiting", turn=label)
         progress.bind()  # the events of the streamed answer (core/llm.py) are of this run
         start, tokens = time.time(), getattr(llm, "tokens", 0)
         schema = restricted(schema_of(classes, steps), paths or {})
-        message = native_call(llm.chat(messages, think=level_of(llm), schema=schema), state)
-        if not (message.get("content") or "").strip():  # it reasoned and answered nothing: the answer from that reasoning
-            reasoning = (message.get("thinking") or message.get("reasoning_content") or "").strip()
-            self.folder.event("error", f"turn {label}: an empty answer, asked again from its reasoning, without reasoning again "
+        free = native_call(llm.chat(messages, think=level_of(llm)), state)
+        reasoning = (free.get("thinking") or free.get("reasoning_content") or "").strip()
+        words = (free.get("content") or "").strip()
+        if words:
+            told = [{"role": "user", "content": prompt("agent", "as_json", words=words)}]
+        else:  # it reasoned and said nothing: the message from that reasoning
+            self.folder.event("error", f"turn {label}: an empty answer, written from its reasoning "
                                        f"({len(reasoning)} characters of reasoning; not counted)")
             told = [{"role": "user", "content": prompt("agent", "empty_answer", reasoning=reasoning)}] if reasoning else []
-            message = native_call(llm.chat(messages + told, think="false", schema=schema), state)
-            message |= {"thinking": reasoning} if reasoning else {}  # kept as the reasoning of the answer
+        message = native_call(llm.chat(messages + told, think="false", schema=schema), state)
+        message |= {"thinking": "\n\n".join(t for t in (reasoning, words) if t)} if reasoning or words else {}  # kept as its reasoning
         messages.append(message)
         call = read(message.get("content") or "", classes)
         progress.step("llm", f"turn {label}: answered ({call.tool if call else 'unreadable'}, next step {call.next_step if call else '-'})",

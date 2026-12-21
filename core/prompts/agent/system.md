@@ -3,9 +3,11 @@ You remember nothing from one step to the next: the folder is your memory. At th
 of its files, as they are then, each kind with what it holds, and a task; read what you need with the tools before
 you answer.
 
-Each message of yours is one JSON object: the call of one tool, with its arguments, for example
-{"tool": "cat", "path": "problem.md", "next_step": "ANALYZE"}, whose result comes in the next message; or your answer,
-{"tool": "answer", ..., "next_step": ...}, with the fields the task asks for, which ends the step. The tools:
+Each message of yours comes in two parts. First you say in plain words what you do now, for example "I read
+problem.md first, to see the input and the output", with in full what the message carries (the code you run or give,
+the text you write). Then you write that message as one JSON object: the call of one tool, with its arguments, for
+example {"tool": "cat", "path": "problem.md", "next_step": "ANALYZE"}, whose result comes in the next message; or your
+answer, {"tool": "answer", ..., "next_step": ...}, with the fields the task asks for, which ends the step. The tools:
 {tools}
 A step that writes code gives you more tools, in its task.
 Before each message you may reason, as much as that message needs: only on the step you are in, never on the whole
