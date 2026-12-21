@@ -736,10 +736,15 @@ class Agent:
     # ------------------------------------------------------------ DEBUG and GROUND: blocks changed
 
     def revised(self, where: str, state: str) -> tuple[int, dict]:
-        """DEBUG or GROUND: the conversation answers the blocks it changes; their issues go back to it (up to
-        ERROR_FIXES in a row); a block whose issues remain is not changed. Then the encoding runs."""
+        """DEBUG or GROUND, after the history the blocks share (the analysis, the plan kept, each block and each step
+        on the encoding before): the conversation answers the blocks it changes; their issues go back to it (up to
+        ERROR_FIXES in a row); a block whose issues remain is not changed. Then the encoding runs; the history keeps
+        the run it fixed and its answer."""
         self.state(where, state)
-        messages = self.opening(where, state, self.subject_program(where, state))
+        subject, run = self.subject_program(where, state), self.last_run(where)
+        before = self.blocks_history.get(where) or (list(self.planning[where]) if self.planning.get(where) else None)
+        messages = (before + [{"role": "user", "content": self.told(where, state, subject, plan=False) + self.decide(where, state)}]
+                    if before else self.opening(where, state, subject))
         fixes, answer, changes = 0, None, {}
         with seeded(self.llm, len(self.written(where))):
             while True:
@@ -752,6 +757,10 @@ class Agent:
                 issues = [f"- {id}: {i}" for id, said in found.items() for i in said]
                 messages.append({"role": "user", "content": prompt("agent", "block_issues", issues="\n".join(issues))})
         path = self.folder.save_conversation(where, messages)
+        answered = next((m for m in reversed(messages) if m.get("role") == "assistant"), None)
+        if before and answered:
+            fixed = f"Step {state} on encoding {run['encoding']}, which ran: {runner.summary(run)}" if run else f"Step {state}"
+            self.blocks_history[where] = before + [{"role": "user", "content": fixed}, {"role": "assistant", "content": answered["content"]}]
         kept = {id: b for id, b in changes.items() if not found.get(id)}
         if dropped := [id for id in changes if id not in kept]:
             self.folder.event("error", f"{where}: the blocks {', '.join(dropped)} still have issues: not changed")
@@ -964,7 +973,8 @@ class Agent:
                 messages.append({"role": "user", "content": LAST})
             classes = tools(state) if state == "ANALYZE" else ([] if last else tools(state)) + [answer]  # ANALYZE: commands only
             paths = (self.unread(reads) if state == "ANALYZE" else  # ANALYZE: the files read are out of reach
-                     self.unread(reads + self.read_in_planning(where)) if state == "BLOCK" and self.planning.get(where) else None)  # BLOCK: those read since ANALYZE too
+                     self.unread(reads + self.read_in_planning(where)) if state in ("BLOCK", "DEBUG", "GROUND") and self.planning.get(where)
+                     else None)  # the steps on the code: those read since ANALYZE too
             classes = [c for c in classes if c is not Cat or not paths or paths["cat"]]
             with llm.tagged(where=where, state=state):  # the usage of the turn (support/stats.py)
                 call = self.turn(llm, messages, classes, "last (answer only)" if last else str(calls + 1), self.steps(where, state), state, paths)

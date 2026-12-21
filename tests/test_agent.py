@@ -286,13 +286,24 @@ def test_a_block_that_keeps_failing_is_split_and_its_parts_are_written(folder, m
 
 def test_a_wrong_encoding_goes_to_debug_which_changes_its_blocks(folder):
     llm = FakeLLM(blocks={"R1": [R1_LOOSE], "R2": [SHOW]}, revisions=[{"R1": R1_RIGHT}])
-    assert Agent(folder, llm).solve() == 2
+    agent = Agent(folder, llm)
+    assert agent.solve() == 2
+    step = agent.blocks_history["direct"][-2:]  # the history keeps the run DEBUG fixed and its answer, for the next step
+    assert step[0]["content"].startswith("Step DEBUG on encoding 1, which ran: wrong") and '"blocks"' in step[1]["content"]
     assert folder.read("blocks/R1.json")[0]["check"]["ok"]  # the loose block keeps the right answer: its check passes
     assert folder.run(1)["status"] == "wrong" and [f["id"] for f in folder.failures("direct")] == ["F1"]
     info = folder.encoding_info(2)
     assert info["state"] == "DEBUG" and info["requirement"] == "R1" and folder.run(2)["status"] == "correct" and folder.kept() == 2
     debug = folder.read(info["conversation"])
-    task = debug[1]["content"]
+    planning = conversation(folder, "direct_plan_1")
+    asked = next(i for i, m in enumerate(debug) if "This step fixes the encoding of the problem" in m["content"])
+    assert debug[:len(planning)] == planning  # it goes on from the analysis and the plan, then each block: nothing read again
+    assert [m["content"].split(",")[0] for m in debug[len(planning):asked] if m["role"] == "user"] == [
+        "This step writes the block of one requirement of your plan", "This step writes the block of one requirement of your plan"]
+    debugging = [sc for sc in llm.schemas if sc["anyOf"][0]["properties"]["next_step"]["enum"][0] == "DEBUG"]
+    cat = next(o for o in debugging[0]["anyOf"] if o["properties"]["tool"].get("const") == "cat")
+    assert "problem.md" not in cat["properties"]["path"]["enum"]
+    task = debug[asked]["content"]
     assert "This step fixes the encoding of the problem" in task and "{ reach(Y) : edge(X,Y) } :- reach(X)." in task
     assert "choose any number of: the node Y is reached, for each case where there is an edge from the node X to the node Y" in task
     assert "runs but gives wrong results" in task and "Finding why an encoding is wrong" in task and '"blocks": only the blocks you change' in task
