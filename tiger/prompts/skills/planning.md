@@ -49,16 +49,23 @@ as short as any, with no `#minimize` and no horizon to guess, and the grounding 
 - `#program step(t).` holds the rules of step t (the constant `t`, not a variable: `pos(t,P) :- pos(t-1,Q), ...`);
   the rules before it are for the state at step 0. `#program check(t).` with `#external query(t).` holds the goal,
   asked at the last step only: `:- query(t), goal(F), not holds(F,t).`
-- Templates for it: `@dumbo/incremental one action per step`, `@dumbo/incremental action effects`,
-  `@dumbo/incremental action preconditions`, `@dumbo/incremental inertia`.
+- Templates for it: `@dumbo/incremental one action per step`, `@dumbo/incremental action preconditions`,
+  `@dumbo/incremental action effects`, `@dumbo/incremental inertia`, `@dumbo/incremental goal`;
+  `@dumbo/incremental STRIPS state transition` (init, effects, inertia and preconditions in one call) and
+  `@dumbo/incremental STRIPS planning` (the whole plan) when each action has fixed effects.
+- An effect that depends on the state: rules of the step derive `initiated(F,t)` and `terminated(F,t)` from the
+  action at t and the state at t-1, then `@dumbo/incremental inertia` keeps the rest; the frame axiom is never
+  written by hand. A fluent with one value at a time (where a thing is, what a place holds) is a fluent like any
+  other here (no incremental template is multi-valued): the action terminates its old value and initiates the new.
 - The examples are checked at that first step with an answer set: an example that expects a longer plan fails.
   A test block (skill examples) states the length of the shortest plan with `__expect_horizon__(N)`.
 
 ## When what an action does depends on the state
 
 The templates above fit actions with fixed effects. When the effect depends on the state at that step (a lift that
-carries parcels: a trip costs charge by its length, a load needs room in the cabin), write the transition by hand,
-small:
+carries parcels: a trip costs charge by its length, a load needs room in the cabin), write the effects by hand,
+small (incremental: as `initiated`/`terminated` for `@dumbo/incremental inertia`, above; a number such as a charge
+that each step computes from the last, with rules of the step):
 - Guess the action alone, then reject it with constraints on the state before it; do not derive every legal
   action with all its details first: `{ go(T,F) : floor(F) } = 1 :- step(T), not done(T-1).` then
   `:- go(T,F), at(T-1,F).` and `:- go(T,F), at(T-1,G), charge(T-1,C), C < |F-G|.`
