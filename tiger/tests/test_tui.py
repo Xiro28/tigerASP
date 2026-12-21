@@ -964,6 +964,30 @@ def test_the_examples_open_a_panel_of_their_state():
     assert panel.index("c2") < panel.index("c1")  # failures first
 
 
+def test_a_session_that_opens_on_a_draft_shows_its_examples_before_any_call():
+    from tiger import checks
+    gate = __import__("threading").Event()
+    node = SimpleNamespace(path=Path("p"), template_name="p", parent=None, name="p", examples=[1, 2])
+
+    def work(display):
+        display.session(node, 0, "c.yaml", "resumed")
+        display.examples(node, [checks.Outcome("c1", checks.PASS, seconds=0.2),
+                                checks.Outcome("c2", "fail", "no answer set", seconds=0.3)])
+        gate.wait(5)
+        display.end(SimpleNamespace(ended="done", turns=1, reason=""))
+
+    async def look():
+        app = TigerApp(work)
+        async with app.run_test(size=(140, 30)) as pilot:
+            await pilot.pause(0.5)
+            bar, seen = app.bar_text, dict(app.examples_seen.get("p", {}))
+            gate.set()
+        return bar, seen
+
+    bar, seen = asyncio.run(look())
+    assert "1/2 examples pass" in bar and set(seen) == {"c1", "c2"}
+
+
 def test_the_examples_panel_shows_the_solution_and_on_p_the_draft(tmp_path):
     from tiger import checks
     from tiger.node import SOLUTION, init
@@ -974,20 +998,14 @@ def test_the_examples_panel_shows_the_solution_and_on_p_the_draft(tmp_path):
     (tmp_path / DRAFT).parent.mkdir(parents=True, exist_ok=True)
     (tmp_path / DRAFT).write_text("a(1).\nb(2).\n")
     seen = {"p": {"c1": (checks.Outcome("c1", checks.PASS, seconds=0.1), 0.0, "edit")}}
-
-    def shown(panel):
-        console = Console(width=130, record=True, file=io.StringIO())
-        console.print(panel.render_panel())
-        return console.export_text()
-
     panel = ExamplesPanel(seen, {"p": node})
-    solution = shown(panel)
+    which, code = panel.render_program()
+    assert "the solution" in which.plain and code == "a(1).\n"
     panel.draft = True
-    draft = shown(panel)
-    assert "the solution" in solution and "a(1)." in solution and "b(2)." not in solution and "p shows the draft" in solution
-    assert "the draft" in draft and "b(2)." in draft and "p shows the solution" in draft
+    which, code = panel.render_program()
+    assert "the draft" in which.plain and "b(2)." in code
     (tmp_path / DRAFT).write_text("a(1).\n")
-    assert "the same as the solution" in shown(panel)
+    assert "the same as the solution" in panel.render_program()[0].plain
 
 
 def test_each_kind_of_work_moves_its_own_way_and_rests_on_its_symbol():

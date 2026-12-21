@@ -59,6 +59,9 @@ class Display:
     def end(self, report) -> None: ...
     def progress(self, event: str, name: str, outcome=None) -> None: ...  # of the examples a tool checks
 
+    def examples(self, node, outcomes: list) -> None:  # the draft on the examples as a session opens (resumed too)
+        ...
+
 
 class Status(Display):
     """One line, updated: where the work is (tiger bench, and every command with a spinner). Sessions inside

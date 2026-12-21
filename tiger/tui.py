@@ -26,7 +26,7 @@ from rich.console import Console, Group
 from rich.padding import Padding
 from rich.table import Table
 from rich.style import Style
-from rich.text import Text
+from rich.text import Span, Text
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
@@ -292,7 +292,7 @@ _alt_enter()
 
 
 class Prompt(TextArea):
-    """The box where the user writes (tiger chat, tiger solve), between two lines, as Claude Code's: enter sends;
+    """The box where the user writes (tiger chat, tiger solve), after a ❯ under a thin line: enter sends;
     alt+enter a new line (ctrl+j too, and shift+enter where the terminal tells it apart); a paste keeps its lines."""
 
     NEW_LINE = ("alt+enter", "ctrl+j", "shift+enter")
@@ -492,17 +492,35 @@ class TurnTokens:
         return shares
 
 
+def _numbered(code: str) -> Text:
+    """code coloured as the screen colours programs, with dim line numbers, and no background of its own (the pane's
+    shows through, uniform: the syntax's "default" one is the terminal's, darker)."""
+    text = highlight.syntax(code.rstrip()).highlight(code.rstrip())
+    text.style = ""
+    styles = ((s, Style.parse(s.style) if isinstance(s.style, str) else s.style) for s in text.spans)
+    text.spans = [Span(s.start, s.end, Style(color=style.color, bold=style.bold, italic=style.italic))
+                  for s, style in styles if style.color is not None or style.bold or style.italic]
+    lines = text.split("\n", allow_blank=True)
+    width = len(str(len(lines)))
+    return Text("\n").join(Text.assemble((f"{i:>{width}} ", "dim"), line) for i, line in enumerate(lines, 1))
+
+
 class ExamplesPanel(ModalScreen):
-    """The examples of each node, as last checked: pass or not, how long, and why not; under them the node's program,
-    the solution (solution.lp, the best attempt) or, after p, the draft the model works on. esc, x or a click closes
-    it."""
+    """The examples of each node, as last checked: pass or not, how long, and why not; under them, scrollable, the
+    program of the node checked last: the solution (solution.lp, the best attempt) or, after p, the draft the model
+    works on (n: the next node's). esc, x or a click outside closes it."""
 
     BINDINGS = [Binding("escape", "app.pop_screen", "close"), Binding("x", "app.pop_screen", "close"),
-                Binding("q", "app.pop_screen", "close"), Binding("p", "program", "the solution or the draft")]
+                Binding("q", "app.pop_screen", "close"), Binding("p", "program", "the solution or the draft"),
+                Binding("n", "next_node", "the next node's program")]
     DEFAULT_CSS = """
     ExamplesPanel { align: center middle; }
-    ExamplesPanel > VerticalScroll { width: 110; max-width: 95%; height: auto; max-height: 90%; padding: 1 2;
-                                     background: $panel; border: round $primary; }
+    ExamplesPanel > #frame { width: 120; max-width: 95%; height: 92%; padding: 0 1;
+                             background: $panel; border: round $primary; border-title-color: $text-muted;
+                             border-subtitle-color: $text-muted; }
+    ExamplesPanel #examples { height: auto; max-height: 40vh; padding: 1 1 0 1; }
+    ExamplesPanel #which { height: 1; padding: 0 1; }
+    ExamplesPanel #code { height: 1fr; background: $surface; padding: 0 1; margin: 0 0 1 0; }
     """
     DETAILS = 3  # lines of a failure's details
 
@@ -511,37 +529,79 @@ class ExamplesPanel(ModalScreen):
         self.seen = seen
         self.nodes = nodes if nodes is not None else {}  # node -> its Node (its files: the program shown)
         self.draft = False  # the draft shown, not the solution
+        self.chosen: str | None = None  # the node whose program is shown (n), None: the one checked last
+        self.shown: tuple | None = None  # what the program pane shows: redrawn only when it changes (scroll kept)
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="frame") as frame:
+            frame.border_title = "the examples, as last checked in this run (by write, edit, check…), failures first"
+            with VerticalScroll(id="examples"):
+                yield Static(self.render_panel(), id="panel")
+            yield Static(id="which")
+            with VerticalScroll(id="code"):
+                yield Static(id="program")
+
+    def on_mount(self) -> None:
+        self.refresh_panel()
+        self.set_interval(1.0, self.refresh_panel)
+
+    def on_click(self, event) -> None:
+        if event.widget is self:  # outside the frame
+            self.app.pop_screen()
 
     def action_program(self) -> None:
         self.draft = not self.draft
-        self.query_one("#panel", Static).update(self.render_panel())
+        self.refresh_panel()
 
-    def program(self, node) -> list:
-        """The lines that show node's solution (or draft), coloured, with line numbers."""
+    def action_next_node(self) -> None:
+        names = [n for n in self.seen if n in self.nodes]
+        if names:
+            now = self.node_shown()
+            self.chosen = names[(names.index(now) + 1) % len(names)] if now in names else names[0]
+            self.refresh_panel()
+
+    def refresh_panel(self) -> None:
+        try:
+            self.query_one("#panel", Static).update(self.render_panel())
+            which, code = self.render_program()
+            self.query_one("#which", Static).update(which)
+            if (key := (self.node_shown(), self.draft, code)) != self.shown:
+                self.shown = key
+                self.query_one("#program", Static).update(_numbered(code))
+            others = len([n for n in self.seen if n in self.nodes]) > 1
+            self.query_one("#frame").border_subtitle = (
+                f"p: the {'solution' if self.draft else 'draft'}" + (" · n: the next node's" if others else "")
+                + " · esc closes")
+        except NoMatches:  # closing
+            pass
+
+    def node_shown(self) -> str | None:
+        """The node whose program is shown: the one chosen with n, else the one checked last."""
+        if self.chosen in self.nodes:
+            return self.chosen
+        latest = [(max((when for _, when, _ in examples.values()), default=0.0), name)
+                  for name, examples in self.seen.items() if name in self.nodes]
+        return max(latest)[1] if latest else None
+
+    def render_program(self) -> tuple[Text, str]:
+        """The line over the program, and the program: the solution or the draft of the node shown."""
         from tiger.tools import DRAFT
+        name = self.node_shown()
+        if name is None:
+            return Text(""), ""
+        node = self.nodes[name]
         try:
             solution = node.solution or ""
             file = node.path / DRAFT
             draft = file.read_text() if file.exists() else ""
         except Exception:  # noqa: BLE001 - the panel never stops the work
-            return []
+            return Text(""), ""
         code, other = (draft, solution) if self.draft else (solution, draft)
         what = "the draft" if self.draft else "the solution (solution.lp, the best attempt)"
-        same = (" · the same as the " + ("solution" if self.draft else "draft")) if code and code == other else ""
         if not code.strip():
-            return [Text.assemble((what, "bold"), (": none yet", "dim"))]
-        return [Text.assemble((what, "bold"), (f" · {_n(code.count(chr(10)) + 1, 'line')}{same}", "dim")),
-                highlight.syntax(code.rstrip(), line_numbers=True, word_wrap=True)]
-
-    def compose(self) -> ComposeResult:
-        with VerticalScroll():
-            yield Static(self.render_panel(), id="panel")
-
-    def on_mount(self) -> None:
-        self.set_interval(1.0, lambda: self.query_one("#panel", Static).update(self.render_panel()))
-
-    def on_click(self) -> None:
-        self.app.pop_screen()
+            return Text.assemble((what, "bold"), (f" of {name}: none yet", "dim")), ""
+        same = (" · the same as the " + ("solution" if self.draft else "draft")) if code == other else ""
+        return Text.assemble((what, "bold"), (f" of {name} · {_n(code.count(chr(10)) + 1, 'line')}{same}", "dim")), code
 
     def render_panel(self):
         parts: list = []
@@ -570,10 +630,6 @@ class ExamplesPanel(ModalScreen):
                               f"{outcome.seconds:.1f}s",
                               why + Text(f"  ({call}, {_clock(now - when)} ago)" if call else "", style="dim"))
             parts += [table, Text("")]
-            if (found := self.nodes.get(node)) is not None and (shown := self.program(found)):
-                parts += shown + [Text("")]
-        parts.append(Text("as last checked in this run (by write, edit, check…), failures first · p shows the "
-                          + ("solution" if self.draft else "draft") + " · esc closes", style="dim"))
         return Group(*parts)
 
 
@@ -933,9 +989,11 @@ class TigerApp(App):
 
     CSS = """
     #bottom { dock: bottom; height: auto; }
-    #say { margin: 0 0 0 0; height: auto; max-height: 10; padding: 0 1; background: $surface;
-           border: none; border-top: solid $primary 70%; border-bottom: solid $primary 70%; }
-    #say:focus { border-top: solid $primary; border-bottom: solid $primary; }
+    #sayrow { height: auto; background: $surface; border-top: wide $primary 70%; }
+    #sayrow:focus-within { border-top: wide $primary; }
+    #mark { width: 3; height: 1; padding: 0 0 0 1; color: $primary 70%; text-style: bold; }
+    #sayrow:focus-within #mark { color: $primary; }
+    #say { margin: 0; height: auto; max-height: 10; padding: 0 1 0 0; background: $surface; border: none; }
     #header { height: 1; background: $primary; color: $text; text-style: bold; padding: 0 1; }
     #header.ended { background: $success; }
     #header.failed { background: $error; }
@@ -1009,12 +1067,14 @@ class TigerApp(App):
         with Vertical(id="bottom"):  # docked together: docked one by one, they would overlap
             with Horizontal(id="jumprow"):  # when the user scrolled up, centred: the new blocks below
                 yield JumpLine(id="jump")
-            if self.commands is not None:  # tiger chat: what the user writes
-                yield Prompt(id="say", placeholder="your message (enter; alt+enter: a new line) · /btw a note "
-                                                   "while it works · /help · /exit")
-            elif self.messages:  # tiger solve: a message for the model while it works
-                yield Prompt(id="say", placeholder="a note for the model (enter; alt+enter: a new line): it "
-                                                   "reads it at its next turn")
+            placeholder = ("your message (enter; alt+enter: a new line) · /btw a note while it works · /help · /exit"
+                           if self.commands is not None  # tiger chat: what the user writes
+                           else "a note for the model (enter; alt+enter: a new line): it reads it at its next turn"
+                           if self.messages else None)  # tiger solve: a message for the model while it works
+            if placeholder is not None:  # a thin line above it (a row's lower eighth), a ❯ before it
+                with Horizontal(id="sayrow"):
+                    yield Static("❯", id="mark")
+                    yield Prompt(id="say", placeholder=placeholder)
             yield Static(id="header")  # the bar: the stats; at its right, the step and what runs
         yield VerticalScroll(id="log")
 
@@ -1477,6 +1537,20 @@ class TextualDisplay(Display):
         return bool(self.stack)
 
     # ------------------------------------------------------------ for the screen's timer (its own thread)
+    def examples(self, node, outcomes):
+        """The draft on the examples as the session opens (a resumed one too): the examples panel and, at the root,
+        the bar's count, before any call checks them."""
+        if not outcomes:
+            return
+        now = time.monotonic()
+        with self.lock:
+            seen = self.app.examples_seen.setdefault(Rich.name(node), {})
+            self.app.example_nodes[Rich.name(node)] = node
+            for o in outcomes:
+                seen[o.example] = (o, now, "the draft as the session opened")
+        if self.parent is None and len(self.stack) == 1:
+            self.app.passing = f"{sum(o.ok for o in outcomes)}/{len(outcomes)} examples pass"
+
     def progress(self, event, name, outcome=None):
         """An example checked by the call running (checks.check_all, from its threads)."""
         with self.lock:

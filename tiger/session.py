@@ -552,6 +552,11 @@ class Session:
                                   count=f"Write at most {count} new examples." if count else "")
         else:
             text = self.opening(node, bench, hint, by, GOING_ON.get(resumed, ""), start=start)
+            if node.examples and bench.draft.strip():  # the state the session starts from, on the screen too
+                try:
+                    self.display.examples(node, checks.check_all(node, code=bench.draft))  # the opening's: cached
+                except Exception:  # noqa: BLE001 - only shown: the session goes on
+                    pass
         if listen is not None:
             text = text + "\n" + reminder(CHAT)
         over = listen is not None  # chat: the turn is the user's (first: their message joins the opening)
