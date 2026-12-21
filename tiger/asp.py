@@ -146,6 +146,21 @@ def closed(program: str) -> str:
     return program if parts and parts[-1] == "base" else program.rstrip("\n") + "\n#program base.\n"
 
 
+def base_part(program: str) -> str:
+    """The base part of a program (the whole of one that is not incremental): an incremental program's other parts
+    are grounded once per horizon, with their parameter a number, so a rule from t-1 to t there is no recursion."""
+    if not incremental(program):
+        return program
+    kept, base = [], True
+    for line in program.splitlines():
+        if m := PART.search(line.split("%")[0]):
+            base = m[1] == "base"
+            continue
+        if base:
+            kept.append(line)
+    return "\n".join(kept) + "\n"
+
+
 def max_steps() -> int:
     try:
         return max(0, int(os.environ.get(MAX_STEPS_ENV, "") or MAX_STEPS))

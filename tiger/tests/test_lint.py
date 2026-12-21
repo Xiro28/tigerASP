@@ -141,3 +141,11 @@ def test_a_rule_that_only_copies_a_predicate_is_found():
             "f(X) :- g(X).\nf(X) :- h(X).\n"     # f has two rules: a union, not a copy
             "k(X,X) :- m(X,X).\n")               # a repeated variable
     assert [(p, q) for _, p, q in lint.copies(code)] == [(("a_on", 2), ("on", 2))]
+
+
+def test_an_incremental_programs_steps_are_no_endless_recursion():
+    from tiger import lint
+    steps = ("at(P,0) :- start(P).\n#program step(t).\n{ move(t) }.\nat(P+1,t) :- at(P,t-1), move(t).\n"
+             "#program check(t).\n#external query(t).\n:- query(t), goal(G), not at(G,t).\n")
+    assert lint.unbounded_recursion(steps) == []
+    assert lint.unbounded_recursion("at(P+1) :- at(P), move.\n#program step(t).\n{ move(t) }.\n")  # base: still

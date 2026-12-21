@@ -374,7 +374,9 @@ def _variables(term) -> set[str]:
 def unbounded_recursion(code: str) -> list[str]:
     """Recursive rules that compute a number (`L = R+M`) with nothing to bound it: each round derives a bigger one
     (a longer walk around a cycle), so grounding never ends. A bound is a comparison of the number (`L <= D`), or an
-    atom outside the recursion that holds it (`step(N)`)."""
+    atom outside the recursion that holds it (`step(N)`). Of an incremental program, the base part only: a step's
+    rules are grounded once per horizon, their parameter a number (from t-1 to t is no recursion)."""
+    code = asp.base_part(code)
     try:
         rules = [s for s in templates.statements(code) if s.ast_type == ast.ASTType.Rule]
     except Exception:

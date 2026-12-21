@@ -2260,7 +2260,8 @@ def alike(a: str, b: str) -> bool:
 
 
 def endless(program: str) -> list[str]:
-    """Recursive rules whose numbers grow without bound: grounding never ends, so every example times out."""
+    """Recursive rules whose numbers grow without bound: grounding never ends, so every example times out. Of an
+    incremental program, its base part only (a step's rules are grounded once per horizon)."""
     found = lint.unbounded_recursion(program)
     if not found:
         return []
