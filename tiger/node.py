@@ -53,6 +53,7 @@ ATTEMPT_FOLDER = f"{TRACE}/attempts"  # attempts/NNN/ (attempts.py)
 STATE = f"{TRACE}/state.json"  # state.py
 CONVERSATIONS = f"{TRACE}/conversations"  # the conversations, the draft and the to-do list (out of git)
 ORACLE = f"{TRACE}/oracle"  # compare's encoding and generator (compare.py)
+ACCEPTED = f"{TRACE}/accepted"  # NAME.lp: the output of an answer set the judge accepted for example NAME (checks.py)
 MEMORY = f"{TIGER}/memory.md"  # at the root: notes for every session, the user's and the model's (memory.py)
 OLD_LAYOUT = {"question.md": QUESTION, "answers.md": ANSWERS, "spec.md": SPEC, "brief.md": BRIEF,
               "report.md": REPORT, "attempts.md": ATTEMPTS, "attempts": ATTEMPT_FOLDER, "state.json": STATE,

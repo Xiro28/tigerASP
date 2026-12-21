@@ -221,7 +221,7 @@ def test_the_holdout_is_kept_with_a_timeout_too_and_a_score_checks_it_again(benc
     attempts.sync(bench.node)
     runs = []
 
-    def timing_out(node, example, program=None, timeout=None):
+    def timing_out(node, example, program=None, timeout=None, diagnose=True):
         runs.append(example.name)
         return checks.Outcome(example.name, checks.TIMEOUT, "no answer", seconds=1.0)
     monkeypatch.setattr(checks, "check", timing_out)

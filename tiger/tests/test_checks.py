@@ -388,3 +388,46 @@ def test_items_sent_as_json_text_are_read():
     assert validate(Item, '[{"name": "a"}, {"name": "b"}]')[0] == [{"name": "a"}, {"name": "b"}]
     assert validate(Item, ['{"name": "a"}'])[0] == [{"name": "a"}]
     assert validate(Item, "not json")[1] == ["items: a list of objects is expected, not text"]
+
+
+PIGEONS = "1 { in(P,H) : hole(H) } 1 :- pigeon(P).\n"
+FOURTEEN = "pigeon(1..14). hole(1..13).\n"  # no answer set if two pigeons never share a hole: long to prove
+SHARED = " ".join(f"in({i},{i})." for i in range(1, 14)) + " in(14,1)."  # pigeons 1 and 14 share hole 1
+
+
+def _timing_out(tmp_path, rules: str, expect: str):
+    n = init(tmp_path / "n", "N", ["pigeon/1", "hole/1"], ["in/2"])
+    (n.path / "examples" / "e.in.lp").write_text(FOURTEEN)
+    (n.path / "examples" / "e.expect.yaml").write_text(expect)
+    n.write_solution(rules)
+    [o] = checks.check_all(n, timeout=2)
+    assert o.status == checks.TIMEOUT
+    return o.details
+
+
+def test_a_timeout_says_when_the_expected_answer_set_is_rejected_and_by_what(tmp_path):
+    details = _timing_out(tmp_path, PIGEONS + ":- in(P,H), in(Q,H), P < Q.\n", f"contains: {SHARED}\n")
+    assert details[0].startswith("with its output fixed to the answer set the example expects (contains), the "
+                                 "program has no answer set")
+    assert "  #false :- in(P,H); in(Q,H); P < Q." in details
+
+
+def test_a_timeout_says_when_the_expected_answer_set_is_one_and_only_finding_it_is_slow(tmp_path):
+    # the optimum (one shared hole) is long to prove; the expected answer set is one of the program
+    details = _timing_out(tmp_path, PIGEONS + ":~ in(P,H), in(Q,H), P < Q. [1,P,Q,H]\n", f"contains: {SHARED}\n")
+    assert details[0].startswith("with its output fixed to the answer set the example expects (contains), the "
+                                 "program has it as an answer set")
+
+
+def test_the_answer_the_judge_accepted_is_kept_and_used_after_a_timeout(tmp_path):
+    n = init(tmp_path / "n", "N", ["pigeon/1", "hole/1"], ["in/2"])
+    (n.path / "judge.py").write_text("import sys\nsys.exit(0)\n")
+    (n.path / "examples" / "e.in.lp").write_text("pigeon(1..2). hole(1..2).\n")
+    (n.path / "examples" / "e.expect.yaml").write_text("judge: judge.py\n")
+    n.write_solution(PIGEONS + ":- in(P,H), in(Q,H), P < Q.\n")
+    assert [o.status for o in checks.check_all(n)] == ["pass"]
+    kept = (n.path / checks.ACCEPTED / "e.lp").read_text()
+    assert kept in ("in(1,1).\nin(2,2).\n", "in(1,2).\nin(2,1).\n")
+    example = n.examples[0]
+    spec = checks.spec_of(example)
+    assert checks.expected_output(n, example, spec)[1] == "an answer set the judge accepted for this example before"

@@ -44,7 +44,7 @@ import yaml
 from clingo import ast
 
 from tiger import asp
-from tiger.node import Example, Node
+from tiger.node import ACCEPTED, Example, Node
 from tiger.templates import CALLED, expand, origins
 
 PROGRESS = contextvars.ContextVar("progress", default=None)  # check_all's progress when its caller gives none: a
@@ -246,6 +246,7 @@ def _has_weak_constraints(program: str) -> bool:
 
 DIAGNOSE_CONSTRAINTS = 60  # a program with more constraints is not diagnosed
 DIAGNOSE_TIMEOUT = 5.0  # seconds for each clingo call of a diagnosis
+FORCED_TIMEOUT = 20.0  # seconds, at most, of the solve with the expected output fixed, after a timeout
 
 
 def _constraints(program: str) -> tuple[list[str], list[str]]:
@@ -292,7 +293,8 @@ def _pooled(constraints: list[str]) -> list[str]:
 class _Run:
     """The checks of one example: every clingo call on the program with its input."""
 
-    def __init__(self, node: Node, program: str, facts: str, timeout: float, judged: bool = False):
+    def __init__(self, node: Node, program: str, facts: str, timeout: float, judged: bool = False,
+                 solved: bool = True):
         self.outputs = node.outputs
         self.program, self.facts = program, facts
         self.base = program + "\n" + facts + "\n"
@@ -303,6 +305,11 @@ class _Run:
         self.problems: list[str] = []
         self.unproven = False  # the first solve timed out on an optimization: its best answer set found stands
         self.horizon: int | None = None  # of an incremental program: every check after the first is at its horizon
+        self.accepted: list[str] | None = None  # the output of the first answer set the judge accepted
+        self.debug: list[str] = []
+        if not solved:  # for a diagnosis only (a timeout): no first answer set
+            self.first, self.optimizing, self.optimum, self.sample = asp.Result("TIMEOUT"), False, None, None
+            return
         self.first = self.solve("", best_found=judged)  # an (optimal) answer set, or none
         self.horizon = self.first.horizon
         self.optimizing = self.first.optimizing
@@ -397,6 +404,25 @@ class _Run:
                 return [f"  with all of its atoms, the rules also derive: {_facts_text(extra[:20])}"
                         + (" ..." if len(extra) > 20 else "")]
         return ["  its atoms cannot all be true together under the rules"]
+
+    def timed_out(self, expected: list[str], source: str) -> list[str]:
+        """After a timeout: is the expected answer set (its output atoms fixed by constraints, no enumeration) an
+        answer set of the program? Yes: the search space holds it and the rules accept it, finding it is what takes
+        the time. No: the constraints that reject it (why_not), so the example would fail with any time."""
+        seconds = min(self.timeout, FORCED_TIMEOUT)
+        forced = asp.solve(self.base + forcing(expected, self.outputs), 1, seconds, ("--opt-mode=ignore",))
+        if forced.status == "SAT":
+            return [f"with its output fixed to {source}, the program has it as an answer set: the rules generate "
+                    f"it and the constraints accept it. What takes the time is finding one: help the search (cut "
+                    f"choices that another one as good replaces, break symmetries, tighten domains), the meaning of "
+                    f"the rules is right"]
+        if forced.status == "UNSAT":
+            return [f"with its output fixed to {source}, the program has no answer set: it is not an answer set of "
+                    f"the program, so with more time this example would still fail"] + self.why_not(expected)
+        if forced.status == "TIMEOUT":
+            return [f"even with its output fixed to {source}, clingo does not finish within {seconds:g}s: the "
+                    f"grounding, or the search of the other atoms, is what costs"]
+        return []
 
     def sample_text(self) -> str:
         if self.sample is None:
@@ -511,6 +537,8 @@ class _Run:
                 self.fail(f"the judge rejects an answer set: {said or f'exit code {done.returncode}'}",
                           [f"the answer set: {_facts_text(output)[:1500]}"])
                 return
+            if self.accepted is None:
+                self.accepted = output
 
     def consequences(self, mode: str, atoms: list[str]) -> None:
         if self.first.status != "SAT":
@@ -531,8 +559,46 @@ class _Run:
             self.fail(f"{mode}: {text}: {_facts_text(wrong)}")
 
 
-def check(node: Node, example: Example, program: str | None = None, timeout: float | None = None) -> Outcome:
-    """Check one example, on the expanded solution of node (or on program, already expanded)."""
+def expected_output(node: Node, example: Example, spec) -> tuple[list[str], str] | None:
+    """An answer set the example expects (its output atoms), and where it comes from: the first of contains, else of
+    all; for a judged example, one the judge accepted before (ACCEPTED). None when there is none."""
+    if spec.contains:
+        return sorted(spec.contains[0]), "the answer set the example expects (contains)"
+    if spec.all:
+        return sorted(spec.all[0]), "an answer set the example expects (all)"
+    kept = node.path / ACCEPTED / f"{example.name}.lp"
+    if spec.judge is not None and kept.exists():
+        try:
+            return asp.parse_atoms(kept.read_text()), "an answer set the judge accepted for this example before"
+        except ValueError:
+            return None
+    return None
+
+
+def _keep_accepted(node: Node, example: Example, output: list[str]) -> None:
+    """The output the judge accepted for an example of the node (not a holdout instance: never in the node)."""
+    if example.input.parent != node.path / "examples":
+        return
+    folder = node.path / ACCEPTED
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / f"{example.name}.lp").write_text("".join(f"{a}.\n" for a in output))
+
+
+def _timeout_details(node: Node, example: Example, program: str, facts: str, spec, timeout: float) -> list[str]:
+    """After a timeout of an example: whether its expected answer set is one of the program (_Run.timed_out)."""
+    if asp.incremental(program):  # its horizon unknown: the expected output cannot be fixed at a step
+        return []
+    found = expected_output(node, example, spec)
+    if found is None:
+        return []
+    run = _Run(node, program, facts, timeout, solved=False)
+    return run.timed_out(*found)
+
+
+def check(node: Node, example: Example, program: str | None = None, timeout: float | None = None,
+          diagnose: bool = True) -> Outcome:
+    """Check one example, on the expanded solution of node (or on program, already expanded); diagnose: after a
+    timeout, whether its expected answer set is one of the program."""
     try:
         spec = spec_of(example)
         facts = example.input.read_text()
@@ -568,8 +634,13 @@ def check(node: Node, example: Example, program: str | None = None, timeout: flo
                 run.consequences(mode, getattr(spec, mode))
         if spec.judge is not None:
             run.judged(spec.judge, node.root.path)
+            if run.accepted is not None and not run.problems:
+                _keep_accepted(node, example, run.accepted)
     except _Failed as e:
-        return Outcome(example.name, e.status, str(e).splitlines()[0] if str(e) else e.status, str(e).splitlines()[1:])
+        details = str(e).splitlines()[1:]
+        if e.status == TIMEOUT and diagnose:
+            details += _timeout_details(node, example, program, facts, spec, timeout or spec.timeout)
+        return Outcome(example.name, e.status, str(e).splitlines()[0] if str(e) else e.status, details)
     if run.problems:
         return Outcome(example.name, FAIL, run.problems[0], run.problems[1:] + run.details, run.debug)
     return Outcome(example.name, PASS, debug=run.debug)
@@ -786,7 +857,7 @@ def _check_all(node: Node, examples: list[Example], program: str, code: str, tim
     def one(e: Example) -> Outcome:
         tell("start", e.name)
         began = time.monotonic()
-        outcome = check(node, e, program, timeout)
+        outcome = check(node, e, program, timeout, diagnose=not holdout)
         outcome.seconds = time.monotonic() - began
         tell("done", e.name, outcome)
         return outcome
