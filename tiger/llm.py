@@ -111,6 +111,8 @@ MALFORMED = re.compile(r"invalid character|after (?:array element|object key|top
                        r"looking for beginning of|error parsing tool call|cannot unmarshal|failed to parse",
                        re.IGNORECASE)
 MALFORMED_TRIES = 2  # a turn the server could not parse, asked again at most this many times
+CUT_IN_CALL = re.compile(r"ended inside a tool call", re.IGNORECASE)  # Ollama fails the request when the cap on an
+# answer cuts it in the middle of a tool call: an answer cut, as vLLM tells it (asked again, as one)
 UNKNOWN_TOOL = re.compile(r"tool '([^']+)' not found")  # Ollama fails the request on a call to a tool not sent
 CUT_TRIES = 2  # an answer cut (reasoning, talking, tracing), asked again at most this many times
 CUT_AGAIN = ("<system-reminder>\nYour answer was cut again before any tool call{kept}. Do not reason further: call "
@@ -692,12 +694,18 @@ class Client:
         except ModelHTTPError as e:
             if unknown := UNKNOWN_TOOL.search(str(e)):
                 raise UnknownTool(f"the server at {s.url}: {e}", unknown.group(1)) from None
+            if CUT_IN_CALL.search(str(e)):
+                raise Cut(f"the answer was cut inside a tool call: it reached the cap on an answer ({s.max_tokens} "
+                          f"tokens, TIGER_MAX_TOKENS) (the server at {s.url}: {e})") from None
             error = (Malformed if MALFORMED.search(str(e)) else
                      ServerError if e.status_code >= 500 or e.status_code == 429 else LLMError)
             raise error(f"the server at {s.url}: {e}") from None
         except (ModelAPIError, UnexpectedModelBehavior, UserError, AgentRunError) as e:
             if isinstance(e, ModelAPIError) and (unknown := UNKNOWN_TOOL.search(str(e))):
                 raise UnknownTool(f"the server at {s.url}: {e}", unknown.group(1)) from None
+            if isinstance(e, ModelAPIError) and CUT_IN_CALL.search(str(e)):
+                raise Cut(f"the answer was cut inside a tool call: it reached the cap on an answer ({s.max_tokens} "
+                          f"tokens, TIGER_MAX_TOKENS) (the server at {s.url}: {e})") from None
             error = Malformed if isinstance(e, ModelAPIError) and MALFORMED.search(str(e)) else LLMError
             raise error(f"the server at {s.url}: {e}") from None
 

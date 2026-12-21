@@ -535,3 +535,8 @@ def test_a_call_to_a_tool_not_offered_is_asked_again_with_the_tools_offered(monk
         asyncio.run(client.turn(None, llm.Conversation(), None, Deps()))
     assert len(texts) == llm.MALFORMED_TRIES + 1
     assert llm.UNKNOWN_TOOL.search("status_code: 500, tool 'plan' not found").group(1) == "plan"
+
+
+def test_an_answer_cut_inside_a_tool_call_is_a_cut_not_an_error():
+    said = "status_code: 500, model_name: m, body: {'message': 'nemochonk: the response ended inside a tool call'}"
+    assert llm.CUT_IN_CALL.search(said) and not llm.MALFORMED.search(said)
