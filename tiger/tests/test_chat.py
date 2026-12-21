@@ -78,7 +78,7 @@ def test_the_chat_command(tmp_path, monkeypatch):
     model = Tools("Hello: what should I do?", [("write", {"program": GOOD})], "Written; it passes.")
     monkeypatch.setattr(cli, "session_for", lambda model_, shown, turns=None, resume=None, decompose="", auto=False: Session(model, shown, 5))
     out = run("chat", node.path, input="/help\n/nothing\nhi\nwrite it\n/draft\n/exit\n")
-    assert "/compact summarize" in out and "unknown command /nothing" in out
+    assert "/compact           summarize the conversation" in out and "unknown command /nothing" in out
     assert "Hello: what should I do?" in out and "● write" in out and "Written; it passes." in out
     assert "- two_loops: pass" in out  # /draft: the draft and its results
     assert model.questions[1] == "write it" and len(model.turns) == 0 and "╰ stopped after 3 turns" in out
