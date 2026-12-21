@@ -29,9 +29,9 @@
     tile moved at each step.
 - kind: planning
   text: >-
-    Peg solitaire. Pegs fill some holes of a board, peg(Hole), and holes are joined in lines, line(A, B, C). A move
-    jumps a peg from A over a peg in B into the empty hole C, and the peg in B is removed. Find a sequence of moves
-    jump(T, A, B, C) that leaves exactly one peg on the board.
+    River crossing. A farmer must take items across a river, item(I), in a boat that holds the farmer and at most
+    one item; some pairs may not be left together on a bank without the farmer, conflict(I, J). Find a sequence of
+    crossings cross(T, Item), with Item none when the farmer crosses alone, that brings everything to the far bank.
 - kind: planning
   text: >-
     Logistics. Trucks drive between cities on given roads and carry packages; loading and unloading take one step
@@ -47,13 +47,14 @@
     neighbouring cells hold a mine. Revealed cells hold no mine. Decide which hidden cells hold mines: mine(R, C).
 - kind: grids
   text: >-
-    Nonogram. Colour cells of a grid black so that each row and each column shows, in order, blocks of consecutive
-    black cells of the lengths given by its clues rowclue(R, I, Len) and colclue(C, I, Len). Output black(R, C).
+    Kakuro. The white cells of a grid form horizontal and vertical runs, run(Id, R, C), each with a clue, sum(Id, S).
+    Write a digit from 1 to 9 in each white cell so that every run adds up to its clue and no digit repeats within a
+    run. Output digit(R, C, D).
 - kind: grids
   text: >-
-    Tents. A grid has trees in some cells. Put one tent next to each tree (horizontally or vertically), each tent
-    paired with one tree; no two tents touch, not even diagonally; the number of tents in each row and column equals
-    its clue. Output tent(R, C).
+    Takuzu. Fill an n by n grid, n even, with 0 and 1, some cells given, given(R, C, V): every row and every column
+    has as many 0s as 1s, no three equal values are adjacent in a row or a column, and no two rows, nor two columns,
+    are equal. Output val(R, C, V).
 - kind: grids
   text: >-
     Star placement. A square grid is divided into irregular regions, region(R, C, Id). Place stars so that every
