@@ -74,3 +74,10 @@ def test_lint_says_an_older_directive_as_a_fact_and_refuses_what_is_not_search(t
     assert any('__clingo_option__("--opt-strategy", "usc").` `__clingo_option__("--eq-dfs").`' in t for t in said)
     errors = [i.text for i in lint.solution_errors(node, '__clingo_option__("--models", "0").\na.\n')]
     assert errors and "cannot be suggested" in errors[0]
+
+
+def test_a_flag_switched_off_is_a_search_option_too(tmp_path):
+    assert asp.parse_options("--no-init-moms --no-models")[0] == ["--no-init-moms"]
+    node = init(tmp_path / "n", "N", ["x/1"], ["a/0"])
+    expanded = templates.expand(node, '__clingo_option__("--no-init-moms").\na.\n')
+    assert asp.requested(expanded) == ["--no-init-moms"] and asp.solve(expanded).status == "SAT"

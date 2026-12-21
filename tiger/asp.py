@@ -11,6 +11,7 @@ import time
 from dataclasses import dataclass, field
 
 import clingo
+from dumbo_asp.primitives.clingo_options import NEGATABLE as DUMBO_NEGATABLE
 from dumbo_asp.primitives.clingo_options import SEARCH_OPTIONS as DUMBO_SEARCH_OPTIONS
 
 TIMEOUT = 20.0
@@ -36,7 +37,8 @@ def parse_options(text: str) -> tuple[list[str], list[str]]:
     found, refused = [], []
     for option in str(text).split():
         name = option_name(option)
-        if name in SEARCH_OPTIONS:
+        if name in SEARCH_OPTIONS or (name.startswith("--no-") and option == name
+                                      and name[5:] in DUMBO_NEGATABLE):  # a flag switched off: --no-init-moms
             found.append(option)
         elif name.startswith("--") and name[2:].replace("-", "").isalpha():
             refused.append(f"{option}: " + (REFUSED if name in KNOWN_OTHERS else "not a search option of clingo "
