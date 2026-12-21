@@ -83,6 +83,8 @@ HELP = (  # the help panel: (keys or click, what it does), in groups separated b
     ("m", "the time: where it went (or click the clock)"),
     ("l", "the calls: each tool's (or click them)"),
     None,
+    ("the box below", "tiger solve: click it and write to the model; it reads it at its next turn"),
+    None,
     ("drag, ctrl+c", "select text, copy it"),
     ("2 / 3 clicks", "select a word / a line; held and dragged: whole words / whole lines"),
     ("ctrl+c", "stop the session (nothing selected): before its next turn; again: now"),
@@ -890,9 +892,11 @@ class TigerApp(App):
                 Binding("x", "examples", "the examples"), Binding("m", "time", "the time"),
                 Binding("l", "calls", "the calls")]
 
-    def __init__(self, work, verbose: bool = False, about: str = "", commands=None):
+    def __init__(self, work, verbose: bool = False, about: str = "", commands=None, messages: bool = False):
         super().__init__()
         self.commands = commands  # tiger chat: what a /command shows or sends (cli.chat_command); None: no chat
+        self.messages = messages and commands is None  # tiger solve: the user may write to the model as it works
+        self.heard: queue.Queue = queue.Queue()  # what they wrote, until the model's next turn takes it
         self.said: queue.Queue = queue.Queue()  # the user's messages, for listen (None: the user leaves)
         self.listening = False  # the session waits for the user's message
         self.leaving = False  # the user left (/exit, ctrl+d): the screen closes when the session ends
@@ -931,6 +935,8 @@ class TigerApp(App):
                 yield JumpLine(id="jump")
             if self.commands is not None:  # tiger chat: what the user writes
                 yield Input(id="say", placeholder="your message (enter) · /help · /exit")
+            elif self.messages:  # tiger solve: a message for the model while it works
+                yield Input(id="say", placeholder="a message for the model (enter): it reads it at its next turn")
             yield Static(id="header")  # the bar: the stats; at its right, the step and what runs
         yield VerticalScroll(id="log")
 
@@ -944,6 +950,8 @@ class TigerApp(App):
         self.thread = threading.Thread(target=self._run, args=(main,), daemon=True)
         self.thread.start()
         self.set_interval(0.2, self._tick)
+        if self.messages:  # the box waits for a click: the keys (e, c, t, ...) stay the screen's
+            self.call_after_refresh(self.set_focus, None)
 
     def _run(self, display: "TextualDisplay") -> None:
         try:
@@ -1211,6 +1219,12 @@ class TigerApp(App):
         said = event.value
         event.input.value = ""
         command = said.strip()
+        if self.commands is None:  # tiger solve: a message the model reads at its next turn
+            if command:
+                self._you(command, after="(the model reads it at its next turn)")
+                self.heard.put(command)
+            self.set_focus(None)  # the keys are the screen's again
+            return
         if not command:
             if self.listening:  # an empty line: the model goes on
                 self._you("(go on)", style="dim")
@@ -1236,10 +1250,11 @@ class TigerApp(App):
         except RuntimeError:
             pass
 
-    def _you(self, text: str, style: str = "", queued: bool = False) -> None:
+    def _you(self, text: str, style: str = "", queued: bool = False, after: str = "") -> None:
         """What the user wrote, in the log (and in the record)."""
         mark = Text("> ", style="bold cyan")
-        shown = Text(text, style=style) + (Text("  (sent when the model stops)", style="dim") if queued else Text(""))
+        after = after or ("(sent when the model stops)" if queued else "")
+        shown = Text(text, style=style) + (Text(f"  {after}", style="dim") if after else Text(""))
         self._mount_here(Para(mark, shown, classes="line said"))
         if self.displays:
             self.displays[0]._keep("note", f"you: {text}")
@@ -1586,6 +1601,13 @@ class TextualDisplay(Display):
     def stop_wanted(self) -> bool:
         return self.app.stopping >= 1 and self.app.commands is None
 
+    def heard(self) -> list[str]:
+        """What the user wrote since the last turn (tiger solve's box): the root session's, taken once."""
+        found = []
+        while self.parent is None and not self.app.heard.empty():
+            found.append(self.app.heard.get_nowait())
+        return found
+
     def action(self) -> str:
         """What the session does now, in a few words, for the bar."""
         turn = getattr(self, "turn_line", "")
@@ -1832,13 +1854,15 @@ def _all_children(report) -> list:
     return [c for child in getattr(report, "children", []) for c in (child, *_all_children(child))]
 
 
-def run(work, console: Console, verbose: bool = False, about: str = "", commands=None):
+def run(work, console: Console, verbose: bool = False, about: str = "", commands=None, messages: bool = False):
     """work(display) on the screen; then the record printed on console. Its result, or its exception again. With
     commands (tiger chat), the user writes in a box at the bottom: work gets their messages from display.app.listen;
-    commands(text) says what a /command shows ("show", text), sends to the model ("send", text) or why not."""
+    commands(text) says what a /command shows ("show", text), sends to the model ("send", text) or why not. With
+    messages (tiger solve), a box too: what the user writes there reaches the model at its next turn
+    (display.heard)."""
     from tiger import asp
     asp.solve("a.", 1, 30)  # clingo's process server starts now, with the real stderr (the screen replaces it)
-    app = TigerApp(work, verbose, about, commands)
+    app = TigerApp(work, verbose, about, commands, messages)
     app.run()
     app.record(console)
     if app.error is not None:

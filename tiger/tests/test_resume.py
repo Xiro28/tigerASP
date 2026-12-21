@@ -101,3 +101,30 @@ def test_resume_answers_the_calls_left_without_a_result(guess):
     answer = messages[called + 1]["parts"][0]
     assert answer["part_kind"] == "tool-return" and answer["tool_call_id"] == "c9"
     assert answer["content"] == "Not done: the session was stopped before this call." and answer["tool_name"] == "read"
+
+
+class Writes(Display):
+    """The user's messages on tiger solve's screen: given at the turns named (the first is 1)."""
+
+    def __init__(self, at: dict[int, str]):
+        self.at, self.asked = at, 0
+
+    def heard(self):
+        self.asked += 1
+        return [self.at[self.asked]] if self.asked in self.at else []
+
+
+def test_a_message_written_while_the_model_works_reaches_it_at_its_next_turn(guess):
+    llm = Tools([("write", {"program": LOOSE})], [("edit", {"old_text": LOOSE.strip(), "new_text": GOOD.strip()})],
+                [("done", {"reason": "ok"})])
+    report = Session(llm, display=Writes({2: "use a count per node"}), turns=5).run(guess)
+    assert report.ended == "done"
+    assert "The user wrote, while you worked:\n> use a count per node" in llm.questions[1]
+    assert not any("use a count" in q for i, q in enumerate(llm.questions) if i != 1)
+
+
+def test_a_message_written_as_the_model_calls_done_keeps_the_session_going(guess):
+    llm = Tools([("write", {"program": GOOD})], [("done", {"reason": "ok"})], [("done", {"reason": "still ok"})])
+    report = Session(llm, display=Writes({3: "say why it is right"}), turns=5).run(guess)
+    assert report.ended == "done" and report.reason == "still ok"
+    assert "say why it is right" in llm.questions[-1] and "You had called done" in llm.questions[-1]

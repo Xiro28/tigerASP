@@ -666,6 +666,44 @@ def test_a_chat_prepared_says_it_is_ready_not_preparing():
     assert "ready" in shown and "waits for your message" in shown and "preparing" not in shown
 
 
+def test_solve_has_a_box_whose_messages_reach_the_session():
+    import threading
+    got, gate = [], threading.Event()
+
+    def work(display):
+        display.session(ROOT, 0, "c.yaml")
+        display.call("write", {"program": "a."})
+        display.result("write", "The draft has 1 line.\n- a: pass")
+        for _ in range(200):
+            if said := display.heard():
+                got.extend(said)
+                break
+            time.sleep(0.02)
+        gate.wait(5)
+        display.end(SimpleNamespace(ended="done", turns=1, reason=""))
+
+    async def look():
+        app = TigerApp(work, messages=True)
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.pause(0.4)
+            unfocused = app.focused is None
+            await pilot.press("e")  # a key of the screen, not typed in the box
+            await pilot.pause(0.1)
+            opened = not app.query_one(".call", Item).collapsed
+            await pilot.click("#say")
+            await pilot.press(*"use rows", "enter")
+            await pilot.pause(0.5)
+            shown = " ".join(w.plain() if isinstance(w, Item) else str(w.render()) for w in app.query(".said"))
+            after = app.focused is None
+            gate.set()
+            await pilot.pause(0.2)
+        return unfocused, opened, shown, after
+
+    unfocused, opened, shown, after = asyncio.run(look())
+    assert unfocused and opened and after
+    assert got == ["use rows"] and "use rows" in shown and "next turn" in shown
+
+
 def _waiting_chat(heard):
     """A chat whose turns wait for ever (as on a server reading the prompt), and stop as the session does."""
     import asyncio as aio

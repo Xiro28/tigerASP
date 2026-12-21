@@ -584,6 +584,8 @@ class Session:
                     self.note(f"{self.turns} turns since your message: the model waits for you")
                     over = True
                     continue
+                if listen is None and (said := self._heard()):  # written while the model worked
+                    text = "\n\n".join(x for x in (text, said) if x)
                 used += 1
                 report.turns += 1
                 report.ended = ""
@@ -620,6 +622,11 @@ class Session:
                     continue
                 if bench.ended:
                     report.ended, report.reason = bench.ended, bench.ending
+                    if listen is None and bench.ended == "done" and (said := self._heard()):  # written as it
+                        bench.ended = bench.ending = ""  # ended: the session goes on with it
+                        text = said + "\n" + reminder("You had called done; this message came as you did. Act on "
+                                                        "it, then call done again.")
+                        continue
                     if listen is None:
                         break
                     bench.ended = bench.ending = ""  # in a chat, done and ask give the turn to the user
@@ -663,6 +670,13 @@ class Session:
                      + ", ".join(f"{k} {v}" for k, v in bench.used.items()) + (f"\n{report.reason}" if report.reason
                                                                                 else ""))
             attempts.sync(node)
+
+    def _heard(self) -> str:
+        """What the user wrote while the model worked (tiger solve on the screen), as a message to it; "" if nothing."""
+        said = [x.strip() for x in getattr(self.display, "heard", lambda: [])() if x.strip()]
+        if said:
+            self.note("your message goes to the model with its next turn")
+        return ("The user wrote, while you worked:\n" + "\n".join(f"> {x}" for x in said)) if said else ""
 
     def opening(self, node: Node, bench: Workbench, hint: str = "", by: str = "the user", went_on: str = "",
                 start: str = "") -> str:

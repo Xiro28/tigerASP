@@ -753,11 +753,12 @@ def screen_about(task: str, model: str | None) -> str:
     return f"{task} · {model}" if model else task
 
 
-def shown(work, verbose: bool, plain: bool = False, about: str = ""):
-    """work(display), on the screen with collapsible blocks, or as lines in the terminal (display.Rich)."""
+def shown(work, verbose: bool, plain: bool = False, about: str = "", messages: bool = False):
+    """work(display), on the screen with collapsible blocks, or as lines in the terminal (display.Rich). messages: the
+    screen has a box where the user writes to the model while it works."""
     if on_screen(plain):
         from tiger import tui
-        return tui.run(work, console, verbose, about)
+        return tui.run(work, console, verbose, about, messages=messages)
     from tiger.display import Rich
     with Rich(console, verbose) as display:
         return work(display)
@@ -815,7 +816,8 @@ def agent(path: Path, hint: str, model: str | None, turns: int | None, resume: b
             raise typer.Exit(1)
     after: list[str] = []  # said once the screen is gone
     try:
-        report = shown(work, verbose, plain, about=screen_about(task, model))
+        report = shown(work, verbose, plain, about=screen_about(task, model),
+                       messages=not (auto or auto_from_env()))  # in auto mode, no human writes
     except KeyboardInterrupt:
         after.append("[yellow]stopped[/yellow]: the draft and the conversation are saved; `tiger solve --resume` "
                      "goes on with them (`tiger solve` starts a new session from the draft)")

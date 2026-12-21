@@ -52,6 +52,9 @@ class Display:
 
     def stop_wanted(self) -> bool:  # the user asked to stop at the next turn (the screen's first ctrl+c)
         return False
+
+    def heard(self) -> list[str]:  # what the user wrote to the model while it worked (tiger solve's box)
+        return []
     def note(self, text: str) -> None: ...
     def end(self, report) -> None: ...
     def progress(self, event: str, name: str, outcome=None) -> None: ...  # of the examples a tool checks
