@@ -91,8 +91,10 @@ def listing(without: tuple[str, ...] = ()) -> str:
 
 
 KIND_INSTRUCTION = "Instruct: Given the text of a problem, retrieve the kind of problem it is\nQuery: "
-KIND_SIMILAR = 0.55  # a problem's text this similar to a kind (qwen3-embedding) may be of that kind...
+KIND_SIMILAR = 0.555  # a problem's text this similar to a kind (qwen3-embedding) may be of that kind...
 KIND_MARGIN = 0.05  # ...when no other kind comes this close: a problem that fits two kinds alike is of neither
+# Both calibrated on textbook problems that no benchmark has (tests/kinds_heldout.yaml, tests/kinds_calibration.py):
+# 23 of 25 right, none wrong, for 0.54-0.57 and any margin up to 0.10; the middle taken.
 
 
 def kind_of(problem: str) -> Skill | None:

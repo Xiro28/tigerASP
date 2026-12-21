@@ -988,6 +988,40 @@ def test_a_session_that_opens_on_a_draft_shows_its_examples_before_any_call():
     assert "1/2 examples pass" in bar and set(seen) == {"c1", "c2"}
 
 
+def test_the_step_in_the_bar_opens_the_plan():
+    from tiger.tui import PlanPanel
+    gate = __import__("threading").Event()
+    node = SimpleNamespace(path=Path("p"), template_name="p", parent=None, name="p", examples=[1])
+    parts = [{"name": "moves", "does": "one move per step", "defines": ["move/2"], "template": "none"},
+             {"name": "goal", "does": "the goal at the end", "defines": [], "template": "@dumbo/goal at horizon"}]
+
+    def work(display):
+        display.session(node, 0, "c.yaml")
+        display.call("plan", {"parts": parts})
+        display.result("plan", "Planned: one program, written in 2 steps.\n\nStep 1 of 2: moves. One move per step.")
+        display.call("next_step", {})
+        display.result("next_step", "Step 1 done.\n\nStep 2 of 2: goal. The goal at the end.")
+        gate.wait(5)
+        display.end(SimpleNamespace(ended="done", turns=1, reason=""))
+
+    async def look():
+        app = TigerApp(work)
+        async with app.run_test(size=(160, 30)) as pilot:
+            await pilot.pause(0.5)
+            bar = app.bar_text
+            await pilot.press("p")
+            await pilot.pause(0.3)
+            opened = isinstance(app.screen, PlanPanel)
+            console = Console(width=130, record=True, file=io.StringIO())
+            console.print(app.screen.render_panel()) if opened else None
+            gate.set()
+        return opened, console.export_text(), bar
+
+    opened, panel, bar = asyncio.run(look())
+    assert "step 2/2: goal" in bar
+    assert opened and "✓ 1. moves" in panel and "▸ 2. goal" in panel and "applies @dumbo/goal at horizon" in panel
+
+
 def test_the_examples_panel_shows_the_solution_and_on_p_the_draft(tmp_path):
     from tiger import checks
     from tiger.node import SOLUTION, init

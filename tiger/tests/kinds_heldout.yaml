@@ -1,0 +1,114 @@
+# Problems written for calibrating skills.kind_of (KIND_SIMILAR, KIND_MARGIN), none of them a benchmark problem:
+# textbook problems, each with the kind a plan of it should see (none: no kind). Read only by
+# tiger/tests/kinds_calibration.py, never by the model.
+- kind: planning
+  text: >-
+    Blocks world. Blocks lie on a table, some stacked on others, given by on(Block, Below) where Below is another
+    block or the table. A move takes a clear block (no block on it) and puts it on the table or on another clear
+    block. Given a goal arrangement goal(Block, Below), find a shortest sequence of moves, as move(Step, Block, To).
+- kind: planning
+  text: >-
+    Towers of Hanoi. Disks of different sizes sit on three pegs, initially all on the first peg, larger ones below.
+    At each step one top disk moves to another peg, never onto a smaller disk. Output the moves move(T, Disk, Peg)
+    that bring every disk to the third peg in the fewest steps.
+- kind: planning
+  text: >-
+    A farmer must take a wolf, a goat and a cabbage across a river in a boat that carries the farmer and at most one
+    of them. Left alone, the wolf eats the goat and the goat eats the cabbage. Find the crossings cross(T, Item), one
+    per time step (Item none when the farmer crosses alone), that bring everything to the other bank.
+- kind: planning
+  text: >-
+    Delivery robot. A robot moves between rooms connected by doors (door(R1,R2)), can pick up one parcel at a time in
+    its room and drop it. Parcels start in rooms given by at(Parcel, Room) and must reach their destinations
+    dest(Parcel, Room). Compute a plan of actions do(T, Action) with Action among go(R), pick(P), drop(P), as short
+    as possible.
+- kind: planning
+  text: >-
+    Eight puzzle. Tiles numbered 1 to 8 and one blank fill a three by three board. A move slides a tile next to the
+    blank into it. From the given start board start(Pos, Tile) reach the goal board in at most n moves; output the
+    tile moved at each step.
+- kind: planning
+  text: >-
+    Switches and lamps. Each switch toggles a given set of lamps (toggles(S, L)). Some lamps are on at the start.
+    At every step exactly one switch is pressed. Find a sequence of presses press(T, S), of length at most k, after
+    which every lamp is off.
+- kind: planning
+  text: >-
+    Logistics. Trucks drive between cities on given roads and carry packages; loading and unloading take one step
+    each, as does driving one road. Packages start in some cities and must end in others. Find a plan
+    act(T, Action) of minimum length that delivers every package.
+- kind: grids
+  text: >-
+    N queens. Place n queens on an n by n chessboard so that no two attack each other: no two share a row, a column
+    or a diagonal. Output queen(Row, Col) for each queen.
+- kind: grids
+  text: >-
+    Minesweeper. A rectangular board has some cells revealed with a number, number(R, C, N): exactly N of its eight
+    neighbouring cells hold a mine. Revealed cells hold no mine. Decide which hidden cells hold mines: mine(R, C).
+- kind: grids
+  text: >-
+    Nonogram. Colour cells of a grid black so that each row and each column shows, in order, blocks of consecutive
+    black cells of the lengths given by its clues rowclue(R, I, Len) and colclue(C, I, Len). Output black(R, C).
+- kind: grids
+  text: >-
+    Tents. A grid has trees in some cells. Put one tent next to each tree (horizontally or vertically), each tent
+    paired with one tree; no two tents touch, not even diagonally; the number of tents in each row and column equals
+    its clue. Output tent(R, C).
+- kind: grids
+  text: >-
+    Star placement. A square grid is divided into irregular regions, region(R, C, Id). Place stars so that every
+    row, every column and every region has exactly one star, and no two stars are in adjacent cells, diagonals
+    included.
+- kind: grids
+  text: >-
+    Number path. Fill a rectangular board with the numbers 1 to R*C, each once, so that consecutive numbers are in
+    cells that share a side; some cells are given, given(R, C, N). Output value(R, C, N).
+- kind: reachability
+  text: >-
+    Flights. Given direct flights flight(From, To) between airports, compute every airport reachable from a home
+    airport with any number of connections, and the airports from which no route leads back home.
+- kind: reachability
+  text: >-
+    Network resilience. A computer network is given as links link(A, B). Find a smallest set of links whose removal
+    disconnects server s from server t: after removing them, no path of remaining links joins s and t.
+- kind: reachability
+  text: >-
+    Shortest route. Roads road(A, B, Km) join towns. Compute the length of a shortest route from town a to every
+    other town, dist(T, D), and the towns that cannot be reached at all.
+- kind: reachability
+  text: >-
+    Tour. A salesperson must visit every city exactly once, travelling only along given connections, and come back
+    to the first city: a cycle through all the cities. Output next(A, B) for the tour.
+- kind: reachability
+  text: >-
+    Dependencies. Software packages depend on others, depends(P, Q). Report the packages that depend, directly or
+    through others, on a package marked broken, and every group of packages that depend on each other in a cycle.
+- kind: none
+  text: >-
+    Knapsack. Items have a weight and a value, item(I, W, V). Choose items whose total weight is at most the capacity
+    and whose total value is as large as possible. Output take(I).
+- kind: none
+  text: >-
+    Exam timetable. Each exam takes one of the time slots; two exams with a student in common are never in the same
+    slot, and a room holds one exam per slot. Assign slot(E, S) and room(E, R) using as few slots as possible.
+- kind: none
+  text: >-
+    Set cover. A family of sets covers a universe of elements, in(E, S). Choose as few sets as possible so that every
+    element belongs to some chosen set. Output chosen(S).
+- kind: none
+  text: >-
+    Stable marriage. Each person of one group ranks the people of the other, rank(P, Q, R). Match everyone in pairs
+    so that no two people prefer each other to the partners they got.
+- kind: none
+  text: >-
+    Committee. Choose a committee of exactly k members from the candidates, with at least two of each department,
+    no two members in a conflict of interest (conflict(A, B)), and the largest total seniority.
+- kind: none
+  text: >-
+    Job shop scheduling. Jobs are sequences of operations, each on a given machine for a given time. A machine runs
+    one operation at a time and the operations of a job run in order. Give each operation a start time so that the
+    last one ends as early as possible.
+- kind: none
+  text: >-
+    Product configuration. A laptop is configured by choosing one processor, one memory size and one screen, with
+    compatibility rules among them and a budget on the total price; list the valid configurations.

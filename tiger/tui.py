@@ -83,6 +83,7 @@ HELP = (  # the help panel: (keys or click, what it does), in groups separated b
     ("x", "the examples: their state, and the solution or the draft (or click them)"),
     ("m", "the time: where it went (or click the clock)"),
     ("l", "the calls: each tool's (or click them)"),
+    ("p", "the plan: its parts, the step written now, the to-do list (or click the step)"),
     None,
     ("the box below", "write to the model: enter sends; alt+enter, a new line"),
     None,
@@ -110,6 +111,13 @@ def _klass(line: str) -> str:
     if m and m[1] and m[1] != m[2]:
         return "bad" if m[1] == "0" else "warned"
     return {"red": "bad", "green": "good"}.get(_style(line), "plain")
+
+
+def _keys(*keys: str, close: bool = False) -> str:
+    """A panel's keys, for its bottom border: "p the draft", then the keys that close it ("esc / x close")."""
+    doing = [k for k in keys if " " in k]
+    closing = [k for k in keys if " " not in k]
+    return " · ".join(doing + ([" / ".join(closing) + " close"] if close and closing else []))
 
 
 def _n(count: int, word: str) -> str:
@@ -569,9 +577,9 @@ class ExamplesPanel(ModalScreen):
                 self.shown = key
                 self.query_one("#program", Static).update(_numbered(code))
             others = len([n for n in self.seen if n in self.nodes]) > 1
-            self.query_one("#frame").border_subtitle = (
-                f"p: the {'solution' if self.draft else 'draft'}" + (" · n: the next node's" if others else "")
-                + " · esc closes")
+            self.query_one("#frame").border_subtitle = _keys(
+                f"p the {'solution' if self.draft else 'draft'}", *(["n the next node's"] if others else []),
+                "esc", "x", close=True)
         except NoMatches:  # closing
             pass
 
@@ -633,6 +641,77 @@ class ExamplesPanel(ModalScreen):
         return Group(*parts)
 
 
+class PlanPanel(ModalScreen):
+    """The root's plan: its parts (what each does, defines, applies), the step written now, and the to-do list as
+    the session keeps it. esc, p, q or a click outside closes it."""
+
+    BINDINGS = [Binding("escape", "app.pop_screen", "close"), Binding("p", "app.pop_screen", "close"),
+                Binding("q", "app.pop_screen", "close")]
+    DEFAULT_CSS = """
+    PlanPanel { align: center middle; }
+    PlanPanel > VerticalScroll { width: 110; max-width: 95%; height: auto; max-height: 90%; padding: 1 2;
+                                 background: $panel; border: round $primary; border-title-color: $text-muted;
+                                 border-subtitle-color: $text-muted; }
+    """
+    MARKS = {"done": ("✓", "green"), "in_progress": ("▸", "bold cyan"), "pending": ("·", "dim")}
+
+    def __init__(self, app):
+        super().__init__()
+        self.tiger = app
+
+    def compose(self) -> ComposeResult:
+        with VerticalScroll() as frame:
+            frame.border_title = "the plan"
+            frame.border_subtitle = _keys("esc", "p", close=True)
+            yield Static(self.render_panel(), id="panel")
+
+    def on_mount(self) -> None:
+        self.set_interval(1.0, lambda: self.query_one("#panel", Static).update(self.render_panel()))
+
+    def on_click(self, event) -> None:
+        if event.widget is self:  # outside the frame
+            self.app.pop_screen()
+
+    def todo(self) -> list[dict]:
+        from tiger.tools import todo_items
+        try:
+            return [i for i in todo_items(self.tiger.root) if isinstance(i, dict)] if self.tiger.root else []
+        except Exception:  # noqa: BLE001 - the panel never stops the work
+            return []
+
+    def render_panel(self):
+        parts: list = []
+        plan, step = self.tiger.plan_parts, self.tiger.step
+        m = re.match(r"step (\d+)/", step)
+        now = int(m[1]) if m else len(plan) + 1 if step.startswith("all ") else 0  # 0: not written step by step
+        if plan:
+            parts.append(Text(f"{_n(len(plan), 'part')}" + (f" · {step}" if step else ""), style="bold"))
+            for i, p in enumerate(plan, 1):
+                mark, style = (("✓", "green") if i < now else ("▸", "bold cyan") if i == now else ("·", "dim")
+                               ) if now else ("·", "")
+                line = Text.assemble((f"{mark} {i}. ", style), (str(p.get("name", "")), "bold" if i == now else ""))
+                if does := " ".join(str(p.get("does", "")).split()):
+                    line.append(f"\n     {does}", style="" if i == now else "dim")
+                defines = p.get("defines") or []
+                template = " ".join(str(p.get("template") or "").split())
+                extra = ([f"defines {', '.join(map(str, defines if isinstance(defines, list) else [defines]))}"]
+                         * bool(defines) + [f"applies {template}"] * bool(template and template.lower() != "none"))
+                if extra:
+                    line.append("\n     " + " · ".join(extra), style="dim")
+                parts.append(line)
+        steps = {f"step {i}: {' '.join(str(p.get('name', '')).split())}" for i, p in enumerate(plan, 1)}
+        todo = [i for i in self.todo() if str(i.get("text", "")) not in steps]  # the steps: shown above already
+        if todo:
+            parts += [Text("")] * bool(parts) + [Text("the to-do list", style="bold")]
+            for item in todo:
+                mark, style = self.MARKS.get(str(item.get("status")), ("·", "dim"))
+                parts.append(Text.assemble((f"{mark} ", style), (str(item.get("text", "")),
+                                                                 "" if item.get("status") != "done" else "dim")))
+        if not parts:
+            parts.append(Text("no plan yet in this run, and no to-do list", style="dim"))
+        return Group(*parts)
+
+
 class HelpPanel(ModalScreen):
     """The keys and clicks of the screen, one per line. esc, ?, q or a click closes it."""
 
@@ -640,12 +719,14 @@ class HelpPanel(ModalScreen):
                 Binding("q", "app.pop_screen", "close")]
     DEFAULT_CSS = """
     HelpPanel { align: center middle; }
-    HelpPanel > VerticalScroll { width: 80; max-width: 95%; height: auto; max-height: 90%; padding: 1 2;
-                                 background: $panel; border: round $primary; }
+    HelpPanel > VerticalScroll { width: 100; max-width: 95%; height: auto; max-height: 90%; padding: 1 2;
+                                 background: $panel; border: round $primary;
+        border-title-color: $text-muted; border-subtitle-color: $text-muted; }
     """
 
     def compose(self) -> ComposeResult:
-        with VerticalScroll():
+        with VerticalScroll() as frame:
+            frame.border_title, frame.border_subtitle = "tiger: keys and clicks", _keys("esc", "?", close=True)
             yield Static(self.render_panel(), id="panel")
 
     def on_click(self) -> None:
@@ -661,8 +742,7 @@ class HelpPanel(ModalScreen):
                 table.add_row("", "")
             else:
                 table.add_row(*row)
-        return Group(Text("tiger: keys and clicks", style="bold"), Text(""), table,
-                     Text("\nesc, ? or a click closes this", style="dim"))
+        return Group(table)
 
 
 class CallsPanel(ModalScreen):
@@ -674,7 +754,8 @@ class CallsPanel(ModalScreen):
     DEFAULT_CSS = """
     CallsPanel { align: center middle; }
     CallsPanel > VerticalScroll { width: 100; max-width: 95%; height: auto; max-height: 90%; padding: 1 2;
-                                  background: $panel; border: round $primary; }
+                                  background: $panel; border: round $primary;
+        border-title-color: $text-muted; border-subtitle-color: $text-muted; }
     """
 
     def __init__(self, turns: list[TurnTokens]):
@@ -682,7 +763,8 @@ class CallsPanel(ModalScreen):
         self.turns = turns
 
     def compose(self) -> ComposeResult:
-        with VerticalScroll():
+        with VerticalScroll() as frame:
+            frame.border_title, frame.border_subtitle = "the calls", _keys("esc", "l", close=True)
             yield Static(self.render_panel(), id="panel")
 
     def on_mount(self) -> None:
@@ -736,7 +818,7 @@ class CallsPanel(ModalScreen):
         parts += [Text(""), Text("✓ a good result (it passes, it is written), ✗ a bad one (it fails, it is refused), ⚑ "
                                  "a warning or a reminder, · the rest; time: how long tiger ran it (decompose "
                                  "includes its subproblems' sessions); arguments: the tokens the model wrote for "
-                                 "them · esc closes", style="dim")]
+                                 "them", style="dim")]
         return Group(*parts)
 
 
@@ -749,7 +831,8 @@ class TimePanel(ModalScreen):
     DEFAULT_CSS = """
     TimePanel { align: center middle; }
     TimePanel > VerticalScroll { width: 96; max-width: 95%; height: auto; max-height: 90%; padding: 1 2;
-                                 background: $panel; border: round $primary; }
+                                 background: $panel; border: round $primary;
+        border-title-color: $text-muted; border-subtitle-color: $text-muted; }
     """
 
     def __init__(self, app_: "TigerApp"):
@@ -757,7 +840,8 @@ class TimePanel(ModalScreen):
         self.source = app_
 
     def compose(self) -> ComposeResult:
-        with VerticalScroll():
+        with VerticalScroll() as frame:
+            frame.border_title, frame.border_subtitle = "the time", _keys("esc", "m", close=True)
             yield Static(self.render_panel(), id="panel")
 
     def on_mount(self) -> None:
@@ -841,7 +925,7 @@ class TimePanel(ModalScreen):
                                 f"tools {_clock(ran)}", style="dim"))
             parts += [Text(""), Text("the subproblems' sessions (inside the call that ran them)", style="bold"), by]
         parts += [Text(""), Text("the model's time after the first token is shared by its tokens: thinking, text, "
-                                 "the calls' arguments · esc closes", style="dim")]
+                                 "the calls' arguments", style="dim")]
         return Group(*parts)
 
 
@@ -854,7 +938,8 @@ class TokensPanel(ModalScreen):
     DEFAULT_CSS = """
     TokensPanel { align: center middle; }
     TokensPanel > VerticalScroll { width: 96; max-width: 95%; height: auto; max-height: 90%; padding: 1 2;
-                                   background: $panel; border: round $primary; }
+                                   background: $panel; border: round $primary;
+        border-title-color: $text-muted; border-subtitle-color: $text-muted; }
     """
 
     def __init__(self, turns: list[TurnTokens]):
@@ -862,7 +947,8 @@ class TokensPanel(ModalScreen):
         self.turns = turns
 
     def compose(self) -> ComposeResult:
-        with VerticalScroll():
+        with VerticalScroll() as frame:
+            frame.border_title, frame.border_subtitle = "the tokens", _keys("esc", "t", close=True)
             yield Static(self.render_panel(), id="panel")
 
     def on_mount(self) -> None:
@@ -925,7 +1011,7 @@ class TokensPanel(ModalScreen):
                      Text("read", style="bold"), read, Text(""),
                      Text("the last turns" if len(turns) > 12 else "the turns", style="bold"), last, Text(""),
                      Text("thinking and text are counted as they stream; a tool's tokens are the rest of its turn's "
-                          "answer, shared by the length of the calls' arguments · esc closes", style="dim"))
+                          "answer, shared by the length of the calls' arguments", style="dim"))
 
 
 class JumpLine(Static):
@@ -1023,7 +1109,7 @@ class TigerApp(App):
                 Binding("ctrl+end", "bottom", "jump to the bottom"), Binding("end", "bottom", "jump to the bottom"),
                 Binding("ctrl+d", "leave_chat", "leave the chat"), Binding("escape", "undo_stop", "go on"), Binding("t", "tokens", "the tokens"),
                 Binding("x", "examples", "the examples"), Binding("m", "time", "the time"),
-                Binding("l", "calls", "the calls")]
+                Binding("l", "calls", "the calls"), Binding("p", "plan", "the plan")]
 
     def __init__(self, work, verbose: bool = False, about: str = "", commands=None, messages: bool = False):
         super().__init__()
@@ -1061,6 +1147,7 @@ class TigerApp(App):
         self.following = True  # the log scrolls to each new block: until the user scrolls up
         self.unseen = 0  # the new blocks since the user scrolled up
         self.step = ""  # the step of the plan the root's session writes now
+        self.plan_parts: list[dict] = []  # the root's plan (its parts, as plan was called with them): the plan panel
         self.copier = Clipboard()
 
     def compose(self) -> ComposeResult:
@@ -1251,7 +1338,9 @@ class TigerApp(App):
         stats = [state, self.passing, clock,
                  _n(self.tally['tokens'] + streaming, "token"), _n(self.tally['calls'], "call"), name,
                  f"tiger {self.about}".strip()]  # the most telling first: the end is cut on a narrow screen
-        right = " · ".join(x for x in (self.step, doing) if x)
+        right = Text(" · ").join(
+            [Text(self.step, style=Style(underline=True, meta={"@click": "app.plan"}))] * bool(self.step)
+            + [Text(doing)] * bool(doing))
         bar = Table.grid(expand=True, padding=(0, 0, 0, 3))
         bar.add_column(ratio=1, no_wrap=True, overflow="ellipsis")
         bar.add_column(justify="right", no_wrap=True)
@@ -1263,8 +1352,9 @@ class TigerApp(App):
             return Text(p, style=Style(underline=True, meta={"@click": action})) if action else Text(p)
         left = Text(" · ").join(stat(p) for p in stats if p)
         helped = Text("? help", style=Style(underline=True, meta={"@click": "app.help"}))  # opens the help panel
-        bar.add_row(left, Text(right, style="not bold") + Text("   ") + helped)
-        self.bar_text = " · ".join(p for p in stats if p) + "  " + right + "   ? help"  # for tests and the record
+        right.stylize("not bold")
+        bar.add_row(left, right + Text("   ") + helped)
+        self.bar_text = " · ".join(p for p in stats if p) + "  " + right.plain + "   ? help"  # for tests, the record
         header.update(bar)
         header.set_class(self.finished and self.ended_ok and self.error is None, "ended")
         header.set_class(self.finished and not (self.ended_ok and self.error is None), "failed")
@@ -1473,6 +1563,10 @@ class TigerApp(App):
     def action_help(self) -> None:
         if not isinstance(self.screen, ModalScreen):
             self.push_screen(HelpPanel())
+
+    def action_plan(self) -> None:
+        if not isinstance(self.screen, ModalScreen):
+            self.push_screen(PlanPanel(self))
 
     def action_expand(self) -> None:
         for item in self.query(Item):
@@ -1692,6 +1786,8 @@ class TextualDisplay(Display):
                 elif kind == "tool-return":
                     name, arguments = calls.pop(part.tool_call_id, (part.tool_name, {}))
                     content, reminders = _split_reminders(str(part.content))
+                    if self.parent is None and len(self.stack) == 1:  # the plan panel and the bar's step, as they were
+                        self._planned(name, arguments, content)
                     lines = [line for line in content.strip().splitlines() if line.strip()]
                     first = lines[0] if lines else "(nothing)"
                     line = call_line(name, arguments)
@@ -1897,8 +1993,18 @@ class TextualDisplay(Display):
     def _call_title(self, state: str) -> Text:
         return Text.assemble(("● ", f"bold {STATE_COLOUR[state]}"), self.call_line)
 
+    def _planned(self, name: str, arguments: dict, content: str) -> None:
+        """The root's plan, from a call and its result: its parts (a plan accepted) and the step written now."""
+        if name == "plan" and content.startswith("Planned") and isinstance(arguments.get("parts"), list):
+            self.app.plan_parts = [p for p in arguments["parts"] if isinstance(p, dict)]
+        if m := STEP.search(content):
+            self.app.step = f"step {m[1]}/{m[2]}: {_short(m[3], 40)}"
+        elif m := ALL_STEPS.search(content):
+            self.app.step = f"all {m[1]} steps written"
+
     def call(self, name, arguments):
         self._keep("call", name, arguments)
+        self.arguments = arguments if isinstance(arguments, dict) else {}
         self.app.tally["calls"] += 1
         self.call_started = time.monotonic()
         if (record := getattr(self, "record", None)) is not None:
@@ -1963,10 +2069,7 @@ class TextualDisplay(Display):
         if reminders and klass == "plain":
             klass = "warned"
         if self.parent is None and len(self.stack) == 1:  # the root's plan: the step it writes now
-            if m := STEP.search(content):
-                self.app.step = f"step {m[1]}/{m[2]}: {_short(m[3], 40)}"
-            elif m := ALL_STEPS.search(content):
-                self.app.step = f"all {m[1]} steps written"
+            self._planned(name, getattr(self, "arguments", {}), content)
         if self.parent is None and len(self.stack) == 1 and (m := PASSING.search(content)):
             self.app.passing = (f"{m[1]}/{m[2]} examples pass" if m[1] else f"{m[3]}/{m[3]} examples pass")
         title = self._call_title(klass)
