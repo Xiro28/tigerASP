@@ -85,7 +85,6 @@ HELP = (  # the help panel: (keys or click, what it does), in groups separated b
     ("l", "the calls: each tool's (or click them)"),
     None,
     ("the box below", "write to the model: enter sends; alt+enter, a new line"),
-    ("/btw TEXT", "a note it reads at its next turn, without stopping (in tiger solve, any text)"),
     None,
     ("drag, ctrl+c", "select text, copy it"),
     ("2 / 3 clicks", "select a word / a line; held and dragged: whole words / whole lines"),
