@@ -31,7 +31,7 @@ ENV = {  # field of LLM -> (variable, default, meaning)
     "num_ctx": ("NUM_CTX", "131072", "context window of Ollama, in tokens"),
     "timeout": ("LLM_TIMEOUT", "600", "seconds an answer may take"),
     "max_tokens": ("MAX_TOKENS", "0", "tokens of an answer, reasoning included (0: no limit, only LLM_TIMEOUT)"),
-    "think": ("THINK", "", "reasoning: true, false, low, medium, high (empty: the model's)"),
+    "think": ("THINK", "high", "reasoning: true, false, low, medium, high (empty: the model's)"),
     "seed": ("SEED", "0", "seed of the sampling"),
     "stream": ("LLM_STREAM", "1", "0: Ollama answers in one piece, without progress"),
 }
@@ -152,7 +152,7 @@ class LLM:
     num_ctx: int = 131072
     timeout: float = 600.0
     max_tokens: int = 0  # tokens of an answer, reasoning included (0: no limit)
-    think: str = ""
+    think: str = "high"
     seed: int = 0
     stream: str = "1"  # "0" (LLM_STREAM=0, --no-stream): Ollama answers in one piece, without progress events while it comes
     tokens: int = 0
