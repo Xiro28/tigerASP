@@ -37,6 +37,7 @@ ENV = {  # field of LLM -> (variable, default, meaning)
 }
 
 
+REASONING_SHARE = 3 / 2  # characters of reasoning sent back, for each token of the context (about 4 characters a token: 40% of it)
 STREAM_EVERY = 4  # seconds between two progress events of a streamed answer
 
 
@@ -125,12 +126,19 @@ def prompt(role: str, part: str = "system", **fill) -> str:
     return filled((folder / f"{part}.md").read_text(encoding="utf-8"))
 
 
-def without_old_reasoning(messages: list[dict]) -> list[dict]:
-    """The messages as sent: the reasoning of every message but the last assistant turn is left out (the server
-    would put it back into the prompt)."""
-    last = max((i for i, m in enumerate(messages) if m.get("role") == "assistant"), default=-1)
-    return [{k: v for k, v in m.items() if k not in ("thinking", "reasoning_content")} if i != last else m
-            for i, m in enumerate(messages)]
+def with_reasoning_within(messages: list[dict], limit: int) -> list[dict]:
+    """The messages as sent: with their reasoning, from the last one back, up to limit characters in all (the server puts
+    it into the prompt); the older ones go without. The last reasoning always stays."""
+    sent, used = [], 0
+    for m in reversed(messages):
+        size = len(m.get("thinking") or m.get("reasoning_content") or "")
+        if size and used and used + size > limit:
+            used = limit  # none older either
+            m = {k: v for k, v in m.items() if k not in ("thinking", "reasoning_content")}
+        else:
+            used += size
+        sent.append(m)
+    return sent[::-1]
 
 
 def env(name: str, default: str) -> str:
@@ -172,7 +180,7 @@ class LLM:
         """One turn: the assistant message; without content on a timeout, with the reasoning streamed until then. think overrides THINK; schema: the JSON schema the
         answer follows."""
         think = self.think if think is None else think
-        messages = without_old_reasoning(messages)
+        messages = with_reasoning_within(messages, REASONING_SHARE * (self.num_ctx or 131072))
         self.cut = False
         start = time.time()
         self.counted = {"timeout": True}

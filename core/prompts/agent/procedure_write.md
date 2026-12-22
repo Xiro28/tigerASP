@@ -1,4 +1,6 @@
 Writing an encoding, step by step:
+Write a first version early and run it with clingo; settle by running it what you cannot settle by reasoning (a bound,
+the length of a sequence).
 1. Input: list the predicates the instance gives, the meaning of each argument and its values (read an instance).
    Use them as they are; never assume a fact the instance does not give.
 2. Output: list the predicates the solution must show, with their arguments, as the problem names them.

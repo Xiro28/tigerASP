@@ -91,3 +91,14 @@ def test_a_timeout_keeps_the_reasoning_streamed_until_then(monkeypatch):
     assert message == {"role": "assistant", "content": "", "thinking": 'one two\n{"tool": "ans'}
     assert llm.calls == 1 and llm.usage[0]["timeout"] is True
     assert served([])[1] == {"role": "assistant", "content": ""}
+
+
+def test_the_reasoning_of_a_step_stays_up_to_a_limit():
+    from core.llm import with_reasoning_within
+    messages = [{"role": "user", "content": "q"}]
+    for k in range(3):
+        messages += [{"role": "assistant", "content": f"c{k}", "thinking": str(k) * 10}, {"role": "user", "content": "r"}]
+    kept = lambda limit: [m.get("thinking", "")[:1] for m in with_reasoning_within(messages, limit) if m["role"] == "assistant"]
+    assert with_reasoning_within(messages, 30) == messages
+    assert kept(25) == ["", "1", "2"] and kept(5) == ["", "", "2"]
+    assert messages[1]["thinking"] == "0" * 10  # the conversation itself is not changed
