@@ -146,6 +146,40 @@ def test_claude_code_on_a_copy_of_the_tree(tmp_path, monkeypatch):
     assert result.first_pass is not None  # its solution.lp, seen by the snapshots, passed every example
 
 
+LAZY_CLAUDE = '''#!/usr/bin/env python3
+import json, os, shutil, sys
+from pathlib import Path
+with open(os.environ["ASKED"], "a") as asked:
+    asked.write(json.dumps(sys.argv[1:3] + (sys.argv[sys.argv.index("--resume"):][:2] if "--resume" in sys.argv else [])) + "\\n")
+if "--resume" in sys.argv:  # asked again: it writes the solution now
+    shutil.copy(os.environ["REFERENCE"], Path.cwd() / "solution.lp")
+print(json.dumps({"type": "result", "subtype": "success", "num_turns": 1, "is_error": False, "session_id": "s1",
+      "result": "Edit[ARGS]{...}"}))
+'''
+
+
+def test_claude_code_that_stops_early_is_asked_again(tmp_path, monkeypatch):
+    """Bare Claude Code that ends its turn with the work undone (a tool call written as text, for one) is asked
+    again in its session, as Kilo is, until the examples pass."""
+    import json
+    from tiger.llm import Settings
+    fake = tmp_path / "claude"
+    fake.write_text(LAZY_CLAUDE)
+    fake.chmod(0o755)
+    monkeypatch.setenv(bench.CLAUDE_ENV, str(fake))
+    monkeypatch.setenv("REFERENCE", str(SUDOKU / "reference.lp"))
+    monkeypatch.setenv("ASKED", str(tmp_path / "asked"))
+    root = bench.make_tree(SUDOKU, tmp_path / "sudoku")
+    said = []
+    result = bench.claude_code(root, Settings(model="m", url="http://server"), 1, say=said.append)
+    asked = [json.loads(line) for line in (tmp_path / "asked").read_text().splitlines()]
+    assert len(asked) == 2 and asked[0][1] == bench.CLAUDE_PROMPT
+    assert asked[1][1].startswith("solution.lp is not written yet") and asked[1][2:] == ["--resume", "s1"]
+    assert any(t.startswith("asked again (1)") for t in said)
+    bench.measure(result, root)
+    assert result.stopped == "done" and result.holdout_correct
+
+
 FORTRESS = bench.PROBLEMS / "fortress"
 BORDER = "wall(1,C) :- grid_size(R,K), C = 1..K. wall(R,C) :- grid_size(R,C0), C = C0, R = 1..R.\n"
 

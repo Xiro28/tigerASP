@@ -10,8 +10,8 @@ __template__("@dumbo/tree centroids").
     __output__(centroid, 1, "the nodes whose largest piece has at most half of the nodes").
 
     __example__.
-        town(a;b;c;d;e). road(a,b). road(b,c). road(c,d). road(d,e).
-        __apply_template__("@dumbo/tree centroids", (node, town), (link, road), (centroid, hub)).
+        hut(a;b;c;d;e). trail(a,b). trail(b,c). trail(c,d). trail(d,e).
+        __apply_template__("@dumbo/tree centroids", (node, hut), (link, trail), (centroid, hub)).
         __project__(hub).
         __expect_model__(hub(c)).
     __end_example__.
@@ -103,41 +103,41 @@ __end__.
 
 __template__("@dumbo/cells enclosed in grid").
     __doc__(
-        "Split the open cells of the grid `grid/2` (those not in `wall/2`) into the cells connected to the border of the grid through orthogonally adjacent open cells (`outside/2`) and the others, enclosed by walls (`inside/2`).",
-        "`wall/2` can be guessed (e.g. to build an enclosure: `:- target(R,C), not inside(R,C).`). A border cell is a cell of `grid/2` with fewer than 4 orthogonal neighbours in it, so the grid need not be a rectangle; walls outside the grid are ignored."
+        "Split the open cells of the grid `grid/2` (those not in `barrier/2`) into the cells connected to the border of the grid through orthogonally adjacent open cells (`outside/2`) and the others, enclosed by barriers (`enclosed/2`).",
+        "`barrier/2` comes from the input or from other rules. A border cell is a cell of `grid/2` with fewer than 4 orthogonal neighbours in it, so the grid need not be a rectangle; barriers outside the grid are ignored."
     ).
     __topic__("grids").
     __input__(grid, 2, "(Row,Col) of the cells of the grid").
-    __input__(wall, 2, "(Row,Col) of the cells that block").
+    __input__(barrier, 2, "(Row,Col) of the cells that block").
     __output__(outside, 2, "(Row,Col) of the open cells connected to the border").
-    __output__(inside, 2, "(Row,Col) of the open cells enclosed by walls").
+    __output__(enclosed, 2, "(Row,Col) of the open cells enclosed by barriers").
 
     __example__.
         field(1..4,1..4).
         fence(1,2). fence(2,1). fence(2,3). fence(3,2).
-        __apply_template__("@dumbo/cells enclosed in grid", (grid, field), (wall, fence), (inside, pen)).
+        __apply_template__("@dumbo/cells enclosed in grid", (grid, field), (barrier, fence), (enclosed, pen)).
         __project__(pen).
         __expect_model__(pen(2,2)).
     __end_example__.
 
-    __test__("a gap in the walls").
+    __test__("a gap in the barriers").
         g(1..3,1..3). w(1,2). w(2,1). w(2,3).
-        __apply_template__("@dumbo/cells enclosed in grid", (grid, g), (wall, w)).
-        __project__(inside).
+        __apply_template__("@dumbo/cells enclosed in grid", (grid, g), (barrier, w)).
+        __project__(enclosed).
         __expect_model__.
     __end_test__.
 
-    __test__("every cell of a grid with no walls is outside").
+    __test__("every cell of a grid with no barriers is outside").
         g(1..2,1..2).
-        __apply_template__("@dumbo/cells enclosed in grid", (grid, g), (wall, w)).
+        __apply_template__("@dumbo/cells enclosed in grid", (grid, g), (barrier, w)).
         __expect_model__(g(1,1), g(1,2), g(2,1), g(2,2), outside(1,1), outside(1,2), outside(2,1), outside(2,2)).
     __end_test__.
 
     __apply_template__("@dumbo/adjacent grid cells", (adjacent, __adjacent)).
     __border(R,C) :- grid(R,C), #count{R',C' : __adjacent(R,C,R',C')} < 4.
-    outside(R,C) :- __border(R,C), not wall(R,C).
-    outside(R',C') :- outside(R,C), __adjacent(R,C,R',C'), not wall(R',C').
-    inside(R,C) :- grid(R,C), not wall(R,C), not outside(R,C).
+    outside(R,C) :- __border(R,C), not barrier(R,C).
+    outside(R',C') :- outside(R,C), __adjacent(R,C,R',C'), not barrier(R',C').
+    enclosed(R,C) :- grid(R,C), not barrier(R,C), not outside(R,C).
 __end__.
 
 __template__("@dumbo/no repeated state").
@@ -151,7 +151,7 @@ __template__("@dumbo/no repeated state").
 
     __example__.
         time(0..2).
-        { at(robot,R,T) : room(R) } = 1 :- time(T). room(hall;kitchen).
+        { at(ferry,B,T) : bank(B) } = 1 :- time(T). bank(north;south).
         value(F,V,T) :- at(F,V,T).
         __apply_template__("@dumbo/no repeated state").
         __expect__(unsat).
@@ -181,37 +181,37 @@ __end__.
 
 __template__("@dumbo/running total along sequence").
     __doc__(
-        "Compute the running total of each sequence: `total(Sequence,Pos,Sum)` is the sum of the values (`value(Sequence,Pos,V)`) at the positions up to Pos.",
-        "There is a total at every position of `position/1` (0 before the first value). Values and positions can be guessed (e.g. the order in which items are revealed). With `@dumbo/argmax per group` on the totals at a position, the leaders after each step. Grounding grows with the square of the number of positions."
+        "Compute the running total of each sequence: `total(Sequence,Stage,Sum)` is the sum of the values (`value(Sequence,Stage,V)`) at the stages up to Stage.",
+        "There is a total at every stage of `stage/1` (0 before the first value). Grounding grows with the square of the number of stages."
     ).
     __topic__("ordering").
-    __input__(position, 1, "the positions").
-    __input__(value, 3, "(Sequence,Pos,Value), integer values").
-    __output__(total, 3, "(Sequence,Pos,Sum of the values at positions up to Pos)").
+    __input__(stage, 1, "the stages, integers in order").
+    __input__(value, 3, "(Sequence,Stage,Value), integer values").
+    __output__(total, 3, "(Sequence,Stage,Sum of the values at stages up to Stage)").
 
     __example__.
-        day(1..3).
-        sale(shop,1,5). sale(shop,3,2). sale(kiosk,2,4).
-        __apply_template__("@dumbo/running total along sequence", (position, day), (value, sale), (total, so_far)).
+        month(1..3).
+        rain(north,1,5). rain(north,3,2). rain(south,2,4).
+        __apply_template__("@dumbo/running total along sequence", (stage, month), (value, rain), (total, so_far)).
         __project__(so_far).
-        __expect_model__(so_far(shop,1,5), so_far(shop,2,5), so_far(shop,3,7), so_far(kiosk,1,0), so_far(kiosk,2,4), so_far(kiosk,3,4)).
+        __expect_model__(so_far(north,1,5), so_far(north,2,5), so_far(north,3,7), so_far(south,1,0), so_far(south,2,4), so_far(south,3,4)).
     __end_example__.
 
     __test__("negative values").
         p(1..2). v(s,1,3). v(s,2,-5).
-        __apply_template__("@dumbo/running total along sequence", (position, p), (value, v)).
+        __apply_template__("@dumbo/running total along sequence", (stage, p), (value, v)).
         __project__(total).
         __expect_model__(total(s,1,3), total(s,2,-2)).
     __end_test__.
 
     __sequence(S) :- value(S,_,_).
-    total(S,P,T) :- __sequence(S), position(P), T = #sum{V,Q : value(S,Q,V), Q <= P}.
+    total(S,P,T) :- __sequence(S), stage(P), T = #sum{V,Q : value(S,Q,V), Q <= P}.
 __end__.
 
 __template__("@dumbo/rectangular regions of grid cells").
     __doc__(
         "Require every region of the cells in `cell/2` (a maximal set of orthogonally adjacent cells) to be a filled rectangle.",
-        "`cell/2` can be guessed. The check is local: a region is a rectangle exactly when no 2x2 window of the plane holds 3 of its cells, so it grounds a constraint per window. Apply it once for each class of cells (each colour, each kind) that must form rectangles."
+        "`cell/2` can be guessed. The check is local: a region is a rectangle exactly when no 2x2 window of the plane holds 3 of its cells, so it grounds a constraint per window. Apply it once for each set of cells that must form rectangles."
     ).
     __topic__("grids").
     __input__(cell, 2, "(Row,Col) of the cells whose regions must be rectangles").

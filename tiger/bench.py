@@ -579,22 +579,35 @@ def claude_code(root: Node, settings, minutes: float, say: Callable[[str], None]
                     "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ.get('PATH', '')}"}
             else:
                 env = claude_environment(settings, config) | extra | {"ANTHROPIC_BASE_URL": proxy.url}
-            process = subprocess.Popen(args, cwd=work, env=env, stdout=out,
-                                       stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, text=True)
             seen = 0  # the lines of the stream said so far: its tool calls are said while it runs
-            run.stopped = "done"
             snapshots: list[tuple[float, str]] = []  # solution.lp each time it changed, with the seconds since start
-            while process.poll() is None:
-                snapshot(work / "solution.lp", snapshots, start)
-                if time.monotonic() - start > minutes * 60:
-                    process.kill()
-                    process.wait()
-                    run.stopped = "minutes"
-                    break
-                time.sleep(1)
+            nudges, first = 0, args
+            while True:
+                process = subprocess.Popen(args, cwd=work, env=env, stdout=out,
+                                           stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, text=True)
+                run.stopped = "done"
+                while process.poll() is None:
+                    snapshot(work / "solution.lp", snapshots, start)
+                    if time.monotonic() - start > minutes * 60:
+                        process.kill()
+                        process.wait()
+                        run.stopped = "minutes"
+                        break
+                    time.sleep(1)
+                    seen = follow(log, seen, say)
+                out.flush()
                 seen = follow(log, seen, say)
-            follow(log, seen, say)
-            snapshot(work / "solution.lp", snapshots, start)
+                snapshot(work / "solution.lp", snapshots, start)
+                # stopped with time left (asked again as Kilo is; claude-asp has its Stop hook instead)
+                if asp or run.stopped == "minutes" or nudges >= KILO_NUDGES or time.monotonic() - start > minutes * 60:
+                    break
+                session = stream_session(log)
+                message = claude_nudge(Node(work), judging) if session else ""
+                if not message:
+                    break
+                nudges += 1
+                say(f"asked again ({nudges}): {message.splitlines()[0]}")
+                args = [*first[:2], message, "--resume", session, *first[3:]]
         run.seconds = round(time.monotonic() - start, 1)
         recorded = anthropic_conversation(proxy.exchanges) if proxy is not None else {}
         if proxy is not None:
@@ -772,10 +785,17 @@ def kilo_nudge(log: Path, node: Node, judging: Path, bare: bool = False) -> str:
     finishes = [e for e in kilo_events(log) if e.get("type") == "step_finish"]
     if finishes and (finishes[-1].get("part") or {}).get("reason") == "length":
         return KILO_CUT
+    if not bare and (node.solution is None or not node.solution.strip()):
+        return "solution.lp is not written yet: write it with write_solution and make the examples pass."
+    return claude_nudge(node, judging)
+
+
+def claude_nudge(node: Node, judging: Path) -> str:
+    """What to tell Claude Code (or bare Kilo) when it stopped with time left and examples fail; '' when every
+    example passes."""
     if node.solution is None or not node.solution.strip():
-        return ("solution.lp is not written yet: write it" + ("" if bare else " with write_solution")
-                + " and make the examples pass.")
-    with judge_root(judging):  # the judge is out of the folder, as for Kilo's own checks
+        return "solution.lp is not written yet: write it and make the examples pass."
+    with judge_root(judging):  # the judge is out of the folder, as for the agent's own checks
         outcomes = checks.check_all(node)
     failing = [o for o in outcomes if not o.ok]
     if not failing:
@@ -783,6 +803,15 @@ def kilo_nudge(log: Path, node: Node, judging: Path, bare: bool = False) -> str:
     from tiger import context
     return (f"{len(failing)} of {len(outcomes)} examples fail on solution.lp, so the work is not done:\n"
             + context.outcome_lines(failing) + "\nRun the parts in question, fix the program, and go on.")
+
+
+def stream_session(log: Path) -> str | None:
+    """The session id of the last result in a Claude Code stream (to resume it)."""
+    session = None
+    for event in kilo_events(log):
+        if event.get("type") == "result":
+            session = event.get("session_id") or session
+    return session
 
 
 def kilo_events(log: Path) -> list[dict]:
