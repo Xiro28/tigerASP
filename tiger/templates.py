@@ -257,9 +257,11 @@ def hidden_by_default() -> tuple[str, ...]:
 
 def hidden_patterns(node: Node) -> list[str]:
     """The names (or glob patterns: @dumbo/reachable*, lib/*) of the templates hidden in node's tree: dumbo-asp's
-    utilities, and those the root's problem.md or the environment names."""
+    utilities, those the root's problem.md or the environment names, and tiger's generated ones unless they are
+    visible (tiger/generated.py)."""
+    from tiger import generated
     value = node.root.meta.get(HIDE) or []
-    found = list(hidden_by_default())
+    found = list(hidden_by_default()) + ([] if generated.visible() else list(generated.names()))
     found += [value] if isinstance(value, str) else [str(v) for v in value] if isinstance(value, list) else []
     found += [p.strip() for p in os.environ.get(HIDE_ENV, "").split(",") if p.strip()]
     return found

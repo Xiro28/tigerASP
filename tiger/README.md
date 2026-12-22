@@ -278,7 +278,7 @@ saved session again on a copy of the tree, and prints the calls whose answer cha
 `--sessions` and `--minutes`. Then it scores the holdout. The examples are the problem's example and its smallest
 and largest instances; the holdout is the others. Expectations come from the problem's criterion: the official
 solution, the reference encoding's answer sets, or the contest's checker (`judge`). The `*_scratch` problems hide the
-dumbo-asp templates that are the whole problem. `--library` shares a library across the problems of a run.
+dumbo-asp templates that are the whole problem. `--library` shares a library across the problems of a run. `--generated-templates` makes tiger's generated templates visible (hidden by default): the six it registers in dumbo-asp's core from `generated.template.asp`, written from logic sessions wrote again and again (tree centroids, an undirected forest, cells enclosed in a grid, no repeated state, a running total, rectangular regions); a round with and one without tells whether they help.
 `--agent claude-code` runs Claude Code headless on the same tree and LLM server as a baseline (`tiger/proxy.py`
 records its conversation); `--agent claude-asp` runs it with tiger's plugin and CLAUDE.md, `--agent kilo` runs Kilo
 with tiger's MCP server and AGENTS.md (below). They find the judge outside their folder (`TIGER_JUDGE_ROOT`): they
@@ -363,6 +363,7 @@ Environment or `.env`; `TIGER_*` first, then the names the rest of the repositor
 | `TIGER_LIBRARY` | none: the shared library's folder |
 | `TIGER_PROMPTS` | none: a folder of prompts replacing tiger's, file by file |
 | `TIGER_HIDE_TEMPLATES` | none: template patterns hidden for one run |
+| `TIGER_GENERATED_TEMPLATES` | off: tiger's generated templates (`generated.template.asp`, proposed to dumbo-asp as `@dumbo/...`) visible |
 
 ## Tests
 

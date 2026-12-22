@@ -453,13 +453,16 @@ def list_templates(path: PathArg = Path("."),
                   f"+ guaranteed: a variant that also requires what it computes. tiger templates NAME for one's "
                   f"interface and example call.[/dim]")
     if not hidden:
-        default = set(templates.hidden_by_default())
+        from tiger import generated
+        made = () if generated.visible() else generated.names()
+        default = set(templates.hidden_by_default()) | set(made)
         others = [n for n in templates.all_names(node) if templates.is_hidden(node, n) and n not in default]
         if others:
             console.print(f"[dim]{len(others)} hidden: {', '.join(others)} (--hidden to list them)[/dim]",
                           soft_wrap=True)
         console.print(f"[dim]hidden in every tree: dumbo-asp's {', '.join(templates.HIDDEN_TOPICS)} (one rule "
-                      f"each)[/dim]")
+                      f"each)" + (f"; tiger's {len(made)} generated templates ({generated.ENV}=1 shows them)"
+                                  if made else "") + "[/dim]", soft_wrap=True)
 
 
 @app.command(rich_help_panel="Look")
@@ -1178,6 +1181,9 @@ def bench_command(
                                                             "same LLM server, the same tree, as a baseline), claude-asp "
                                                             "(Claude Code with tiger's plugin and CLAUDE.md), kilo (Kilo with "
                                                             "tiger's MCP server and AGENTS.md)")] = "tiger",
+        generated_templates: Annotated[bool, typer.Option("--generated-templates", help="tiger's generated templates "
+                                                          "visible (TIGER_GENERATED_TEMPLATES=1; hidden by default): "
+                                                          "whether they help")] = False,
         claude_login: Annotated[bool, typer.Option("--claude-login", help="claude-code and claude-asp on Claude "
                                                    "Code's own login and models (TIGER_CLAUDE_MODEL), not on the LLM "
                                                    "server; tiger itself on Claude Code: TIGER_PROVIDER=claude-code")]
@@ -1226,13 +1232,15 @@ def bench_command(
     out = bench.RESULTS / (datetime.now().strftime("%Y%m%d-%H%M%S") + (f"-{label}" if label else ""))
     out.mkdir(parents=True)
     env = {"TIGER_PROMPTS": str(prompts.resolve()) if prompts else "",
-           "TIGER_LIBRARY": str(shared.resolve()) if shared else "", "TIGER_DECOMPOSE": mode}
+           "TIGER_LIBRARY": str(shared.resolve()) if shared else "", "TIGER_DECOMPOSE": mode,
+           "TIGER_GENERATED_TEMPLATES": "1" if generated_templates else os.environ.get("TIGER_GENERATED_TEMPLATES", "")}
     with bench.environment(env):
         settings = Settings.from_env(model)
         info = {"model": settings.model, "provider": settings.provider, "think": settings.think,
                 "turns": turns if turns is not None else turns_from_env(), "sessions": sessions, "minutes": minutes,
                 "prompts": env["TIGER_PROMPTS"], "library": env["TIGER_LIBRARY"], "agents": ", ".join(chosen),
                 "decompose": mode, "clingo": os.environ.get(asp.CLINGO_ENV, ""),
+                "generated templates": "visible" if env["TIGER_GENERATED_TEMPLATES"] == "1" else "",
                 "claude": ("login " + (os.environ.get("TIGER_CLAUDE_MODEL") or "default")) if claude_login else ""}
         done = []
         console.print(f"[bold]tiger bench[/bold] → {out}")

@@ -2260,7 +2260,7 @@ def template_roles(node: Node, name: str) -> dict[str, tuple[str, int]]:
     shared library)."""
     if name.startswith("@dumbo/"):
         try:
-            from dumbo_asp.primitives.templates import Template
+            from tiger.templates import Template  # with tiger's generated templates
             return {i.name: (i.role, i.arity) for i in Template.core_template(name).metadata.interface}
         except Exception:
             return {}

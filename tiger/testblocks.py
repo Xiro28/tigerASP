@@ -53,8 +53,8 @@ def run_written(node: Node, code: str | None = None, timeout: float | None = Non
     program (dumbo-asp stops a test after timeout seconds, unless it says its own `__timeout__`); `__input_file__`
     paths are relative to node's folder."""
     from dumbo_asp.primitives.programs import SymbolicProgram
-    from dumbo_asp.primitives.templates import Template
     from tiger import checks, templates
+    Template = templates.Template  # with tiger's generated templates
     code = node.solution if code is None else code
     blocks = written(code)
     if not blocks:
