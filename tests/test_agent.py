@@ -2,6 +2,7 @@
 JSON object per message, a tool call or the answer, each with its next_step."""
 
 import json
+import re
 import time
 
 import pytest
@@ -156,7 +157,7 @@ def test_after_the_plan_the_code_starts_from_the_plan_alone(folder):
     Agent(folder, FakeLLM()).solve()
     analysis = folder.read(str(next((folder.path / "conversations").glob("*_direct_plan_1.json")).relative_to(folder.path)))
     users = [m["content"] for m in analysis if m["role"] == "user"]
-    assert "This is the step ANALYZE" in users[0] and "This step writes the encoding" in users[0] and "DECOMPOSE" not in users[0]
+    assert "This is the step ANALYZE" in users[0] and "The problem to understand is in problem.md." in users[0] and "DECOMPOSE" not in users[0]
     assert users[1].startswith("Result of cat:\n") and "This is the step PLAN" in users[2]  # PLAN still has what was read
     write = saved(folder, 1)  # after the plan: the system prompt, then the step, with the plan as text
     assert [m["role"] for m in write][:2] == ["system", "user"]
@@ -268,6 +269,18 @@ def test_a_tool_call_with_another_next_step_moves_the_conversation(folder):
     assert folder.encoding_info(2)["state"] == "GROUND"
 
 
+def test_nothing_before_the_code_names_asp_or_code(folder):
+    llm = FakeLLM()
+    Agent(folder, llm).solve()
+    analysis = folder.read(str(next((folder.path / "conversations").glob("*_direct_plan_1.json")).relative_to(folder.path)))
+    problem = (folder.path / "problem.md").read_text()
+    given = " ".join(m["content"].replace(problem.strip(), "") for m in analysis if m["role"] in ("system", "user"))
+    given += json.dumps([s for s in llm.schemas if '"clingo"' not in json.dumps(s)])
+    assert "This is the step ANALYZE" in given and "This is the step PLAN" in given
+    found = re.findall(r"\bASP\b|answer set|clingo|encod|UNSAT|predicate|template|\bcode\b|\bfacts?\b|ground", given, re.I) + re.findall("WRITE|DEBUG", given)
+    assert found == []
+
+
 def test_every_turn_reasons_at_think_and_there_is_no_think_tool(folder, one_attempt):
     llm = FakeLLM()
     llm.think = "high"
@@ -281,9 +294,7 @@ def test_every_turn_reasons_at_think_and_there_is_no_think_tool(folder, one_atte
     analyze = [json.dumps(s) for s in llm.schemas if '"ANALYZE"' in json.dumps(s)]
     assert analyze and not any('"clingo"' in s or '"search_templates"' in s for s in analyze)  # ANALYZE: read only
     plan = [json.dumps(s) for s in llm.schemas if '"plan"' in json.dumps(s) and '"ANALYZE"' not in json.dumps(s)]
-    assert plan and all('"search_templates"' in s and '"clingo"' not in s for s in plan)  # PLAN: also the pieces of code
-    asked = next(q for q in llm.asked if "This is the step PLAN" in q)
-    assert "tested pieces of code" in asked and "search_templates" in asked and "ASP" not in asked and "__apply_template__" not in asked
+    assert plan and not any('"search_templates"' in s or '"clingo"' in s for s in plan)  # PLAN neither
     assert any('"clingo"' in json.dumps(s) and '"code"' in json.dumps(s) for s in llm.schemas)  # WRITE runs clingo
     assert any(q.startswith("The code is Answer Set Programming") or "The code is Answer Set Programming" in q for q in llm.asked)
 
@@ -430,7 +441,7 @@ def test_a_repeated_call_runs_again(folder):
 
 def test_the_clingo_reminder_is_in_write_debug_and_ground_only(folder):
     agent, reminder = Agent(folder, FakeLLM()), "- Names:"
-    assert reminder not in agent.system()
+    assert reminder not in agent.system("WRITE") + agent.system("PLAN")
     assert all(reminder in agent.decide("direct", s) and "The clingo reminder" in agent.decide("direct", s) for s in ("WRITE", "DEBUG", "GROUND"))
     assert all(reminder not in agent.decide("direct", s) for s in ("ANALYZE", "PLAN", "FIX"))
 
@@ -498,11 +509,9 @@ def test_cat_gives_a_file_whole_and_cuts_only_a_very_long_one(folder):
 
 def test_the_procedure_of_a_step_is_in_its_message_and_there_are_no_skills(folder):
     agent = Agent(folder, FakeLLM())
-    system = agent.system()
+    system = agent.system("WRITE")
     assert "read_skill" not in system and "Skills" not in system and "Fixing a clingo error" not in system
     assert "Write the code now" in agent.decide("direct", "WRITE") and "Writing an encoding, step by step" in agent.decide("direct", "WRITE")
-    assert "Applying a template, step by step" not in agent.decide("direct", "WRITE")
-    folder.write("notes/direct.md", "## Plan\nthe reached nodes: @lib/reachability")  # a plan that names a template
     assert "Applying a template, step by step" in agent.decide("direct", "WRITE")
     assert "Finding why an encoding is wrong" in agent.decide("direct", "DEBUG")
     assert "Shrinking the grounding" in agent.decide("direct", "GROUND")

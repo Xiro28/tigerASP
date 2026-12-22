@@ -1,6 +1,7 @@
 Applying a template, step by step:
-1. Read its interface, the predicates it reads and defines as its code writes them: under your plan for the
-   templates your plan names, with search_templates for the others.
+1. For a part that many problems share (a path through a graph, one value for each element, a count within bounds),
+   search a template with search_templates, and read its interface: the predicates it reads and defines, as its code
+   writes them.
 2. One call for each application, ended by a full stop right after its closing parenthesis:
        __apply_template__("@lib/reachability", (link, edge), (start, origin), (reach, reached)).
    Each pair is (the template's predicate, your predicate). Rename every predicate it reads or defines; the others

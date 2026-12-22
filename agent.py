@@ -3,7 +3,7 @@
 Every message of the LLM is one JSON object (the classes below): a tool call or the answer, each with next_step,
 the step the model wants next. The steps of the encoding, always written directly:
     ANALYZE    read the folder, commands only; then PLAN
-    PLAN       the plan (notes/direct.md), which may name templates found with search_templates; never back to ANALYZE
+    PLAN       the plan (notes/direct.md): the problem explained in plain words; never back to ANALYZE
     WRITE      write the code
     FIX        a clingo error: not an attempt (ERROR_FIXES in a row)
     DEBUG      wrong results on an instance that grounds in time: an attempt
@@ -40,7 +40,7 @@ from core.asp import directive_error, run_limited, shorten, strip_think
 from core.folder import FRAMEWORK, INPUTS, Folder
 from core.library import hidden_error, hidden_patterns, is_hidden, load_libraries
 from core.llm import LLM, ROOT, env, prompt
-from core.template_search import DESCRIPTION as SEARCH, PIECES, Search, catalogue
+from core.template_search import DESCRIPTION as SEARCH, Search, catalogue
 from core.templater import applied_templates, expand, located
 
 TOOL_CALLS = int(env("TOOL_CALLS", "12"))  # tool calls in one step; then only the answer
@@ -55,14 +55,15 @@ TOOL_GROUND = int(env("TOOL_GROUND", "30"))  # seconds of grounding of a run of 
 TOOL_SOLVE = int(env("TOOL_SOLVE", "30"))  # seconds of solving of a run of the tools
 DECOMPOSE = env("DECOMPOSE", "on") != "off"  # "off": an UNSAT that DEBUG does not fix stays in DEBUG, not DECOMPOSE
 # Every turn may reason (at THINK), as Claude Code's adaptive thinking, as much as the model wants (no limit of tokens);
-# ANALYZE and PLAN reason in plain words: a system prompt without ASP, no clingo; PLAN searches the templates as pieces of
-# code that solve parts of problems; ASP (tools, templates, code) comes in the task of a code step. (Until 2026-12-20 this
+# ANALYZE and PLAN reason in plain words: their own system prompt, task and list of files, which name neither ASP nor code,
+# and only the tools that read and take notes; ASP (tools, templates, code) comes with the code steps. (Until 2026-12-20 this
 # was ADAPTIVE=on; off, the turns did not reason and the agent had a think tool.)
 REMINDED = ("WRITE", "DEBUG", "GROUND")  # the steps whose message has the whole clingo reminder
 MODELS, ATOMS = 3, 80  # answer sets shown by the tool clingo, atoms shown of each
 LIBRARY = ROOT / "core" / "library" / "templates.yaml"
 SUPPLEMENTARY = env("LIBRARY_SUPPLEMENTARY", "on") != "off"  # the supplementary templates (@lib/) too ("off": dumbo-asp's only)
 WORK = ("ANALYZE", "PLAN", "WRITE", "FIX", "DEBUG", "GROUND")  # the steps a tool call can move to
+PLAIN = ("ANALYZE", "PLAN")  # the steps in plain words, before any code
 CODE = ("WRITE", "FIX", "DEBUG", "GROUND", "DECOMPOSE")  # the steps that write code
 SHARED = ("WRITE", "FIX", "DEBUG", "GROUND")  # the code steps that share one history (DECOMPOSE has its own)
 
@@ -99,7 +100,6 @@ ADAPT = ("\n\nA template whose predicates have other arguments than yours (a pai
          "tc((D,X),(D,Y)).). Try it with clingo before you write the code it already has.")
 APPLY = ("\n\nA template is applied, not read: __apply_template__ with its name as above and the renaming of its "
          "predicates onto yours does what it says; its code is not needed (cat and grep do not read it).")
-LIBRARY_NAME = re.compile(r"@(dumbo|lib)/")  # a template of the library named in a text
 FILES = {  # what each kind of file of the folder holds, said in the list of the files at the start of a step
     "problem.md": "the problem",
     "instances": "the instances, <name>.lp (facts), and <name>.expected, what an instance must give (UNSAT when it has "
@@ -113,6 +113,11 @@ FILES = {  # what each kind of file of the folder holds, said in the list of the
     "portions": "the portions of the encodings taken out because their grounding took too long (P1.json: its lines, "
                 "its code, what it reads and defines, the rules that ground most)",
     "notes": "your plan (direct.md), in sections: what the later steps on the code start from",
+}
+PLAIN_FILES = {  # the same for ANALYZE and PLAN, in plain words
+    "problem.md": "the problem",
+    "instances": "examples of the input, <name>.lp, and <name>.expected, what a solution of it must give (or that it has "
+                 "none), when it is known",
 }
 INSTANCE = "the name of an instance (e.g. c1 for instances/c1.lp), or empty for none"
 
@@ -183,22 +188,18 @@ class Code(Answer):
     code: str = Field(description="the whole code, as clingo reads it (without ``` marks)")
 
 
-class Pieces(Call):
-    tool: Literal["search_templates"]
-    keywords: str = Field(description="keywords of the part of the problem, comma separated")
+class Note(Echo):
+    """Write a file of notes in the folder (created or replaced). Never problem.md or instances/."""
 
 
-Pieces.__doc__ = PIECES
-
-
-READ_TOOLS = [Cat, Grep, Echo]  # the tools of ANALYZE and PLAN, the only ones of the system prompt
+PLAIN_TOOLS = [Cat, Grep, Note]  # the tools of ANALYZE and PLAN: echo described in plain words
+READ_TOOLS = [Cat, Grep, Echo]  # the tools of the system prompt of the code steps
 ASP_TOOLS = [Clingo, SearchTemplates]  # the tools a code step adds, in its task
 
 
 def tools(state: str | None) -> list[type["Call"]]:
-    """The tools of a step: ANALYZE only reads, PLAN also searches the templates as pieces of code (Pieces), a code step
-    adds clingo and search_templates."""
-    return READ_TOOLS if state == "ANALYZE" else READ_TOOLS + [Pieces] if state == "PLAN" else READ_TOOLS + ASP_TOOLS
+    """The tools of a step: ANALYZE and PLAN read and take notes, a code step adds clingo and search_templates."""
+    return PLAIN_TOOLS if state in PLAIN else READ_TOOLS + ASP_TOOLS
 
 
 def name_of(call: type[Call]) -> str:
@@ -651,18 +652,18 @@ class Agent:
         procedures."""
         if state == "ANALYZE":
             return prompt("agent", "task_analyze")
-        if state == "PLAN":  # in plain words; the templates as pieces of code
-            return prompt("agent", "task_plan", notes=notes_of(where), pieces=listed([Pieces]))
+        if state == "PLAN":
+            return prompt("agent", "task_plan", notes=notes_of(where))
         names = self.procedures_of(where, state)
         reminder = {"reminder": prompt("agent", "clingo_reminder") + "\n"} if state in REMINDED else {"reminder": ""}
         return prompt("agent", "task_code", act=ACT[state], asp_tools=listed(ASP_TOOLS), procedure=procedure_text(names), **reminder,
                       **(PORTION if state == "DECOMPOSE" else ENCODING))
 
     def procedures_of(self, where: str, state: str) -> list[str]:
-        """The procedures of a step: WRITE write (and templates when the plan names a template of the library); DECOMPOSE
+        """The procedures of a step: WRITE write and templates; DECOMPOSE
         decompose; FIX, DEBUG, GROUND those of the last run."""
         if state == "WRITE":
-            return ["write"] + (["templates"] if LIBRARY_NAME.search(self.plan(where)) else [])
+            return ["write", "templates"]
         if state == "DECOMPOSE":
             return ["decompose"]
         run = self.last_run(where) or {}
@@ -672,8 +673,11 @@ class Agent:
         return found or (["ground"] if state == "GROUND" else ["debug"])
 
     def code_text(self, state: str) -> str:
-        """The task of the direct encoding: the attempts, the last wrong encoding, and the searches to make or not repeat."""
-        keywords = self.searched("direct") if state != "ANALYZE" else []
+        """The task of the direct encoding: the attempts, the last wrong encoding, and the searches not to repeat; in
+        ANALYZE only where the problem is."""
+        if state in PLAIN:
+            return prompt("agent", "subject_analyze")
+        keywords = self.searched("direct")
         return prompt("agent", "subject_encoding", attempts=self.attempts("direct"), searched_before=bool(keywords),
                       keywords="; ".join(keywords), **self.last_fields("direct"))
 
@@ -724,8 +728,10 @@ class Agent:
                  for m in self.folder.read(i["conversation"]) or [] if m.get("role") == "assistant"]
         return list(dict.fromkeys(c.keywords.strip() for c in calls if c and c.keywords.strip()))
 
-    def system(self) -> str:
-        """The system prompt, with the tools of ANALYZE and PLAN: no ASP, it comes in the task of a code step."""
+    def system(self, state: str) -> str:
+        """The system prompt of a step: ANALYZE and PLAN have their own, in plain words, without the steps on the code."""
+        if state in PLAIN:
+            return prompt("agent", "system_plain", tools=listed(PLAIN_TOOLS))
         return prompt("agent", "system", tools=listed(READ_TOOLS))
 
     # ------------------------------------------------------------ the conversation of a step
@@ -824,7 +830,7 @@ class Agent:
         """The history a step starts from: the system prompt and one message with the files, the subject, the plan and
         what the step asks."""
         text = self.told(where, state, subject) + self.decide(where, state)
-        return [{"role": "system", "content": self.system()}, {"role": "user", "content": text}]
+        return [{"role": "system", "content": self.system(state)}, {"role": "user", "content": text}]
 
     def told(self, where: str, state: str, subject: str, plan: bool = True, files: bool = True) -> str:
         """The start of a step's message: the files of the folder now, the subject, and the plan (not in ANALYZE and
@@ -834,7 +840,7 @@ class Agent:
         named = self.named(written)
         file = self.folder.path / "problem.md"
         problem = file.read_text(encoding="utf-8").strip() if written and file.is_file() else ""
-        return ((f"The files of the problem folder (your memory), as they are now:\n{self.folder.listing(FILES)}\n\n" if files else "") +
+        return ((f"The files of the problem folder (your memory), as they are now:\n{self.folder.listing(PLAIN_FILES if state in PLAIN else FILES)}\n\n" if files else "") +
                 (f"{PROBLEM}{problem}\n\n" if problem else "") +
                 (prompt("agent", "your_plan", notes=notes_of(where), written_plan=written, named_templates=bool(named),
                         interfaces=catalogue(named)) + "\n" if written else "") + f"{subject}\n")
@@ -901,10 +907,7 @@ class Agent:
         args = call.model_dump(exclude={"tool", "next_step"})
         progress.step("tool", f"{call.tool}: {args.get('code') or args.get('keywords') or json.dumps(args)}", tool=call.tool)
         with llm.timed("tool", tool=call.tool):
-            if isinstance(call, Pieces):  # PLAN: the pieces found, without how a template is applied
-                result = self.search(call.keywords) if call.keywords.strip() else "give some keywords, comma separated"
-            else:
-                result = self.tool(call.tool, args)
+            result = self.tool(call.tool, args)
         if isinstance(call, Cat) and reads is not None:
             path = call.path.strip().removeprefix("./")
             reads[path] += 1

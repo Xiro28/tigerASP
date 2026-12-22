@@ -18,11 +18,6 @@ INSTRUCTION = ("Instruct: Given keywords of a piece of a combinatorial problem, 
 DESCRIPTION = ("Search the library of tested ASP templates: give keywords of the piece you need, comma separated "
                "(e.g. \"graph, reachability, acyclic\" or \"assignment, all different\"); it returns the closest "
                "templates, with their name, description and predicates.")
-PIECES = ("Search a library of tested pieces of code, each solving a part that many problems share (a path through a "
-          "graph, one value for each element, a count within bounds): give keywords of the part of the problem, comma "
-          "separated; it returns the closest pieces, with their name, what each solves, what it reads and what it "
-          "gives. A plan may use one of them for a part of the problem, by its name.")  # the same search, as PLAN sees
-# it (no ASP in ANALYZE and PLAN)
 _vectors: dict[tuple, np.ndarray] = {}  # (url, model, names) -> the embeddings of the templates, one row each
 _lock = threading.Lock()
 

@@ -132,7 +132,9 @@ In that turn the schema allows only the answer. A tool result is cut at 6,000 ch
 
 **Reasoning.** Every turn of the agent, ANALYZE included, is sent with reasoning on at the level of `THINK` (`high` by default since 2026-12-21, before empty: the model's; the v6 benchmarks ran with `THINK=low`; on when it is not a level), and the model reasons as much as it wants, as Claude Code's adaptive thinking (`thinking: {"type": "adaptive"}`, `effort: high`), which Ollama turns into reasoning on for `/api/chat`. A turn has no limit of tokens: `MAX_TOKENS` is 0 by default, and only `LLM_TIMEOUT` (600 s) bounds it. The reasoning is kept in the saved conversation, where the page shows it, and never sent to the LLM again.
 
-The system prompt says nothing of ASP: an agent that solves problems in a folder, the steps, and the tools `cat`, `grep`, `echo`, with "A step that writes code gives you more tools, in its task." ANALYZE has only those tools; PLAN has them and `search_templates` described without ASP: "Search a library of tested pieces of code, each solving a part that many problems share (a path through a graph, one value for each element, a count within bounds): give keywords of the part of the problem, comma separated; it returns the closest pieces, with their name, what each solves, what it reads and what it gives. A plan may use one of them for a part of the problem, by its name." Its result is the catalogue alone, without how a template is applied; the section `## Plan` names the pieces it will use, and a plan that names one brings the procedure for applying a template into WRITE. ANALYZE and PLAN say: "Here you reason and write in plain words, as a person explains the problem: what the input says, what the solution chooses, what follows from it, what is forbidden. Do not write code, not even in your reasoning (say each rule in words), and do not work out the solution; the code is written in WRITE." ASP comes in the task of every step that writes code (WRITE, FIX, DEBUG, GROUND, DECOMPOSE): "The code is Answer Set Programming (ASP), for clingo. In this step you also have these tools:", `clingo` and `search_templates`, then the rules on templates and code.
+Nothing the framework writes before WRITE names ASP or code (since 2026-12-22). ANALYZE and PLAN have their own system prompt ("You study a problem, working in its folder, and explain in plain words how its solutions are made."), with only these two steps and the tools `cat`, `grep` and `echo`; their own subject ("The problem to understand is in problem.md."); and their own words for the files (instances: "examples of the input, ... what a solution of it must give (or that it has none)"). Both say: "Here you reason and write in plain words, as a person explains the problem to another". PLAN adds: "The only names you use are those of problem.md; everything else you say in words, with sentences." There is no prohibition of code, since it would name it. What remains is in the files: the `.lp` names, the facts of the instances, and the formats of the problem. The code steps start a new conversation with the full system prompt, and ASP comes in their task: "The code is Answer Set Programming (ASP), for clingo. In this step you also have these tools:", `clingo` and `search_templates`, then the rules on templates and code.
+
+Why: until then the message of ANALYZE said "This step writes the encoding", the list of files "UNSAT when it has no answer set", the system prompt listed the steps on the code, and PLAN asked for "the parts of the code in the order you will write them" while forbidding code. In the 16 problems of the two benches of 2026-12-22 that reached PLAN, the model wrote rules (`:-`) in the reasoning of ANALYZE and PLAN in 13 (412 in remote_lights, 162 in buttons_and_scissors), and the plan of ball_sort named predicates of its own (`cnt(T,B)`, `col(T,B,P)`) and fixed the horizon at 12*F.
 
 Why, and what came before. From 2026-12-18 to 2026-12-20 this was the setting `ADAPTIVE=on` (every bench of docs/v6.md ran with it); the flag and its other side were then removed. With `ADAPTIVE=off` the turns did not reason (`think: false`), every call had `num_predict` = `MAX_TOKENS` (8192), the system prompt held ASP and all the tools, and the agent reasoned only by calling a tool `think`: the conversation so far plus a question, with reasoning on and no tools, whose conclusions were the tool result. The limit of 8192 came from the runs of 2026-12-09 (v3f, ball_sort): 95% of the calls stayed under 4,000 tokens, and the few over 8,000 took hours and gave nothing (gemma4:31b repeated "I'm done. Wait, one more thing" for 48,551 tokens, twice; qwen3.8:27b reasoned 92,005 characters in circles in DEBUG). The limit was lifted because in the first bench with reasoning in every turn (v4h, 2026-12-18), on slant, 65 turns were cut at 8192 tokens after 16-26k characters of reasoning and came back empty. The `think` tool went because in v4c 85% of its results were unusable: cut at 8192 tokens (46%), or a JSON tool call instead of conclusions (39%). In v4i, with the plain-words sentence alone and a system prompt on ASP and templates, ANALYZE on hot_pots reasoned 22-23k characters writing 43-55 rules before a search of templates; hence a system prompt without ASP.
 
@@ -255,7 +257,7 @@ Until 2026-12-09 the procedures were skills: files with a one-line description, 
 |---|---|---|---|---|
 | ANALYZE | there is no plan yet | new | none | no |
 | PLAN | the model moves to it from ANALYZE (or `TOOL_CALLS` commands of ANALYZE) | the same | none: the plan's sections | no |
-| WRITE | after the plan; or from the plan, when the last encoding did not run or had no code | the shared history | write (templates when the plan names a template of the library) | no |
+| WRITE | after the plan; or from the plan, when the last encoding did not run or had no code | the shared history | write and templates | no |
 | FIX | clingo or dumbo-asp error; new rules of a portion that cannot take its place | the shared history | fix; templates for a template call; both for an error inside a template's rules | no (`ERROR_FIXES` in a row) |
 | DEBUG | wrong results | the shared history | debug | yes |
 | GROUND | an instance whose grounding or solving takes too long, and none wrong in time (§6) | the shared history | ground | yes |
@@ -265,11 +267,11 @@ Until 2026-12-09 the procedures were skills: files with a one-line description, 
 ANALYZE ends its task with this message:
 
 ```
-This is the step ANALYZE: read what you need to understand the problem, its input and its output (cat, grep), without
-working out the solution. Each message is one command: with "next_step": "ANALYZE" you stay in this step. As soon as
-you understand the input (what each fact says) and the output (what the solution must show), move on with
-"next_step": "PLAN".
-Here you reason and write in plain words, as a person explains the problem: ...
+This is the step ANALYZE: read what you need to understand the problem, its input and its output (cat, grep). Each
+message is one command: with "next_step": "ANALYZE" you stay in this step. As soon as you understand the input (what
+each line of it says) and the output (what a solution must show), move on with "next_step": "PLAN".
+Here you reason and write in plain words, as a person explains the problem to another: what the input says, what a
+solution chooses, what follows from it, what is forbidden.
 ```
 
 Why "as soon as": in the runs of 2026-12-09, in ANALYZE, gemma4:31b and qwen3.8:27b (then with a `think` tool) worked out the whole encoding in their reasoning (gemma4:31b 11,500 tokens in 7 minutes, qwen3.8:27b 17,800 tokens in 6 minutes) before any plan.
@@ -277,18 +279,24 @@ Why "as soon as": in the runs of 2026-12-09, in ANALYZE, gemma4:31b and qwen3.8:
 When the model moves to PLAN, the next message is:
 
 ```
-This is the step PLAN: write your plan, in these sections, each under its own heading:
+This is the step PLAN: explain the problem to someone who will solve it, in these sections, each under its own heading:
 ## Input
-...
-## Plan
-the parts of the code in the order you will write them, the pieces of the library you will use (by name, each with
-the part of the problem it solves and what of the problem it reads and gives), and how you will check it.
-Here you reason and write in plain words, ...
-A part that many problems share may already be solved by a tested piece of code of the library: you can search it
-with this tool, and name in the plan the pieces you will use (the code that uses them is written in WRITE):
-- search_templates: Search a library of tested pieces of code, ...
+what the input gives, the meaning of each value and its range, as you read them;
+## Output
+what a solution must show, and the meaning of each of its values;
+## Choices
+what a solution decides: for each decision, the options the input allows;
+## Derived
+what follows from the input and the choices without deciding anything more: counts, what holds at each moment, what
+can be reached;
+## Conditions
+each rule of the problem as "it is wrong when ...", with its exact scope;
+## Check
+how a person, given a solution, would check that it is right.
+Here you reason and write in plain words, as a person explains the problem to another. The only names you use are those
+of problem.md; everything else you say in words, with sentences.
 You can still read what you need. Then answer, with "tool": "answer", "plan": the sections and "next_step": "PLAN".
-The plan is saved in notes/direct.md, and every later step on this code starts from it.
+The plan is saved in notes/direct.md, for who will solve the problem.
 ```
 
 The sections are an instruction: the code does not check them. Until 2026-12-20 (without `ADAPTIVE`), the message of PLAN held, in the form `search_templates` gives, the templates the searches of the conversation found, then the 8 (`PLAN_TEMPLATES`) closest to the text of the problem. From 2026-12-11 to 2026-12-15 it held the whole library, so that the plan did not depend on the keywords of a search (on 2026-12-11, ball_sort, gpt-oss:20b, ANALYZE searched "stack, move, planning, ball sort" up to nine times); with the supplementary templates the library grew to 77, about 21,000 characters of the 22,000 of the message of PLAN (graeco_latin, v4d), while the kept encodings of v4c and v4cfreeze applied 5 library templates in all. On graeco_latin ANALYZE had already found `@dumbo/Graeco-Latin squares` with its own search, then spent 5 calls trying to read its code with `cat` and `grep`: the result of `search_templates` in a code step now says that a template is applied, not read. WRITE starts from the task and the plan (above), followed by:
@@ -622,7 +630,7 @@ Why no full decomposition: until 2026-12-18 a hard problem was split into subtas
 
 A composite is defined after its modules in the program that applies it, each once, so dumbo-asp expands it in one pass. Its predicates and its tests are those of its rules expanded. The search and the plan still find it by its name, and its line in the catalogue lists its modules. A problem that needs the pattern but not one of its conditions applies the modules it needs. A path that need not visit every node is the first two modules on the nodes it chooses, without `every node reached`. Every module has its own tests, and the 21 earlier patterns keep theirs, which now run on the composites (71 cases in all). Why: in v4l and v4m (2026-12-13/14) the model found the right template and did not apply it, because one condition of it did not fit: the path of crazy_frog need not visit every node, and a goal can be reached before the horizon. A template made of one block is taken or dropped whole.
 
-PLAN and the code steps find the templates with `search_templates`. PLAN has the same search described in plain words, as a library of tested pieces of code (§3), and a plan that names one (`@dumbo/...`, `@lib/...`) brings the procedure for applying a template into WRITE. Since 2026-12-20 the framework also puts, under the plan, the catalogue line of each template of the library the plan names (by the name it is applied with, in any case; the longest name where two start at the same place), as `search_templates` gives it:
+The code steps find the templates with `search_templates`; the procedure for applying one, always in WRITE, starts with the search. PLAN does not search (since 2026-12-22; from 2026-12-20 it had the same search described as a library of tested pieces of code): the results show predicates, and the plan is in plain words. If a plan names a template anyway, the framework puts, under the plan, the catalogue line of each template of the library the plan names (by the name it is applied with, in any case; the longest name where two start at the same place), as `search_templates` gives it:
 
 ```
 The templates of the library your plan names, as search_templates gives them:

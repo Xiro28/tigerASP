@@ -7,7 +7,7 @@ implementation step by step, with real excerpts, in [docs/pipeline.md](docs/pipe
 page: [docs/come_funziona.md](docs/come_funziona.md)).
 
 ```
-ANALYZE ─► PLAN (may name templates found with search_templates) ─► WRITE ─► run on the instances
+ANALYZE ─► PLAN (the problem in plain words) ─► WRITE ─► run on the instances
    correct: DONE
    clingo error: FIX at once (ERROR_FIXES=3 in a row), not an attempt
    wrong: attempt F<n> ─► DEBUG (wrong results on an instance that grounds in time: first)
@@ -21,8 +21,8 @@ ANALYZE ─► PLAN (may name templates found with search_templates) ─► WRIT
 - **Messages.** Each message of the agent is one JSON object under a schema the server enforces as a grammar: a tool
   call (`{"tool": "cat", "next_step": "ANALYZE", "path": ...}`) or the answer (`{"tool": "answer", "next_step": ...,
   "strategy": ..., "code": ...}`). The schema of each turn has only the steps that can follow.
-- **Steps.** ANALYZE reads the folder; PLAN writes the plan in `notes/direct.md` and finds templates with
-  `search_templates`; WRITE, FIX, DEBUG and GROUND write code and share one compact history until a new plan;
+- **Steps.** ANALYZE reads the folder; PLAN explains the problem in plain words in `notes/direct.md` (neither
+  is told of ASP or code); WRITE finds templates with `search_templates`; WRITE, FIX, DEBUG and GROUND write code and share one compact history until a new plan;
   DECOMPOSE has its own, on the portion alone. The task of a step holds its procedure.
 - **Runs.** The framework runs every encoding on the seen instances and checks the answers: the expected atoms must
   be the only answer set on the output (optimal, when the encoding optimizes), an expected UNSAT must be UNSAT, and an
