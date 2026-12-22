@@ -70,6 +70,16 @@ def test_few_generated_inputs_are_said_to_be_little_evidence():
     assert "little evidence" not in Comparison(inputs=30).text()
 
 
+
+
+def test_a_generator_that_fixes_some_facts_is_told_which(tmp_path):
+    node = guess(tmp_path)
+    fixed = "node(1..3).\n{ edge(X,Y) : node(X), node(Y), X != Y }.\n"
+    said = compare.compare(node, GOOD, GOOD, fixed).text()
+    assert "agree on all of them" in said and "Every input had `node(1). node(2). node(3).`" in said
+    assert "Every input had" not in compare.compare(node, GOOD, GOOD, GRAPHS).text()  # the empty input among them
+
+
 def test_an_example_the_program_was_made_to_fit_is_contested(tmp_path):
     """A wrong example and a program made to fit it agree: the independent encoding tells them apart, and the
     example may then be written again (it is no longer kept as one the solution passes)."""

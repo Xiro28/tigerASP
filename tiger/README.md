@@ -185,7 +185,7 @@ its results, lint issues, the templates and skills, the memory, a waiting draft,
 | `write`, `edit` | the whole draft, or an exact piece of it; the draft's results on every example come back. A draft that does better than every attempt, or passes every example, is recorded as an attempt and becomes the solution |
 | `read`, `check` | the draft with line numbers; its results again (after `add_examples`) |
 | `run` | the draft (or rules alone, `draft: false`) plus rules of the moment, on an example by name or on facts: up to 3 answer sets, restricted to `show`, saying whether there are more. With no answer set, it names the draft's constraints that reject the input. The same reading call made twice in a row, with nothing in between, is not run again |
-| `compare` | the draft against an independent encoding, on up to 30 small inputs from a generator (both ASP, kept in `_tiger/.trace/oracle/`); the inputs where they differ, smallest first. A generator that makes fewer than 5 inputs is said to be little evidence |
+| `compare` | the draft against an independent encoding, on up to 30 small inputs from a generator (both ASP, kept in `_tiger/.trace/oracle/`); the inputs where they differ, smallest first. A generator that makes fewer than 5 inputs is said to be little evidence; the facts every compared input had are named |
 | `template`, `find_templates`, `skill` | documentation, search, notes |
 | `add_examples` | examples, for a requirement none tests or to correct one of the model's; the human's are never replaced |
 | `specify` | optional, at the root: `_tiger/spec.md` (vocabulary, requirements quoting the text, readings). Once written, `done` wants a rule tagged with each requirement (`% R2: ...`) |

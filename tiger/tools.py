@@ -294,8 +294,10 @@ def _definitions(node: Node) -> list[dict]:
               - encoding: the text said as directly as you can, written apart from the draft (not a copy of it):
               brute force is fine, the inputs are small. Same inputs and outputs as this node.
               - generator: a program whose answer sets are inputs of this node: choice rules over the input
-              predicates within small bounds (2 to 4 items), constraints that keep only inputs the text allows. The
-              smallest come first: an input predicate with no facts, a single fact.
+              predicates within small bounds (the smallest sizes the text allows, and one or two more), constraints
+              that keep only inputs the text allows. The smallest come first: an input predicate with no facts, a
+              single fact. Where the draft works differently by size or value (one method for small inputs, another
+              for larger ones), let it make inputs on both sides of where it switches.
               - Both are kept (oracle/): call it again with only the one you change.
               - Each input where they differ: decide it by the text. The draft wrong: fix it, and add the input as
               an example. The encoding wrong: fix the encoding.""",

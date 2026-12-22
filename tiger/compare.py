@@ -32,6 +32,8 @@ PER_SEED = 3  # answer sets of the generator taken for each seed
 CAP = 20  # answer sets of each program compared on an input
 TIMEOUT = 5.0  # seconds for each clingo call
 SHOWN = 3  # disagreements reported
+COMMON = 6  # facts every compared input had, said at most (in crazy_frog, every generated input had size(4): a draft
+# that switched to another method above 4 was never compared there)
 FEW = 5  # inputs generated, fewer than this: the comparison says that it is little evidence
 
 
@@ -54,6 +56,7 @@ class Comparison:
     problems: list[str] = field(default_factory=list)  # what kept the comparison from being made
     contested: dict[str, str] = field(default_factory=dict)  # the model's examples the program passes and the
     # encoding fails: example -> why the encoding fails it
+    common: list[str] = field(default_factory=list)  # the facts every compared input had
 
     @property
     def agree(self) -> bool:
@@ -79,11 +82,21 @@ class Comparison:
                 f" That is little evidence: the generator makes fewer than {FEW} inputs. Let it choose among small "
                 f"sizes and facts (`1 {{ size(2..4) }} 1.`, `{{ edge(X,Y) : node(X), node(Y) }}.`) and compare "
                 f"again: the generator makes the inputs, no example is needed for this."
-                if self.inputs < FEW else "")
+                if self.inputs < FEW else self._narrow())
         shown = self.differences[:SHOWN]
         return (f"{head}: they differ on {len(self.differences)}" + (f" (the first {len(shown)})" if
                                                                         len(self.differences) > len(shown) else "")
                 + ":\n" + "\n".join(d.text() for d in shown))
+
+
+    def _narrow(self) -> str:
+        """The facts every compared input had: the program was compared on no input without them."""
+        if not self.common:
+            return ""
+        said = checks.facts_text(self.common[:COMMON]) + (f" (and {len(self.common) - COMMON} more)"
+                                                          if len(self.common) > COMMON else "")
+        return (f" Every input had `{said}`: the program was compared on no other. Where it works differently on "
+                f"other inputs (a larger size, another value), let the generator make them too and compare again.")
 
 
 def saved(node: Node) -> tuple[str, str] | None:
@@ -183,6 +196,7 @@ def compare(node: Node, code: str, encoding: str, generator: str) -> Comparison:
     if result.problems:
         return result
     inputs, result.problems = generate(node, generator)
+    compared = []
     for facts in inputs:
         try:
             mine, theirs = _answers(node, program, facts), _answers(node, oracle, facts)
@@ -193,8 +207,11 @@ def compare(node: Node, code: str, encoding: str, generator: str) -> Comparison:
             result.skipped += 1
             continue
         result.inputs += 1
+        compared.append(set(facts))
         if _differ(mine, theirs):
             result.differences.append(Difference(facts, _said(node, mine), _said(node, theirs)))
+    if len(compared) >= FEW:
+        result.common = sorted(set.intersection(*compared))
     # the smallest inputs first: the easiest to decide by the text
     result.differences.sort(key=lambda d: (len(d.facts), d.facts))
     result.contested = contested(node, code, encoding)
