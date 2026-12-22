@@ -1,0 +1,155 @@
+"""Kilo on tiger's screen (tiger/kilo.py): a fake kilo writes Kilo's events, and a display records what it is shown."""
+
+import json
+import sys
+
+import yaml
+
+from tiger import bench, kilo
+from tiger.display import Display
+from tiger.node import CONVERSATIONS, Node, init
+
+# A fake `kilo run`: its events on stdout, as Kilo writes them. The first run writes a wrong solution.lp; asked again
+# in its session it writes the right one. With SLOW, the first run waits (to be stopped by what the user writes).
+FAKE = '''#!PYTHON
+import json, os, sys, time
+from pathlib import Path
+args = sys.argv[1:]
+here = Path(args[args.index("--dir") + 1])
+config = Path(os.environ["XDG_CONFIG_HOME"]) / "kilo" / "kilo.jsonc"
+with open(os.environ["CALLS"], "a") as calls:
+    calls.write(json.dumps({"args": args, "config": json.loads(config.read_text())}) + "\\n")
+def say(kind, **part):
+    print(json.dumps({"type": kind, "sessionID": "ses_1", "part": part}), flush=True)
+again = "--session" in args
+say("step_start")
+say("text", text="I write the program." if not again else "I fix it.")
+if os.environ.get("SLOW") and not again:
+    time.sleep(30)
+program = "a(X) :- p(X)." if again else "a(1)."
+(here / "solution.lp").write_text(program + "\\n")
+say("tool_use", tool="tiger_write_solution",
+    state={"status": "completed", "input": {"program": program}, "output": "tiger ran solution.lp"})
+say("step_finish", reason="stop", tokens={"output": 5})
+'''
+
+
+class Recorder(Display):
+    def __init__(self, heard=()):
+        self.events, self.waiting = [], list(heard)
+
+    def session(self, node, level, conversation, went_on=""):
+        self.events.append(("session", conversation))
+
+    def turn(self, number, turns, context=0):
+        self.events.append(("turn", number, turns))
+
+    def answer(self, message):
+        self.events.append(("answer", message.get("content")))
+
+    def call(self, name, arguments):
+        self.events.append(("call", name))
+
+    def result(self, name, text):
+        self.events.append(("result", name, text))
+
+    def note(self, text):
+        self.events.append(("note", text))
+
+    def end(self, report):
+        self.events.append(("end", report.ended))
+
+    def heard(self):
+        said, self.waiting = self.waiting, []
+        return said
+
+
+def problem(tmp_path) -> Node:
+    n = init(tmp_path / "n", "N", ["p/1"], ["a/1"])
+    (n.path / "examples" / "e.in.lp").write_text("p(1). p(2).\n")
+    (n.path / "examples" / "e.expect.yaml").write_text(yaml.safe_dump({"all": ["a(1). a(2)."]}))
+    return n
+
+
+def fake(tmp_path, monkeypatch, slow=False):
+    script = tmp_path / "kilo"
+    script.write_text(FAKE.replace("PYTHON", sys.executable))
+    script.chmod(0o755)
+    monkeypatch.setenv(bench.KILO_ENV, str(script))
+    monkeypatch.setenv("CALLS", str(tmp_path / "calls"))
+    if slow:
+        monkeypatch.setenv("SLOW", "1")
+    return lambda: [json.loads(line) for line in (tmp_path / "calls").read_text().splitlines()]
+
+
+def settings():
+    from types import SimpleNamespace
+    return SimpleNamespace(url="http://server:11434", model="m", num_ctx=8192, key="")
+
+
+def test_kilo_is_shown_as_a_session_and_asked_again_until_the_examples_pass(tmp_path, monkeypatch):
+    n = problem(tmp_path)
+    calls = fake(tmp_path, monkeypatch)
+    display = Recorder()
+    report = kilo.solve(n, settings(), display)
+    assert report.ended == "done" and report.turns == 2 and report.tools == {"write_solution": 2}
+    events = display.events
+    assert events[0][0] == "session" and events[0][1].startswith(f"{CONVERSATIONS}/kilo-")
+    assert ("turn", 1, 0) in events and ("answer", "I write the program.") in events
+    assert ("call", "write_solution") in events  # tiger's tool, as tiger names it
+    assert any(e[0] == "note" and e[1].startswith("asked again: 1 of 1 examples fail") for e in events)
+    assert events[-1] == ("end", "done") and n.solution == "a(X) :- p(X).\n"
+    made = calls()
+    assert len(made) == 2 and "--session" not in made[0]["args"] and made[1]["args"][-3:-1] == ["--session", "ses_1"]
+    config = made[0]["config"]
+    assert config["mcp"]["tiger"]["command"] == ["tiger", "mcp", str(n.path)]  # tiger's tools on this folder
+    assert len(config["instructions"]) == 1  # tiger's guide, from a file out of the folder
+    assert not (n.path / "AGENTS.md").exists()
+    [log] = (n.path / CONVERSATIONS).glob("kilo-*.jsonl")
+    assert sum(1 for line in log.read_text().splitlines() if '"tool_use"' in line) == 2
+
+
+def test_what_the_user_writes_stops_the_step_and_goes_on_in_the_session(tmp_path, monkeypatch):
+    n = problem(tmp_path)
+    calls = fake(tmp_path, monkeypatch, slow=True)
+    display = Recorder(heard=["use p/1 for every a"])
+    report = kilo.solve(n, settings(), display)
+    assert report.ended == "done"
+    made = calls()
+    assert len(made) == 2 and made[1]["args"][-1] == "use p/1 for every a"
+    assert ("note", "what you wrote goes to Kilo") in display.events
+
+
+def test_tool_names_and_errors():
+    from tiger.session import Report
+    display, report = Recorder(), Report(None)
+    kilo.show({"type": "tool_use", "part": {"tool": "read", "state": {"input": {"filePath": "x"}, "error": "no"}}},
+              display, report)
+    kilo.show({"type": "error", "error": {"name": "APIError", "message": "server down"}}, display, report)
+    assert display.events == [("call", "read"), ("result", "read", "no"), ("note", "Kilo: server down")]
+
+
+def test_kilo_on_the_screen(tmp_path, monkeypatch):
+    """The same run on tiger's screen: its calls are blocks, its end the screen's end."""
+    import asyncio
+    from tiger.tui import TigerApp
+    n = problem(tmp_path)
+    fake(tmp_path, monkeypatch)
+
+    async def drive():
+        app = TigerApp(lambda display: kilo.solve(n, settings(), display), about="solve · kilo")
+        async with app.run_test() as pilot:
+            for _ in range(200):
+                await pilot.pause(0.05)
+                if app.finished:
+                    break
+            await pilot.pause(0.1)
+            out = io.StringIO()
+            app.record(Console(file=out, width=100))
+            return app, out.getvalue()
+
+    import io
+    from rich.console import Console
+    app, record = asyncio.run(drive())
+    assert app.finished and app.outcome.ended == "done"
+    assert "write_solution" in record and "I fix it." in record and "asked again" in record

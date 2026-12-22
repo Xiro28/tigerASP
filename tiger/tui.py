@@ -2338,7 +2338,7 @@ class TextualDisplay(Display):
         with self.lock:
             self.running, self.checked, self.profiling = {}, [], ""
         self.thinking, self.text, self.tokens, self.kind = [], [], 0, ""
-        self.status, self.since = f"turn {number} of {turns}", time.monotonic()
+        self.status, self.since = f"turn {number}" + (f" of {turns}" if turns else ""), time.monotonic()
         node = self.stack[-1][2] if self.stack else None
         self.record = TurnTokens(getattr(node, "template_name", "") or "", number, context)
         depth, above = 0, self.parent
@@ -2352,7 +2352,7 @@ class TextualDisplay(Display):
                 self.speeds = (self.speeds + [read / self.first_token])[-READ_SPEEDS:]
         self.previous_context = context or None
         self.new_tokens, self.sent_chars = int(self.sent_chars / CHARS_PER_TOKEN), 0
-        self.waiting, self.context, self.turn_line = True, context, f"turn {number}/{turns}"
+        self.waiting, self.context, self.turn_line = True, context, f"turn {number}" + (f"/{turns}" if turns else "")
         if self.streaming is None:  # the block of the answer: the wait first, then what the model thinks
             self.streaming = Item(Text(f"{SPINNERS['waiting'][0]} {self.status}", style="cyan"), opened=False,
                                   classes="thought streaming")

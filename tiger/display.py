@@ -37,7 +37,7 @@ class Display:
     """Shows nothing: a session with no display (tests, a library use of tiger)."""
 
     def session(self, node, level: int, conversation: str, went_on: str = "") -> None: ...
-    def turn(self, number: int, turns: int, context: int = 0) -> None: ...
+    def turn(self, number: int, turns: int, context: int = 0) -> None: ...  # turns: the limit, 0 for none
     def stream(self, kind: str, delta: str, tokens: int, seconds: float) -> None: ...
     def answer(self, message: dict) -> None: ...
     def call(self, name: str, arguments: dict) -> None: ...
@@ -264,7 +264,7 @@ class Rich(Display):
         self.thinking, self.text, self.tokens, self.kind = [], [], 0, ""
         self.reading, self.sent, self.context = self.sent or ["the reminder of tiger"], [], context
         node = self.levels[-1][0] if self.levels else None
-        self._status(f"{self.name(node) if node else ''}: turn {number} of {turns}, waiting for the model")
+        self._status(f"{self.name(node) if node else ''}: turn {number}{f' of {turns}' if turns else ''}, waiting for the model")
         self._refresh()
 
     def stream(self, kind, delta, tokens, seconds):

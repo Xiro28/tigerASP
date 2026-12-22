@@ -332,6 +332,14 @@ tiger's tools), a shell for clingo and commands that only read, and `AGENTS.md` 
 A run that stops with time left (an answer cut at `TIGER_CLAUDE_MAX_OUTPUT`, examples failing) is asked to go on in
 the same session, 5 times at most. `TIGER_KILO` names the kilo command (default: `kilo` on the PATH).
 
+`tiger solve PATH --agent kilo` (`tiger/kilo.py`) has Kilo work on the node instead of tiger's own loop, shown as
+a tiger session on the screen (or as lines with `--plain`): a turn per step, its text, each tool call with its result.
+Kilo is configured as `tiger bench --agent kilo` configures it, in the node's folder; tiger's guide reaches it as an
+instruction file of its configuration, so no `AGENTS.md` is written there. What you write in the box stops the step
+and goes to Kilo in the same session; Ctrl-C stops it; a run that stops with examples failing is asked again, 5 times
+at most. Its events are kept as `_tiger/.trace/conversations/kilo-TIME.jsonl`, next to the MCP server's record. No
+`--resume`, `--decompose` or `--turns` with it.
+
 ## Settings
 
 Environment or `.env`; `TIGER_*` first, then the names the rest of the repository uses.

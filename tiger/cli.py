@@ -640,13 +640,26 @@ def solve(path: PathArg = Path("."), hint: HintOpt = "", model: ModelOpt = None,
                                                                "--decompose always)")] = False,
           compact: Annotated[bool, typer.Option("--compact", help="with --resume: the model summarizes the "
                                                                    "conversation first (as Claude Code's /compact), "
-                                                                   "and the session goes on from the summary")] = False):
+                                                                   "and the session goes on from the summary")] = False,
+          agent_name: Annotated[str, typer.Option("--agent", help="who works: tiger, or kilo (Kilo with tiger's "
+                                                                  "tools through MCP, shown on tiger's screen)")]
+          = "tiger"):
     """The agent works on the node in a session, with tools (write, edit, run, template, skill, add_examples,
     decompose, ask, done), as Claude Code does: subproblems not solved come first, each in a session of its own. The
     model decides whether to split a node (--decompose auto), or the root is split first (always). --decompose always
     on a node with a program or subproblems: a session that splits it (solved or not), then writes its program
     applying the parts; --split: its current program split as it is. A hint answers the question a node waits on.
-    A session stopped keeps its draft (the next one starts from it), and --resume goes on with its conversation."""
+    A session stopped keeps its draft (the next one starts from it), and --resume goes on with its conversation.
+    --agent kilo: Kilo works on the node instead (tiger/kilo.py), with tiger's tools through MCP."""
+    if agent_name not in ("tiger", "kilo"):
+        console.print(f"[red]--agent: tiger or kilo (got {agent_name})[/red]")
+        raise typer.Exit(2)
+    if agent_name == "kilo":
+        if resume or compact or split or decompose or turns:
+            console.print("[red]--agent kilo: no --resume, --compact, --split, --decompose or --turns[/red]")
+            raise typer.Exit(2)
+        kilo_agent(path, hint, model, verbose, plain)
+        return
     if compact and not resume:
         console.print("[red]--compact goes with --resume[/red]")
         raise typer.Exit(2)
@@ -662,6 +675,24 @@ def solve(path: PathArg = Path("."), hint: HintOpt = "", model: ModelOpt = None,
         agent(path, hint, model, turns, False, verbose, "auto", "decompose", note, auto=auto, plain=plain)
         return
     agent(path, hint, model, turns, resume, verbose, decompose, "solve", auto=auto, plain=plain)
+
+
+def kilo_agent(path: Path, hint: str, model: str | None, verbose: bool, plain: bool) -> None:
+    """tiger solve --agent kilo: Kilo on the node, shown as a session (tiger/kilo.py); its report and the status."""
+    from tiger import bench, kilo
+    from tiger.llm import Settings
+    node = node_at(path)
+    settings = Settings.from_env(model)
+    try:
+        bench.kilo_command()
+    except bench.LeftOut as e:
+        console.print(f"[red]{e}[/red]")
+        raise typer.Exit(2)
+    report = shown(lambda display: kilo.solve(node, settings, display, message=hint), verbose, plain,
+                   about=screen_about("solve · kilo", settings.model), messages=True)
+    print_report(report)
+    console.print()
+    status(path, run=True)
 
 
 def compact_last(path: Path, model: str | None) -> None:

@@ -697,6 +697,17 @@ def kilo_config(settings, work: Path, output: int, bare: bool = False) -> dict:
             "tools": {t: False for t in KILO_TOOLS_OFF}, "autoupdate": False, "share": "disabled"}
 
 
+def kilo_environment(settings, home: Path, work: Path, judging: Path) -> dict:
+    """Kilo's environment: its configuration, data and state in home (none of the user's), the key of the LLM server,
+    the judge found in judging, its project in work, and this Python's tiger first on the PATH."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("KILO", "OPENCODE"))}
+    return env | {"XDG_CONFIG_HOME": str(home / "config"), "XDG_DATA_HOME": str(home / "data"),
+                  "XDG_CACHE_HOME": str(home / "cache"), "XDG_STATE_HOME": str(home / "state"),
+                  "TIGER_KILO_KEY": settings.key or "ollama", checks.JUDGE_ROOT_ENV: str(judging),
+                  "PWD": str(work),  # Kilo takes its project from PWD, not from the process's working directory
+                  "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ.get('PATH', '')}"}
+
+
 def kilo(root: Node, settings, minutes: float, say: Callable[[str], None] = lambda text: None,
          bare: bool = False) -> Run:
     """Kilo (an OpenCode fork) headless on a copy of root's tree, as claude_code runs Claude Code: without the
@@ -718,12 +729,7 @@ def kilo(root: Node, settings, minutes: float, say: Callable[[str], None] = lamb
         (home / "config" / "kilo").mkdir(parents=True)
         (home / "config" / "kilo" / "kilo.jsonc").write_text(json.dumps(kilo_config(settings, work, output, bare),
                                                                         indent=2))
-        env = {k: v for k, v in os.environ.items() if not k.startswith(("KILO", "OPENCODE"))}
-        env |= {"XDG_CONFIG_HOME": str(home / "config"), "XDG_DATA_HOME": str(home / "data"),
-                "XDG_CACHE_HOME": str(home / "cache"), "XDG_STATE_HOME": str(home / "state"),
-                "TIGER_KILO_KEY": settings.key or "ollama", checks.JUDGE_ROOT_ENV: str(judging),
-                "PWD": str(work),  # Kilo takes its project from PWD, not from the process's working directory
-                "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ.get('PATH', '')}"}
+        env = kilo_environment(settings, home, work, judging)
         log = root.path / "kilo.jsonl"
         say(f"Kilo ({command}) with {settings.model} on {settings.url}, in {work}; its events: {log}")
         start = time.monotonic()
