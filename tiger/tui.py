@@ -37,7 +37,7 @@ from textual.selection import Selection
 from textual.css.query import NoMatches
 from textual.screen import ModalScreen
 from textual.message import Message
-from textual.widgets import Static, TextArea
+from textual.widgets import Static, TextArea, Tree
 
 from tiger import highlight
 from tiger.display import (resumed_title, AGENT_TOOLS, Display, Rich, _split_reminders, call_line,
@@ -87,6 +87,7 @@ HELP = (  # the help panel: (keys or click, what it does), in groups separated b
     ("m", "the time: where it went (or click the clock)"),
     ("l", "the calls: each tool's (or click them)"),
     ("p", "the plan: its parts, the step written now, the to-do list (or click the step)"),
+    ("f", "the tree: the subproblems and their files (problem.md, spec, solution, examples, attempts, ...)"),
     None,
     ("the box below", "write to the model: enter sends; alt+enter, a new line"),
     ("esc  /  enter", "out of the box (then the keys here work)  /  back into it (or click it)"),
@@ -859,6 +860,139 @@ class PlanPanel(ModalScreen):
         return found
 
 
+def _artifacts(node) -> list[tuple[str, Path]]:
+    """The files and folders of a node worth reading, in the order of its work, with what each is: only those that
+    exist. A folder is listed whole under it (TreePanel)."""
+    from tiger import node as layout
+    from tiger.tools import DRAFT, TODO
+    found = [("problem.md", layout.PROBLEM), ("spec.md, the model's specification", layout.SPEC),
+             ("solution.lp, the best attempt", layout.SOLUTION), ("the draft", DRAFT), ("the to-do list", TODO),
+             ("examples", "examples"), ("holdout", "holdout"),
+             ("question.md, to a human", layout.QUESTION), ("answer.md, the human's answers", layout.ANSWERS),
+             ("memory.md, notes of every session", layout.MEMORY), ("brief.md, from the parent's session", layout.BRIEF),
+             ("report.md, to whoever applies it", layout.REPORT), ("attempts.md, the log", layout.ATTEMPTS),
+             ("attempts", layout.ATTEMPT_FOLDER), ("state.json", layout.STATE),
+             ("oracle, compare's encoding and generator", layout.ORACLE),
+             ("accepted, answers a judge accepted", layout.ACCEPTED)]
+    return [(label, node.path / where) for label, where in found if (node.path / where).exists()]
+
+
+class TreePanel(ModalScreen):
+    """The tree of the root: each node (the root, its subproblems and theirs) with its files (problem.md, the spec,
+    the solution and the draft, the examples, the attempts, ...); the file under the cursor shown beside it, markdown
+    rendered and programs numbered. r reads the tree again; esc, f, q or a click outside closes it."""
+
+    BINDINGS = [Binding("escape", "app.pop_screen", "close"), Binding("f", "app.pop_screen", "close"),
+                Binding("q", "app.pop_screen", "close"), Binding("r", "reload", "read the tree again")]
+    DEFAULT_CSS = """
+    TreePanel { align: center middle; }
+    TreePanel > #frame { width: 95%; height: 92%; background: $panel; border: round $primary;
+                         border-title-color: $text-muted; border-subtitle-color: $text-muted; }
+    TreePanel #nodes { width: 45; min-width: 30; height: 1fr; background: $panel; }
+    TreePanel #right { width: 1fr; height: 1fr; }
+    TreePanel #where { height: 1; padding: 0 1; }
+    TreePanel #view { height: 1fr; background: $surface; padding: 0 1; }
+    """
+    LARGEST = 200_000  # characters of a file shown: the start of a longer one
+
+    def __init__(self, root):
+        super().__init__()
+        self.root = root
+        self.shown: Path | None = None
+        self.body = None  # what the file pane shows
+
+    def compose(self) -> ComposeResult:
+        with Horizontal(id="frame") as frame:
+            frame.border_title = "The tree: its nodes and their files"
+            frame.border_subtitle = _keys("↑↓ a file", "enter open/fold", "r read again", "esc", "f", close=True)
+            yield Tree("tree", id="nodes")
+            with Vertical(id="right"):
+                yield Static(id="where")
+                with VerticalScroll(id="view"):
+                    yield Static(id="file")
+
+    def on_mount(self) -> None:
+        self.fill()
+        self.query_one("#nodes", Tree).focus()
+
+    def on_click(self, event) -> None:
+        if event.widget is self:  # outside the frame
+            self.app.pop_screen()
+
+    def action_reload(self) -> None:
+        self.fill()
+
+    def fill(self) -> None:
+        tree = self.query_one("#nodes", Tree)
+        tree.clear()
+        if self.root is None:
+            tree.root.set_label(Text("no tree yet", style="dim"))
+            return
+        tree.show_root = True
+        self._node(tree.root, self.root)
+        tree.root.expand()
+
+    def _node(self, branch, node) -> None:
+        """A node's line, its files under it, then its subproblems (expanded: a tree is small)."""
+        try:
+            solved = (node.path / "solution.lp").exists()
+            name = node.template_name.rsplit("/", 1)[-1] if node.parent is not None else node.path.name
+            branch.set_label(Text.assemble(("✓ " if solved else "· ", "green" if solved else "dim"), (name, "bold"),
+                                           (f"  {_short(node.title, 50)}" if node.title not in ("", name) else "",
+                                            "dim")))
+            branch.data = node.path / "problem.md"
+            for label, path in _artifacts(node):
+                if path.is_dir():
+                    folder = branch.add(Text(label + "/", style="cyan"), data=None)
+                    self._folder(folder, path)
+                else:
+                    branch.add_leaf(label, data=path)
+            for child in node.children:
+                sub = branch.add("", data=None, expand=True)
+                self._node(sub, child)
+        except Exception as e:  # noqa: BLE001 - the panel never stops the work
+            branch.add_leaf(Text(f"cannot read: {e}", style="red"))
+
+    def _folder(self, branch, path: Path) -> None:
+        natural = lambda p: [int(t) if t.isdigit() else t for t in re.split(r"(\d+)", p.name)]  # c2 before c10
+        for entry in sorted(path.iterdir(), key=natural):
+            if entry.name.startswith(".") or entry.name == "__pycache__":
+                continue
+            if entry.is_dir():
+                self._folder(branch.add(Text(entry.name + "/", style="cyan"), data=None), entry)
+            else:
+                branch.add_leaf(entry.name, data=entry)
+
+    def on_tree_node_highlighted(self, event: Tree.NodeHighlighted) -> None:
+        self.show(event.node.data)
+
+    def on_tree_node_selected(self, event: Tree.NodeSelected) -> None:
+        self.show(event.node.data)
+
+    def show(self, path: Path | None) -> None:
+        if not isinstance(path, Path) or not path.is_file() or path == self.shown:
+            return
+        self.shown = path
+        try:
+            text = path.read_text(errors="replace")
+        except Exception as e:  # noqa: BLE001 - the panel never stops the work
+            text = f"cannot read: {e}"
+        cut = len(text) > self.LARGEST
+        text = text[:self.LARGEST]
+        where = path.relative_to(self.root.path.parent) if self.root is not None else path
+        self.query_one("#where", Static).update(Text.assemble(
+            (str(where), "bold"), (f" · {_n(text.count(chr(10)) + 1, 'line')}" + (" · its start" if cut else ""), "dim")))
+        if path.suffix == ".md":
+            body = _md(text)
+        elif path.suffix == ".lp":
+            body = _numbered(text)
+        else:
+            body = Text(text)
+        self.body = body
+        self.query_one("#file", Static).update(body)
+        self.query_one("#view", VerticalScroll).scroll_home(animate=False)
+
+
 class HelpPanel(ModalScreen):
     """The keys and clicks of the screen, one per line. esc, ?, q or a click closes it."""
 
@@ -1269,6 +1403,7 @@ class TigerApp(App):
                 Binding("ctrl+d", "leave_chat", "leave the chat"), Binding("escape", "undo_stop", "go on"), Binding("t", "tokens", "the tokens"),
                 Binding("x", "examples", "the examples"), Binding("m", "time", "the time"),
                 Binding("l", "calls", "the calls"), Binding("p", "plan", "the plan"),
+                Binding("f", "tree", "the tree and its files"),
                 Binding("enter", "write", "write to the model")]
 
     def __init__(self, work, verbose: bool = False, about: str = "", commands=None, messages: bool = False):
@@ -1729,6 +1864,10 @@ class TigerApp(App):
     def action_tokens(self) -> None:
         if not isinstance(self.screen, ModalScreen):
             self.push_screen(TokensPanel(self.token_turns))
+
+    def action_tree(self) -> None:
+        if not isinstance(self.screen, ModalScreen):
+            self.push_screen(TreePanel(self.root))
 
     def action_help(self) -> None:
         if not isinstance(self.screen, ModalScreen):

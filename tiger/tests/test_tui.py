@@ -1247,3 +1247,57 @@ def test_the_reasoning_line_keeps_its_verb_for_the_turn_and_says_still_past_a_mi
     display.kind = "text"
     assert "writing…" in display.streaming_title().plain  # what is written stays literal
 
+
+
+def test_f_opens_the_tree_with_the_subproblems_and_their_files(tmp_path):
+    from tiger.node import init
+    from tiger.tui import TreePanel
+    root = init(tmp_path / "root", "Root", ["a/1"], ["b/1"], "# Root\n\nThe whole problem.\n")
+    sub = init(root.path / "sub" / "part", "Part", ["a/1"], ["c/1"], "# Part\n\nA part of it.\n")
+    root.write_solution("b(X) :- a(X).\n")
+    (sub.path / "_tiger").mkdir(exist_ok=True)
+    (sub.path / "_tiger" / "spec.md").write_text("# Spec\n\n- **R1**: every c.\n")
+    (sub.path / "examples" / "one.in.lp").write_text("a(1).\n")
+    gate = __import__("threading").Event()
+
+    def work(display):
+        display.session(root, 0, "c.yaml")
+        gate.wait(5)
+        display.end(SimpleNamespace(ended="done", turns=1, reason=""))
+
+    def labels(branch, depth=0):
+        found = [("  " * depth) + str(branch.label)]
+        for child in branch.children:
+            found += labels(child, depth + 1)
+        return found
+
+    async def look():
+        app = TigerApp(work)
+        async with app.run_test(size=(160, 40)) as pilot:
+            await pilot.pause(0.5)
+            await pilot.press("f")
+            await pilot.pause(0.3)
+            panel = app.screen
+            opened = isinstance(panel, TreePanel)
+            tree = panel.query_one("#nodes").root if opened else None
+            listed = labels(tree) if opened else []
+            panel.show(sub.path / "_tiger" / "spec.md") if opened else None
+            await pilot.pause(0.2)
+            where = str(panel.query_one("#where").render()) if opened else ""
+            shown = panel.body if opened else None
+            await pilot.press("escape")
+            await pilot.pause(0.2)
+            closed = not isinstance(app.screen, TreePanel)
+            gate.set()
+        return opened, listed, where, shown, closed
+
+    opened, listed, where, shown, closed = asyncio.run(look())
+    assert opened and closed
+    text = "\n".join(listed)
+    assert "✓ root  Root" in text and "· part  Part" in text  # the root has a solution, the part none yet
+    assert "problem.md" in text and "solution.lp, the best attempt" in text and "spec.md, the model's specification" in text
+    assert "examples/" in text and "one.in.lp" in text
+    assert where.startswith("root/sub/part/_tiger/spec.md")
+    console = Console(width=100, record=True, file=io.StringIO())
+    console.print(shown)
+    assert "R1: every c." in console.export_text()  # markdown rendered: no ** left
