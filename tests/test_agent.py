@@ -788,9 +788,13 @@ def test_the_history_of_the_code_steps_keeps_their_runs_of_clingo(folder):
     runs = next(h for h in history if "Your runs of clingo in this step" in h)
     assert "1. on i1: SAT" in runs and "1 rules of its own" in runs  # WRITE: no encoding before it
     assert loop.program_text(RIGHT, WRONG, "encodings/encoding_1.lp") == (
-        "encodings/encoding_1.lp as it is, and 1 rules of its own: reach(Y) :- reach(X); edge(X,Y).")
-    assert loop.program_text("reach(a).", RIGHT, "e.lp") == "none of the rules of e.lp, and 1 rules of its own: reach(a)."
-    assert loop.program_text(RIGHT, RIGHT + "\n:- reach(c).", "e.lp") == "e.lp without lines 3"
+        "encodings/encoding_1.lp as it is; and 1 rules of its own: reach(Y) :- reach(X); edge(X,Y).")
+    assert loop.program_text("reach(a).", RIGHT, "e.lp") == "none of the rules of e.lp; and 1 rules of its own: reach(a)."
+    assert loop.program_text(RIGHT + "\n:- reach(c).", RIGHT + "\n:- reach(c).\n:- reach(d), edge(d,_).", "e.lp") == (
+        "e.lp without: the constraints on {edge, reach}")  # by what they are, not by their lines
+    assert loop.program_text(WRONG, RIGHT, "e.lp") == "e.lp without: the rules of reach (1 of 2)"
+    assert loop.program_text(":- reach(c).", RIGHT + "\n:- reach(c).\n:- reach(d).", "e.lp") == (
+        "from e.lp only: the constraints on {reach (1 of 2)}")
     assert loop.outcome_text("status: ERROR seconds: {}, ground rules: 0 error: line 2: error: syntax error") == "ERROR: line 2: error: syntax error"
 
 

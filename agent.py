@@ -242,13 +242,23 @@ def read_in(messages: list[dict]) -> Counter:
     return reads
 
 
-def statements_of(code: str) -> list[tuple[int, str]] | None:
-    """The statements of ASP code, each as (first line, text on one line); None when it does not parse."""
+def statements_of(code: str) -> list[tuple[str, str]] | None:
+    """The statements of ASP code, each as (text on one line, what it is: "rules of p", "constraints on p, q", the
+    template call or the directive itself); None when it does not parse."""
     found = []
 
     def add(statement) -> None:
-        if statement.ast_type != ast.ASTType.Program:
-            found.append((statement.location.begin.line, " ".join(str(statement).split())))
+        if statement.ast_type == ast.ASTType.Program:
+            return
+        text = " ".join(str(statement).split())
+        heads = runner.head_predicates(statement.head) if statement.ast_type == ast.ASTType.Rule else set()
+        if "__apply_template__" in heads or statement.ast_type != ast.ASTType.Rule:
+            part = text[:RULE_SHOWN]
+        elif heads:
+            part = "rules of " + ", ".join(sorted(heads))
+        else:
+            part = "constraints on " + (", ".join(sorted(runner.predicates(statement.body))) or "nothing")
+        found.append((text, part))
     try:
         ast.parse_string(code, add, logger=lambda code, message: None)  # its error is said in the outcome
     except RuntimeError:
@@ -256,33 +266,34 @@ def statements_of(code: str) -> list[tuple[int, str]] | None:
     return found
 
 
-def line_ranges(lines: list[int]) -> str:
-    """Lines as ranges: 1-3, 7."""
-    out, lines = [], sorted(set(lines))
-    for n in lines:
-        if out and n == out[-1][1] + 1:
-            out[-1][1] = n
-        else:
-            out.append([n, n])
-    return ", ".join(f"{a}-{b}" if b > a else str(a) for a, b in out)
+def parts_text(parts: list[str], of: Counter) -> str:
+    """Parts of an encoding by what they are, grouped: the rules of its predicates, the constraints on some, the other
+    statements; with how many of them when not all (of: all of them in the encoding)."""
+    def one(p: str, n: int, prefix: str = "") -> str:
+        return p.removeprefix(prefix) + (f" ({n} of {of[p]})" if n < of[p] else "")
+    counted = Counter(parts)
+    rules = [one(p, n, "rules of ") for p, n in counted.items() if p.startswith("rules of ")]
+    checks = ["{" + one(p, n, "constraints on ") + "}" for p, n in counted.items() if p.startswith("constraints on ")]
+    rest = [one(p, n) for p, n in counted.items() if not p.startswith(("rules of ", "constraints on "))]
+    return "; ".join(([f"the rules of {', '.join(rules)}"] if rules else []) + ([f"the constraints on {', '.join(checks)}"] if checks else []) + rest)
 
 
 def program_text(code: str, base: str, base_path: str) -> str:
-    """What a program run with clingo holds, against the encoding the step started from (base, at base_path): its
-    lines it keeps or leaves out, and the rules of its own."""
+    """What a program run with clingo holds, against the encoding the step started from (base, at base_path): the parts
+    of it that it leaves out or keeps (the rules of a predicate, the constraints on some), and the rules of its own."""
     mine, theirs = statements_of(code), statements_of(base) if base else []
     if mine is None:
         return f"{len(code.splitlines())} lines that do not parse"
     if not theirs:
         return f"{len(mine)} rules of its own"
-    texts, old = {t for _, t in mine}, {t for _, t in theirs}
-    kept, left = [n for n, t in theirs if t in texts], [n for n, t in theirs if t not in texts]
-    new = [t for _, t in mine if t not in old]
-    said = (f"{base_path} as it is" if not left else f"{base_path} without lines {line_ranges(left)}" if len(left) <= len(kept)
-            else f"lines {line_ranges(kept)} of {base_path}" if kept else f"none of the rules of {base_path}")
+    texts, old, every = {t for t, _ in mine}, {t for t, _ in theirs}, Counter(p for _, p in theirs)
+    kept, left = [p for t, p in theirs if t in texts], [p for t, p in theirs if t not in texts]
+    new = [t for t, _ in mine if t not in old]
+    said = (f"{base_path} as it is" if not left else f"{base_path} without: {parts_text(left, every)}" if len(left) <= len(kept)
+            else f"from {base_path} only: {parts_text(kept, every)}" if kept else f"none of the rules of {base_path}")
     if new:
         shown = "; ".join(t[:RULE_SHOWN] for t in new[:RULES_SHOWN]) + (f"; and {len(new) - RULES_SHOWN} more" if len(new) > RULES_SHOWN else "")
-        said += f", and {len(new)} rules of its own: {shown}"
+        said += f"; and {len(new)} rules of its own: {shown}"
     return said
 
 
