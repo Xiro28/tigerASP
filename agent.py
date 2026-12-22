@@ -91,6 +91,7 @@ LAST_CODE = ('You reached the limit of tool calls: answer now, with "tool": "ans
 TIME_UP = 'The time for this problem is up: answer now, with "tool": "answer", with what you have.'
 TIME_UP_CODE = ('The time for this problem is up: answer now, with "tool": "answer". Its "code" is {whole}: your best '
                 'one so far, not a program that tests a part of it. It is your last answer.')  # the last turn of all
+PLAN_GIVEN = re.compile(r"^Your plan \(saved in (notes/\w+\.md)\)", re.MULTILINE)  # the start of the plan (your_plan.md)
 PROBLEM = "The problem (problem.md):\n"  # the start of the problem's text in the history of the code steps
 UNREAD = "Your message could not be read as one JSON object (it was cut): nothing ran. Write it again, shorter."
 NO_CODE = "your answer has no code"
@@ -233,7 +234,8 @@ def restricted(schema: dict, paths: dict[str, list[str]]) -> dict:
 
 
 def read_in(messages: list[dict]) -> Counter:
-    """The files a conversation read with cat (its assistant messages): their text is in it."""
+    """The files whose text is in a conversation: those it read with cat (its assistant messages), and the problem and
+    the plan, given in the first message of the code steps."""
     reads = Counter()
     for m in messages:
         if m.get("role") == "assistant":
@@ -243,8 +245,9 @@ def read_in(messages: list[dict]) -> Counter:
                 continue
             if isinstance(call, dict) and call.get("tool") == "cat" and isinstance(call.get("path"), str):
                 reads[call["path"].strip().removeprefix("./")] += 1
-        elif m.get("role") == "user" and PROBLEM in (m.get("content") or ""):  # the problem, given in the history
-            reads["problem.md"] += 1
+        elif m.get("role") == "user":
+            text = m.get("content") or ""
+            reads.update((["problem.md"] if PROBLEM in text else []) + PLAN_GIVEN.findall(text)[:1])
     return reads
 
 
@@ -790,7 +793,7 @@ class Agent:
         """The turns of the LLM until it answers or stops at until; at most TOOL_CALLS tool calls per step, none once
         TIME_LIMIT is up (ANALYZE goes to PLAN, the others answer at once). A tool call
         naming another allowed step moves the conversation there. The answer (or None) and the step it ended in."""
-        calls, reads, llm = 0, Counter(), self.llm  # reads: how many times the step read each file with cat
+        calls, reads, llm = 0, read_in(messages), self.llm  # reads: the files whose text is above, and how many times read
         while True:
             up = self.time_up()
             if (calls >= TOOL_CALLS or up) and state == "ANALYZE":  # enough reading: the plan

@@ -804,7 +804,10 @@ def test_a_file_read_in_the_conversation_is_out_of_reach(folder):
     paths = [{o["properties"]["tool"]["const"]: o["properties"].get("path", {}).get("enum") for o in s["anyOf"]} for s in llm.schemas]
     assert "problem.md" in paths[0]["cat"] and "instances/i1.lp" in paths[0]["cat"]  # ANALYZE, before it reads
     assert "problem.md" not in paths[1]["cat"] and "instances/i1.lp" in paths[1]["cat"]  # PLAN: problem.md is above
-    assert "problem.md" not in paths[2]["cat"]  # WRITE starts from the problem and the plan: problem.md is above
+    assert "problem.md" not in paths[2]["cat"] and "notes/direct.md" not in paths[2]["cat"]  # WRITE: both are above
+    assert "notes/direct.md" in paths[2]["grep"]
+    given = [{"role": "user", "content": Agent(folder, FakeLLM()).told("direct", "WRITE", "S")}]
+    assert loop.read_in(given) == {"problem.md": 1, "notes/direct.md": 1}
     assert {"", "instances", "problem.md", "instances/i1.lp"} <= set(paths[2]["grep"])  # grep reaches every file
     assert loop.read_in([call("cat", "PLAN", path="./problem.md"), {"role": "user", "content": "x"}]) == {"problem.md": 1}
     opening = saved(folder, 1)[1]["content"]
