@@ -16,15 +16,25 @@ nothing, untested constraints once all pass).
     find_templates(query)                 the templates that do a step, found by meaning
     template(name)                        a template's documentation
     skill(name)                           a note on ASP for a kind of problem
+
+The server keeps what a tiger session keeps in the folder, so that tiger's commands and screens show an MCP agent's
+work too: each solution.lp written is an attempt (_tiger/.trace/attempts/, attempts.md), its action the tool that
+wrote it and its model the client (e.g. "kilo 7.10.0"); every call and its answer go in a conversation file of its own,
+_tiger/.trace/conversations/mcp-TIME-PID.yaml (tiger's format; not NNN-session.yaml, which --resume would go on
+with). The server does not see the agent's own text, only its calls.
 """
 
+import os
 import re
+from datetime import datetime
 from pathlib import Path
 
-from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver import Context, MCPServer
+from pydantic_ai.messages import ModelRequest, ModelResponse, ToolCallPart, ToolReturnPart
 
 from tiger import claude_code, context, skills
-from tiger.node import Node
+from tiger.llm import Conversation
+from tiger.node import CONVERSATIONS, Node
 
 INSTRUCTIONS = """tiger checks answer set programs (clingo 5.8) for the problem in this folder: problem.md (the text and its \
 interface), examples/ (NAME.in.lp the input facts, NAME.expect.yaml what the answer sets must be), solution.lp (the \
@@ -33,72 +43,125 @@ example. Use run to try a part, a scratch encoding or a template call on one inp
 the templates (__apply_template__); skill for notes on ASP. Run, never simulate: clingo computes every output."""
 
 
+class Log:
+    """An MCP session's calls and their answers, saved after each call as tiger saves a session (llm.Conversation) in
+    _tiger/.trace/conversations/mcp-TIME-PID.yaml; the file is made at the first call (a server never called leaves
+    none). ended: '' while the server runs, 'closed' when its client went away."""
+
+    def __init__(self, node: Node):
+        self.node, self.path, self.client = node, None, ""
+        self.conversation = Conversation(system=INSTRUCTIONS)
+
+    def open(self) -> str:
+        """The file's name (made now if needed), for the attempts the calls record."""
+        if self.path is None:
+            folder = self.node.path / CONVERSATIONS
+            folder.mkdir(parents=True, exist_ok=True)
+            self.path = folder / f"mcp-{datetime.now():%Y%m%d-%H%M%S}-{os.getpid()}.yaml"
+        return self.path.name
+
+    def add(self, ctx: Context | None, tool: str, arguments: dict, answer: str) -> str:
+        self.client = self.client or client_of(ctx)
+        self.open()
+        number = len(self.conversation.messages) // 2 + 1
+        call = f"mcp-{number}"
+        self.conversation.messages += [
+            ModelResponse(parts=[ToolCallPart(tool, arguments, tool_call_id=call)], model_name=self.client or None),
+            ModelRequest(parts=[ToolReturnPart(tool, answer, tool_call_id=call)])]
+        self.conversation.save(self.path)
+        return answer
+
+    def close(self) -> None:
+        if self.path is not None:
+            self.conversation.save(self.path, "closed")
+
+
+def client_of(ctx: Context | None) -> str:
+    """The client's name and version, as it said when it connected (e.g. "kilo 7.10.0"); '' when unknown."""
+    try:
+        info = ctx.session.client_params.client_info
+        return f"{info.name} {info.version or ''}".strip()
+    except Exception:  # no session (a call from a test), or a client that did not say
+        return ""
+
+
 def server(path: Path) -> MCPServer:
     node = Node(path.resolve())
     pushed: set[str] = set()  # the skills a result pushed already, in this server's life
     mcp = MCPServer("tiger", instructions=INSTRUCTIONS, log_level="WARNING")
     solution = node.path / claude_code.SOLUTION
+    log = Log(node)
+    mcp.tiger_log = log  # closed by main when the client goes away
 
-    def results() -> str:
-        return claude_code.results(node, pushed, claude_code.as_commands_mcp)
+    def results(ctx: Context | None, action: str) -> str:
+        log.client = log.client or client_of(ctx)
+        return claude_code.results(node, pushed, claude_code.as_commands_mcp, action=action, reason="",
+                                   model=log.client or "mcp", conversation=log.open())
 
     @mcp.tool()
-    def write_solution(program: str) -> str:
+    def write_solution(program: str, ctx: Context) -> str:
         """Write solution.lp (the whole program) and run it on every example: the results come back."""
         solution.write_text(program.rstrip() + "\n")
-        return results()
+        return log.add(ctx, "write_solution", {"program": program}, results(ctx, "write_solution"))
 
     @mcp.tool()
-    def edit_solution(old_text: str, new_text: str) -> str:
+    def edit_solution(old_text: str, new_text: str, ctx: Context) -> str:
         """Replace old_text, which must occur exactly once in solution.lp, with new_text; then run it on every
         example: the results come back."""
+        arguments = {"old_text": old_text, "new_text": new_text}
         code = solution.read_text() if solution.exists() else ""
         count = code.count(old_text) if old_text else 0
         if count != 1:
-            return (f"old_text occurs {count} times in solution.lp, not once: copy it exactly, with enough lines "
-                    f"around it to be unique.\nsolution.lp now:\n{code}")
+            return log.add(ctx, "edit_solution", arguments,
+                           f"old_text occurs {count} times in solution.lp, not once: copy it exactly, with enough "
+                           f"lines around it to be unique.\nsolution.lp now:\n{code}")
         solution.write_text(code.replace(old_text, new_text, 1))
-        return results()
+        return log.add(ctx, "edit_solution", arguments, results(ctx, "edit_solution"))
 
     @mcp.tool()
-    def check() -> str:
+    def check(ctx: Context) -> str:
         """The results of solution.lp on every example."""
-        return results()
+        return log.add(ctx, "check", {}, results(ctx, "check"))
 
     @mcp.tool()
-    def run(input: str, rules: str = "", show: str = "", solution_too: bool = True) -> str:
+    def run(input: str, ctx: Context, rules: str = "", show: str = "", solution_too: bool = True) -> str:
         """The first answer sets of some rules on one input: input is the name of an example (e.g. "c1") or facts.
         rules are added to solution.lp (solution_too: false runs them alone, e.g. a scratch encoding or one template
         call). show: the predicates to show, comma-separated (default: all but __helpers)."""
         from tiger.tools import empty_template_inputs, endless, reminder, run_program
+        arguments = {"input": input, "rules": rules, "show": show, "solution_too": solution_too}
         code = (solution.read_text() if solution.exists() else "") if solution_too else ""
         program = "\n".join(p for p in (code, rules) if p.strip())
         if not program.strip():
-            return "Nothing to run: solution.lp is empty and no rules were given."
+            return log.add(ctx, "run", arguments, "Nothing to run: solution.lp is empty and no rules were given.")
         shown = [s for s in re.split(r"[,\s]+", show) if s] or None
         said = run_program(node, program, input, shown)
         if notes := empty_template_inputs(node, program) + endless(program):
             said += "\n" + reminder("\n".join(notes))
-        return said
+        return log.add(ctx, "run", arguments, said)
 
     @mcp.tool()
-    def find_templates(query: str) -> str:
+    def find_templates(query: str, ctx: Context) -> str:
         """The templates that do a step described in your words (e.g. "connected cells of a grid"), best first."""
-        return context.find_templates(node, query)
+        return log.add(ctx, "find_templates", {"query": query}, context.find_templates(node, query))
 
     @mcp.tool()
-    def template(name: str) -> str:
+    def template(name: str, ctx: Context) -> str:
         """A template's documentation: what it does, the predicates it reads and defines, an example call."""
-        return context.template_doc(node, name.strip().strip('"'))
+        return log.add(ctx, "template", {"name": name}, context.template_doc(node, name.strip().strip('"')))
 
     names = ", ".join(f"{s.name} ({s.description})" for s in skills.available().values())
 
     @mcp.tool(description=f"A note on ASP for a kind of problem. The skills: {names}")
-    def skill(name: str) -> str:
-        return claude_code.as_commands_mcp(skills.text(name))
+    def skill(name: str, ctx: Context) -> str:
+        return log.add(ctx, "skill", {"name": name}, claude_code.as_commands_mcp(skills.text(name)))
 
     return mcp
 
 
 def main(path: Path) -> None:
-    server(path).run("stdio")
+    mcp = server(path)
+    try:
+        mcp.run("stdio")
+    finally:
+        mcp.tiger_log.close()

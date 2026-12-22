@@ -169,15 +169,17 @@ def _summary(attempt: Attempt, outcomes: list[checks.Outcome], solution: bool) -
     return "\n".join(lines)
 
 
-def sync(node: Node, outcomes: list[checks.Outcome] | None = None) -> Attempt | None:
-    """Keep the attempts in step with solution.lp: a solution no attempt has is recorded as a manual one; the result of
-    the current attempt is refreshed (the examples may have changed). Returns the current attempt."""
+def sync(node: Node, outcomes: list[checks.Outcome] | None = None, action: str = "manual",
+         reason: str = "solution.lp written outside tiger", model: str = "", conversation: str = "") -> Attempt | None:
+    """Keep the attempts in step with solution.lp: a solution no attempt has is recorded (as a manual one, unless
+    action says what wrote it: an MCP tool, with the client as model); the result of the current attempt is refreshed
+    (the examples may have changed). Returns the current attempt."""
     code = node.solution
     if code is None:
         return None
     attempt = current(node)
     if attempt is None:
-        return record(node, code, "manual", outcomes, reason="solution.lp written outside tiger")
+        return record(node, code, action, outcomes, reason=reason, model=model, conversation=conversation)
     outcomes = checks.check_all(node) if outcomes is None else outcomes
     if _read_result(attempt.path) != [asdict(o) for o in outcomes]:
         _write_result(attempt.path, outcomes)

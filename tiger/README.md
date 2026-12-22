@@ -318,6 +318,14 @@ agent that speaks MCP gets tiger's checks: `write_solution` and `edit_solution` 
 example (what the Claude Code hook gives), `check`, `run` (some rules on one input), `find_templates`, `template`
 and `skill`.
 
+The server keeps in the folder what a tiger session keeps, so that tiger's commands show an MCP agent's work: each
+`solution.lp` written or checked is an attempt (`tiger attempts`, `attempts.md`), its action the tool that wrote it
+(`write_solution`, `edit_solution`) and its model the client as it named itself (`kilo 7.10.0`); every call and its
+answer go in `_tiger/.trace/conversations/mcp-TIME-PID.yaml`, in tiger's conversation format, saved after each call
+(`ended: closed` when the client went away). It is not named `NNN-session.yaml`: `--resume` goes on with tiger's own
+sessions only. The server sees the agent's calls, not its text. `tiger bench` brings the attempts, `attempts.md` and
+these files back from the agent's copy of the tree.
+
 `tiger bench --agent kilo` runs Kilo (`kilo run`, headless) on that server, with its own configuration in a
 temporary home: the LLM server's OpenAI-compatible API, Kilo's editing tools denied (`solution.lp` is written through
 tiger's tools), a shell for clingo and commands that only read, and `AGENTS.md` (`claude_code.guide`, MCP variant).

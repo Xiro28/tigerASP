@@ -165,9 +165,9 @@ def node_of(file: Path) -> Node | None:
     return Node(file.parent)
 
 
-def results(node: Node, pushed: set[str], words=as_commands) -> str:
+def results(node: Node, pushed: set[str], words=as_commands, **made) -> str:
     """The solution on every example, said as tiger says a draft's results; pushed: the skills said already; words:
-    how a pushed skill names tiger's tools."""
+    how a pushed skill names tiger's tools; made: what wrote solution.lp, for its attempt (attempts.sync)."""
     from tiger.tools import empty_template_inputs, endless, reminder, run_errors
     code = node.solution or ""
     if not code.strip():
@@ -176,7 +176,7 @@ def results(node: Node, pushed: set[str], words=as_commands) -> str:
         return "No examples: nothing tests solution.lp. Write examples from the text first (examples/NAME.in.lp and " \
                "examples/NAME.expect.yaml)."
     outcomes = checks.check_all(node)
-    attempts.sync(node, outcomes)
+    attempts.sync(node, outcomes, **made)
     if errors := run_errors(node, code, outcomes):
         return "tiger ran solution.lp on the examples. It does not run:\n" + "\n".join(f"- {e}" for e in errors)
     passed = sum(o.ok for o in outcomes)

@@ -45,7 +45,7 @@ from typing import Callable
 import yaml
 
 from tiger import asp, attempts, checks
-from tiger.node import ATTEMPT_FOLDER, CONVERSATIONS, EXAMPLES, HOLDOUT, Node
+from tiger.node import ATTEMPT_FOLDER, ATTEMPTS, CONVERSATIONS, EXAMPLES, HOLDOUT, Node
 
 PROBLEMS = Path(__file__).resolve().parent.parent / "benchmarks" / "problems"
 RESULTS = Path(__file__).resolve().parent.parent / "results" / "tiger-bench"
@@ -533,6 +533,19 @@ def judge_root(judging: Path):
             os.environ[checks.JUDGE_ROOT_ENV] = before
 
 
+def bring_back(work: Path, root: Node) -> None:
+    """What an agent's tiger left in its copy of the tree, back to root: the attempts (`tiger check`'s, the MCP
+    server's), attempts.md, and the MCP server's conversations (mcp-*.yaml)."""
+    if (work / ATTEMPT_FOLDER).is_dir():
+        shutil.copytree(work / ATTEMPT_FOLDER, root.path / ATTEMPT_FOLDER, dirs_exist_ok=True)
+    if (work / ATTEMPTS).exists():
+        (root.path / ATTEMPTS).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(work / ATTEMPTS, root.path / ATTEMPTS)
+    for log in (work / CONVERSATIONS).glob("mcp-*.yaml"):
+        (root.path / CONVERSATIONS).mkdir(parents=True, exist_ok=True)
+        shutil.copy(log, root.path / CONVERSATIONS / log.name)
+
+
 def claude_code(root: Node, settings, minutes: float, say: Callable[[str], None] = lambda text: None,
                 asp: bool = False) -> Run:
     """Claude Code on a copy of root's tree, outside the repository and without the holdout (nor the judge's
@@ -615,8 +628,7 @@ def claude_code(root: Node, settings, minutes: float, say: Callable[[str], None]
         quiet(log)
         if (work / "solution.lp").exists():
             shutil.copy(work / "solution.lp", root.path / "solution.lp")
-        if (work / ATTEMPT_FOLDER).is_dir():
-            shutil.copytree(work / ATTEMPT_FOLDER, root.path / ATTEMPT_FOLDER, dirs_exist_ok=True)
+        bring_back(work, root)
         changed = [e.name for e in root.examples
                    if not (work / "examples" / e.input.name).exists()
                    or (work / "examples" / e.input.name).read_bytes() != e.input.read_bytes()
@@ -749,8 +761,7 @@ def kilo(root: Node, settings, minutes: float, say: Callable[[str], None] = lamb
         run.seconds = round(time.monotonic() - start, 1)
         if (work / "solution.lp").exists():
             shutil.copy(work / "solution.lp", root.path / "solution.lp")
-        if (work / ATTEMPT_FOLDER).is_dir():
-            shutil.copytree(work / ATTEMPT_FOLDER, root.path / ATTEMPT_FOLDER, dirs_exist_ok=True)
+        bring_back(work, root)
     read_kilo(run, log)
     run.first_pass = first_passing(root, snapshots)
     return run
