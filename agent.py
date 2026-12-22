@@ -305,7 +305,6 @@ class Agent:
     errors: dict = field(default_factory=dict)
     since: dict = field(default_factory=dict)  # the failures before the last plan (not shown)
     histories: dict = field(default_factory=dict)  # the history the code steps share since the plan
-    planning: dict = field(default_factory=dict)  # the analysis: the code steps go on from it, with the plan as text
     portions: dict = field(default_factory=dict)  # encoding -> the portion taken out of it (None: none can be)
 
     @cached_property
@@ -468,11 +467,11 @@ class Agent:
 
     def planned(self, where: str, subject: str) -> str:
         """ANALYZE, then the plan, in plain words in sections, written in notes/<where>.md; an answer without a plan
-        does not count (1 + ERROR_FIXES tries, each with its seed, from the analysis). The code steps go on from the
-        analysis alone (planning: up to its last result, without the message that asks the plan nor the plan), the plan
-        coming as text in their first message. The failures shown from then on are those after it."""
+        does not count (1 + ERROR_FIXES tries, each with its seed, from the analysis). The code steps start from the plan
+        alone, as text in their first message (not from the analysis: from 8251933 to 00141d9 they went on from it, and
+        on campus_fence the notes of the analysis, 26,000 characters with the design in them, stayed in every attempt).
+        The failures shown from then on are those after it."""
         self.histories.pop(where, None)  # a new plan: its code steps start a new history
-        self.planning.pop(where, None)
         history, plan, n = self.analyzed(where, subject), "", 0
         while not plan and n <= ERROR_FIXES:
             n += 1
@@ -487,7 +486,6 @@ class Agent:
                 self.folder.event("error", f"{where}: plan {n} has no plan: another one is asked")
         if plan:
             self.folder.write(notes_of(where), plan)
-            self.planning[where] = history[:-1]  # the analysis, without the message that asks the plan
         self.since[where] = len(self.folder.failures(where))
         self.folder.event("step", f"{where}: " + (f"the plan is written in {notes_of(where)}" if plan else "no plan"))
         return plan
@@ -621,22 +619,18 @@ class Agent:
     # ------------------------------------------------------------ the conversation of a step
 
     def step(self, where: str, state: str, subject: str, answer: type[Answer]) -> tuple[Answer | None, str, str]:
-        """One conversation on the encoding (where), from a step. WRITE, FIX, DEBUG and GROUND share one history, which
-        goes on from the analysis (when this run wrote the plan: else from the system prompt); DECOMPOSE
-        starts its own, on the portion alone. The answer (None when there is none), the step it ended in, the path of
-        the saved conversation."""
+        """One conversation on the encoding (where), from a step. WRITE, FIX, DEBUG and GROUND share one history since
+        the plan; DECOMPOSE starts its own, on the portion alone. The answer (None when there is none), the step it ended
+        in, the path of the saved conversation."""
         self.state(where, state)
         before = self.histories.get(where) if state in SHARED else None
-        planning = self.planning.get(where) if state in SHARED and not before else None
         if before:  # a code step after another: the same history, then the files now, its subject and what it asks
             messages = before + [{"role": "user", "content": self.told(where, state, subject, plan=False) + self.decide(where, state)}]
-        elif planning:  # the first code step after the plan: the analysis, then the step with the plan
-            messages = planning + [{"role": "user", "content": self.told(where, state, subject) + self.decide(where, state)}]
         else:
             messages = self.opening(where, state, subject)
         call, state = self.converse(where, state, messages, answer)
         if state in SHARED:
-            self.remember(where, before or planning or messages[:1], subject if before else self.told(where, "WRITE", subject, files=False), call, messages)
+            self.remember(where, before or messages[:1], subject if before else self.told(where, "WRITE", subject, files=False), call, messages)
         return call, state, self.folder.save_conversation(where, messages)
 
     def remember(self, where: str, before: list[dict], subject: str, call, messages: list[dict]) -> None:
@@ -730,28 +724,23 @@ class Agent:
 
     def turn(self, llm: LLM, messages: list[dict], classes: list[type[Call]], label: str, steps: tuple[str, ...],
              state: str, paths: dict | None = None) -> Call | None:
-        """One message of the LLM in two calls: first free (no schema), with reasoning at THINK, as much as the model
-        wants (no limit of tokens), where it says in plain words what it does; then, without reasoning, that message as
-        one JSON object under the schema (some models, as mistral, do not reason at all under a schema). Its call (None
-        when unreadable). paths: the paths cat and grep may still give. When the first says nothing (all reasoning), the
-        second starts from that reasoning. The message kept is the JSON one, with the reasoning and the words of the
-        first as its reasoning; it counts as one turn. state: the step it is in, the next step of a native tool call
-        that names none."""
+        """One message of the LLM under the schema, with reasoning at THINK, as much as the model wants (no limit of
+        tokens): its call (None when unreadable). paths: the paths cat and grep may still give. An empty message (all
+        reasoning, no answer) is not kept: the same turn is asked again at once, with that reasoning in a message and
+        without reasoning again, and the answer keeps it as its reasoning; it counts as one turn. state: the step it is
+        in, the next step of a native tool call that names none."""
         progress.step("llm", f"turn {label}: waiting for the LLM", status="waiting", turn=label)
         progress.bind()  # the events of the streamed answer (core/llm.py) are of this run
         start, tokens = time.time(), getattr(llm, "tokens", 0)
         schema = restricted(schema_of(classes, steps), paths or {})
-        free = native_call(llm.chat(messages, think=level_of(llm)), state)
-        reasoning = (free.get("thinking") or free.get("reasoning_content") or "").strip()
-        words = (free.get("content") or "").strip()
-        if words:
-            told = [{"role": "user", "content": prompt("agent", "as_json", words=words)}]
-        else:  # it reasoned and said nothing: the message from that reasoning
-            self.folder.event("error", f"turn {label}: an empty answer, written from its reasoning "
+        message = native_call(llm.chat(messages, think=level_of(llm), schema=schema), state)
+        if not (message.get("content") or "").strip():  # it reasoned and answered nothing: the answer from that reasoning
+            reasoning = (message.get("thinking") or message.get("reasoning_content") or "").strip()
+            self.folder.event("error", f"turn {label}: an empty answer, asked again from its reasoning, without reasoning again "
                                        f"({len(reasoning)} characters of reasoning; not counted)")
             told = [{"role": "user", "content": prompt("agent", "empty_answer", reasoning=reasoning)}] if reasoning else []
-        message = native_call(llm.chat(messages + told, think="false", schema=schema), state)
-        message |= {"thinking": "\n\n".join(t for t in (reasoning, words) if t)} if reasoning or words else {}  # kept as its reasoning
+            message = native_call(llm.chat(messages + told, think="false", schema=schema), state)
+            message |= {"thinking": reasoning} if reasoning else {}  # kept as the reasoning of the answer
         messages.append(message)
         call = read(message.get("content") or "", classes)
         progress.step("llm", f"turn {label}: answered ({call.tool if call else 'unreadable'}, next step {call.next_step if call else '-'})",

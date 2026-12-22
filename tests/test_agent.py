@@ -66,19 +66,17 @@ class FakeLLM:
     tagged, timed, note = LLM.tagged, LLM.timed, LLM.note  # the usage, as the real one (support/stats.py)
 
     def __init__(self, codes=(RIGHT,), portion=""):
-        self.codes, self.asked, self.schemas, self.portion, self.turn_thinks, self.json_thinks = list(codes), [], [], portion, [], []
+        self.codes, self.asked, self.schemas, self.portion, self.turn_thinks = list(codes), [], [], portion, []
         self.tag, self.usage = {}, []
 
     def chat(self, messages, think=None, schema=None):
         self.calls += 1
         last = messages[-1]
         self.asked.append(last.get("content", ""))
-        if schema and "anyOf" in schema:  # the second call of a turn: the message as JSON (scripted on the conversation)
+        if schema and "anyOf" in schema:
             self.schemas.append(schema)
-            self.json_thinks.append(think)
-            asked = last["role"] == "user" and last["content"].startswith(("You wrote:", "You reasoned as follows"))
-            return self.agent(messages[:-1] if asked else messages, schema["anyOf"][-1]["properties"])
-        self.turn_thinks.append(think)  # the first call of a turn: free, it says nothing here
+            self.turn_thinks.append(think)
+            return self.agent(messages, schema["anyOf"][-1]["properties"])
         return {"role": "assistant", "content": ""}
 
     def agent(self, messages, fields):
@@ -153,20 +151,17 @@ def test_every_message_is_a_tool_or_the_answer_with_its_next_step(folder):
     assert '"next_step"' in system and '- cat: Read a whole file' in system and '"path" (optional): a file or folder in it' in system
 
 
-PLANNING = 4  # the messages of the analysis the code steps go on from: system, task, cat, its result
-
-
-def test_after_the_plan_the_code_goes_on_from_the_analysis_alone(folder):
+def test_after_the_plan_the_code_starts_from_the_plan_alone(folder):
     Agent(folder, FakeLLM()).solve()
     analysis = folder.read(str(next((folder.path / "conversations").glob("*_direct_plan_1.json")).relative_to(folder.path)))
     users = [m["content"] for m in analysis if m["role"] == "user"]
     assert "This is the step ANALYZE" in users[0] and "This step writes the encoding" in users[0] and "DECOMPOSE" not in users[0]
     assert users[1].startswith("Result of cat:\n") and "This is the step PLAN" in users[2]  # PLAN still has what was read
-    write = saved(folder, 1)  # after the plan: the analysis, then the step, with the plan as text
-    assert [m["role"] for m in write][:PLANNING + 1] == ["system", "user", "assistant", "user", "user"]
-    assert write[3]["content"].startswith("Result of cat:\n")
-    assert not any("This is the step PLAN" in m["content"] or m["content"].startswith('{"tool": "answer", "plan"') for m in write)  # no PLAN
-    step = write[PLANNING]["content"]
+    write = saved(folder, 1)  # after the plan: the system prompt, then the step, with the plan as text
+    assert [m["role"] for m in write][:2] == ["system", "user"]
+    assert not any(m["content"].startswith("Result of cat:\n") for m in write)  # not the analysis
+    assert not any("This is the step PLAN" in m["content"] or m["content"].startswith('{"tool": "answer", "plan"') for m in write)
+    step = write[1]["content"]
     assert "This step writes the encoding" in step and "Your plan (saved in" in step and ANALYSIS in step and "Write the code now" in step
     assert "Writing an encoding, step by step" in step and folder.encoding_info(1)["state"] == "WRITE"
 
@@ -183,7 +178,7 @@ class ReplanningLLM(FakeLLM):
 def test_after_the_plan_there_is_no_way_back_to_analyze(folder):
     llm = ReplanningLLM()
     assert Agent(folder, llm).solve() == 1
-    write = saved(folder, 1)[PLANNING:]
+    write = saved(folder, 1)
     assert any("Result of grep" in m["content"] for m in write)
     assert not any("This is the step ANALYZE" in m["content"] for m in write)  # it stayed in WRITE
     steps = [s["anyOf"][0]["properties"]["next_step"]["enum"] for s in llm.schemas]
@@ -222,11 +217,10 @@ def test_a_wrong_encoding_is_an_attempt_and_it_is_fixed(folder):
 def test_after_wrong_results_debug_and_after_a_clingo_error_fix_with_their_procedures(folder):
     assert Agent(folder, FakeLLM(codes=[WRONG, BROKEN, RIGHT])).solve() == 3
     assert [folder.encoding_info(k)["state"] for k in (1, 2, 3)] == ["WRITE", "DEBUG", "FIX"]
-    debug = saved(folder, 2)  # the analysis, the history of WRITE, then the DEBUG step
-    assert debug[:PLANNING] == saved(folder, 1)[:PLANNING]
-    assert [m["role"] for m in debug[PLANNING:PLANNING + 3]] == ["user", "assistant", "user"] and debug[0]["role"] == "system"
+    debug = saved(folder, 2)  # the history of WRITE, then the DEBUG step
+    assert [m["role"] for m in debug[:4]] == ["system", "user", "assistant", "user"]
     assert sum(m["role"] == "system" for m in debug) == 1
-    written, answered, task = (debug[PLANNING + i]["content"] for i in range(3))
+    written, answered, task = (debug[1 + i]["content"] for i in range(3))
     answered = json.loads(answered)
     assert "Your plan (saved in" in written and ANALYSIS in written and "The files of the problem folder" not in written
     assert "This is the step" not in written and answered["tool"] == "answer" and answered["code"] == WRONG  # WRITE: its task and its code
@@ -234,7 +228,7 @@ def test_after_wrong_results_debug_and_after_a_clingo_error_fix_with_their_proce
     assert "The files of the problem folder" in task and "Finding why an encoding is wrong, step by step" in task
     assert "Your plan (saved in" not in task and "runs but gives wrong results" in task
     fix = saved(folder, 3)  # the same history: WRITE and DEBUG, then FIX
-    assert [json.loads(m["content"]).get("code") for m in fix[PLANNING:] if m["role"] == "assistant" and '"answer"' in m["content"]][:2] == [WRONG, BROKEN]
+    assert [json.loads(m["content"]).get("code") for m in fix if m["role"] == "assistant" and '"answer"' in m["content"]][:2] == [WRONG, BROKEN]
     assert "Fixing a clingo error, step by step" in json.dumps(fix) and "Fix the error, changing only what it needs" in json.dumps(fix)
 
 
@@ -278,7 +272,6 @@ def test_every_turn_reasons_at_think_and_there_is_no_think_tool(folder, one_atte
     llm.think = "high"
     k = Agent(folder, llm).solve()
     assert k == 1 and set(llm.turn_thinks) == {"high"} and not any('"think"' in json.dumps(s) for s in llm.schemas)
-    assert set(llm.json_thinks) == {"false"} and len(llm.json_thinks) == len(llm.turn_thinks)  # the JSON, without reasoning
     system = folder.read(folder.encoding_info(1)["conversation"])[0]["content"]
     assert "Before each message you may reason" in system and "call think first" not in system
     assert not any(w in system for w in ("ASP", "clingo", "__apply_template__", "dumbo"))  # no ASP before a code step
@@ -715,7 +708,7 @@ def test_without_a_portion_or_with_decompose_off_a_grounding_too_long_goes_to_gr
 # ---------------------------------------------------------------- the plan, empty answers, files read, the best encoding
 
 
-def test_a_plan_without_text_is_asked_again_and_the_code_goes_on_from_the_analysis_alone(folder):
+def test_a_plan_without_text_is_asked_again(folder):
     class Blank(FakeLLM):
         """Its first plan is empty."""
         def agent(self, messages, fields):
@@ -728,48 +721,27 @@ def test_a_plan_without_text_is_asked_again_and_the_code_goes_on_from_the_analys
     assert not (folder.path / "notes" / "spec.json").exists()
     plan = folder.read(next(f"conversations/{f.name}" for f in (folder.path / "conversations").glob("*_plan_2.json")))
     assert not any('"plan": " "' in m["content"] for m in plan)  # the second plan starts again from the analysis
-    kept = agent.planning["direct"]  # the analysis alone: not the message that asks the plan, nor the plan
-    assert len(kept) == PLANNING and kept == plan[:PLANNING] and kept[-1]["content"].startswith("Result of cat:\n")
 
 
-def test_a_turn_says_in_words_what_it_does_then_writes_it_as_json_without_reasoning(folder):
-    class Wordy(FakeLLM):
-        """Its free call says what it does, after a reasoning."""
-        def chat(self, messages, think=None, schema=None):
-            if not schema:
-                super().chat(messages, think, schema)
-                return {"role": "assistant", "content": "I read the problem first.", "thinking": "the input first"}
-            return super().chat(messages, think, schema)
-    llm = Wordy()
-    assert Agent(folder, llm).solve() == 1 and folder.run(1)["status"] == "correct"
-    asked = [q for q in llm.asked if q.startswith("You wrote:")]
-    assert asked and all("I read the problem first." in q and "without reasoning again" in q for q in asked)
-    assert set(llm.json_thinks) == {"false"} and set(llm.turn_thinks) != {"false"}  # reasoning only in the free call
-    conversation = saved(folder, 1)
-    assert not any(m["role"] == "user" and m["content"].startswith("You wrote:") for m in conversation)  # not kept
-    calls = [m for m in conversation if m["role"] == "assistant" and json.loads(m["content"])["tool"] != "answer"]  # not the plan kept
-    assert calls and all(m.get("thinking") == "the input first\n\nI read the problem first." for m in calls)
-    assert all(json.loads(m["content"]) for m in conversation if m["role"] == "assistant")  # the messages kept: the JSON
-
-
-def test_an_empty_answer_is_written_from_its_reasoning(folder):
+def test_an_empty_answer_is_asked_again_at_once_without_reasoning(folder):
     class Empty(FakeLLM):
-        """Its first free call in WRITE says nothing (all reasoning)."""
+        """Its first answer in WRITE is empty (all reasoning), unless it may not reason."""
         def chat(self, messages, think=None, schema=None):
-            if not schema and "Write the code now" in messages[-1]["content"] and not self.__dict__.get("emptied"):
+            if schema and "Write the code now" in messages[-1]["content"] and think != "false" and not self.__dict__.get("emptied"):
                 self.emptied, self.calls = True, self.calls + 1
                 self.turn_thinks.append(think)
                 return {"role": "assistant", "content": "", "thinking": "the reach of the start, then along the edges"}
             return super().chat(messages, think, schema)
     llm = Empty()
     assert Agent(folder, llm).solve() == 1 and folder.run(1)["status"] == "correct"
-    asked = next(q for q in llm.asked if q.startswith("You reasoned as follows"))  # the JSON from the reasoning it did
+    assert "false" in llm.turn_thinks  # the turn again, without reasoning again
+    asked = next(q for q in llm.asked if q.startswith("You reasoned as follows"))  # but from the reasoning it did
     assert "the reach of the start, then along the edges" in asked and "without reasoning again" in asked
     conversation = saved(folder, 1)
     assert not any(m["role"] == "assistant" and not m["content"] for m in conversation)  # the empty one is not kept
     assert not any(m["role"] == "user" and m["content"].startswith("You reasoned as follows") for m in conversation)
     assert any(m.get("thinking") == "the reach of the start, then along the edges" for m in conversation)  # its reasoning, kept
-    assert any("an empty answer, written from its reasoning" in e["text"] for e in events(folder, "error"))
+    assert any("an empty answer, asked again from its reasoning" in e["text"] for e in events(folder, "error"))
     assert len(folder.encodings()) == 1 and not folder.failures()  # neither an encoding nor an attempt
 
 
@@ -779,7 +751,7 @@ def test_a_file_read_in_the_conversation_is_out_of_reach(folder):
     paths = [{o["properties"]["tool"]["const"]: o["properties"].get("path", {}).get("enum") for o in s["anyOf"]} for s in llm.schemas]
     assert "problem.md" in paths[0]["cat"] and "instances/i1.lp" in paths[0]["cat"]  # ANALYZE, before it reads
     assert "problem.md" not in paths[1]["cat"] and "instances/i1.lp" in paths[1]["cat"]  # PLAN: problem.md is above
-    assert "problem.md" not in paths[2]["cat"]  # WRITE goes on from the analysis: problem.md is above
+    assert "problem.md" in paths[2]["cat"]  # WRITE starts from the plan: it may read problem.md again
     assert {"", "instances", "problem.md", "instances/i1.lp"} <= set(paths[2]["grep"])  # grep reaches every file
     assert loop.read_in([call("cat", "PLAN", path="./problem.md"), {"role": "user", "content": "x"}]) == {"problem.md": 1}
 
