@@ -4,6 +4,8 @@
 
 tigerASP prende il testo di un problema e produce un encoding ASP per clingo. Lo fa **un solo agente** (un LLM con dei tool) che lavora nella **cartella del problema**. Lo stato sta solo nei file: ogni passo parte con la lista dei file della cartella e il compito del passo, e tutto quello che l'agente produce viene salvato lì.
 
+**Dal 22 dicembre (notte): al massimo 60 minuti per problema.** Dopo `TIME_LIMIT` (60) minuti dall'inizio, il turno successivo non ha più tool: ANALYZE passa a PLAN, e ogni passo risponde subito con "The time for this problem is up: answer now, with "tool": "answer". Its "code" is the whole encoding: your best one so far, not a program that tests a part of it. It is your last answer." (ANALYZE e PLAN: "... with what you have."). Quell'encoding (o quella correzione) viene salvato e provato come sempre; se non è giusto, STOP con il migliore ("60 minutes are up: stop"). Se non c'è ancora un encoding, WRITE lo scrive al primo turno. Un turno già partito finisce normalmente, quindi un problema può durare in più fino a un turno del LLM (`LLM_TIMEOUT`, 10 minuti), il turno della risposta e il run. Motivo: nel bench di test di 63ff822 ball_sort è andato avanti 2 ore e 25 minuti con 2 encoding, 5 turni persi al timeout di 10 minuti del LLM e 8 risposte vuote in DEBUG (v6a lo risolveva in 28 minuti).
+
 **Dal 22 dicembre (sera): nella history del codice il problema, il piano e i clingo fatti; al limite delle chiamate l'encoding intero.**
 - **Il problema nella history.** Il primo messaggio dei passi del codice ha, dopo la lista dei file, il testo del problema (`The problem (problem.md):`), poi il piano, poi il compito. problem.md conta come letto: `cat` non lo raggiunge più. Prima ogni passo di DEBUG rileggeva problem.md e le istanze: su campus_fence (3037f4c) 3 delle 12 chiamate di quasi ogni passo.
 - **I clingo fatti restano.** Per ogni passo finito la history tiene, dopo il suo soggetto, una riga per ogni clingo: l'istanza, l'esito (stato e regole ground, o l'errore) e cosa conteneva il programma rispetto all'encoding da cui il passo partiva, confrontando con l'AST le regole dei due e dicendo cosa sono, non le righe (il modello non conta le righe): le regole di un predicato, i vincoli su certi predicati, con quante quando non tutte: `9. on c2: SAT, 26,367 ground rules; the program: encodings/encoding_5.lp without: the rules of side, fence; the constraints on {admin, side}; #show fence/4.; and 2 rules of its own: ...`. Motivo: su campus_fence i 9 passi di DEBUG ricostruivano ognuno l'encoding a pezzi con clingo (36, 43, 54, 59, 88 righe...) per trovare la parte che lo rendeva UNSAT, e il passo dopo, senza quei risultati, ricominciava la stessa ricerca.
@@ -73,7 +75,7 @@ ANALYZE ─► PLAN (può nominare template trovati con search_templates) ─►
                                 senza cui ha un answer set, e le regole che definiscono quello che leggono, diventano
                                 la porzione P<n>, con cosa legge e cosa serve al resto; l'agente riscrive solo la
                                 porzione; le nuove regole prendono il posto delle vecchie e tutto l'encoding gira di nuovo
-   dopo MAX_ATTEMPTS=10 tentativi: STOP, si tiene il migliore (il più giusto sulle istanze viste)
+   dopo MAX_ATTEMPTS=10 tentativi, o dopo TIME_LIMIT=60 minuti (l'ultima risposta del passo in corso): STOP, si tiene il migliore (il più giusto sulle istanze viste)
 ```
 
 ## La cartella del problema

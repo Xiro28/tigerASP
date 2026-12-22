@@ -13,7 +13,7 @@ the step the model wants next. The steps of the encoding, always written directl
                without which it has one and the rules defining what they read are taken out as a portion, rewritten
                alone and put back, the rest of the encoding as it is (core/decomposition.py): an attempt
     DONE       right
-    STOP       out of attempts: the best encoding is kept
+    STOP       out of attempts, or out of time (TIME_LIMIT): the best encoding is kept
 Tables: MOVES (what the model may name in a conversation) and AFTER_RUN (where the state machine of core/fsm.py goes
 after a run). Settings are environment variables (the LLM's: core/llm.py)."""
 
@@ -46,6 +46,8 @@ from core.templater import applied_templates, expand, located
 TOOL_CALLS = int(env("TOOL_CALLS", "12"))  # tool calls in one step; then only the answer
 RULES_SHOWN, RULE_SHOWN = 3, 160  # new rules of a clingo run shown in the history of the code steps, characters of each
 MAX_ATTEMPTS = int(env("MAX_ATTEMPTS", "10"))  # failed attempts of the encoding (wrong, too slow, too large), then STOP
+TIME_LIMIT = float(env("TIME_LIMIT", "60"))  # minutes of a command on a problem: then the step in progress answers at
+# once (the last turn, as at TOOL_CALLS), its encoding runs, and STOP (the best encoding is kept); 0: no limit
 ERROR_FIXES = int(env("ERROR_FIXES", "3"))  # clingo-error fixes in a row; then it is an attempt
 RESULT_CHARS = int(env("RESULT_CHARS", "6000"))  # a tool result longer than this is cut (not cat's)
 CAT_CHARS = int(env("CAT_CHARS", "20000"))  # cat gives a file whole up to this
@@ -85,6 +87,9 @@ PORTION = {"it": "the new rules", "whole": "only the new rules of the portion (t
 LAST = 'You reached the limit of tool calls: answer now, with "tool": "answer", with what you have.'
 LAST_CODE = ('You reached the limit of tool calls: answer now, with "tool": "answer". Its "code" is {whole}: your best '
              'one so far, not a program that tests a part of it.')  # the last turn of a step that writes code
+TIME_UP = 'The time for this problem is up: answer now, with "tool": "answer", with what you have.'
+TIME_UP_CODE = ('The time for this problem is up: answer now, with "tool": "answer". Its "code" is {whole}: your best '
+                'one so far, not a program that tests a part of it. It is your last answer.')  # the last turn of all
 PROBLEM = "The problem (problem.md):\n"  # the start of the problem's text in the history of the code steps
 UNREAD = "Your message could not be read as one JSON object (it was cut): nothing ran. Write it again, shorter."
 NO_CODE = "your answer has no code"
@@ -380,6 +385,11 @@ class Agent:
     since: dict = field(default_factory=dict)  # the failures before the last plan (not shown)
     histories: dict = field(default_factory=dict)  # the history the code steps share since the plan
     portions: dict = field(default_factory=dict)  # (encoding, kind) -> the portion taken out of it (None: none can be)
+    started: float = field(default_factory=time.time)  # the start of the command (TIME_LIMIT)
+
+    def time_up(self) -> bool:
+        """Whether the command has run TIME_LIMIT minutes (never when 0)."""
+        return TIME_LIMIT > 0 and time.time() - self.started >= TIME_LIMIT * 60
 
     @cached_property
     def hidden(self) -> list[str]:
@@ -446,7 +456,11 @@ class Agent:
             nonlocal last
             last, result, proposed = self.encoded(where, state)
             following, attempt = self.corrected(where, proposed, last, result)
-            return (attempted(last, result) or following) if attempt else following
+            following = (attempted(last, result) or following) if attempt else following
+            if following not in ENDS and self.time_up():  # the answer of the step in progress was the last
+                self.folder.event("decision", f"{TIME_LIMIT:g} minutes are up: stop")
+                return "STOP"
+            return following
 
         fsm = FSM().add_states([State(s, partial(step, s), AFTER_RUN) for s in CODE] + [State(e) for e in ENDS])
         if plan:
@@ -767,20 +781,23 @@ class Agent:
 
     def converse(self, where: str, state: str, messages: list[dict], answer: type[Answer],
                  until: str | None = None) -> tuple[Answer | None, str]:
-        """The turns of the LLM until it answers or stops at until; at most TOOL_CALLS tool calls per step. A tool call
+        """The turns of the LLM until it answers or stops at until; at most TOOL_CALLS tool calls per step, none once
+        TIME_LIMIT is up (ANALYZE goes to PLAN, the others answer at once). A tool call
         naming another allowed step moves the conversation there. The answer (or None) and the step it ended in."""
         calls, reads, llm = 0, Counter(), self.llm  # reads: how many times the step read each file with cat
         while True:
-            if calls >= TOOL_CALLS and state == "ANALYZE":  # enough reading: the plan
+            up = self.time_up()
+            if (calls >= TOOL_CALLS or up) and state == "ANALYZE":  # enough reading: the plan
                 state, calls = "PLAN", 0
-                self.state(where, state, f"{TOOL_CALLS} calls of analysis")
+                self.state(where, state, "the time is up" if up else f"{TOOL_CALLS} calls of analysis")
                 messages.append({"role": "user", "content": self.decide(where, state)})
                 if state == until:
                     return None, state
-            last = calls >= TOOL_CALLS
+            last = calls >= TOOL_CALLS or up
             if last:
                 whole = (PORTION if state == "DECOMPOSE" else ENCODING)["whole"]
-                messages.append({"role": "user", "content": LAST_CODE.format(whole=whole) if state in CODE else LAST})
+                text = (TIME_UP_CODE if up else LAST_CODE).format(whole=whole) if state in CODE else (TIME_UP if up else LAST)
+                messages.append({"role": "user", "content": text})
             paths = self.unread(read_in(messages))  # a file whose text is in the conversation is out of reach
             classes = tools(state) if state == "ANALYZE" else ([] if last else tools(state)) + [answer]  # ANALYZE: commands only
             classes = [c for c in classes if c is not Cat or paths["cat"]]

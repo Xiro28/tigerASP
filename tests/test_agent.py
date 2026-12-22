@@ -2,6 +2,7 @@
 JSON object per message, a tool call or the answer, each with its next_step."""
 
 import json
+import time
 
 import pytest
 
@@ -384,6 +385,26 @@ def test_after_the_limit_of_tool_calls_only_the_answer(folder, monkeypatch):
     assert Agent(folder, llm).solve() == 1 and folder.encoding_info(1)["strategy"] == "last"
     assert [o["properties"]["tool"]["const"] for o in llm.schemas[-1]["anyOf"]] == ["answer"]
     assert 'Its "code" is the whole encoding: your best one so far, not a program that tests a part of it.' in llm.last
+
+
+class LateLLM(FakeLLM):
+    """It answers only when the time is up: the plan, then a wrong encoding."""
+
+    def agent(self, messages, fields):
+        last = messages[-1]["content"]
+        if last.startswith("The time for this problem is up"):
+            return answer(strategy="late", code=WRONG) if '"code"' in last else answer("PLAN", plan=ANALYSIS)
+        return super().agent(messages, fields)
+
+
+def test_when_the_time_is_up_the_step_answers_once_and_stops(folder, monkeypatch):
+    monkeypatch.setattr(loop, "TIME_LIMIT", 1)
+    llm = LateLLM()
+    agent = Agent(folder, llm, started=time.time() - 61)
+    assert agent.solve() == 1 and folder.encodings() == [1] and folder.run(1)["status"] != "correct"
+    assert all([o["properties"]["tool"]["const"] for o in s["anyOf"]] == ["answer"] for s in llm.schemas)
+    assert any("1 minutes are up: stop" in e["text"] for e in events(folder, "decision"))
+    assert 'It is your last answer.' in llm.asked[-1]
 
 
 class RepeatingLLM(FakeLLM):

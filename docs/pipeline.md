@@ -71,7 +71,7 @@ The model proposes the step and the code corrects it:
   | `DECOMPOSE` | commands, or the answer with the new rules of the portion | `DECOMPOSE`, `DONE` |
 
   The model stays in `ANALYZE` as long as it names it and moves to `PLAN` when it says so; after `TOOL_CALLS` (12) commands the code moves it. After the plan it never goes back to `ANALYZE` (the code ignores such a move too). In `ANALYZE` the model only reads (`cat`, `grep`, `echo`) and reasons in plain words, without code. Why: in the runs of 2026-12-09 without cache (v3h, ball_sort), both models, then with a `think` tool, worked out the whole encoding in ANALYZE, cut at 8192 tokens (gemma4:31b once in 4 minutes, qwen3.8:27b twice), before any plan. `DONE` on a tool call does not move: only a right run is done. `DEBUG` and `GROUND` are offered only once the code has a failed attempt (or the step is one of them): before, there is nothing wrong to debug. Why: on 2026-12-09 (v3g, ball_sort) gemma4:31b moved WRITE → DEBUG → WRITE → DEBUG for minutes without writing an encoding. `DECOMPOSE` is never the model's move: the code chooses it after a run (§6).
-- **The answer** ends the conversation. Its code is saved and run, and the run decides the step that follows, whatever `next_step` says: a code that does not run goes to `FIX` (an answer without code to `WRITE`, with another seed); a right one to `DONE`; a wrong one is an attempt, and goes to `DEBUG`, to `GROUND` when an instance's solving takes too long, or to `DECOMPOSE` when its grounding does (§6). After `MAX_ATTEMPTS` (10) failed attempts, or one wrong run of the command `code`, it moves to `STOP`.
+- **The answer** ends the conversation. Its code is saved and run, and the run decides the step that follows, whatever `next_step` says: a code that does not run goes to `FIX` (an answer without code to `WRITE`, with another seed); a right one to `DONE`; a wrong one is an attempt, and goes to `DEBUG`, to `GROUND` when an instance's solving takes too long, or to `DECOMPOSE` when its grounding does (§6). After `MAX_ATTEMPTS` (10) failed attempts, or one wrong run of the command `code`, it moves to `STOP`. After `TIME_LIMIT` (60) minutes of the command it moves to `STOP` too, once the step in progress has answered and its code has run (below, "Time limit").
 
 **The state machine of the code.** The moves above are two tables, and a small state machine runs them: each state has an action and the states it may go to, and a move to any other state is an error, not a silent change. The model's moves inside a conversation:
 
@@ -119,6 +119,14 @@ You reached the limit of tool calls: answer now, with "tool": "answer". Its "cod
 ```
 
 (DECOMPOSE: "only the new rules of the portion ..."; ANALYZE and PLAN keep "answer now, with what you have".) Why, since 2026-12-22: on campus_fence (3037f4c) every step reached the limit, and 6 of its 9 DEBUG answers were the test program the model had in hand ("Debugging: removing white constraints to test if they cause UNSAT"), each one an attempt.
+
+**Time limit.** A command on a problem has `TIME_LIMIT` (60) minutes (0: no limit), counted from its start. Once they are up, the next turn offers no tool: `ANALYZE` moves to `PLAN`, and every step answers at once with the message:
+
+```
+The time for this problem is up: answer now, with "tool": "answer". Its "code" is the whole encoding: your best one so far, not a program that tests a part of it. It is your last answer.
+```
+
+(ANALYZE and PLAN: "The time for this problem is up: answer now, with "tool": "answer", with what you have.") Its code is saved and run as any answer; then, unless it is right, the agent moves to `STOP` and keeps the best encoding ("60 minutes are up: stop"). With no encoding yet, `WRITE` writes one in its first turn; after a failed run, the step that follows is the last one. A turn already running when the time is up ends as usual, so a command can take up to one LLM turn (`LLM_TIMEOUT`, 10 minutes), one answer turn and one run longer. Why, since 2026-12-22: in the test bench of 63ff822 ball_sort ran 2 h 25 min with 2 encodings, 5 turns lost to the 10-minute LLM timeout and 8 empty answers in DEBUG; v6a solved it in 28 minutes.
 
 In that turn the schema allows only the answer. A tool result is cut at 6,000 characters (`cat` excepted).
 
@@ -773,6 +781,7 @@ Why: the run v3l (qwen3.8:27b, 2026-12-09) was stopped for its cost (ball_sort 2
 | setting | default | effect |
 |---|---|---|
 | `--workers` | the LLM of the settings | servers and strategy |
+| `TIME_LIMIT` | 60 | minutes of a command on a problem: then the step in progress answers at once (no tools), its code runs, and STOP with the best encoding (0: no limit) |
 | `MAX_ATTEMPTS` | 10 | failed attempts of the encoding (wrong, too slow, grounding too long), then STOP with the best one (5 until 2026-12-19: in v4l hashi, solved at the 5th attempt in one run, stopped at 5 in the next; on 2026-12-17 hashi with 10 attempts was right at the 5th) |
 | `HIDE_TEMPLATES` | (none) | templates the agent neither sees (search, PLAN) nor applies (a run or a clingo call that applies one does not run): names or glob patterns, comma-separated; a folder adds its own in `.hide_templates`, which the bench writes from `hide_templates` in a problem's `meta.yaml`: sudoku, latin_diagonal and graeco_latin hide the five dumbo-asp templates that solve them whole (Sudoku, Latin Square, Diagonal Latin Square, Graeco-Latin squares, Diagonal Graeco-Latin squares), since 2026-12-20 |
 | `ERROR_FIXES` | 3 | clingo-error fixes in a row |
