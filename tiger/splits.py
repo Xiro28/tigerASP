@@ -198,6 +198,18 @@ def meanings_section(sub: dict) -> str:
     return "\n".join(lines)
 
 
+def applied_section(node: Node, name: str, code: str) -> str:
+    """The section of a subproblem's text with the program of the node that applies it, as given with the
+    decomposition: how its input is made and its output read (which step, which state), in the parent's rules."""
+    code = clean_code(str(code or "")).strip()
+    if not code or f"{node.template_name}/{name}" not in code:
+        return ""
+    return ("\n\n## How the parent applies it\n\nThe program of the node that applies this one (its first version): "
+            f"the call of `{node.template_name}/{name}` maps this node's predicates to the parent's (P, Q): P "
+            "this node's, Q the parent's; the rules around it make what this node reads and use what it writes. "
+            "Read your input as these rules give it.\n\n```\n" + code + "\n```")
+
+
 def add_meanings(node: Node, lines: str) -> None:
     """lines (bullets on predicates) added to the section of node's text on what its predicates hold."""
     if not lines.strip():

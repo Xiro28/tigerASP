@@ -97,3 +97,20 @@ def test_the_parent_applying_a_subproblem_is_told_what_it_reads_once(library):
     assert "What the subproblems you apply" not in bench.write(program + "% the same call\n")  # said once
     renamed = program.replace("(out, lent)", "(out, lent), (shelved, on_shelf)")
     assert "shelved/2, given on_shelf/2" in bench.write(renamed)  # another mapping: said again
+
+
+def test_decompose_needs_the_program_applying_the_subproblems_and_shows_it_to_them(library, monkeypatch):
+    monkeypatch.setenv("TIGER_DECOMPOSE_CODE", "1")
+    sub = dict(SHELF, meanings=["out(D,B,R): on day D, book B is with reader R",
+                                "shelved(D,B): book B is on the shelf on day D"])
+    said = Workbench(library).decompose([sub], reason="r")
+    assert said.startswith("Nothing written: give code, this node's program applying every subproblem")
+    assert not library.children
+    code = ('{ lent(D,B,R) : reader(R) } <= 1 :- book(B), day(D).\n'
+            '__apply_template__("@tiger/shelf", (out, lent)).\n')
+    Workbench(library).decompose([sub], code=code, reason="r")
+    text = library.children[0].description
+    assert "## How the parent applies it" in text and '__apply_template__("@tiger/shelf", (out, lent)).' in text
+    wrong = code.replace("@tiger/shelf", "@tiger/shelves")
+    said = Workbench(library).decompose([dict(sub, name="other")], code=wrong, reason="r")
+    assert said.startswith("Nothing written") and '"@tiger/shelves" is not a subproblem' in said

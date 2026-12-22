@@ -127,12 +127,14 @@ CHAT = ("You work with the user in a chat: they read what you write and answer. 
 SOLVING = ("Solve this node: a program that passes all its examples (applying its subproblems, when it is split), "
            "then `done`. The draft starts as the node's current solution (empty when it has none), or as the draft an "
            "earlier session left.")
-DECOMPOSING = ("Decompose this node: split it into subproblems first (decompose), each solved and tested in a session "
-               "of its own; then write this node's program applying them, until it passes all its examples; then "
+DECOMPOSING = ("Decompose this node: split it into subproblems first (decompose, with this node's program applying "
+               "them), each solved and tested in a session of its own; then correct this node's program until it "
+               "passes all its examples; then "
                "`done`. The draft (the node's current program, if any) is not changed before the split: read it for "
                "ideas, but the program you write applies the subproblems.")
 SPLIT_FIRST = ("This session decomposes the node: call decompose before anything else (the subproblems' names, texts "
-               "and interfaces; their examples and code are optional). write and edit are refused until the node is "
+               "and interfaces, and this node's program applying them; their examples and code are optional). write "
+               "and edit are refused until the node is "
                "split. A hint of the user that names the parts is the split to make.")
 PLAN_FIRST = ("This node has no program yet: plan it first (plan): name its parts, the logic it needs more than once "
               "(rows and columns, every day) and how that is written once (one subproblem when it is hard to get "

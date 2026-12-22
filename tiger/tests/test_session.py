@@ -299,7 +299,7 @@ def test_a_subproblem_may_come_with_a_few_examples_by_schema(guess):
     item = tool["function"]["parameters"]["properties"]["subproblems"]["items"]
     assert item["properties"]["examples"]["maxItems"] == 6 and "examples" not in item["required"]
     assert item["required"] == ["name", "description"] and "title" in item["properties"]
-    assert tool["function"]["parameters"]["required"] == ["subproblems", "reason"]  # code: optional
+    assert tool["function"]["parameters"]["required"] == ["subproblems", "code", "reason"]
     assert item["properties"]["examples"]["items"]["properties"]["expect"]["properties"]["sat"] == {
         "description": "false: no answer set", "type": "boolean"}  # no anyOf with null, no $ref
 

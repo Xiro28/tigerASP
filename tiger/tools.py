@@ -396,8 +396,10 @@ def _definitions(node: Node) -> list[dict]:
               - A transition reads the state at
               S and defines the state at S+1 under another name (next); applied with (at, at), (next, at), it
               extends this node's state step by step.
-              - Examples and code are optional: a subproblem without examples writes its own in its session, and
-              this node's program can be written (write) once the subproblems are solved.
+              - code is this node's program, applying every subproblem with the mapping it will use, and the rules
+              that connect them (what each reads, made from this node's input; what each writes, used): each
+              subproblem's session reads it, and examples are taken from this node's through it. It may be
+              changed later. Examples are optional: a subproblem without examples writes its own in its session.
               - Each subproblem is written on its own: one with a mistake is reported and left out, the others are
               written. A name that exists with the same interface keeps that subproblem; with another interface,
               it is redefined (its folder written anew), unless this node's program applies it.
@@ -412,11 +414,11 @@ def _definitions(node: Node) -> list[dict]:
               A subproblem costs a session of its own; it pays for logic applied more than once, or hard enough to
               be tested alone. With split_program too: such a part stays in this node's code.""",
               {"subproblems": {"type": "array", "items": SUBPROBLEM, "description": "usually 2 or 3"},
-               "code": _string("optional (required with split_program): the whole program of this node, applying "
-                               "the subproblems' templates and adding the rules that connect them"),
+               "code": _string("the whole program of this node, applying the subproblems' templates and adding the "
+                               "rules that connect them"),
                "reason": _string("why this split"),
                "split_program": {"type": "boolean", "description": "true: the parts are the current program's "
-                                 "rules, split as they are"}}, ["subproblems", "reason"]),
+                                 "rules, split as they are"}}, ["subproblems", "code", "reason"]),
         _tool("delegate", f"""Hand one block of the draft to a subagent, and go on: a subproblem (sub/NAME) starts
               from the block's rules and is solved in a session of its own, beside this one. When it ends, tiger
               puts its call, `__apply_template__("{prefix}/NAME").`, in place of the block if the draft then passes
@@ -1636,6 +1638,15 @@ class Workbench:
             return [p for p in problems if p.startswith(f"{name}:") and not p.startswith(f"{name}: example ")]
 
         code_wrong = [p for p in problems if p.startswith("code:")]
+        if not extract and given and code_required() and (code_wrong or not answer["code"].strip()):
+            # the subproblems are tied to how this node uses them: their text shows the program, their examples
+            # are derived through it (in ball_sort, sessions that wrote the parts first read the step of a move
+            # otherwise than the program that applied them later)
+            return ("Nothing written: give code, this node's program applying every subproblem with the mapping it "
+                    "will use, and the rules that connect them; each subproblem's session reads it, and its "
+                    "examples are taken from this node's through it.\n" + "\n".join(
+                        f"- {p}" for p in (code_wrong or ["code: missing"]) + wrong
+                        + [p for sub in given for p in own(sub["name"])]))
         rejected = wrong + [p for sub in given if sub["name"] not in existing for p in own(sub["name"])]
         writable = [sub for sub in given if sub["name"] not in existing and not own(sub["name"])]
         if extract and (rejected or code_wrong):  # the parts stand in for the program only together
@@ -1667,7 +1678,8 @@ class Workbench:
                     + ("\n\n## Its steps, as the parent sees them (refine them as you need)\n\n"
                        + "\n".join(f"- {x}" for x in steps) if steps else "")
                     + spec.section(node, sub.get("covers") or [])
-                    + splits.parent_format(node, shared.get(sub["name"], {}), splits.meanings_section(sub)))
+                    + splits.parent_format(node, shared.get(sub["name"], {}), splits.meanings_section(sub))
+                    + (splits.applied_section(node, sub["name"], answer["code"]) if code_required() else ""))
             child = init(node.path / SUB / sub["name"], sub["title"].strip() or sub["name"], sub["input"],
                          sub["output"], text)
             if str(sub.get("brief") or "").strip():
@@ -2344,6 +2356,12 @@ def endless(program: str) -> list[str]:
     return ["Grounding never ends (every example would time out): " + "; ".join(found) + ". Bound the number in "
             "the rule (`L <= D`, with D given), or derive it from a finite domain (`step(N)`); for a shortest "
             "distance, compute it with a bound, or reach the targets with a recursion that carries no number."]
+
+
+def code_required() -> bool:
+    """Whether decompose requires this node's program applying the subproblems (TIGER_DECOMPOSE_CODE, on unless
+    0)."""
+    return os.environ.get("TIGER_DECOMPOSE_CODE", "1") != "0"
 
 
 def meanings_required() -> bool:

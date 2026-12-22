@@ -67,3 +67,10 @@ def meanings_optional(monkeypatch):
     """decompose and interface take subproblems without the meanings of their predicates (TIGER_MEANINGS=0), as
     most tests script them. The tests of the meanings set it themselves."""
     monkeypatch.setenv("TIGER_MEANINGS", "0")
+
+
+@pytest.fixture(autouse=True)
+def decompose_code_optional(monkeypatch):
+    """decompose takes subproblems without this node's program (TIGER_DECOMPOSE_CODE=0), as most tests script them.
+    The tests of the program required set it themselves."""
+    monkeypatch.setenv("TIGER_DECOMPOSE_CODE", "0")
