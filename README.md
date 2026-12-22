@@ -177,7 +177,7 @@ tiger debugger               # http://0.0.0.0:8502, token WEB_TOKEN
 
 | what | variables |
 |---|---|
-| LLM | `PROVIDER`, `MODEL_NAME`, `PROVIDER_BASE_URL` (not set: the local Ollama, when it answers), `PROVIDER_API_KEY`, `TEMPERATURE` (1.0), `TOP_P` (0.95), `TOP_K` (20), `SEED`, `THINK` (the reasoning of every turn of the agent; high), `NUM_CTX` (131072), `LLM_TIMEOUT`, `MAX_TOKENS` (tokens of an answer, reasoning included; 0, the default: no limit, only `LLM_TIMEOUT`) |
+| LLM | `PROVIDER`, `MODEL_NAME`, `PROVIDER_BASE_URL` (not set: the local Ollama, when it answers), `PROVIDER_API_KEY`, `TEMPERATURE` (0.6), `TOP_P` (0.95), `TOP_K` (20), `SEED`, `THINK` (the reasoning of every turn of the agent; high), `NUM_CTX` (131072), `LLM_TIMEOUT`, `MAX_TOKENS` (tokens of an answer, reasoning included; 0, the default: no limit, only `LLM_TIMEOUT`) |
 | agent | `TOOL_CALLS` (tool turns per step, 12), `DECOMPOSE` (off: a grounding too long goes to GROUND, the whole encoding), `MAX_ATTEMPTS` (failed attempts, then STOP, 10), `HIDE_TEMPLATES` (templates the agent neither sees nor applies; none) |
 | template search | `EMBED_MODEL` (default `qwen3-embedding:8b`), `EMBED_URL` (default: the LLM's server) |
 | more | `ERROR_FIXES`, `TOOL_GROUND`, `TOOL_SOLVE`, `RESULT_CHARS`, `CAT_CHARS`, `LLM_STREAM`: the console's `help` lists them all, with default and meaning |

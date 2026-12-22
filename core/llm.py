@@ -25,7 +25,7 @@ ENV = {  # field of LLM -> (variable, default, meaning)
     "model": ("MODEL_NAME", "gpt-oss:20b", "the model"),
     "base_url": ("PROVIDER_BASE_URL", "http://localhost:11434", "the URL of the LLM server"),
     "api_key": ("PROVIDER_API_KEY", "ollama", "the key of the LLM server"),
-    "temperature": ("TEMPERATURE", "1.0", "sampling temperature"),
+    "temperature": ("TEMPERATURE", "0.6", "sampling temperature"),
     "top_p": ("TOP_P", "0.95", "sampling top_p"),
     "top_k": ("TOP_K", "20", "sampling top_k"),
     "num_ctx": ("NUM_CTX", "131072", "context window of Ollama, in tokens"),
@@ -146,9 +146,8 @@ class LLM:
     model: str = "gpt-oss:20b"
     base_url: str = "http://localhost:11434"
     api_key: str = "ollama"
-    temperature: float = 1.0  # with top_p and top_k: the sampling of qwen3.8:27b on Ollama (its own parameters); 0.6 until
-    # 2026-12-22, every bench of v4-v6: the reasoning went in loops (one sentence said again and again to its end), and a low
-    # temperature makes a reasoning model repeat itself
+    temperature: float = 0.6  # with top_p and top_k: the sampling Qwen advises with reasoning (greedy decoding degrades it);
+    # 1.0 (the parameters of qwen3.8:27b on Ollama) was tried on 2026-12-22 and was worse (docs/pipeline.md)
     top_p: float = 0.95
     top_k: int = 20
     num_ctx: int = 131072
