@@ -10,10 +10,11 @@ page: [docs/come_funziona.md](docs/come_funziona.md)).
 ANALYZE ─► PLAN (may name templates found with search_templates) ─► WRITE ─► run on the instances
    correct: DONE
    clingo error: FIX at once (ERROR_FIXES=3 in a row), not an attempt
-   wrong: attempt F<n> ─► DEBUG (wrong results)
-                       ─► GROUND (solving too long; or grounding too long with no portion of its own)
-                       ─► DECOMPOSE (grounding too long): only the portion of the encoding that grounds most
-                          is rewritten, the rest stays as it is, and the whole encoding runs again
+   wrong: attempt F<n> ─► DEBUG (wrong results on an instance that grounds in time: first)
+                       ─► GROUND (grounding or solving too long; told the rules that ground most)
+                       ─► DECOMPOSE (UNSAT where an answer set must be, after 3 DEBUG in a row): only the
+                          constraints without which it has one, and the rules defining what they read, are
+                          rewritten, the rest stays as it is, and the whole encoding runs again
    after MAX_ATTEMPTS=10: STOP, with the best encoding (most seen instances right)
 ```
 
@@ -52,7 +53,7 @@ without the loop), `v3` (one agent in one loop), `v4` (the first state machine),
 | `chat.py` | the console in the terminal (curses), in two panes: commands on the left (`cd`/`ls` through the folders, the agent's commands on the folder you are in, `cmd` for the shell, `set`/`load`/`env` for the environment variables), on the right what the agent does |
 | `debugger.py`, `debugger.html` | the web page (it only shows): run graph, history, live view, "Come funziona" |
 | `agent.py` | the loop: the classes of the tool calls (with `next_step`), decide (the task of a step), the execution of a call (`cat`, `grep`, `echo`, `clingo`, `search_templates`), the loop of a step, the tables of the moves and the state machine of the code, the correction by the runs, the best encoding kept, the hidden templates left out |
-| `core/decomposition.py` | DECOMPOSE: the portion of an encoding whose grounding takes too long (its rules, what it reads, what the rest needs of it), the check of its new rules and their place in the encoding |
+| `core/decomposition.py` | the portions of an encoding (its rules, what it reads, what the rest needs of it): the rules that ground most, told to GROUND; the constraints of an UNSAT, rewritten by DECOMPOSE, with the check of its new rules and their place in the encoding |
 | `core/folder.py` | the problem folder: its layout, encodings, runs, failures, portions, conversations, history |
 | `support/runner.py` | runs an encoding on the instances, checks the answers, counts the ground rules by origin and by rule of the encoding (AST, with lines); when it is UNSAT but must have answer sets, the constraints without which it has one, and what each lacks (the atoms it needs never derived, what their rules read) |
 | `support/progress.py` | the progress events of a run (the page) |
@@ -178,7 +179,7 @@ tiger debugger               # http://0.0.0.0:8502, token WEB_TOKEN
 | what | variables |
 |---|---|
 | LLM | `PROVIDER`, `MODEL_NAME`, `PROVIDER_BASE_URL` (not set: the local Ollama, when it answers), `PROVIDER_API_KEY`, `TEMPERATURE` (0.6), `TOP_P` (0.95), `TOP_K` (20), `SEED`, `THINK` (the reasoning of every turn of the agent; high), `NUM_CTX` (131072), `LLM_TIMEOUT`, `MAX_TOKENS` (tokens of an answer, reasoning included; 0, the default: no limit, only `LLM_TIMEOUT`) |
-| agent | `TOOL_CALLS` (tool turns per step, 12), `DECOMPOSE` (off: a grounding too long goes to GROUND, the whole encoding), `MAX_ATTEMPTS` (failed attempts, then STOP, 10), `HIDE_TEMPLATES` (templates the agent neither sees nor applies; none) |
+| agent | `TOOL_CALLS` (tool turns per step, 12), `DECOMPOSE` (off: an UNSAT that 3 DEBUG attempts do not fix stays in DEBUG), `MAX_ATTEMPTS` (failed attempts, then STOP, 10), `HIDE_TEMPLATES` (templates the agent neither sees nor applies; none) |
 | template search | `EMBED_MODEL` (default `qwen3-embedding:8b`), `EMBED_URL` (default: the LLM's server) |
 | more | `ERROR_FIXES`, `TOOL_GROUND`, `TOOL_SOLVE`, `RESULT_CHARS`, `CAT_CHARS`, `LLM_STREAM`: the console's `help` lists them all, with default and meaning |
 | page | `WEB_TOKEN` |

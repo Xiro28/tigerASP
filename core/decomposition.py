@@ -1,10 +1,14 @@
-"""DECOMPOSE: when the grounding of an encoding takes too long on an instance, the rules that make most of its ground
-rules are taken out as a portion, with its interface: the predicates it reads and those it defines for the rest of
-the encoding (read by the other rules, shown, or in the output an instance must give). The agent rewrites that portion
-alone, to ground less with the same meaning; the rest of the encoding stays as it is, and the new rules take the place
-of the old ones (between two comment lines). There is no decomposition of the whole problem.
+"""Portions of an encoding, with their interface: the predicates a portion reads and those it defines for the rest of
+the encoding (read by the other rules, shown, or in the output an instance must give). Two kinds:
+    grounding  the grounding takes too long on an instance: the rules that make most of its ground rules, and those
+               that read them. GROUND is told them, to change them first; the answer is the whole encoding.
+    unsat      the encoding is UNSAT on an instance that must have an answer set, and DEBUG did not fix it after
+               UNSAT_DEBUGS attempts: the constraints without which it has one (support/runner.py unsat_causes) and the
+               rules that define what they read. DECOMPOSE rewrites that portion alone; the rest of the encoding stays
+               as it is, and the new rules take the place of the old ones (between two comment lines).
+There is no decomposition of the whole problem.
 
-    portions/P1.json    a portion: the encoding it comes from, the instance and the heaviest rules that chose it, its
+    portions/P1.json    a portion: its kind, the encoding it comes from, the instances and the rules that chose it, its
                         lines, its code, what it reads and what it defines"""
 
 import re
@@ -24,7 +28,8 @@ HEAVY = 100_000  # ground rules counted, at least, to take a portion: under it t
 # and the rules it names are not what grounds too much (in the runs up to 2026-12-21 such portions counted 3,000-31,000
 # ground rules, the right ones 240,000 or more)
 SHOW = re.compile(r"#show\s+(-?[a-z_][\w']*)\s*/\s*(\d+)\s*\.")
-START, END = "% portion {id}, rewritten to ground less: reads {inputs}; defines {outputs}", "% end of portion {id}"
+UNSAT_DEBUGS = 3  # DEBUG attempts in a row still UNSAT where an answer set must be, then DECOMPOSE
+START, END = "% portion {id}, rewritten: reads {inputs}; defines {outputs}", "% end of portion {id}"
 
 
 @dataclass
@@ -38,6 +43,7 @@ class Portion:
     code: str = ""
     inputs: list[str] = field(default_factory=list)  # name/arity: what it reads and does not define
     outputs: list[str] = field(default_factory=list)  # name/arity: what it defines for the rest
+    kind: str = "grounding"  # or "unsat"
 
 
 def timed_out(run: dict | None) -> list[str]:
@@ -71,6 +77,25 @@ def portion_of(code: str, run: dict, expected: list[str], n: int) -> Portion | N
     lines = code.splitlines()
     taken = "\n".join(line for begin, end in spans for line in lines[begin - 1:end])
     portion = Portion(f"P{n}", run["encoding"], instances, [about[k] | {"ground": ground[k]} for k in chosen], spans, taken)
+    return interfaced(portion, rest_of(code, spans), expected)
+
+
+def unsat_portion(code: str, run: dict, expected: list[str], n: int) -> Portion | None:
+    """Portion P<n> of an encoding UNSAT on an instance that must have an answer set: its own constraints without which
+    it has one (alone, or two together), and the rules that define what they read, with its interface. None when the
+    run names none of its own (only constraints of templates, or none at all)."""
+    unsat = run.get("unsat") or {}
+    named = unsat.get("found") or [c for pair in unsat.get("pairs") or [] for c in pair]
+    lines = {c["line"] for c in named if c.get("line")}
+    statements = statement_spans(code)
+    constraints = [s for s in statements if s[0] in lines]
+    if not constraints:
+        return None
+    read = set().union(*(used for _, _, _, used in constraints))
+    spans = [(begin, end) for begin, end, keys, used in statements if begin in lines or keys & read]
+    text = code.splitlines()
+    taken = "\n".join(line for begin, end in spans for line in text[begin - 1:end])
+    portion = Portion(f"P{n}", run["encoding"], [unsat["instance"]], [], spans, taken, kind="unsat")
     return interfaced(portion, rest_of(code, spans), expected)
 
 

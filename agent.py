@@ -6,10 +6,12 @@ the step the model wants next. The steps of the encoding, always written directl
     PLAN       the plan (notes/direct.md), which may name templates found with search_templates; never back to ANALYZE
     WRITE      write the code
     FIX        a clingo error: not an attempt (ERROR_FIXES in a row)
-    DEBUG      wrong results: an attempt
-    GROUND     the solving takes too long (or the grounding, when no portion can be taken out): an attempt
-    DECOMPOSE  the grounding takes too long: the rules that ground most are taken out as a portion, rewritten alone and
-               put back, the rest of the encoding as it is (core/decomposition.py): an attempt
+    DEBUG      wrong results on an instance that grounds in time: an attempt
+    GROUND     the grounding or the solving takes too long: an attempt; a grounding too long is told the rules that
+               ground most, with what they read and define (core/decomposition.py), to change them first
+    DECOMPOSE  UNSAT where an answer set must be, after UNSAT_DEBUGS (3) DEBUG attempts in a row: the constraints
+               without which it has one and the rules defining what they read are taken out as a portion, rewritten
+               alone and put back, the rest of the encoding as it is (core/decomposition.py): an attempt
     DONE       right
     STOP       out of attempts: the best encoding is kept
 Tables: MOVES (what the model may name in a conversation) and AFTER_RUN (where the state machine of core/fsm.py goes
@@ -47,7 +49,7 @@ RESULT_CHARS = int(env("RESULT_CHARS", "6000"))  # a tool result longer than thi
 CAT_CHARS = int(env("CAT_CHARS", "20000"))  # cat gives a file whole up to this
 TOOL_GROUND = int(env("TOOL_GROUND", "30"))  # seconds of grounding of a run of the tools
 TOOL_SOLVE = int(env("TOOL_SOLVE", "30"))  # seconds of solving of a run of the tools
-DECOMPOSE = env("DECOMPOSE", "on") != "off"  # "off": a grounding that takes too long goes to GROUND (the whole encoding), not DECOMPOSE
+DECOMPOSE = env("DECOMPOSE", "on") != "off"  # "off": an UNSAT that DEBUG does not fix stays in DEBUG, not DECOMPOSE
 # Every turn may reason (at THINK), as Claude Code's adaptive thinking, as much as the model wants (no limit of tokens);
 # ANALYZE and PLAN reason in plain words: a system prompt without ASP, no clingo; PLAN searches the templates as pieces of
 # code that solve parts of problems; ASP (tools, templates, code) comes in the task of a code step. (Until 2026-12-20 this
@@ -61,7 +63,7 @@ CODE = ("WRITE", "FIX", "DEBUG", "GROUND", "DECOMPOSE")  # the steps that write 
 SHARED = ("WRITE", "FIX", "DEBUG", "GROUND")  # the code steps that share one history (DECOMPOSE has its own)
 
 # The steps a message may name, from the step it is in; DEBUG and GROUND only after a failed attempt; DECOMPOSE is the
-# framework's (a grounding that takes too long), and its conversation stays in it.
+# framework's (an UNSAT that DEBUG does not fix), and its conversation stays in it.
 MOVES = {"ANALYZE": ("ANALYZE", "PLAN"),
          "PLAN": ("PLAN",),  # its answer ends it, and never back to ANALYZE
          "DECOMPOSE": ("DECOMPOSE", "DONE"),
@@ -74,7 +76,7 @@ ACT = {"WRITE": "Write the code now, following your plan",  # what each step ask
        "FIX": "Fix the error, changing only what it needs",
        "DEBUG": "Find the rule at fault and fix it: the code must be right on every case",
        "GROUND": "Make its grounding smaller and its solving faster, and fix what is wrong: it must be right, and in time, on every case",
-       "DECOMPOSE": "Rewrite only the rules of the portion above, so that they ground far less with the same meaning"}
+       "DECOMPOSE": "Rewrite only the rules of the portion above, so that they say what the problem says and the instance has its answer set"}
 ENCODING = {"it": "your encoding", "whole": "the whole encoding"}  # the answer of a step that writes an encoding
 PORTION = {"it": "the new rules", "whole": "only the new rules of the portion (the framework puts them in the place of "
                                          "the old ones, the rest of the encoding as it is)"}  # the answer of DECOMPOSE
@@ -305,7 +307,7 @@ class Agent:
     errors: dict = field(default_factory=dict)
     since: dict = field(default_factory=dict)  # the failures before the last plan (not shown)
     histories: dict = field(default_factory=dict)  # the history the code steps share since the plan
-    portions: dict = field(default_factory=dict)  # encoding -> the portion taken out of it (None: none can be)
+    portions: dict = field(default_factory=dict)  # (encoding, kind) -> the portion taken out of it (None: none can be)
 
     @cached_property
     def hidden(self) -> list[str]:
@@ -392,7 +394,7 @@ class Agent:
         code, mismatch, portion = answer.code.strip() if answer else "", "", None
         if state == "DECOMPOSE" and code:
             last = self.last_run(where)["encoding"]
-            portion, whole = self.portion_of(last), self.folder.encoding(last)
+            portion, whole = self.portion_of(last, "unsat"), self.folder.encoding(last)
             mismatch = decomposition.mismatch(code, portion, whole)
             mismatch = mismatch and f"portion {portion.id} (lines {spans_text(portion)} of encodings/encoding_{last}.lp): {mismatch}"
             code = decomposition.assembled(whole, portion, code)
@@ -410,20 +412,22 @@ class Agent:
         self.keep_best(k, result)
         return k, result, answer.next_step if answer else state
 
-    def portion_of(self, k: int) -> decomposition.Portion | None:
-        """The portion taken out of encoding k, whose grounding took too long (portions/P<n>.json); None when its run
-        names no rule of its own as heavy."""
-        if k not in self.portions:
+    def portion_of(self, k: int, kind: str = "grounding") -> decomposition.Portion | None:
+        """The portion of a kind taken out of encoding k (portions/P<n>.json): grounding, the rules that ground most when
+        its grounding took too long; unsat, the constraints that make it UNSAT where an answer set must be. None when its
+        run names no rule of its own."""
+        if (k, kind) not in self.portions:
             run, n = self.folder.run(k), len(self.folder.portions()) + 1
             expected = [self.folder.expected(name) for name in self.folder.instances()]
-            found = decomposition.portion_of(self.folder.encoding(k), run, expected, n) if run else None
+            take = decomposition.unsat_portion if kind == "unsat" else decomposition.portion_of
+            found = take(self.folder.encoding(k), run, expected, n) if run else None
             if found:
                 self.folder.add_portion(decomposition.saved(found))
-                self.folder.event("portion", f"portion {found.id} of encoding {k} (lines {spans_text(found)}): reads "
+                self.folder.event("portion", f"portion {found.id} ({kind}) of encoding {k} (lines {spans_text(found)}): reads "
                                              f"{', '.join(found.inputs) or 'nothing'}; defines {', '.join(found.outputs) or 'nothing'}",
                                   encoding=k, portion=found.id)
-            self.portions[k] = found
-        return self.portions[k]
+            self.portions[(k, kind)] = found
+        return self.portions[(k, kind)]
 
     def keep_best(self, k: int, result: dict) -> None:
         """Keep k when it is right on as many instances as the encoding kept, or more; else the steps after it work on
@@ -437,8 +441,8 @@ class Agent:
 
     def corrected(self, where: str, proposed: str, k: int | None, result: dict | None) -> tuple[str, bool]:
         """The step after an answer, corrected by its run, and whether it is a failed attempt: right, DONE; a clingo
-        error, FIX (no code: WRITE), an attempt after ERROR_FIXES in a row; wrong, an attempt, DECOMPOSE, GROUND or
-        DEBUG."""
+        error, FIX (no code: WRITE), an attempt after ERROR_FIXES in a row; wrong, an attempt, DEBUG, GROUND or
+        DECOMPOSE."""
         if result is None:
             return proposed, False
         if result["status"] == "correct":
@@ -451,19 +455,31 @@ class Agent:
                               " (not an attempt)", encoding=k)
             return ("WRITE" if no_code else "FIX"), False
         self.errors[where] = 0
-        return self.after(self.last_run(where)), True
+        return self.after(self.last_run(where), where), True
 
     def start_state(self, where: str) -> str:
         """The step the encoding starts in after its plan: the one after its last run when wrong, else WRITE."""
-        return self.after(self.last_run(where))
+        return self.after(self.last_run(where), where)
 
-    def after(self, run: dict | None) -> str:
-        """The step after a wrong run: DECOMPOSE when the grounding took too long on an instance and a portion of the
-        encoding can be taken out (DECOMPOSE on), else GROUND (too slow) or DEBUG (wrong); WRITE when it is not wrong."""
-        procedures = run_procedures(run)
-        if "decompose" in procedures and not (DECOMPOSE and self.portion_of(run["encoding"])):
-            procedures = ["ground"] + [p for p in procedures if p != "decompose"]
-        return state_of(procedures, "WRITE")
+    def after(self, run: dict | None, where: str = "direct") -> str:
+        """The step after a wrong run: DEBUG when an instance that grounds in time is wrong, else GROUND (too slow);
+        DECOMPOSE instead of DEBUG when it is UNSAT where an answer set must be after UNSAT_DEBUGS DEBUG attempts in a
+        row, and a portion of it can be taken out (DECOMPOSE on); WRITE when it is not wrong."""
+        state = state_of(run_procedures(run), "WRITE")
+        if (state == "DEBUG" and DECOMPOSE and self.unsat_debugs(where) >= decomposition.UNSAT_DEBUGS
+                and self.portion_of(run["encoding"], "unsat")):
+            return "DECOMPOSE"
+        return state
+
+    def unsat_debugs(self, where: str) -> int:
+        """The last encodings of a phase written by DEBUG in a row whose run is UNSAT where an answer set must be."""
+        count = 0
+        for k in reversed(self.written(where)):
+            run = self.folder.run(k) or {}
+            if self.folder.encoding_info(k).get("state") != "DEBUG" or not run.get("unsat"):
+                break
+            count += 1
+        return count
 
     def planned(self, where: str, subject: str) -> str:
         """ANALYZE, then the plan, in plain words in sections, written in notes/<where>.md; an answer without a plan
@@ -510,7 +526,7 @@ class Agent:
 
     def subject(self, where: str, state: str) -> str:
         """What a step on an encoding is about: the error of the last one (FIX), the portion to rewrite (DECOMPOSE), else
-        the task of the encoding."""
+        the task of the encoding (GROUND: with the rules that ground most, when the grounding took too long)."""
         if state == "FIX" and (run := self.last_run(where)):
             k = run["encoding"]
             code = self.folder.encoding(k)
@@ -522,17 +538,27 @@ class Agent:
                           lines="\n".join(error_lines(run["error"], code)) or "(the error names no line)")
         if state == "DECOMPOSE" and (run := self.last_run(where)):
             return self.portion_text(run)
-        return self.code_text(state)
+        run = self.last_run(where)
+        heavy = self.portion_of(run["encoding"]) if state == "GROUND" and decomposition.timed_out(run) else None
+        return self.code_text(state) + ("\n" + self.heavy_text(run, heavy) if heavy else "")
 
     def portion_text(self, run: dict) -> str:
-        """The task of DECOMPOSE: the portion of the last encoding, its interface, and what it grounds."""
-        k, portion = run["encoding"], self.portion_of(run["encoding"])
+        """The task of DECOMPOSE: the portion of the last encoding that makes it UNSAT, and its interface."""
+        k, portion = run["encoding"], self.portion_of(run["encoding"], "unsat")
+        return prompt("agent", "subject_portion", id=portion.id, path=f"encodings/encoding_{k}.lp", run_path=f"runs/encoding_{k}.json",
+                      lines=spans_text(portion), instance=portion.instances[0], attempts=str(decomposition.UNSAT_DEBUGS),
+                      rules=portion.code, inputs=", ".join(portion.inputs) or "nothing",
+                      outputs=", ".join(portion.outputs) or "nothing (only constraints)", file=f"portions/{portion.id}.json",
+                      report=runner.report(run))
+
+    def heavy_text(self, run: dict, portion: decomposition.Portion) -> str:
+        """For GROUND, when the grounding took too long: the rules of the last encoding that ground most, what they read
+        and define."""
         heavy = "\n".join(f"- {'constraints on ' + h['key'][2:] if h['key'].startswith(':-') else h['key']}: {h['ground']} ground rules"
                           for h in portion.heaviest)
-        return prompt("agent", "subject_portion", id=portion.id, path=f"encodings/encoding_{k}.lp", run_path=f"runs/encoding_{k}.json",
-                      lines=spans_text(portion), instances=", ".join(portion.instances), heaviest=heavy, rules=portion.code,
-                      inputs=", ".join(portion.inputs) or "nothing", outputs=", ".join(portion.outputs) or "nothing (only constraints)",
-                      file=f"portions/{portion.id}.json", report=runner.report(run))
+        return prompt("agent", "subject_heavy", path=f"encodings/encoding_{run['encoding']}.lp", instances=", ".join(portion.instances),
+                      lines=spans_text(portion), heaviest=heavy, rules=portion.code, inputs=", ".join(portion.inputs) or "nothing",
+                      outputs=", ".join(portion.outputs) or "nothing (only constraints)")
 
     def decide(self, where: str, state: str) -> str:
         """What the model is asked in a step: ANALYZE and PLAN their own task; the other steps what they ask and their
@@ -556,7 +582,7 @@ class Agent:
         run = self.last_run(where) or {}
         if state == "FIX":
             return error_procedures(run) if run.get("status") == "error" else ["fix"]
-        found = [p for p in run_procedures(run) if p != "decompose"]
+        found = run_procedures(run)
         return found or (["ground"] if state == "GROUND" else ["debug"])
 
     def code_text(self, state: str) -> str:
@@ -903,24 +929,22 @@ def notes_of(where: str) -> str:
 
 
 def state_of(procedures: list[str], otherwise: str) -> str:
-    """DECOMPOSE when the grounding takes too long, GROUND when the solving does, DEBUG when a run is wrong otherwise,
+    """DEBUG when an instance that grounds in time is wrong, GROUND when the grounding or the solving takes too long,
     else otherwise."""
-    for name in ("decompose", "ground", "debug"):
+    for name in ("debug", "ground"):
         if name in procedures:
             return name.upper()
     return otherwise
 
 
 def run_procedures(run: dict | None) -> list[str]:
-    """The procedures of a wrong run: decompose (the grounding takes too long), ground (the solving does), debug
-    (wrong); none otherwise."""
+    """The procedures of a wrong run: debug (wrong on an instance that grounds in time), ground (the grounding or the
+    solving takes too long); none otherwise."""
     if not run or run.get("status") != "wrong":
         return []
     errors = [e for i in run.get("instances", {}).values() for e in i.get("errors", [])]
-    grounding = [e for e in errors if decomposition.GROUNDING in e]
-    solving = [e for e in errors if "takes more than" in e and e not in grounding]
-    return ((["decompose"] if grounding else []) + (["ground"] if solving else [])
-            + (["debug"] if len(grounding) + len(solving) < len(errors) else []))
+    slow = [e for e in errors if "takes more than" in e]
+    return (["debug"] if len(slow) < len(errors) else []) + (["ground"] if slow else [])
 
 
 def spans_text(portion: decomposition.Portion) -> str:

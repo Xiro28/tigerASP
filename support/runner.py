@@ -65,7 +65,6 @@ def on_instance(program: str, facts: str, expected, origins: dict[str, str], rul
     return found | {"errors": errors, "match": report["match"] if not errors else False}
 
 
-UNSAT_CONSTRAINTS = 30  # constraints removed one at a time, at most, to find why a program is UNSAT (unsat_causes)
 UNSAT_SECONDS = 10  # seconds of grounding and of solving of each of those runs
 UNSAT_TRACED = 3  # constraints found by unsat_causes whose violation is traced (missing)
 SHOWN = 6  # atoms shown of a predicate in the trace of a violation
@@ -78,25 +77,33 @@ def first_unsat(instances: dict[str, dict], facts: dict[str, str]) -> str | None
 
 
 def unsat_causes(program: str, facts: str, origins: dict[str, str], rules: dict) -> dict:
-    """Why the program is UNSAT on an instance that must have an answer set: its constraints removed one at a time;
-    found, those without which it has one, each with its text and line (in the encoding) or its template; tried; of."""
+    """Why the program is UNSAT on an instance that must have an answer set: every constraint removed one at a time;
+    found, those without which it has one, each with its text and line (in the encoding) or its template; when no
+    constraint alone does it, every two removed together: pairs, the two without which it has one; of, the constraints."""
     statements: list = []
     try:
         ast.parse_string(program, statements.append)
     except RuntimeError:
-        return {"found": [], "tried": 0, "of": 0}
+        return {"found": [], "pairs": [], "of": 0}
     constraints = [i for i, s in enumerate(statements) if s.ast_type == ast.ASTType.Rule and s.head.ast_type == ast.ASTType.Literal
                    and s.head.atom.ast_type == ast.ASTType.BooleanConstant and not s.head.atom.value]
     own = {text: line for entries in rules.values() for line, text in entries}
+
+    def sat_without(*out: int) -> bool:
+        rest = "\n".join(str(s) for j, s in enumerate(statements) if j not in out)
+        return run_limited(rest + "\n" + facts, models=1, timeout=UNSAT_SECONDS, ground_limit=UNSAT_SECONDS)["status"] == "SAT"
+
+    def said(i: int) -> dict:
+        text = " ".join(str(statements[i]).split())
+        template = next((origins[p] for p in sorted(predicates(statements[i].body)) if origins.get(p, OWN) != OWN), None)
+        return {"rule": text, "line": own.get(text)} | ({"template": template} if text not in own and template else {})
+
     found = []
-    for i in constraints[:UNSAT_CONSTRAINTS]:
-        rest = "\n".join(str(s) for j, s in enumerate(statements) if j != i)
-        if run_limited(rest + "\n" + facts, models=1, timeout=UNSAT_SECONDS, ground_limit=UNSAT_SECONDS)["status"] == "SAT":
-            text = " ".join(str(statements[i]).split())
-            template = next((origins[p] for p in sorted(predicates(statements[i].body)) if origins.get(p, OWN) != OWN), None)
-            where = {"template": template} if text not in own and template else {}
-            found.append({"rule": text, "line": own.get(text)} | where | (missing(statements, i, facts) if len(found) < UNSAT_TRACED else {}))
-    return {"found": found, "tried": min(len(constraints), UNSAT_CONSTRAINTS), "of": len(constraints)}
+    for i in constraints:
+        if sat_without(i):
+            found.append(said(i) | (missing(statements, i, facts) if len(found) < UNSAT_TRACED else {}))
+    pairs = [] if found else [[said(i), said(j)] for n, i in enumerate(constraints) for j in constraints[n + 1:] if sat_without(i, j)]
+    return {"found": found, "pairs": pairs, "of": len(constraints)}
 
 
 def missing(statements: list, i: int, facts: str) -> dict:
@@ -164,12 +171,15 @@ def unsat_text(unsat: dict) -> str:
             return f"in the template {c['template']}, line {c['template_line']} of templates/{c['template']}.lp: {c['template_rule'][:200]}"
         where = f"line {c['line']}" if c.get("line") else f"in the template {c['template']}" if c.get("template") else "the encoding"
         return f"{where}: {c['rule'][:200]}"
-    head = f"On {unsat['instance']}, its constraints removed one at a time ({unsat['tried']} of {unsat['of']})"
-    if not unsat["found"]:
-        return f"{head}: without any one of them it is still UNSAT, so no constraint alone makes it UNSAT."
-    traces = [trace_text(c) for c in unsat["found"] if c.get("violated") is not None]
-    return f"{head}: without one of these it has an answer set: " + "; ".join(one(c) for c in unsat["found"]) + \
-        ("".join("\n" + t for t in traces) if traces else "")
+    head = f"On {unsat['instance']}, its {unsat['of']} constraints removed one at a time"
+    if unsat["found"]:
+        traces = [trace_text(c) for c in unsat["found"] if c.get("violated") is not None]
+        return f"{head}: without one of these it has an answer set: " + "; ".join(one(c) for c in unsat["found"]) + \
+            ("".join("\n" + t for t in traces) if traces else "")
+    if unsat.get("pairs"):
+        return (f"{head}: without any one of them it is still UNSAT. Removed two at a time, it has an answer set without "
+                "these two together: " + "; ".join(f"{one(a)} and {one(b)}" for a, b in unsat["pairs"]))
+    return f"{head}, then two at a time: it is still UNSAT, so no constraint and no two of them make it UNSAT."
 
 
 def trace_text(c: dict) -> str:

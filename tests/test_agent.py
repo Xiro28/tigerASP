@@ -502,8 +502,8 @@ def test_the_templates_the_plan_names_come_with_their_interface_under_the_plan(f
 def test_the_procedures_of_a_step(folder):
     slow = {"status": "wrong", "instances": {"a": {"errors": ["the grounding takes more than 30 s: ..."]}, "b": {"errors": ["wrong"]},
                                              "c": {"errors": ["x", "the solving takes more than 30 s and is stopped"]}}}
-    assert loop.run_procedures(slow) == ["decompose", "ground", "debug"] and loop.run_procedures({"status": "error"}) == []
-    assert loop.state_of(loop.run_procedures(slow), "WRITE") == "DECOMPOSE" and loop.state_of(["ground", "debug"], "WRITE") == "GROUND"
+    assert loop.run_procedures(slow) == ["debug", "ground"] and loop.run_procedures({"status": "error"}) == []
+    assert loop.state_of(loop.run_procedures(slow), "WRITE") == "DEBUG" and loop.state_of(["ground"], "WRITE") == "GROUND"
     assert loop.state_of(["debug"], "WRITE") == "DEBUG"
     assert loop.state_of([], "WRITE") == "WRITE"
     assert loop.error_procedures({"error": "line 3: error: unsafe variables in: ..."}) == ["fix"]
@@ -639,7 +639,7 @@ def test_a_call_sent_as_a_native_tool_call_is_read_as_the_text():
     assert call.tool == "search_templates" and call.keywords == "stack, move" and call.next_step == "ANALYZE"
 
 
-# ---------------------------------------------------------------- DECOMPOSE: a portion whose grounding takes too long
+# ---------------------------------------------------------------- portions: the rules that ground most (GROUND), the constraints of an UNSAT (DECOMPOSE)
 
 
 TIMED_OUT = {"encoding": 3, "instances": {"big": {"errors": ["the grounding takes more than 20 s: the program grounds too many atoms"],
@@ -662,47 +662,65 @@ def test_a_portion_is_the_heaviest_rules_and_those_that_read_them_with_what_the_
     assert "define out/1, which the rest of the encoding also has" in decomposing.mismatch(new + "\nout(1).", portion, HEAVY)
     assert "do not parse" in decomposing.mismatch("sum(X,Y) :- ", portion, HEAVY)
     whole = decomposing.assembled(HEAVY, portion, new)
-    assert whole.splitlines()[2:6] == ["% portion P1, rewritten to ground less: reads num/1; defines sum/2", *new.splitlines(), "% end of portion P1"]
+    assert whole.splitlines()[2:6] == ["% portion P1, rewritten: reads num/1; defines sum/2", *new.splitlines(), "% end of portion P1"]
     assert "pair(X,Y,Z)" not in whole and whole.endswith(":- sum(X,Y), X+Y > 1000.\nout(X) :- sum(X,_).\n#show out/1.\n")
 
 
-def test_a_grounding_too_long_decomposes_a_portion_and_the_rest_of_the_encoding_stays(folder, monkeypatch):
+def test_a_grounding_too_long_goes_to_ground_told_the_rules_that_ground_most(folder, monkeypatch):
     monkeypatch.setattr(runner, "EXAMPLE_GROUND", 1)
     monkeypatch.setattr(runner, "GROUND_COUNT", 1)
     monkeypatch.setattr(loop, "TOOL_GROUND", 1)
     heavy = RIGHT + "\nn(1..400).\nbig(X,Y,Z) :- n(X), n(Y), n(Z).\nfar(X) :- big(X,_,_), reach(a).\n:- far(X), X > 400.\n#show reach/1."
-    llm = FakeLLM(codes=[heavy], portion="far(X) :- n(X), reach(a).")
-    assert Agent(folder, llm).solve() == 2
-    assert folder.run(1)["status"] == "wrong" and "the grounding takes more than 1 s" in folder.run(1)["instances"]["i1"]["errors"][0]
+    assert Agent(folder, FakeLLM(codes=[heavy, RIGHT])).solve() == 2
+    assert "the grounding takes more than 1 s" in folder.run(1)["instances"]["i1"]["errors"][0]
     portion = folder.read("portions/P1.json")
-    assert portion["encoding"] == 1 and portion["outputs"] == ["far/1"] and "n/1" in portion["inputs"] and "reach/1" in portion["inputs"]
-    assert portion["code"] == "big(X,Y,Z) :- n(X), n(Y), n(Z).\nfar(X) :- big(X,_,_), reach(a)."
-    info = folder.encoding_info(2)
-    assert info["state"] == "DECOMPOSE" and info["portion"] == "P1" and folder.run(2)["status"] == "correct"
-    code = folder.encoding(2)
-    assert code.startswith(RIGHT + "\nn(1..400).\n% portion P1") and "far(X) :- n(X), reach(a).\n% end of portion P1\n:- far(X)" in code
-    asked = saved(folder, 2)
-    assert len(asked) <= 4 and "portion P1, lines 4, 5" in asked[1]["content"] and "Rewriting a portion, step by step" in asked[1]["content"]
-    assert "defines far/1" in asked[1]["content"] and [f["id"] for f in folder.failures()] == ["F1"]  # the first encoding: an attempt
+    assert portion["kind"] == "grounding" and portion["code"] == "big(X,Y,Z) :- n(X), n(Y), n(Z).\nfar(X) :- big(X,_,_), reach(a)."
+    assert folder.encoding_info(2)["state"] == "GROUND" and "portion" not in folder.encoding_info(2)  # the whole encoding
+    told = next(m["content"] for m in saved(folder, 2) if m["role"] == "user" and "Make its grounding smaller" in m["content"])
+    assert "The grounding of encodings/encoding_1.lp takes too long on i1" in told and "are lines 4, 5:" in told
+    assert "define far/1" in told and "your answer is still the whole encoding" in told
 
 
-def test_without_a_portion_or_with_decompose_off_a_grounding_too_long_goes_to_ground(folder, monkeypatch):
+def test_a_grounding_too_long_never_decomposes_and_a_wrong_instance_goes_to_debug_first(folder):
     agent = Agent(folder, FakeLLM())
     k = folder.add_encoding(RIGHT, {"phase": "direct"})
-    slow = {"encoding": k, "status": "wrong", "instances": {"i1": {"errors": ["the grounding takes more than 1 s: ..."], "heaviest": []}}}
-    folder.save_run(k, slow)
-    assert agent.after(slow) == "GROUND" and not (folder.path / "portions").exists()  # no rule of its own is heavy
-    few = dict(slow, instances={"i1": slow["instances"]["i1"] | {"heaviest": [{"key": "reach", "ground": 9, "lines": [1, 2], "rules": []}]}})
-    folder.save_run(k, few)
-    agent.portions.clear()
-    assert agent.after(few) == "GROUND"  # 9 ground rules counted: not what grounds too much
-    heavy = dict(slow, instances={"i1": slow["instances"]["i1"] | {"heaviest": [{"key": "reach", "ground": 900000, "lines": [1, 2], "rules": []}]}})
+    heavy = {"encoding": k, "status": "wrong", "instances": {"i1": {"errors": ["the grounding takes more than 1 s: ..."],
+             "heaviest": [{"key": "reach", "ground": 900000, "lines": [1, 2], "rules": []}]}}}
     folder.save_run(k, heavy)
-    agent.portions.clear()
-    monkeypatch.setattr(loop, "DECOMPOSE", False)
     assert agent.after(heavy) == "GROUND"
-    monkeypatch.setattr(loop, "DECOMPOSE", True)
-    assert agent.after(heavy) == "DECOMPOSE" and folder.read("portions/P1.json")["spans"] == [[1, 1], [2, 2]]
+    both = dict(heavy, instances=heavy["instances"] | {"i2": {"errors": ["wrong answer set"]}})
+    assert agent.after(both) == "DEBUG"
+
+
+UNSAT = RIGHT + "\n:- reach(c)."
+
+
+def test_an_unsat_that_debug_does_not_fix_in_three_attempts_decomposes_its_constraints(folder):
+    llm = FakeLLM(codes=[UNSAT] * 4, portion=RIGHT)
+    assert Agent(folder, llm).solve() == 5
+    assert [folder.encoding_info(k)["state"] for k in range(1, 6)] == ["WRITE", "DEBUG", "DEBUG", "DEBUG", "DECOMPOSE"]
+    portion = folder.read("portions/P1.json")
+    assert portion["kind"] == "unsat" and portion["encoding"] == 4 and portion["instances"] == ["i1"]
+    assert portion["code"] == UNSAT and portion["inputs"] == ["edge/2", "start/1"] and portion["outputs"] == ["reach/1"]
+    assert folder.encoding_info(5)["portion"] == "P1" and folder.run(5)["status"] == "correct"
+    asked = saved(folder, 5)
+    assert "has no answer set on i1, which must have one, after 3 attempts of DEBUG" in asked[1]["content"]
+    assert "Rewriting a portion, step by step" in asked[1]["content"]
+
+
+def test_an_unsat_portion_is_its_constraints_and_the_rules_defining_what_they_read():
+    code = "num(1..3).\nodd(X) :- num(X), X \\ 2 = 1.\npick(X) :- num(X).\n:- pick(X), odd(X).\n#show pick/1."
+    run = {"encoding": 2, "unsat": {"instance": "c1", "found": [{"rule": "#false :- pick(X); odd(X).", "line": 4}], "pairs": []}}
+    portion = decomposing.unsat_portion(code, run, [], 1)
+    assert portion.spans == [(2, 2), (3, 3), (4, 4)] and portion.inputs == ["num/1"] and portion.outputs == ["pick/1"]
+    assert decomposing.unsat_portion(code, run | {"unsat": {"instance": "c1", "found": [{"rule": "x", "template": "@lib/t"}]}}, [], 1) is None
+
+
+def test_when_no_constraint_alone_makes_it_unsat_two_are_removed_together():
+    program = "a.\nb :- a.\n:- a.\n:- b."  # each of the two constraints alone forbids every answer set
+    unsat = runner.unsat_causes(program, "", {}, runner.own_rules(program))
+    assert unsat["found"] == [] and [(x["line"], y["line"]) for x, y in unsat["pairs"]] == [(3, 4)]
+    assert "without these two together: line 3: #false :- a. and line 4: #false :- b." in runner.unsat_text({"instance": "c1"} | unsat)
 
 
 # ---------------------------------------------------------------- the plan, empty answers, files read, the best encoding
