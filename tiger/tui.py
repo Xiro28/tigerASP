@@ -87,7 +87,9 @@ HELP = (  # the help panel: (keys or click, what it does), in groups separated b
     ("m", "the time: where it went (or click the clock)"),
     ("l", "the calls: each tool's (or click them)"),
     ("p", "the plan: its parts, the step written now, the to-do list (or click the step)"),
-    ("f", "the tree: the subproblems and their files (problem.md, spec, solution, examples, attempts, ...)"),
+    ("n", "the subproblems: each one's interface, what its predicates mean, how its parent applies it (or click "
+          "the problem's name)"),
+    ("s", "the state: every node's files (problem.md, spec, solution, examples, attempts, ...)"),
     None,
     ("the box below", "write to the model: enter sends; alt+enter, a new line"),
     ("esc  /  enter", "out of the box (then the keys here work)  /  back into it (or click it)"),
@@ -877,12 +879,187 @@ def _artifacts(node) -> list[tuple[str, Path]]:
     return [(label, node.path / where) for label, where in found if (node.path / where).exists()]
 
 
+def _meanings(node) -> dict[str, str]:
+    """What each predicate of node's interface means (name/arity -> text), as its sessions read it: the spec's
+    vocabulary, else a bullet of its text naming it; '' when nothing says (its sessions guess the arguments)."""
+    from tiger import spec, splits
+    found = {}
+    for signature in node.inputs + node.outputs:
+        name = signature.split("/")[0]
+        meaning = spec.meaning(node, name)
+        if not meaning:
+            lines = splits.format_lines(node, name)  # its bullets, else (a problem's text) a line naming it
+            meaning = lines[0].lstrip("-* ").strip() if lines else ""
+        found[signature] = meaning.replace("`", "")
+    return found
+
+
+def _applications(parent, child) -> tuple[str, list[str]]:
+    """How parent's program (its solution, else its draft) applies child's template: (which program, the calls,
+    each mapping its predicates: "at → state, next → state"); ("", []) when it has no program."""
+    from tiger import templates
+    from tiger.tools import DRAFT
+    for which, code in (("solution", parent.solution or ""),
+                        ("draft", (parent.path / DRAFT).read_text() if (parent.path / DRAFT).exists() else "")):
+        if not code.strip():
+            continue
+        try:
+            calls = templates.calls(code)
+        except Exception:  # noqa: BLE001 - a program that does not parse: its calls by name only
+            calls = [(name, []) for name in templates.CALLED.findall(code)]
+        found = [", ".join(f"{there} → {here}" for there, here in pairs if there and here and there != here)
+                 or "its predicates under their own names" for name, pairs in calls if name == child.template_name]
+        return which, found
+    return "", []
+
+
+class SubproblemsPanel(ModalScreen):
+    """The subproblems: the root and the nodes under it, the ones a session works on marked; beside, the node under
+    the cursor: its interface with what each predicate means (one its text leaves unsaid in red: its sessions guess
+    its arguments, and two of them may guess differently), how its parent applies it, its own subproblems, the brief
+    from its parent, its report and its text. esc, n, q or a click outside closes it."""
+
+    BINDINGS = [Binding("escape", "app.pop_screen", "close"), Binding("n", "app.pop_screen", "close"),
+                Binding("q", "app.pop_screen", "close"), Binding("r", "reload", "read the tree again")]
+    DEFAULT_CSS = """
+    SubproblemsPanel { align: center middle; }
+    SubproblemsPanel > #frame { width: 95%; height: 92%; background: $panel; border: round $primary;
+                                border-title-color: $text-muted; border-subtitle-color: $text-muted; }
+    SubproblemsPanel #nodes { width: 40; min-width: 26; height: 1fr; background: $panel; }
+    SubproblemsPanel #card { width: 1fr; height: 1fr; background: $surface; padding: 0 1; }
+    """
+
+    def __init__(self, root, working=lambda: [], seen: dict | None = None):
+        super().__init__()
+        self.root = root
+        self.working = working  # the nodes whose sessions are open, the latest last
+        self.seen = seen if seen is not None else {}  # node name -> example -> (outcome, when, call)
+        self.shown = None
+        self.body = None  # what the card shows
+
+    def compose(self) -> ComposeResult:
+        with Horizontal(id="frame") as frame:
+            frame.border_title = "The subproblems: interfaces, meanings, applications"
+            frame.border_subtitle = _keys("↑↓ a node", "r read again", "esc", "n", close=True)
+            yield Tree("subproblems", id="nodes")
+            with VerticalScroll(id="card"):
+                yield Static(id="node")
+
+    def on_mount(self) -> None:
+        self.fill()
+        self.query_one("#nodes", Tree).focus()
+
+    def on_click(self, event) -> None:
+        if event.widget is self:  # outside the frame
+            self.app.pop_screen()
+
+    def action_reload(self) -> None:
+        self.shown = None
+        self.fill()
+
+    def fill(self) -> None:
+        tree = self.query_one("#nodes", Tree)
+        tree.clear()
+        if self.root is None:
+            tree.root.set_label(Text("no tree yet", style="dim"))
+            return
+        try:
+            working = {n.path for n in self.working()}
+            latest = self.working()[-1].path if working else self.root.path
+        except Exception:  # noqa: BLE001 - the panel never stops the work
+            working, latest = set(), self.root.path
+        lines = {}
+
+        def add(branch, node):
+            solved = (node.path / "solution.lp").exists()
+            label = Text.assemble(("✓ " if solved else "· ", "green" if solved else "dim"),
+                                  (Rich.name(node).rsplit("/", 1)[-1], "bold"))
+            if node.path in working:
+                label.append("  ● a session", style="cyan")
+            if any(not m for m in _meanings(node).values()):
+                label.append("  ?", style="bold red")
+            branch.set_label(label)
+            branch.data = node
+            lines[node.path] = branch
+            for child in node.children:
+                add(branch.add("", expand=True), child)
+        try:
+            add(tree.root, self.root)
+        except Exception as e:  # noqa: BLE001 - the panel never stops the work
+            tree.root.add_leaf(Text(f"cannot read: {e}", style="red"))
+        tree.root.expand_all()
+        if latest in lines:
+            self.call_after_refresh(tree.move_cursor, lines[latest])
+            self.show(lines[latest].data)
+
+    def on_tree_node_highlighted(self, event: Tree.NodeHighlighted) -> None:
+        self.show(event.node.data)
+
+    def show(self, node) -> None:
+        if node is None or node == self.shown:
+            return
+        self.shown = node
+        try:
+            self.body = self.card(node)
+        except Exception as e:  # noqa: BLE001 - the panel never stops the work
+            self.body = Text(f"cannot read {node.path}: {e}", style="red")
+        self.query_one("#node", Static).update(self.body)
+        self.query_one("#card", VerticalScroll).scroll_home(animate=False)
+
+    def card(self, node) -> Group:
+        from tiger import node as layout
+        parts: list = []
+        solved = node.solution is not None
+        examples, holdout = len(node.examples), len(node.holdout)
+        checked = self.seen.get(Rich.name(node), {})
+        passing = sum(1 for o, _, _ in checked.values() if o.ok)
+        parts.append(Text.assemble((node.title, "bold"), (f"  {Rich.name(node)}", "dim")))
+        parts.append(Text.assemble(
+            ("✓ a solution" if solved else "no solution yet", "green" if solved else "yellow"), " · ",
+            _n(examples, "example"), (f" ({passing}/{len(checked)} pass, as last checked)" if checked else "", "dim"),
+            *([" · ", _n(holdout, "hidden instance")] if holdout else [])))
+        meanings = _meanings(node)
+        for kind, signatures in (("Input", node.inputs), ("Output", node.outputs)):
+            parts.append(Text(f"\n{kind}" if signatures else f"\n{kind}: none (a check)", style="bold"))
+            for signature in signatures:
+                meaning = meanings.get(signature, "")
+                parts.append(Text.assemble(
+                    (f"  {signature}  ", "cyan"),
+                    (meaning, "") if meaning else (
+                        "no meaning given: its sessions guess what each argument is", "bold red")))
+        parent = node.parent
+        if parent is not None:
+            which, applied = _applications(parent, node)
+            parts.append(Text(f"\nApplied by {Rich.name(parent)}", style="bold"))
+            if not which:
+                parts.append(Text("  its parent has no program yet", style="dim"))
+            elif not applied:
+                parts.append(Text(f"  not applied in its {which}", style="yellow"))
+            for mapping in applied:
+                parts.append(Text.assemble((f"  in its {which}: ", "dim"), mapping))
+        children = node.children
+        if children:
+            parts.append(Text("\nIts subproblems", style="bold"))
+            for child in children:
+                done = child.solution is not None
+                parts.append(Text.assemble(
+                    ("  ✓ " if done else "  · ", "green" if done else "dim"), (child.path.name, "bold"),
+                    (f"  {', '.join(child.inputs) or 'no input'} → {', '.join(child.outputs) or 'a check'}", "dim")))
+        for title, where in (("The brief from its parent's session", layout.BRIEF),
+                             ("Its report, to whoever applies it", layout.REPORT)):
+            file = node.path / where
+            if file.exists() and file.read_text().strip():
+                parts += [Text(f"\n{title}", style="bold"), _md(file.read_text())]
+        parts += [Text("\nIts text (problem.md)", style="bold"), _md(node.description)]
+        return Group(*parts)
+
+
 class TreePanel(ModalScreen):
     """The tree of the root: each node (the root, its subproblems and theirs) with its files (problem.md, the spec,
     the solution and the draft, the examples, the attempts, ...); the file under the cursor shown beside it, markdown
-    rendered and programs numbered. r reads the tree again; esc, f, q or a click outside closes it."""
+    rendered and programs numbered. r reads the tree again; esc, s, q or a click outside closes it."""
 
-    BINDINGS = [Binding("escape", "app.pop_screen", "close"), Binding("f", "app.pop_screen", "close"),
+    BINDINGS = [Binding("escape", "app.pop_screen", "close"), Binding("s", "app.pop_screen", "close"),
                 Binding("q", "app.pop_screen", "close"), Binding("r", "reload", "read the tree again")]
     DEFAULT_CSS = """
     TreePanel { align: center middle; }
@@ -903,8 +1080,8 @@ class TreePanel(ModalScreen):
 
     def compose(self) -> ComposeResult:
         with Horizontal(id="frame") as frame:
-            frame.border_title = "The tree: its nodes and their files"
-            frame.border_subtitle = _keys("↑↓ a file", "enter open/fold", "r read again", "esc", "f", close=True)
+            frame.border_title = "The state: the nodes of the tree and their files"
+            frame.border_subtitle = _keys("↑↓ a file", "enter open/fold", "r read again", "esc", "s", close=True)
             yield Tree("tree", id="nodes")
             with Vertical(id="right"):
                 yield Static(id="where")
@@ -1403,7 +1580,7 @@ class TigerApp(App):
                 Binding("ctrl+d", "leave_chat", "leave the chat"), Binding("escape", "undo_stop", "go on"), Binding("t", "tokens", "the tokens"),
                 Binding("x", "examples", "the examples"), Binding("m", "time", "the time"),
                 Binding("l", "calls", "the calls"), Binding("p", "plan", "the plan"),
-                Binding("f", "tree", "the tree and its files"),
+                Binding("s", "tree", "the state: the files"), Binding("n", "subproblems", "the subproblems"),
                 Binding("enter", "write", "write to the model")]
 
     def __init__(self, work, verbose: bool = False, about: str = "", commands=None, messages: bool = False):
@@ -1645,7 +1822,8 @@ class TigerApp(App):
             action = ("app.tokens" if p.endswith(("token", "tokens")) else
                       "app.examples" if p == self.passing and p else
                       "app.time" if p == clock else
-                      "app.calls" if p.endswith(("call", "calls")) else "")
+                      "app.calls" if p.endswith(("call", "calls")) else
+                      "app.subproblems" if p == name and p else "")
             return Text(p, style=Style(underline=True, meta={"@click": action})) if action else Text(p)
         left = Text(" · ").join(stat(p) for p in stats if p)
         helped = Text("? help", style=Style(underline=True, meta={"@click": "app.help"}))  # opens the help panel
@@ -1868,6 +2046,15 @@ class TigerApp(App):
     def action_tree(self) -> None:
         if not isinstance(self.screen, ModalScreen):
             self.push_screen(TreePanel(self.root))
+
+    def working(self) -> list:
+        """The nodes whose sessions are open now, the one started last at the end."""
+        found = [(since, node) for display in self.displays for _, _, node, since in display.stack]
+        return [node for _, node in sorted(found, key=lambda f: f[0])]
+
+    def action_subproblems(self) -> None:
+        if not isinstance(self.screen, ModalScreen):
+            self.push_screen(SubproblemsPanel(self.root, self.working, self.examples_seen))
 
     def action_help(self) -> None:
         if not isinstance(self.screen, ModalScreen):

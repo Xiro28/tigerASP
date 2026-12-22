@@ -1249,7 +1249,7 @@ def test_the_reasoning_line_keeps_its_verb_for_the_turn_and_says_still_past_a_mi
 
 
 
-def test_f_opens_the_tree_with_the_subproblems_and_their_files(tmp_path):
+def test_s_opens_the_state_with_the_subproblems_and_their_files(tmp_path):
     from tiger.node import init
     from tiger.tui import TreePanel
     root = init(tmp_path / "root", "Root", ["a/1"], ["b/1"], "# Root\n\nThe whole problem.\n")
@@ -1275,7 +1275,7 @@ def test_f_opens_the_tree_with_the_subproblems_and_their_files(tmp_path):
         app = TigerApp(work)
         async with app.run_test(size=(160, 40)) as pilot:
             await pilot.pause(0.5)
-            await pilot.press("f")
+            await pilot.press("s")
             await pilot.pause(0.3)
             panel = app.screen
             opened = isinstance(panel, TreePanel)
@@ -1301,3 +1301,49 @@ def test_f_opens_the_tree_with_the_subproblems_and_their_files(tmp_path):
     console = Console(width=100, record=True, file=io.StringIO())
     console.print(shown)
     assert "R1: every c." in console.export_text()  # markdown rendered: no ** left
+
+
+def test_n_shows_each_subproblem_with_what_its_predicates_mean_and_how_its_parent_applies_it(tmp_path):
+    from tiger.node import init
+    from tiger.tools import DRAFT
+    from tiger.tui import SubproblemsPanel
+    root = init(tmp_path / "root", "Root", ["edge/2"], ["path/2"],
+                "# Root\n\n- `edge(X,Y)`: a road from X to Y.\n- `path(X,Y)`: Y is reached from X.\n")
+    sub = init(root.path / "sub" / "reach", "Reach", ["link/2", "start/1"], ["seen/1"],
+               "# Reach\n\n- `link(X,Y)`: a road from X to Y.\n")
+    (root.path / DRAFT).parent.mkdir(parents=True, exist_ok=True)
+    (root.path / DRAFT).write_text('__apply_template__("@tiger/reach", (link, edge), (seen, path)).\n')
+    gate = __import__("threading").Event()
+
+    def work(display):
+        display.session(root, 0, "c.yaml")
+        gate.wait(5)
+        display.end(SimpleNamespace(ended="done", turns=1, reason=""))
+
+    async def look():
+        app = TigerApp(work)
+        async with app.run_test(size=(160, 40)) as pilot:
+            await pilot.pause(0.5)
+            await pilot.press("n")
+            await pilot.pause(0.3)
+            panel = app.screen
+            opened = isinstance(panel, SubproblemsPanel)
+            tree = panel.query_one("#nodes").root if opened else None
+            labels = [str(tree.label)] + [str(c.label) for c in tree.children] if opened else []
+            panel.show(tree.children[0].data) if opened else None
+            await pilot.pause(0.2)
+            card = panel.body if opened else None
+            await pilot.press("escape")
+            gate.set()
+        return opened, labels, card
+
+    opened, labels, card = asyncio.run(look())
+    assert opened
+    assert "root" in labels[0] and "a session" in labels[0] and "?" not in labels[0]  # all its predicates said
+    assert "reach" in labels[1] and "?" in labels[1]  # start/1 and seen/1: nothing says what they hold
+    console = Console(width=120, record=True, file=io.StringIO())
+    console.print(card)
+    text = console.export_text()
+    assert "link/2  link(X,Y): a road from X to Y." in text
+    assert "start/1  no meaning given" in text and "seen/1  no meaning given" in text
+    assert "in its draft: link → edge, seen → path" in text
