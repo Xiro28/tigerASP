@@ -477,9 +477,10 @@ class Agent:
     def encoded(self, where: str, state: str) -> tuple[int | None, dict | None, str]:
         """One step on an encoding: the conversation, then its code saved and run. DECOMPOSE answers the new rules of the
         portion of the last encoding: they take the place of its old ones, and new rules that cannot (they do not define
-        what the rest needs, or define what it has) are an error of that encoding. Each conversation has its own seed.
+        what the rest needs, or define what it has) are an error of that encoding. The seed is
+        the same for every encoding: only a step asked again because its answer had no code changes it.
         The encoding, its run and the step the model proposed."""
-        with seeded(self.llm, len(self.written(where))):
+        with seeded(self.llm, self.without_code(where)):
             answer, state, path = self.step(where, state, self.subject(where, state), Code)
         code, mismatch, portion = answer.code.strip() if answer else "", "", None
         if state == "DECOMPOSE" and code:
@@ -698,6 +699,15 @@ class Agent:
         """The encodings of a phase (direct)."""
         return [k for k in self.folder.encodings() if self.folder.encoding_info(k).get("phase") == where]
 
+    def without_code(self, where: str) -> int:
+        """The last answers of a phase without code, in a row: each time the same task is asked again."""
+        count = 0
+        for k in reversed(self.written(where)):
+            if (self.folder.run(k) or {}).get("error") != NO_CODE:
+                break
+            count += 1
+        return count
+
     def last_run(self, where: str) -> dict | None:
         """The run of the encoding the steps of a phase work on: the last one, or the one kept when the last was worse
         (restored); None when there is none."""
@@ -881,7 +891,7 @@ class Agent:
              state: str, paths: dict | None = None) -> Call | None:
         """One message of the LLM under the schema, with reasoning at THINK, as much as the model wants (no limit of
         tokens): its call (None when unreadable). paths: the paths cat and grep may still give. An empty message (all
-        reasoning, no answer) is not kept: the same turn is asked again at once, with that reasoning in a message and
+        reasoning, no answer, or stopped by LLM_TIMEOUT) is not kept: the same turn is asked again at once, with that reasoning in a message and
         without reasoning again, and the answer keeps it as its reasoning; it counts as one turn. state: the step it is
         in, the next step of a native tool call that names none."""
         progress.step("llm", f"turn {label}: waiting for the LLM", status="waiting", turn=label)

@@ -169,7 +169,7 @@ class LLM:
         return cls(**{name: type(getattr(cls, name))(env(var, default)) for name, (var, default, _) in ENV.items()})
 
     def chat(self, messages: list[dict], think: str | None = None, schema: dict | None = None) -> dict:
-        """One turn: the assistant message; empty on a timeout. think overrides THINK; schema: the JSON schema the
+        """One turn: the assistant message; without content on a timeout, with the reasoning streamed until then. think overrides THINK; schema: the JSON schema the
         answer follows."""
         think = self.think if think is None else think
         messages = without_old_reasoning(messages)
@@ -181,7 +181,10 @@ class LLM:
         except RejectedToolCall as e:
             self.note("llm", time.time() - start, reasoning=think not in ("", "false"), rejected=True)
             return self._rejected(e)
-        message = self._message(data) if data else {"role": "assistant", "content": ""}
+        if data and "timed_out" in data:
+            message = data["timed_out"]
+        else:
+            message = self._message(data) if data else {"role": "assistant", "content": ""}
         self.note("llm", time.time() - start, reasoning=think not in ("", "false"), **self.counted)
         return message
 
@@ -239,8 +242,8 @@ class LLM:
                 time.sleep(wait)
 
     def _stream(self, url: str, body: dict) -> dict | None:
-        """The streamed answer of Ollama, put together as one; a progress event every STREAM_EVERY seconds. None after
-        the timeout."""
+        """The streamed answer of Ollama, put together as one; a progress event every STREAM_EVERY seconds. After the
+        timeout, {"timed_out": message}: no content, and as reasoning all that was streamed (None when nothing was)."""
         start, parts = time.time(), {"content": [], "thinking": [], "tool_calls": []}
         told, tokens, last = start, 0, {}
         try:
@@ -264,7 +267,9 @@ class LLM:
                         raise httpx.ReadTimeout("over the timeout in all")
             streaming(parts, tokens, start)  # the text that came after the last event
         except httpx.TimeoutException:
-            return self._timed_out()
+            self._timed_out()
+            thought = "\n".join(t for t in ("".join(parts["thinking"]), "".join(parts["content"])) if t.strip())  # an answer cut is a thought
+            return {"timed_out": {"role": "assistant", "content": "", "thinking": thought}} if thought else None
         self.calls += 1
         message = {"role": "assistant", "content": "".join(parts["content"])}
         message |= {"thinking": "".join(parts["thinking"])} if parts["thinking"] else {}

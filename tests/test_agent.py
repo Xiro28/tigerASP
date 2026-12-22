@@ -631,10 +631,10 @@ class SeedsLLM(FakeLLM):
         return super().agent(messages, fields)
 
 
-def test_every_conversation_on_the_code_has_a_seed_of_its_own(folder):
+def test_every_encoding_has_the_same_seed(folder):
     llm = SeedsLLM(codes=[WRONG, WRONG, RIGHT])
     assert Agent(folder, llm).solve() == 3
-    assert [seed for step, seed in llm.seen if step in ("WRITE", "DEBUG")] == [0, 0, 1, 1, 2, 2]  # clingo, then the answer
+    assert [seed for step, seed in llm.seen if step in ("WRITE", "DEBUG")] == [0, 0, 0, 0, 0, 0]  # clingo, then the answer
     assert llm.seed == 0
 
 

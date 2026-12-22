@@ -62,3 +62,32 @@ def test_tigerasp_does_not_start_without_its_server_its_model_or_its_embedder(mo
     monkeypatch.setattr(httpx, "get", down)
     with pytest.raises(SystemExit, match="tigerASP cannot start:\n- the LLM: no server answers at http://localhost:11434"):
         run.ready(Workers([LLM()]))
+
+
+def test_a_timeout_keeps_the_reasoning_streamed_until_then(monkeypatch):
+    import json
+    from contextlib import contextmanager
+    import httpx
+
+    class Slow:
+        status_code = 200
+
+        def __init__(self, pieces):
+            self.pieces = pieces
+
+        def iter_lines(self):
+            yield from (json.dumps({"message": p}) for p in self.pieces)
+            raise httpx.ReadTimeout("late")
+
+    def served(pieces):
+        @contextmanager
+        def stream(*args, **kwargs):
+            yield Slow(pieces)
+        monkeypatch.setattr(httpx, "stream", stream)
+        llm = LLM(model="m")
+        return llm, llm.chat([{"role": "user", "content": "x"}])
+
+    llm, message = served([{"thinking": "one "}, {"thinking": "two"}, {"content": '{"tool": "ans'}])
+    assert message == {"role": "assistant", "content": "", "thinking": 'one two\n{"tool": "ans'}
+    assert llm.calls == 1 and llm.usage[0]["timeout"] is True
+    assert served([])[1] == {"role": "assistant", "content": ""}
