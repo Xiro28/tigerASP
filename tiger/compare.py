@@ -32,6 +32,7 @@ PER_SEED = 3  # answer sets of the generator taken for each seed
 CAP = 20  # answer sets of each program compared on an input
 TIMEOUT = 5.0  # seconds for each clingo call
 SHOWN = 3  # disagreements reported
+ACCEPTED = 3  # answer sets of the program the encoding must accept, where any answer is (judged, not enumerated)
 COMMON = 6  # facts every compared input had, said at most (in crazy_frog, every generated input had size(4): a draft
 # that switched to another method above 4 was never compared there)
 FEW = 5  # inputs generated, fewer than this: the comparison says that it is little evidence
@@ -170,6 +171,31 @@ def _said(node: Node, answer: tuple) -> str:
     return f"{many}{cost}, e.g. " + "; ".join(checks.facts_text(f) for f in shown)
 
 
+def any_answer(node: Node) -> bool:
+    """Whether the node accepts any answer set that is right: its examples (some) say what an answer must be (contains,
+    judge, sat), none which ones there are (all, models, brave, cautious, never). Then a program that finds some
+    answers and an encoding that finds others agree, as long as each answer of the program is one of the encoding's
+    (crazy_frog: a fixed route against every route, 20 inputs said to differ where both were right)."""
+    specs = []
+    for example in node.examples:
+        try:
+            specs.append(checks.spec_of(example))
+        except ValueError:
+            continue
+    return bool(specs) and not any(s.all is not None or s.models is not None or s.brave or s.cautious or s.never
+                                   for s in specs)
+
+
+def _refused(node: Node, oracle: str, facts: list[str], answer: tuple) -> frozenset | None:
+    """An answer of the program (up to ACCEPTED of them) that the encoding has no answer set with, or none."""
+    run = checks._Run(node, oracle, " ".join(f"{a}." for a in facts), TIMEOUT, solved=False)
+    for output in sorted(sorted(o) for o in answer[1])[:ACCEPTED]:
+        result = run.solve(checks.forcing(output, node.outputs))
+        if result.status == "UNSAT" or (answer[2] and result.optimal and result.optimal[0].cost != answer[2]):
+            return frozenset(output)
+    return None
+
+
 def _differ(a: tuple, b: tuple) -> bool:
     if a[0] != b[0]:
         return True
@@ -196,7 +222,7 @@ def compare(node: Node, code: str, encoding: str, generator: str) -> Comparison:
     if result.problems:
         return result
     inputs, result.problems = generate(node, generator)
-    compared = []
+    compared, anyone = [], any_answer(node)
     for facts in inputs:
         try:
             mine, theirs = _answers(node, program, facts), _answers(node, oracle, facts)
@@ -208,8 +234,21 @@ def compare(node: Node, code: str, encoding: str, generator: str) -> Comparison:
             continue
         result.inputs += 1
         compared.append(set(facts))
-        if _differ(mine, theirs):
-            result.differences.append(Difference(facts, _said(node, mine), _said(node, theirs)))
+        if not _differ(mine, theirs):
+            continue
+        if anyone and mine[0] == theirs[0] == "SAT" and mine[2] == theirs[2]:  # both found some, as good
+            try:
+                refused = _refused(node, oracle, facts, mine)
+            except checks._Failed:  # a timeout or an error of the encoding: not decided
+                result.skipped, result.inputs = result.skipped + 1, result.inputs - 1
+                continue
+            if refused is None:
+                continue
+            result.differences.append(Difference(facts, f"an answer set the encoding has none like: "
+                                                        f"{checks.facts_text(sorted(refused))}",
+                                                 _said(node, theirs)))
+            continue
+        result.differences.append(Difference(facts, _said(node, mine), _said(node, theirs)))
     if len(compared) >= FEW:
         result.common = sorted(set.intersection(*compared))
     # the smallest inputs first: the easiest to decide by the text

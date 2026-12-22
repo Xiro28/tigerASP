@@ -233,6 +233,15 @@ def definitions(node: Node, only: tuple[str, ...] | None = None, split: bool = T
     return [d for d in found if d["function"]["name"] in only] if only else found
 
 
+# decompose's code: required with TIGER_DECOMPOSE_CODE=1 (each subproblem's text shows how it is applied)
+TIED = """- code is this node's program, applying every subproblem with the mapping it will use, and the rules
+              that connect them (what each reads, made from this node's input; what each writes, used): each
+              subproblem's session reads it, and examples are taken from this node's through it. It may be
+              changed later. Examples are optional: a subproblem without examples writes its own in its session."""
+UNTIED = """- Examples and code are optional: a subproblem without examples writes its own in its session, and
+              this node's program can be written (write) once the subproblems are solved."""
+
+
 def _definitions(node: Node) -> list[dict]:
     prefix = node.template_name
     found = [
@@ -398,10 +407,7 @@ def _definitions(node: Node) -> list[dict]:
               - A transition reads the state at
               S and defines the state at S+1 under another name (next); applied with (at, at), (next, at), it
               extends this node's state step by step.
-              - code is this node's program, applying every subproblem with the mapping it will use, and the rules
-              that connect them (what each reads, made from this node's input; what each writes, used): each
-              subproblem's session reads it, and examples are taken from this node's through it. It may be
-              changed later. Examples are optional: a subproblem without examples writes its own in its session.
+              {TIED if code_required() else UNTIED}
               - Each subproblem is written on its own: one with a mistake is reported and left out, the others are
               written. A name that exists with the same interface keeps that subproblem; with another interface,
               it is redefined (its folder written anew), unless this node's program applies it.
@@ -416,11 +422,12 @@ def _definitions(node: Node) -> list[dict]:
               A subproblem costs a session of its own; it pays for logic applied more than once, or hard enough to
               be tested alone. With split_program too: such a part stays in this node's code.""",
               {"subproblems": {"type": "array", "items": SUBPROBLEM, "description": "usually 2 or 3"},
-               "code": _string("the whole program of this node, applying the subproblems' templates and adding the "
+               "code": _string(("" if code_required() else "optional (required with split_program): ")
+                               + "the whole program of this node, applying the subproblems' templates and adding the "
                                "rules that connect them"),
                "reason": _string("why this split"),
                "split_program": {"type": "boolean", "description": "true: the parts are the current program's "
-                                 "rules, split as they are"}}, ["subproblems", "code", "reason"]),
+                                 "rules, split as they are"}}, ["subproblems", "code", "reason"] if code_required() else ["subproblems", "reason"]),
         _tool("delegate", f"""Hand one block of the draft to a subagent, and go on: a subproblem (sub/NAME) starts
               from the block's rules and is solved in a session of its own, beside this one. When it ends, tiger
               puts its call, `__apply_template__("{prefix}/NAME").`, in place of the block if the draft then passes
@@ -2361,9 +2368,9 @@ def endless(program: str) -> list[str]:
 
 
 def code_required() -> bool:
-    """Whether decompose requires this node's program applying the subproblems (TIGER_DECOMPOSE_CODE, on unless
-    0)."""
-    return os.environ.get("TIGER_DECOMPOSE_CODE", "1") != "0"
+    """Whether decompose requires this node's program applying the subproblems (TIGER_DECOMPOSE_CODE=1; off by
+    default: in 10 runs with decompose always it did worse than no decomposition)."""
+    return os.environ.get("TIGER_DECOMPOSE_CODE", "0") == "1"
 
 
 def meanings_required() -> bool:

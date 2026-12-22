@@ -80,6 +80,25 @@ def test_a_generator_that_fixes_some_facts_is_told_which(tmp_path):
     assert "Every input had" not in compare.compare(node, GOOD, GOOD, GRAPHS).text()  # the empty input among them
 
 
+SOME = GOOD + "other :- edge(1,2), edge(2,3), edge(3,1).\n:- other, cycle(1,3).\n"  # some of the right answers
+TRIANGLES = "node(1..3).\nedge(1,2). edge(2,3). edge(3,1).\n{ edge(1,3); edge(3,2); edge(2,1) }.\n"
+
+
+def test_where_any_answer_is_accepted_a_program_that_finds_some_of_them_agrees(tmp_path):
+    """Examples that say what an answer must be, not which ones there are: a program that finds fewer answers (a
+    fixed construction, against every one) agrees with the encoding, one with a wrong answer still differs."""
+    node = guess(tmp_path)
+    assert not compare.any_answer(node)  # its examples count the answers (models, cautious, never)
+    assert compare.compare(node, SOME, GOOD, TRIANGLES).differences
+    for e in node.examples:
+        e.expect.write_text('contains:\n  - "cycle(1,2). cycle(2,1). cycle(3,4). cycle(4,3)."\n'
+                            if e.name == "two_loops" else "sat: true\n")
+    assert compare.any_answer(node)
+    assert compare.compare(node, SOME, GOOD, TRIANGLES).agree
+    wrong = compare.compare(node, LOOSE, GOOD, TRIANGLES)
+    assert wrong.differences and "the encoding has none like" in wrong.differences[0].program
+
+
 def test_an_example_the_program_was_made_to_fit_is_contested(tmp_path):
     """A wrong example and a program made to fit it agree: the independent encoding tells them apart, and the
     example may then be written again (it is no longer kept as one the solution passes)."""
