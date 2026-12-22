@@ -29,6 +29,7 @@ from functools import cached_property, partial
 from pathlib import Path
 from typing import Literal, get_args
 
+from clingo import ast
 from pydantic import BaseModel, Field, ValidationError
 
 
@@ -43,6 +44,7 @@ from core.template_search import DESCRIPTION as SEARCH, PIECES, Search, catalogu
 from core.templater import applied_templates, expand, located
 
 TOOL_CALLS = int(env("TOOL_CALLS", "12"))  # tool calls in one step; then only the answer
+RULES_SHOWN, RULE_SHOWN = 3, 160  # new rules of a clingo run shown in the history of the code steps, characters of each
 MAX_ATTEMPTS = int(env("MAX_ATTEMPTS", "10"))  # failed attempts of the encoding (wrong, too slow, too large), then STOP
 ERROR_FIXES = int(env("ERROR_FIXES", "3"))  # clingo-error fixes in a row; then it is an attempt
 RESULT_CHARS = int(env("RESULT_CHARS", "6000"))  # a tool result longer than this is cut (not cat's)
@@ -81,6 +83,9 @@ ENCODING = {"it": "your encoding", "whole": "the whole encoding"}  # the answer 
 PORTION = {"it": "the new rules", "whole": "only the new rules of the portion (the framework puts them in the place of "
                                          "the old ones, the rest of the encoding as it is)"}  # the answer of DECOMPOSE
 LAST = 'You reached the limit of tool calls: answer now, with "tool": "answer", with what you have.'
+LAST_CODE = ('You reached the limit of tool calls: answer now, with "tool": "answer". Its "code" is {whole}: your best '
+             'one so far, not a program that tests a part of it.')  # the last turn of a step that writes code
+PROBLEM = "The problem (problem.md):\n"  # the start of the problem's text in the history of the code steps
 UNREAD = "Your message could not be read as one JSON object (it was cut): nothing ran. Write it again, shorter."
 NO_CODE = "your answer has no code"
 ADAPT = ("\n\nA template whose predicates have other arguments than yours (a pair (D,X) where you have D,X, a size where "
@@ -232,7 +237,63 @@ def read_in(messages: list[dict]) -> Counter:
                 continue
             if isinstance(call, dict) and call.get("tool") == "cat" and isinstance(call.get("path"), str):
                 reads[call["path"].strip().removeprefix("./")] += 1
+        elif m.get("role") == "user" and PROBLEM in (m.get("content") or ""):  # the problem, given in the history
+            reads["problem.md"] += 1
     return reads
+
+
+def statements_of(code: str) -> list[tuple[int, str]] | None:
+    """The statements of ASP code, each as (first line, text on one line); None when it does not parse."""
+    found = []
+
+    def add(statement) -> None:
+        if statement.ast_type != ast.ASTType.Program:
+            found.append((statement.location.begin.line, " ".join(str(statement).split())))
+    try:
+        ast.parse_string(code, add, logger=lambda code, message: None)  # its error is said in the outcome
+    except RuntimeError:
+        return None
+    return found
+
+
+def line_ranges(lines: list[int]) -> str:
+    """Lines as ranges: 1-3, 7."""
+    out, lines = [], sorted(set(lines))
+    for n in lines:
+        if out and n == out[-1][1] + 1:
+            out[-1][1] = n
+        else:
+            out.append([n, n])
+    return ", ".join(f"{a}-{b}" if b > a else str(a) for a, b in out)
+
+
+def program_text(code: str, base: str, base_path: str) -> str:
+    """What a program run with clingo holds, against the encoding the step started from (base, at base_path): its
+    lines it keeps or leaves out, and the rules of its own."""
+    mine, theirs = statements_of(code), statements_of(base) if base else []
+    if mine is None:
+        return f"{len(code.splitlines())} lines that do not parse"
+    if not theirs:
+        return f"{len(mine)} rules of its own"
+    texts, old = {t for _, t in mine}, {t for _, t in theirs}
+    kept, left = [n for n, t in theirs if t in texts], [n for n, t in theirs if t not in texts]
+    new = [t for _, t in mine if t not in old]
+    said = (f"{base_path} as it is" if not left else f"{base_path} without lines {line_ranges(left)}" if len(left) <= len(kept)
+            else f"lines {line_ranges(kept)} of {base_path}" if kept else f"none of the rules of {base_path}")
+    if new:
+        shown = "; ".join(t[:RULE_SHOWN] for t in new[:RULES_SHOWN]) + (f"; and {len(new) - RULES_SHOWN} more" if len(new) > RULES_SHOWN else "")
+        said += f", and {len(new)} rules of its own: {shown}"
+    return said
+
+
+def outcome_text(result: str) -> str:
+    """The outcome of a clingo run, from its result: status, ground rules, the error."""
+    status = re.search(r"status: (\w+)", result)
+    ground = re.search(r"ground rules: (\d+)", result)
+    error = re.search(r"error: (.*)", result)
+    said = status.group(1) if status else "no result"
+    said += f", {int(ground.group(1)):,} ground rules" if ground and status and status.group(1) != "ERROR" else ""
+    return said + (f": {error.group(1).strip()[:RULE_SHOWN]}" if error and status and status.group(1) == "ERROR" else "")
 
 
 def inlined(schema: dict) -> dict:
@@ -654,10 +715,37 @@ class Agent:
             messages = before + [{"role": "user", "content": self.told(where, state, subject, plan=False) + self.decide(where, state)}]
         else:
             messages = self.opening(where, state, subject)
+        base = self.last_run(where)
+        start = len(before) if before else 1
         call, state = self.converse(where, state, messages, answer)
         if state in SHARED:
-            self.remember(where, before or messages[:1], subject if before else self.told(where, "WRITE", subject, files=False), call, messages)
+            runs = self.clingo_runs(messages[start:], base["encoding"] if base else None)
+            told = subject if before else self.told(where, "WRITE", subject, files=False)
+            self.remember(where, before or messages[:1], told + runs, call, messages)
         return call, state, self.folder.save_conversation(where, messages)
+
+    def clingo_runs(self, messages: list[dict], k: int | None) -> str:
+        """The runs of clingo of a step, for its history: on which instance, what the program held against encoding k
+        (the one the step started from), and their outcome; "" when it ran none."""
+        base = self.folder.encoding(k) if k else ""
+        lines = []
+        for i, m in enumerate(messages):
+            if m.get("role") != "assistant":
+                continue
+            try:
+                call = json.loads(m.get("content") or "")
+            except ValueError:
+                continue
+            if not isinstance(call, dict) or call.get("tool") != "clingo":
+                continue
+            result = messages[i + 1]["content"] if i + 1 < len(messages) and messages[i + 1].get("role") == "user" else ""
+            code = call.get("code") or ""
+            if not code and call.get("path"):
+                file = self.folder.path / str(call["path"]).strip().removeprefix("./")
+                code = file.read_text(encoding="utf-8") if file.is_file() else ""
+            held = program_text(code, base, f"encodings/encoding_{k}.lp")
+            lines.append(f"{len(lines) + 1}. on {call.get('instance') or 'no instance'}: {outcome_text(result)}; the program: {held}")
+        return ("\n\nYour runs of clingo in this step, before your answer:\n" + "\n".join(lines)) if lines else ""
 
     def remember(self, where: str, before: list[dict], subject: str, call, messages: list[dict]) -> None:
         """The history the next code step on where starts from: the one before (the system prompt the first time), then
@@ -680,7 +768,8 @@ class Agent:
                     return None, state
             last = calls >= TOOL_CALLS
             if last:
-                messages.append({"role": "user", "content": LAST})
+                whole = (PORTION if state == "DECOMPOSE" else ENCODING)["whole"]
+                messages.append({"role": "user", "content": LAST_CODE.format(whole=whole) if state in CODE else LAST})
             paths = self.unread(read_in(messages))  # a file whose text is in the conversation is out of reach
             classes = tools(state) if state == "ANALYZE" else ([] if last else tools(state)) + [answer]  # ANALYZE: commands only
             classes = [c for c in classes if c is not Cat or paths["cat"]]
@@ -715,9 +804,12 @@ class Agent:
         conversation)."""
         written = self.plan(where) if plan and state not in ("ANALYZE", "PLAN") else ""
         named = self.named(written)
+        file = self.folder.path / "problem.md"
+        problem = file.read_text(encoding="utf-8").strip() if written and file.is_file() else ""
         return ((f"The files of the problem folder (your memory), as they are now:\n{self.folder.listing(FILES)}\n\n" if files else "") +
-                f"{subject}\n" + (prompt("agent", "your_plan", notes=notes_of(where), written_plan=written, named_templates=bool(named),
-                                          interfaces=catalogue(named)) if written else ""))
+                (f"{PROBLEM}{problem}\n\n" if problem else "") +
+                (prompt("agent", "your_plan", notes=notes_of(where), written_plan=written, named_templates=bool(named),
+                        interfaces=catalogue(named)) + "\n" if written else "") + f"{subject}\n")
 
     def named(self, plan: str) -> list:
         """The templates of the library a plan names, by the name they are applied with (the longest, where two names

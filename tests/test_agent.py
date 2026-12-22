@@ -371,7 +371,8 @@ class EndlessLLM(FakeLLM):
     """It only reads files: after TOOL_CALLS calls only the answer can be written."""
 
     def agent(self, messages, fields):
-        if messages[-1]["content"] == loop.LAST:
+        if messages[-1]["content"].startswith("You reached the limit of tool calls"):
+            self.last = messages[-1]["content"]
             return answer(strategy="last", code=RIGHT)
         n = sum(m["role"] == "assistant" for m in messages)
         return call("cat", "WRITE", path=f"problem.md#{n}")
@@ -382,6 +383,7 @@ def test_after_the_limit_of_tool_calls_only_the_answer(folder, monkeypatch):
     llm = EndlessLLM()
     assert Agent(folder, llm).solve() == 1 and folder.encoding_info(1)["strategy"] == "last"
     assert [o["properties"]["tool"]["const"] for o in llm.schemas[-1]["anyOf"]] == ["answer"]
+    assert 'Its "code" is the whole encoding: your best one so far, not a program that tests a part of it.' in llm.last
 
 
 class RepeatingLLM(FakeLLM):
@@ -772,9 +774,24 @@ def test_a_file_read_in_the_conversation_is_out_of_reach(folder):
     paths = [{o["properties"]["tool"]["const"]: o["properties"].get("path", {}).get("enum") for o in s["anyOf"]} for s in llm.schemas]
     assert "problem.md" in paths[0]["cat"] and "instances/i1.lp" in paths[0]["cat"]  # ANALYZE, before it reads
     assert "problem.md" not in paths[1]["cat"] and "instances/i1.lp" in paths[1]["cat"]  # PLAN: problem.md is above
-    assert "problem.md" in paths[2]["cat"]  # WRITE starts from the plan: it may read problem.md again
+    assert "problem.md" not in paths[2]["cat"]  # WRITE starts from the problem and the plan: problem.md is above
     assert {"", "instances", "problem.md", "instances/i1.lp"} <= set(paths[2]["grep"])  # grep reaches every file
     assert loop.read_in([call("cat", "PLAN", path="./problem.md"), {"role": "user", "content": "x"}]) == {"problem.md": 1}
+    opening = saved(folder, 1)[1]["content"]
+    assert opening.index(loop.PROBLEM + PROBLEM) < opening.index("Your plan (saved in") < opening.index("This step writes the encoding")
+
+
+def test_the_history_of_the_code_steps_keeps_their_runs_of_clingo(folder):
+    llm = FakeLLM(codes=[WRONG, RIGHT])
+    assert Agent(folder, llm).solve() == 2
+    history = [m["content"] for m in saved(folder, 2) if m["role"] == "user"]
+    runs = next(h for h in history if "Your runs of clingo in this step" in h)
+    assert "1. on i1: SAT" in runs and "1 rules of its own" in runs  # WRITE: no encoding before it
+    assert loop.program_text(RIGHT, WRONG, "encodings/encoding_1.lp") == (
+        "encodings/encoding_1.lp as it is, and 1 rules of its own: reach(Y) :- reach(X); edge(X,Y).")
+    assert loop.program_text("reach(a).", RIGHT, "e.lp") == "none of the rules of e.lp, and 1 rules of its own: reach(a)."
+    assert loop.program_text(RIGHT, RIGHT + "\n:- reach(c).", "e.lp") == "e.lp without lines 3"
+    assert loop.outcome_text("status: ERROR seconds: {}, ground rules: 0 error: line 2: error: syntax error") == "ERROR: line 2: error: syntax error"
 
 
 def test_after_a_worse_change_the_next_step_works_on_the_best_encoding(folder):
