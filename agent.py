@@ -938,13 +938,13 @@ def state_of(procedures: list[str], otherwise: str) -> str:
 
 
 def run_procedures(run: dict | None) -> list[str]:
-    """The procedures of a wrong run: debug (wrong on an instance that grounds in time), ground (the grounding or the
-    solving takes too long); none otherwise."""
+    """The procedures of a wrong run: debug (wrong on an instance whose grounding and solving end in time), ground (the
+    grounding or the solving of an instance takes too long); none otherwise."""
     if not run or run.get("status") != "wrong":
         return []
-    errors = [e for i in run.get("instances", {}).values() for e in i.get("errors", [])]
-    slow = [e for e in errors if "takes more than" in e]
-    return (["debug"] if len(slow) < len(errors) else []) + (["ground"] if slow else [])
+    failed = [i.get("errors", []) for i in run.get("instances", {}).values() if i.get("errors")]
+    slow = [e for e in failed if any("takes more than" in x for x in e)]  # stopped: its other errors (UNKNOWN) come from that
+    return (["debug"] if len(slow) < len(failed) else []) + (["ground"] if slow else [])
 
 
 def spans_text(portion: decomposition.Portion) -> str:

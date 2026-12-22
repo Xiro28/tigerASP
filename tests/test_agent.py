@@ -690,6 +690,9 @@ def test_a_grounding_too_long_never_decomposes_and_a_wrong_instance_goes_to_debu
     assert agent.after(heavy) == "GROUND"
     both = dict(heavy, instances=heavy["instances"] | {"i2": {"errors": ["wrong answer set"]}})
     assert agent.after(both) == "DEBUG"
+    stopped = {"encoding": k, "status": "wrong", "instances": {"i1": {"errors": ["the program is UNKNOWN, it must have an answer set",
+                                                                              "the solving takes more than 30 s and is stopped"]}}}
+    assert agent.after(stopped) == "GROUND"  # its UNKNOWN comes from the solving stopped: not a wrong result
 
 
 UNSAT = RIGHT + "\n:- reach(c)."
