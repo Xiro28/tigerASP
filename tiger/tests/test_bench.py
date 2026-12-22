@@ -172,9 +172,15 @@ def test_claude_code_that_stops_early_is_asked_again(tmp_path, monkeypatch):
     monkeypatch.setenv(bench.CLAUDE_ENV, str(fake))
     monkeypatch.setenv("REFERENCE", str(SUDOKU / "reference.lp"))
     monkeypatch.setenv("ASKED", str(tmp_path / "asked"))
+    marker = tmp_path / "session-done"
+    monkeypatch.setenv(bench.SESSION_DONE_ENV, str(marker))
+    replay = bench.first_passing
+    monkeypatch.setattr(bench, "first_passing", lambda *a: (marker.exists() or None) and replay(*a))  # the GPU is
+    # free before the snapshots are replayed (clingo only, minutes on a hard problem)
     root = bench.make_tree(SUDOKU, tmp_path / "sudoku")
     said = []
     result = bench.claude_code(root, Settings(model="m", url="http://server"), 1, say=said.append)
+    assert result.first_pass is not None and marker.read_text() == "sudoku claude-code\n"
     asked = [json.loads(line) for line in (tmp_path / "asked").read_text().splitlines()]
     assert len(asked) == 2 and asked[0][1] == bench.CLAUDE_PROMPT
     assert asked[1][1].startswith("solution.lp is not written yet") and asked[1][2:] == ["--resume", "s1"]

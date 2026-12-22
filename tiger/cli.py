@@ -1315,10 +1315,7 @@ def bench_command(
                     session = session_for(model, display, turns)
                     run = bench.solve(root, session, sessions, minutes, say=say)
             run.problem, run.run = f.name, i
-            if marker := os.environ.get(bench.SESSION_DONE_ENV):  # the model is no longer needed: a script that
-                # waits for this file starts the next run on the GPU while this one is scored (clingo only)
-                with open(marker, "a") as file:
-                    file.write(f"{f.name} {who} {i}\n")
+            bench.sessions_done(f"{f.name} {who} {i}")  # (Claude Code and Kilo: already when they stopped)
             bench.measure(run, root)
             done.append(run)
             colour = "green" if run.holdout_correct else "red"

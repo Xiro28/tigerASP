@@ -651,6 +651,7 @@ def claude_code(root: Node, settings, minutes: float, say: Callable[[str], None]
         run.tokens = sum(c.get("tokens") or 0 for c in calls)
         run.prompt_tokens = sum(c.get("prompt_tokens") or 0 for c in calls)
         run.llm_seconds = round(sum(c.get("seconds") or 0 for c in calls), 1)
+    sessions_done(f"{root.path.name} {run.agent}")  # the GPU is free: the replay of the snapshots is clingo only
     run.first_pass = first_passing(root, snapshots)
     if final := last_message(log):
         say(f"its last message: {final[:300]}")
@@ -779,6 +780,7 @@ def kilo(root: Node, settings, minutes: float, say: Callable[[str], None] = lamb
             shutil.copy(work / "solution.lp", root.path / "solution.lp")
         bring_back(work, root)
     read_kilo(run, log)
+    sessions_done(f"{root.path.name} {run.agent}")  # the GPU is free: the replay of the snapshots is clingo only
     run.first_pass = first_passing(root, snapshots)
     return run
 
@@ -912,6 +914,14 @@ def snapshot(file: Path, snapshots: list[tuple[float, str]], start: float) -> No
         return
     if code.strip() and (not snapshots or snapshots[-1][1] != code):
         snapshots.append((round(time.monotonic() - start, 1), code))
+
+
+def sessions_done(line: str) -> None:
+    """A line added to the file TIGER_BENCH_SESSION_DONE names, if set: the run no longer needs the model (a script
+    waiting for that file starts the next run on the GPU while this one is scored, clingo only)."""
+    if marker := os.environ.get(SESSION_DONE_ENV):
+        with open(marker, "a") as file:
+            file.write(line + "\n")
 
 
 def first_passing(root: Node, snapshots: list[tuple[float, str]]) -> float | None:
