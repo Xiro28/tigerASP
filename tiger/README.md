@@ -282,7 +282,9 @@ dumbo-asp templates that are the whole problem. `--library` shares a library acr
 `--agent claude-code` runs Claude Code headless on the same tree and LLM server as a baseline (`tiger/proxy.py`
 records its conversation); `--agent claude-asp` runs it with tiger's plugin and CLAUDE.md, `--agent kilo` runs Kilo
 with tiger's MCP server and AGENTS.md (below). They find the judge outside their folder (`TIGER_JUDGE_ROOT`): they
-cannot read the checker's code, as tiger's agent cannot.
+cannot read the checker's code, as tiger's agent cannot. On the LLM server, Claude Code is told how to call its tools
+(`--append-system-prompt`: a small model wrote them as text, which ended its turn), and one that stops with examples
+failing is asked again in its session, up to 5 times.
 
 ```bash
 tiger bench --list

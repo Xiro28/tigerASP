@@ -455,6 +455,13 @@ run `clingo` directly. Put files of your own (test instances, other encodings) i
 be written, and the shell runs clingo, tiger check and commands that only read (cat, ls, head, grep, diff, ...). Do not change \
 problem.md or the examples. Stop when every example passes."""
 
+# Told to Claude Code on the LLM server (not on its own login): a small model there wrote its tool calls as text
+# (Read[ARGS]{...}), which ends its turn; with this, bare Claude Code on mistral called its tools (round of 22 Dec)
+CLAUDE_TOOLS_NOTE = """How to call tools: call a tool only through the tool-calling interface (a tool_use block). \
+Never write a tool call as text in your reply, such as Read[ARGS]{...}, Bash(...) or a JSON object: text is not run, \
+and a reply without a tool call ends your work. Keep calling tools until every example passes; reply with text only \
+when the work is done."""
+
 # Claude Code's shell in tiger bench: clingo, tiger check, and commands that only read (each part of a command with
 # && ; | is checked on its own). Not find, timeout, loops, echo or an interpreter: they can run or write anything.
 CLAUDE_BASH = ("clingo", "time clingo", "tiger check", "tiger run", "tiger templates", "cat", "ls", "head", "tail",
@@ -574,6 +581,8 @@ def claude_code(root: Node, settings, minutes: float, say: Callable[[str], None]
                 "--verbose", "--permission-mode", "dontAsk", "--strict-mcp-config", "--allowedTools", *allowed]
         if login:  # the user's login, none of their settings, hooks or plugins
             args += ["--setting-sources", "project"]
+        else:
+            args += ["--append-system-prompt", CLAUDE_TOOLS_NOTE]
         extra = {checks.JUDGE_ROOT_ENV: str(judging)}
         if asp:
             from tiger import claude_code as plugin

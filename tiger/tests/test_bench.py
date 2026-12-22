@@ -100,7 +100,8 @@ from pathlib import Path
 here = Path.cwd()
 seen = {"holdout": (here / "holdout").exists(), "config": os.environ["CLAUDE_CONFIG_DIR"],
         "base": os.environ["ANTHROPIC_BASE_URL"], "model": sys.argv[sys.argv.index("--model") + 1],
-        "dontAsk": "dontAsk" in sys.argv}
+        "dontAsk": "dontAsk" in sys.argv,
+        "told": sys.argv[sys.argv.index("--append-system-prompt") + 1] if "--append-system-prompt" in sys.argv else ""}
 shutil.copy(os.environ["REFERENCE"], here / "solution.lp")
 first = sorted((here / "examples").glob("*.expect.yaml"))[0]
 first.write_text("sat: false\\n")  # an example changed: it must not count
@@ -128,7 +129,8 @@ def test_claude_code_on_a_copy_of_the_tree(tmp_path, monkeypatch):
     said = []
     result = bench.claude_code(root, Settings(model="m", url="http://server"), 1, say=said.append)
     seen = json.loads((tmp_path / "seen.json").read_text())
-    assert seen == {"holdout": False, "config": seen["config"], "base": seen["base"], "model": "m", "dontAsk": True}
+    assert seen == {"holdout": False, "config": seen["config"], "base": seen["base"], "model": "m", "dontAsk": True,
+                    "told": bench.CLAUDE_TOOLS_NOTE}  # how to call tools: a small model wrote them as text
     assert seen["base"].startswith("http://127.0.0.1:")  # the recording proxy, in front of http://server
     assert "messages: []" in (root.path / "claude-code.yaml").read_text()  # it made no LLM call
     assert not seen["config"].startswith(str(Path.home()))  # a configuration of its own
