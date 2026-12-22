@@ -1249,7 +1249,7 @@ def test_the_reasoning_line_keeps_its_verb_for_the_turn_and_says_still_past_a_mi
 
 
 
-def test_s_opens_the_state_with_the_subproblems_and_their_files(tmp_path):
+def test_f_opens_the_files_with_the_subproblems_and_their_files(tmp_path):
     from tiger.node import init
     from tiger.tui import TreePanel
     root = init(tmp_path / "root", "Root", ["a/1"], ["b/1"], "# Root\n\nThe whole problem.\n")
@@ -1275,7 +1275,7 @@ def test_s_opens_the_state_with_the_subproblems_and_their_files(tmp_path):
         app = TigerApp(work)
         async with app.run_test(size=(160, 40)) as pilot:
             await pilot.pause(0.5)
-            await pilot.press("s")
+            await pilot.press("f")
             await pilot.pause(0.3)
             panel = app.screen
             opened = isinstance(panel, TreePanel)
@@ -1303,7 +1303,7 @@ def test_s_opens_the_state_with_the_subproblems_and_their_files(tmp_path):
     assert "R1: every c." in console.export_text()  # markdown rendered: no ** left
 
 
-def test_n_shows_each_subproblem_with_what_its_predicates_mean_and_how_its_parent_applies_it(tmp_path):
+def test_s_shows_each_subproblem_with_what_its_predicates_mean_and_how_its_parent_applies_it(tmp_path):
     from tiger.node import init
     from tiger.tools import DRAFT
     from tiger.tui import SubproblemsPanel
@@ -1324,7 +1324,7 @@ def test_n_shows_each_subproblem_with_what_its_predicates_mean_and_how_its_paren
         app = TigerApp(work)
         async with app.run_test(size=(160, 40)) as pilot:
             await pilot.pause(0.5)
-            await pilot.press("n")
+            await pilot.press("s")
             await pilot.pause(0.3)
             panel = app.screen
             opened = isinstance(panel, SubproblemsPanel)

@@ -468,7 +468,11 @@ def _definitions(node: Node) -> list[dict]:
                      name): it is told.""",
                      {"input": {"type": "array", "items": {"type": "string"},
                                 "description": "the predicates to add, name/arity (edge/2)"},
-                      "reason": _string("what the node reads them for, in a sentence")}, ["input", "reason"]))
+                      "reason": _string("what the node reads them for, in a sentence"),
+                      "meanings": {"type": "array", "items": {"type": "string"}, "description": (
+                          "for each one, its atom with its arguments in order and what each is: \"lent(D,B,R): on "
+                          "day D, book B is lent to reader R\" (the parent gives its facts in that order)")}},
+                     ["input", "reason", "meanings"]))
     if node.children:
         found.insert(-2, _tool("subproblem", """Work on a subproblem again, in a session of its own; you get its
                      outcome back.
@@ -1090,7 +1094,8 @@ class Workbench:
             return 'No program given: put it in "program".'
         self._set_draft(program)
         self.runs = 0
-        return f"The draft has {len(program.splitlines())} lines. " + self.results(record=True)
+        said = f"The draft has {len(program.splitlines())} lines. " + self.results(record=True)
+        return said + ("\n" + reminder(told) if (told := self._applied_meanings(self.draft)) else "")
 
     def edit(self, old_text: str = "", new_text: str = "") -> str:
         if refused := self._split_first():
@@ -1105,7 +1110,8 @@ class Workbench:
             return f"old_text occurs {count} times in the draft: include more of the lines around it."
         self._set_draft(self.draft.replace(old_text, new_text))
         self.runs = 0
-        return "Edited. " + self.results(record=True)
+        said = "Edited. " + self.results(record=True)
+        return said + ("\n" + reminder(told) if (told := self._applied_meanings(self.draft)) else "")
 
     def read(self, expanded: bool = False) -> str:
         if not self.draft.strip():
@@ -1173,6 +1179,19 @@ class Workbench:
         head += f" Recorded as attempt {recorded.number}: the solution now."
         notes = self.notes(outcomes)
         return "\n".join([head, context.outcome_lines(outcomes)] + ([reminder("\n\n".join(notes))] if notes else []))
+
+    def _applied_meanings(self, program: str) -> str:
+        """The first time the program applies a subproblem with a mapping: what that subproblem reads and writes,
+        argument by argument, beside the predicates it is given (a subproblem that reads out(D,B,R), given this
+        program's out(B,R,D), reads a book as a day and checks nothing)."""
+        shown = getattr(self, "meanings_shown", set())
+        new = {k: v for k, v in splits.applied_meanings(self.node, program).items() if k not in shown}
+        self.meanings_shown = shown | set(new)
+        if not new:
+            return ""
+        return ("What the subproblems you apply read and write: the predicate you give each must hold the same, "
+                "its arguments in the same order (else derive one that does, and give that):\n" + "\n".join(
+                    f"{name}:\n" + "\n".join(lines) for (name, _), lines in new.items()))
 
     def _same_errors(self, errors: list[str]) -> str:
         """The same errors after another change (in nono, 20 changes of the aggregates around a bare `K`, the error
@@ -1599,6 +1618,15 @@ class Workbench:
         self.redefining = redefined
         problems += [f"{sub['name']}: no input: say the predicates it reads (name/arity), in its own terms; this "
                      f"node maps its own onto them" for sub in given if not sub["input"]]
+        shared_early = splits.from_parent(node, answer)
+        for sub in given if meanings_required() else []:  # the arguments of a predicate nothing describes: two
+            # sessions may read them otherwise (in ball_sort, one subproblem read at(B,P,C,Day), another at(S,B,P,C))
+            if unsaid := splits.unsaid(node, sub, shared_early.get(sub["name"], {})):
+                problems.append(
+                    f"{sub['name']}: {'; '.join(unsaid)}. Give meanings: for each predicate of its input and output, "
+                    f"its atom with its arguments in order and what each is (\"lent(D,B,R): on day D, book B is "
+                    f"lent to reader R\"). Its session reads only its own text: what it is not told it guesses, and "
+                    f"this node's program, or another subproblem, may read the arguments otherwise")
         sound = [sub for sub in given if not any(p.startswith(f"{sub['name']}:") and ": example " not in p
                                                  for p in problems)]
         problems += self._same_interfaces(sound)
@@ -1639,7 +1667,7 @@ class Workbench:
                     + ("\n\n## Its steps, as the parent sees them (refine them as you need)\n\n"
                        + "\n".join(f"- {x}" for x in steps) if steps else "")
                     + spec.section(node, sub.get("covers") or [])
-                    + splits.parent_format(node, shared.get(sub["name"], {})))
+                    + splits.parent_format(node, shared.get(sub["name"], {}), splits.meanings_section(sub)))
             child = init(node.path / SUB / sub["name"], sub["title"].strip() or sub["name"], sub["input"],
                          sub["output"], text)
             if str(sub.get("brief") or "").strip():
@@ -1914,8 +1942,9 @@ class Workbench:
         return (f"This node's program now passes {sum(o.ok for o in outcomes)} of {len(outcomes)} examples:\n"
                 + context.outcome_lines(outcomes))
 
-    def interface(self, input: list | None = None, reason: str = "") -> str:
-        """A subproblem's input, extended: what it needs from outside is an input, never defined here."""
+    def interface(self, input: list | None = None, reason: str = "", meanings: list | None = None) -> str:
+        """A subproblem's input, extended: what it needs from outside is an input, never defined here; what each
+        new predicate holds is written in its text, for the parent that maps it."""
         node = self.node
         if node.parent is None:
             return "Not changed: the root's interface is the human's (ask, if it is wrong)."
@@ -1931,6 +1960,13 @@ class Workbench:
         new = [s for s in given if s not in node.inputs]
         if not new:
             return f"Nothing to change: the input is {', '.join(node.inputs)} already."
+        told = splits.given_meanings({"input": new, "meanings": meanings if isinstance(meanings, list) else
+                                      [meanings] if meanings else []})
+        if meanings_required() and (unsaid := [p for s in new
+                                               if (p := splits.meaning_problem(s, told.get(s, "")))]):
+            return (f"Not changed: {'; '.join(unsaid)}. Give meanings: for each new predicate, its atom with its "
+                    f"arguments in order and what each is (\"lent(D,B,R): on day D, book B is lent to reader R\"): "
+                    f"the parent gives its facts in that order.")
         parent = node.parent
         theirs = {asp.signature(s)[0] for s in [*parent.inputs, *parent.outputs]}
         above, up = {}, parent
@@ -1948,6 +1984,8 @@ class Workbench:
                     f"The requirements are in the words of the whole problem: here they hold of this node's own "
                     f"predicates. Read what you need from your input; add an input only for data your parent has.")
         set_interface(node, node.inputs + new, node.outputs)
+        lines = splits.meanings_section({"input": new, "meanings": list(told.values())})
+        splits.add_meanings(node, lines)
         self.node = Node(node.path)  # the problem.md read again
         # the parent's counterexamples were its input projected on the old interface: without the new inputs, and
         # what they expect may be wrong now (in nono, max_run_row(R,0) everywhere, the clues left out); blame
@@ -1963,7 +2001,7 @@ class Workbench:
         if stale:
             note += f"\nRemoved the parent's counterexamples, made on the old interface: {', '.join(stale)}"
         self.node.log(note)
-        node.parent.log(f"## Interface of {self.node.template_name}: input + {', '.join(new)}\n{why}\nMap "
+        node.parent.log(f"## Interface of {self.node.template_name}: input + {', '.join(new)}\n{why}\n{lines}\nMap "
                         f"{'it' if len(new) == 1 else 'them'} where this node applies it.")
         removed = (f" The parent's counterexamples were made on the old interface, without "
                    f"{'it' if len(new) == 1 else 'them'}: removed ({', '.join(stale)})." if stale else "")
@@ -1986,6 +2024,18 @@ class Workbench:
                     f"this node's sessions wrote, not the human's: decide by the text yourself. Settle what it "
                     f"should be with a scratch encoding of the text, run alone on its input (run, draft false), then "
                     f"correct it (add_examples, same name) or the program, and go on.")
+        asked = [s for s in node.inputs + node.outputs  # a predicate of its interface named in the question
+                 if re.search(rf"\b{re.escape(asp.signature(s)[0])}\b\s*(/|\(|`)", f"{question} {evidence}")]
+        if asked and node.parent is not None and blocker in ("interface", "other", "text"):
+            said = splits.meanings(node)
+            known = [f"- {s}: {said[s]}" for s in asked if said[s]]
+            unknown = [s for s in asked if not said[s]]
+            return ("Not asked: what this node's predicates hold is for its text and its parent, not a human."
+                    + ("\nIts text says:\n" + "\n".join(known) if known else "")
+                    + (f"\nNothing says what {', '.join(unknown)} {'holds' if len(unknown) == 1 else 'hold'}: choose "
+                       f"the order of the arguments (the one its examples use, if they give facts of it), keep to it, "
+                       f"and say it in the report of done ({asp.signature(unknown[0])[0]}(...): what each argument is): "
+                       f"the parent reads the report before it applies this node." if unknown else ""))
         if blocker == "interface" and node.parent is not None:
             return ("Not asked: this node's input may be extended by this session: call interface with the "
                     "predicates it needs (name/arity). An output that is wrong, or one to remove, is the parent's: "
@@ -2294,6 +2344,12 @@ def endless(program: str) -> list[str]:
     return ["Grounding never ends (every example would time out): " + "; ".join(found) + ". Bound the number in "
             "the rule (`L <= D`, with D given), or derive it from a finite domain (`step(N)`); for a shortest "
             "distance, compute it with a bound, or reach the targets with a recursion that carries no number."]
+
+
+def meanings_required() -> bool:
+    """Whether decompose and interface require what each predicate of a subproblem's interface holds
+    (TIGER_MEANINGS, on unless 0)."""
+    return os.environ.get("TIGER_MEANINGS", "1") != "0"
 
 
 def empty_template_inputs(node: Node, program: str) -> list[str]:

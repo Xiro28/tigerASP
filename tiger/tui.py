@@ -87,9 +87,9 @@ HELP = (  # the help panel: (keys or click, what it does), in groups separated b
     ("m", "the time: where it went (or click the clock)"),
     ("l", "the calls: each tool's (or click them)"),
     ("p", "the plan: its parts, the step written now, the to-do list (or click the step)"),
-    ("n", "the subproblems: each one's interface, what its predicates mean, how its parent applies it (or click "
+    ("s", "the subproblems: each one's interface, what its predicates mean, how its parent applies it (or click "
           "the problem's name)"),
-    ("s", "the state: every node's files (problem.md, spec, solution, examples, attempts, ...)"),
+    ("f", "the files: every node's files (problem.md, spec, solution, examples, attempts, ...)"),
     None,
     ("the box below", "write to the model: enter sends; alt+enter, a new line"),
     ("esc  /  enter", "out of the box (then the keys here work)  /  back into it (or click it)"),
@@ -880,18 +880,9 @@ def _artifacts(node) -> list[tuple[str, Path]]:
 
 
 def _meanings(node) -> dict[str, str]:
-    """What each predicate of node's interface means (name/arity -> text), as its sessions read it: the spec's
-    vocabulary, else a bullet of its text naming it; '' when nothing says (its sessions guess the arguments)."""
-    from tiger import spec, splits
-    found = {}
-    for signature in node.inputs + node.outputs:
-        name = signature.split("/")[0]
-        meaning = spec.meaning(node, name)
-        if not meaning:
-            lines = splits.format_lines(node, name)  # its bullets, else (a problem's text) a line naming it
-            meaning = lines[0].lstrip("-* ").strip() if lines else ""
-        found[signature] = meaning.replace("`", "")
-    return found
+    """What each predicate of node's interface means (name/arity -> text; '' when nothing says)."""
+    from tiger import splits
+    return splits.meanings(node)
 
 
 def _applications(parent, child) -> tuple[str, list[str]]:
@@ -917,9 +908,9 @@ class SubproblemsPanel(ModalScreen):
     """The subproblems: the root and the nodes under it, the ones a session works on marked; beside, the node under
     the cursor: its interface with what each predicate means (one its text leaves unsaid in red: its sessions guess
     its arguments, and two of them may guess differently), how its parent applies it, its own subproblems, the brief
-    from its parent, its report and its text. esc, n, q or a click outside closes it."""
+    from its parent, its report and its text. esc, s, q or a click outside closes it."""
 
-    BINDINGS = [Binding("escape", "app.pop_screen", "close"), Binding("n", "app.pop_screen", "close"),
+    BINDINGS = [Binding("escape", "app.pop_screen", "close"), Binding("s", "app.pop_screen", "close"),
                 Binding("q", "app.pop_screen", "close"), Binding("r", "reload", "read the tree again")]
     DEFAULT_CSS = """
     SubproblemsPanel { align: center middle; }
@@ -940,7 +931,7 @@ class SubproblemsPanel(ModalScreen):
     def compose(self) -> ComposeResult:
         with Horizontal(id="frame") as frame:
             frame.border_title = "The subproblems: interfaces, meanings, applications"
-            frame.border_subtitle = _keys("↑↓ a node", "r read again", "esc", "n", close=True)
+            frame.border_subtitle = _keys("↑↓ a node", "r read again", "esc", "s", close=True)
             yield Tree("subproblems", id="nodes")
             with VerticalScroll(id="card"):
                 yield Static(id="node")
@@ -1057,9 +1048,9 @@ class SubproblemsPanel(ModalScreen):
 class TreePanel(ModalScreen):
     """The tree of the root: each node (the root, its subproblems and theirs) with its files (problem.md, the spec,
     the solution and the draft, the examples, the attempts, ...); the file under the cursor shown beside it, markdown
-    rendered and programs numbered. r reads the tree again; esc, s, q or a click outside closes it."""
+    rendered and programs numbered. r reads the tree again; esc, f, q or a click outside closes it."""
 
-    BINDINGS = [Binding("escape", "app.pop_screen", "close"), Binding("s", "app.pop_screen", "close"),
+    BINDINGS = [Binding("escape", "app.pop_screen", "close"), Binding("f", "app.pop_screen", "close"),
                 Binding("q", "app.pop_screen", "close"), Binding("r", "reload", "read the tree again")]
     DEFAULT_CSS = """
     TreePanel { align: center middle; }
@@ -1080,8 +1071,8 @@ class TreePanel(ModalScreen):
 
     def compose(self) -> ComposeResult:
         with Horizontal(id="frame") as frame:
-            frame.border_title = "The state: the nodes of the tree and their files"
-            frame.border_subtitle = _keys("↑↓ a file", "enter open/fold", "r read again", "esc", "s", close=True)
+            frame.border_title = "The files: the nodes of the tree and their files"
+            frame.border_subtitle = _keys("↑↓ a file", "enter open/fold", "r read again", "esc", "f", close=True)
             yield Tree("tree", id="nodes")
             with Vertical(id="right"):
                 yield Static(id="where")
@@ -1580,7 +1571,7 @@ class TigerApp(App):
                 Binding("ctrl+d", "leave_chat", "leave the chat"), Binding("escape", "undo_stop", "go on"), Binding("t", "tokens", "the tokens"),
                 Binding("x", "examples", "the examples"), Binding("m", "time", "the time"),
                 Binding("l", "calls", "the calls"), Binding("p", "plan", "the plan"),
-                Binding("s", "tree", "the state: the files"), Binding("n", "subproblems", "the subproblems"),
+                Binding("f", "tree", "the files"), Binding("s", "subproblems", "the subproblems"),
                 Binding("enter", "write", "write to the model")]
 
     def __init__(self, work, verbose: bool = False, about: str = "", commands=None, messages: bool = False):

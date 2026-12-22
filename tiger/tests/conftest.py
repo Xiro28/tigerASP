@@ -60,3 +60,10 @@ def checks_forgotten():
     checks.forget_checks()
     yield
     checks.forget_checks()
+
+
+@pytest.fixture(autouse=True)
+def meanings_optional(monkeypatch):
+    """decompose and interface take subproblems without the meanings of their predicates (TIGER_MEANINGS=0), as
+    most tests script them. The tests of the meanings set it themselves."""
+    monkeypatch.setenv("TIGER_MEANINGS", "0")

@@ -88,6 +88,10 @@ class Requirement(BaseModel):
 
 
 class Subproblem(Part):
+    meanings: list[str] = Field(default_factory=list, description=(
+        "what an atom of each predicate of its input and output says, its arguments in order, one item each: "
+        "\"lent(D,B,R): on day D, book B is lent to reader R\". Every predicate this node's text does not describe "
+        "needs one: its session reads only its own text, and guesses what it is not told"))
     examples: list[dict] = Field(default_factory=list, max_length=6, description=(
         "optional: up to 6 small and basic ones, in its own predicates, each checking one thing on the smallest input "
         "that shows it (at most 15 facts, at most 4 answer sets), checkable at a glance: an answer set it must have "
