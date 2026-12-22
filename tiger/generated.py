@@ -3,7 +3,7 @@ from the logic sessions wrote again and again in their programs (a tree's centro
 under the names they would have there (@dumbo/...).
 
 They are registered in dumbo-asp's core when it is first loaded (those it does not have yet: once it has them, its
-own are kept), and hidden in every tree unless TIGER_GENERATED_TEMPLATES=1 (tiger bench --generated-templates): a
+own are kept: dumbo-asp 0.26.1 has all six, as here), and hidden in every tree unless TIGER_GENERATED_TEMPLATES=1 (tiger bench --generated-templates): a
 benchmark run sees dumbo-asp's library as it is, and a run with them visible measures whether they help.
 """
 
