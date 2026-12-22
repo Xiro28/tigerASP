@@ -56,6 +56,7 @@ REFERENCE_TIMEOUT = 60.0
 HOLDOUT_TIMEOUT = 180  # seconds (wall clock) per clingo call on a holdout instance; each instance's time is kept
 # (Run.holdout_times), so a lower limit, or a cactus plot, is computed after
 JUDGE_FOLDER = ".judge"
+SESSION_DONE_ENV = "TIGER_BENCH_SESSION_DONE"  # a file: a line added when a run's sessions end, before its scoring
 HOLDOUT_ONLY = "h_"  # instances named h_*: never shown as examples (added to make the holdout larger)
 LEFT_OUT: dict[str, str] = {}  # criteria tiger cannot score: none now
 

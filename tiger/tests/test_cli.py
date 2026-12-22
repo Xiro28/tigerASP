@@ -347,3 +347,15 @@ def test_programs_are_coloured_as_asp_with_dumbo_constructs():
     from tiger.highlight import AGGREGATE, EXPECTATION, METADATA
     assert more["__expect_horizon__"] is EXPECTATION and more["__max_steps__"] is EXPECTATION
     assert more["__variable__"] is METADATA and more["&diff"] is AGGREGATE  # as dumbo-asp's grammar has them
+
+
+def test_bench_says_when_the_sessions_end_before_it_scores(tmp_path, monkeypatch, scripted):
+    from tiger import bench
+    marker = tmp_path / "done"
+    monkeypatch.setattr(bench, "RESULTS", tmp_path / "results")
+    monkeypatch.setenv(bench.SESSION_DONE_ENV, str(marker))
+    seen = []
+    monkeypatch.setattr(bench, "measure", lambda run, root: seen.append(marker.read_text() if marker.exists() else ""))
+    scripted.turns = []  # no answer: the session ends at once
+    run("bench", "-p", "sudoku", "--minutes", "1", "--sessions", "1")
+    assert seen == ["sudoku tiger 1\n"]  # written before the scoring: a script starts the next run on the GPU
