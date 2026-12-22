@@ -357,8 +357,8 @@ def measure(run: Run, root: Node) -> None:
             run.actions[action] = run.actions.get(action, 0) + 1
         folder = n.path / CONVERSATIONS
         for f in sorted(folder.iterdir()) if folder.is_dir() else []:
-            if f.suffix not in CONVERSATION_SUFFIXES:
-                continue
+            if f.suffix not in CONVERSATION_SUFFIXES or f.name.startswith("mcp-"):  # mcp-*.yaml: an agent's
+                continue  # calls to tiger's MCP server, counted from that agent's own log (kilo.jsonl, ...)
             saved = load_conversation(f)
             if not isinstance(saved, dict):  # not a conversation: the todo list (todo.yaml), ...
                 continue
@@ -605,14 +605,13 @@ def claude_code(root: Node, settings, minutes: float, say: Callable[[str], None]
             snapshots: list[tuple[float, str]] = []  # solution.lp each time it changed, with the seconds since start
             nudges, first = 0, args
             while True:
-                process = subprocess.Popen(args, cwd=work, env=env, stdout=out,
-                                           stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, text=True)
+                process = subprocess.Popen(args, cwd=work, env=env, stdout=out, stderr=subprocess.STDOUT,
+                                           stdin=subprocess.DEVNULL, text=True, start_new_session=True)
                 run.stopped = "done"
                 while process.poll() is None:
                     snapshot(work / "solution.lp", snapshots, start)
                     if time.monotonic() - start > minutes * 60:
-                        process.kill()
-                        process.wait()
+                        kill_group(process)
                         run.stopped = "minutes"
                         break
                     time.sleep(1)
@@ -635,6 +634,7 @@ def claude_code(root: Node, settings, minutes: float, say: Callable[[str], None]
         if proxy is not None:
             (root.path / "claude-code.yaml").write_text(to_yaml(recorded))
         quiet(log)
+        end_left_in(Path(temporary))
         if (work / "solution.lp").exists():
             shutil.copy(work / "solution.lp", root.path / "solution.lp")
         bring_back(work, root)
@@ -774,6 +774,7 @@ def kilo(root: Node, settings, minutes: float, say: Callable[[str], None] = lamb
             nudges += 1
             say(f"asked again: {message.splitlines()[0][:100]}")
         run.seconds = round(time.monotonic() - start, 1)
+        end_left_in(Path(temporary))
         if (work / "solution.lp").exists():
             shutil.copy(work / "solution.lp", root.path / "solution.lp")
         bring_back(work, root)
@@ -795,6 +796,30 @@ def kill_group(process: subprocess.Popen) -> None:
     except ProcessLookupError:
         pass
     process.wait()
+
+
+def end_left_in(folder: Path) -> list[int]:
+    """Kills every process still working in folder (its current directory there), returning their ids. An agent's
+    shell starts commands outside the agent's group (Claude Code's Bash, Kilo's bash): killing the agent's group
+    leaves them running, a clingo on for hours after its run. folder is a run's own temporary folder: nothing else
+    works there. Linux only (/proc); elsewhere nothing is done."""
+    proc, folder, killed = Path("/proc"), folder.resolve(), []
+    if not proc.is_dir():
+        return killed
+    for entry in proc.iterdir():
+        if not entry.name.isdigit() or int(entry.name) == os.getpid():
+            continue
+        try:
+            cwd = Path(os.readlink(entry / "cwd"))
+        except OSError:  # gone, or another user's
+            continue
+        if cwd == folder or folder in cwd.parents:
+            try:
+                os.kill(int(entry.name), signal.SIGKILL)
+                killed.append(int(entry.name))
+            except (ProcessLookupError, PermissionError):
+                pass
+    return killed
 
 
 def kilo_session(log: Path) -> str | None:

@@ -1,5 +1,6 @@
 """tiger bench: the trees made from the benchmark problems, a run with a scripted LLM, the judge expectation."""
 
+import shutil
 from pathlib import Path
 
 import pytest
@@ -241,3 +242,33 @@ def test_the_derby_is_judged_by_the_entertainment_of_the_order(tmp_path):
     plain = judge([f"position({i},{i})." for i in range(1, 11)])
     assert plain.returncode == 1 and "the entertainment of the order is 16, the optimum is 27" in plain.stdout
     assert "each position used once" in judge(official[:-1]).stdout
+
+
+@pytest.mark.skipif(not Path("/proc").is_dir(), reason="Linux only")
+def test_end_left_in_kills_what_works_in_the_folder_only(tmp_path):
+    import subprocess
+    inside, outside = tmp_path / "run" / "problem", tmp_path / "other"
+    inside.mkdir(parents=True)
+    outside.mkdir()
+    # detached as an agent's shell detaches its commands: the run's group does not reach them
+    left = subprocess.Popen(["sleep", "60"], cwd=inside, start_new_session=True)
+    other = subprocess.Popen(["sleep", "60"], cwd=outside, start_new_session=True)
+    try:
+        assert bench.end_left_in(tmp_path / "run") == [left.pid]
+        assert left.wait(timeout=5) == -9
+        assert other.poll() is None
+    finally:
+        other.kill()
+        other.wait()
+
+
+def test_mcp_conversations_are_not_counted_again(tmp_path):
+    """mcp-*.yaml, brought back from an agent's copy, holds calls the agent's own log already counts."""
+    from tiger.node import CONVERSATIONS
+    root = bench.make_tree(SUDOKU, tmp_path / "sudoku")
+    llm = Tools([("write", {"program": (SUDOKU / "reference.lp").read_text()})], [("done", {"reason": "it passes"})])
+    result = bench.solve(root, Session(llm, turns=10), sessions=2, minutes=5)
+    [session] = (root.path / CONVERSATIONS).glob("*-session.yaml")
+    shutil.copy(session, root.path / CONVERSATIONS / "mcp-20261222-220314-1.yaml")
+    bench.measure(result, root)
+    assert result.tools == {"write": 1, "done": 1} and result.steps == 2
