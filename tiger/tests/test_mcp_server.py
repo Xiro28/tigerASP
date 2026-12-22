@@ -72,3 +72,13 @@ def test_kilo_is_asked_again_when_it_stops_early(tmp_path):
     assert "1 of 1 examples fail" in bench.kilo_nudge(log, n, tmp_path)
     n.write_solution("a(X) :- p(X).\n")
     assert bench.kilo_nudge(log, n, tmp_path) == ""  # done
+
+
+def test_bare_kilo_has_its_own_tools_and_the_shell_of_bare_claude_code(tmp_path):
+    from types import SimpleNamespace
+    from tiger import bench
+    settings = SimpleNamespace(url="http://server:11434", model="m", num_ctx=8192)
+    tied, bare = (bench.kilo_config(settings, tmp_path, 1000, b) for b in (False, True))
+    assert "mcp" in tied and tied["permission"]["edit"] == "deny"
+    assert "mcp" not in bare and bare["permission"]["edit"] == "allow"
+    assert bare["permission"]["bash"]["tiger check *"] == "allow" and bare["permission"]["bash"]["*"] == "deny"

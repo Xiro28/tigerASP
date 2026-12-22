@@ -1180,7 +1180,8 @@ def bench_command(
         agents: Annotated[str, typer.Option("--agent", help="comma-separated: tiger, claude-code (Claude Code on the "
                                                             "same LLM server, the same tree, as a baseline), claude-asp "
                                                             "(Claude Code with tiger's plugin and CLAUDE.md), kilo (Kilo with "
-                                                            "tiger's MCP server and AGENTS.md)")] = "tiger",
+                                                            "tiger's MCP server and AGENTS.md), kilo-bare (Kilo as "
+                                                            "claude-code runs: its own tools)")] = "tiger",
         generated_templates: Annotated[bool, typer.Option("--generated-templates", help="tiger's generated templates "
                                                           "visible (TIGER_GENERATED_TEMPLATES=1; hidden by default): "
                                                           "whether they help")] = False,
@@ -1218,8 +1219,9 @@ def bench_command(
     if claude_login:
         os.environ[bench.CLAUDE_LOGIN_ENV] = "1"
     chosen = [a.strip() for a in agents.split(",") if a.strip()]
-    if not chosen or set(chosen) - {"tiger", "claude-code", bench.CLAUDE_ASP, "kilo"}:
-        console.print(f"[red]--agent: tiger, claude-code, {bench.CLAUDE_ASP}, kilo (got {agents})[/red]")
+    if not chosen or set(chosen) - {"tiger", "claude-code", bench.CLAUDE_ASP, "kilo", bench.KILO_BARE}:
+        console.print(f"[red]--agent: tiger, claude-code, {bench.CLAUDE_ASP}, kilo, {bench.KILO_BARE} "
+                      f"(got {agents})[/red]")
         raise typer.Exit(2)
     if prepare is not None:
         for f in folders:
@@ -1262,10 +1264,10 @@ def bench_command(
             console.print(f"[bold]{f.name}[/bold] {who} run {i}: {root.path} ({len(root.examples)} examples, "
                           f"{len(root.holdout)} in the holdout)")
             clock["start"] = timing.monotonic()
-            if who == "kilo":
+            if who in ("kilo", bench.KILO_BARE):
                 try:
                     with console.status(f"Kilo on {f.name} (up to {minutes:g} minutes)"):
-                        run = bench.kilo(root, settings, minutes, say=say)
+                        run = bench.kilo(root, settings, minutes, say=say, bare=who == bench.KILO_BARE)
                 except bench.LeftOut as e:
                     console.print(f"[red]{e}[/red]")
                     raise typer.Exit(2)

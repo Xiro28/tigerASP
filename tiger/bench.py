@@ -636,6 +636,7 @@ KILO_TOOLS_OFF = (  # Kilo's tools of no use here, left out of its prompt (quest
     "background_process", "schedule_wakeup", "cancel_wakeup", "cron_create", "cron_list", "cron_delete",
     "agent_manager_models", "link_pr", "skill")
 KILO_BASH = ("clingo *", "cat *", "ls *", "head *", "tail *", "wc *", "grep *", "sort *", "diff *", "pwd")
+KILO_BARE = "kilo-bare"  # Kilo as bare Claude Code runs: its own tools, Claude Code's prompt and shell, no tiger MCP
 
 
 def kilo_command() -> str:
@@ -647,10 +648,11 @@ def kilo_command() -> str:
     return found
 
 
-def kilo_config(settings, work: Path, output: int) -> dict:
+def kilo_config(settings, work: Path, output: int, bare: bool = False) -> dict:
     """Kilo on the LLM server of settings (its OpenAI-compatible API), with tiger's MCP server on work, its own
     editing tools denied (solution.lp is written through tiger's, which answer with the results) and a shell that
-    runs clingo and commands that only read."""
+    runs clingo and commands that only read. bare: no MCP server, its own editing tools, and the shell of bare Claude
+    Code (CLAUDE_BASH: clingo, tiger check and run, commands that only read)."""
     base = settings.url.rstrip("/")
     if not base.endswith("/v1"):
         base += "/v1"
@@ -661,27 +663,36 @@ def kilo_config(settings, work: Path, output: int) -> dict:
                                                                "limit": {"context": settings.num_ctx,
                                                                          "output": output}}}}},
             "model": f"tiger/{settings.model}", "small_model": f"tiger/{settings.model}",
-            "mcp": {"tiger": {"type": "local", "command": ["tiger", "mcp", str(work)], "enabled": True}},
-            "permission": {"edit": "deny", "webfetch": "deny", "external_directory": "deny",
-                           "bash": {"*": "deny", **{c: "allow" for c in KILO_BASH}}},
+            **({} if bare else {"mcp": {"tiger": {"type": "local", "command": ["tiger", "mcp", str(work)],
+                                                  "enabled": True}}}),
+            "permission": {"edit": "allow" if bare else "deny", "webfetch": "deny", "external_directory": "deny",
+                           "bash": {"*": "deny", **{c: "allow" for c in
+                                                    ([f"{c} *" for c in CLAUDE_BASH] + [*CLAUDE_BASH] if bare
+                                                     else KILO_BASH)}}},
             "tools": {t: False for t in KILO_TOOLS_OFF}, "autoupdate": False, "share": "disabled"}
 
 
-def kilo(root: Node, settings, minutes: float, say: Callable[[str], None] = lambda text: None) -> Run:
+def kilo(root: Node, settings, minutes: float, say: Callable[[str], None] = lambda text: None,
+         bare: bool = False) -> Run:
     """Kilo (an OpenCode fork) headless on a copy of root's tree, as claude_code runs Claude Code: without the
     holdout, the judge out of its folder, its own configuration (no user settings or plugins), tiger's tools through
-    MCP and AGENTS.md (claude_code.guide). Its events (kilo.jsonl in root) give its steps, tokens and tool calls."""
+    MCP and AGENTS.md (claude_code.guide). Its events (kilo.jsonl in root) give its steps, tokens and tool calls.
+    bare (KILO_BARE): as bare Claude Code, Claude Code's prompt, Kilo's own tools and a shell, no MCP or AGENTS.md."""
     from tiger import claude_code as guides
-    run = Run(problem="", run=0, folder=str(root.path), agent="kilo",
+    run = Run(problem="", run=0, folder=str(root.path), agent=KILO_BARE if bare else "kilo",
               started=datetime.now().isoformat(timespec="seconds"))
     command = kilo_command()
     output = int(os.environ.get(CLAUDE_OUTPUT_ENV, "8000") or 0) or 32000
     with tempfile.TemporaryDirectory(prefix="tiger-kilo-") as temporary:
         work, judging = agent_copy(root, Path(temporary))
-        (work / "AGENTS.md").write_text(guides.guide(root, "mcp"))
+        if bare:
+            (work / "scratch").mkdir(exist_ok=True)
+        else:
+            (work / "AGENTS.md").write_text(guides.guide(root, "mcp"))
         home = Path(temporary) / "home"
         (home / "config" / "kilo").mkdir(parents=True)
-        (home / "config" / "kilo" / "kilo.jsonc").write_text(json.dumps(kilo_config(settings, work, output), indent=2))
+        (home / "config" / "kilo" / "kilo.jsonc").write_text(json.dumps(kilo_config(settings, work, output, bare),
+                                                                        indent=2))
         env = {k: v for k, v in os.environ.items() if not k.startswith(("KILO", "OPENCODE"))}
         env |= {"XDG_CONFIG_HOME": str(home / "config"), "XDG_DATA_HOME": str(home / "data"),
                 "XDG_CACHE_HOME": str(home / "cache"), "XDG_STATE_HOME": str(home / "state"),
@@ -692,7 +703,7 @@ def kilo(root: Node, settings, minutes: float, say: Callable[[str], None] = lamb
         say(f"Kilo ({command}) with {settings.model} on {settings.url}, in {work}; its events: {log}")
         start = time.monotonic()
         snapshots: list[tuple[float, str]] = []
-        message, session, nudges, seen = KILO_PROMPT, None, 0, 0
+        message, session, nudges, seen = CLAUDE_PROMPT if bare else KILO_PROMPT, None, 0, 0
         log.write_text("")
         while True:
             args = [command, "run", "--pure", "--format", "json", "--dir", str(work)]
@@ -717,7 +728,7 @@ def kilo(root: Node, settings, minutes: float, say: Callable[[str], None] = lamb
             if run.stopped == "minutes" or nudges >= KILO_NUDGES:
                 break
             session = session or kilo_session(log)
-            message = kilo_nudge(log, Node(work), judging) if session else ""
+            message = kilo_nudge(log, Node(work), judging, bare) if session else ""
             if not message:
                 break
             nudges += 1
@@ -755,14 +766,15 @@ def kilo_session(log: Path) -> str | None:
     return None
 
 
-def kilo_nudge(log: Path, node: Node, judging: Path) -> str:
+def kilo_nudge(log: Path, node: Node, judging: Path, bare: bool = False) -> str:
     """What to tell Kilo when it stopped with time left: its answer was cut (KILO_CUT), or examples fail (as the Stop
     hook tells Claude Code); '' when every example passes."""
     finishes = [e for e in kilo_events(log) if e.get("type") == "step_finish"]
     if finishes and (finishes[-1].get("part") or {}).get("reason") == "length":
         return KILO_CUT
     if node.solution is None or not node.solution.strip():
-        return "solution.lp is not written yet: write it with write_solution and make the examples pass."
+        return ("solution.lp is not written yet: write it" + ("" if bare else " with write_solution")
+                + " and make the examples pass.")
     with judge_root(judging):  # the judge is out of the folder, as for Kilo's own checks
         outcomes = checks.check_all(node)
     failing = [o for o in outcomes if not o.ok]

@@ -332,3 +332,42 @@ def test_no_script_runs_in_tigers_own_process(tmp_path, monkeypatch):
     (tmp_path / "problem.md").write_text("---\ninputs: [n/1]\noutputs: [a/0]\n---\nx\n")
     lint.lint(Node(tmp_path), "a.\n% " + script.replace("\n", "\n% ") + "a :- b.\n")
     assert not flag.exists()
+
+
+IMPURE = '''#script (python)
+from clingo import Number
+seen = []
+def add(a):
+    seen.append(a.number)
+    return Number(0)
+def total():
+    return Number(sum(seen))
+#end.
+item(1..3). added(X) :- item(X), @add(X) = 0.
+sum(S) :- added(_), S = @total().
+'''
+PURE = '''#script (python)
+from clingo import Number
+from math import gcd
+SCALE = 2
+def g(a, b):
+    pair = [a.number, b.number]
+    pair.append(SCALE)
+    return Number(gcd(pair[0], pair[1]) * pair[2])
+#end.
+p(@g(4,6)).
+'''
+
+
+def test_a_script_whose_functions_keep_state_between_calls_is_refused(tmp_path):
+    """A full3r4 centered_door filled a list through @add(...) = 0 and solved the problem in @cable(): an
+    @-function makes a term from its arguments, nothing kept between calls."""
+    from tiger import asp
+    said = asp.outside_said(IMPURE)
+    assert said.startswith(asp.IMPURE_SAID) and "`seen = []` at the top of the script" in said
+    assert asp.outside_said(PURE) is None and asp.solve(PURE, 1, 10).models[0].atoms == ["p(4)"]
+    for impure in ("def f(a, cache=[]):\n    return a", "def f(a):\n    global N\n    return a",
+                   "import math\ndef f(a):\n    math.x = a\n    return a"):
+        assert asp.impure_scripts(f"#script (python)\n{impure}\n#end.\n"), impure
+    bench = Workbench(guess(tmp_path))
+    assert bench.call("write", {"program": IMPURE}).startswith("Not made: an @f(...) function")

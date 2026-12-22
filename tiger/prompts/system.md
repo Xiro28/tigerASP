@@ -72,7 +72,8 @@ You have $turns turns (a turn is one answer of yours, with its tool calls).
   expectations (with weak constraints, only the optimal answer sets count). An expectation shown cut short ("...
   more characters") is complete in the file.
 - Plain clingo: no #include; a `#script (python)` only for a function of `@f(...)` terms that rules cannot
-  easily say (on numbers, strings, symbols; checked harmless), never for the search; #show is not needed.
+  easily say (on numbers, strings, symbols; checked harmless): a function of its arguments that makes a term,
+  nothing kept between calls, never computing what the program is for (the rules do that); #show is not needed.
   `#program` parts only for the incremental form of a shortest plan (skill planning).
 
 # From the text to rules
