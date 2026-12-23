@@ -22,10 +22,13 @@ def answer(atoms: list[str], given: str) -> str:
     """S lines of S integers: the type T of road(R,C,T), 0 for a cell without road."""
     size = int(given.split()[0])
     cells = {}
-    for a in atoms:
-        if m := re.fullmatch(r"road\((\d+),(\d+),(\d+)\)", a):
-            r, c, t = map(int, m.groups())
-            if (r, c) in cells:
-                raise ValueError(f"two road parts in cell ({r},{c})")
-            cells[r, c] = t
+    for a in atoms:  # the statement: cells of the grid, types 1..6, nothing else
+        if not (m := re.fullmatch(r"road\((\d+),(\d+),(\d+)\)", a)):
+            raise ValueError(f"not a road(R,C,T) atom of numbers: {a}")
+        r, c, t = map(int, m.groups())
+        if not (1 <= r <= size and 1 <= c <= size) or not 1 <= t <= 6:
+            raise ValueError(f"{a}: the cell must be in the grid and T in 1..6")
+        if (r, c) in cells:
+            raise ValueError(f"two road parts in cell ({r},{c})")
+        cells[r, c] = t
     return "".join(" ".join(str(cells.get((r, c), 0)) for c in range(1, size + 1)) + "\n" for r in range(1, size + 1))

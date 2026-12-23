@@ -21,13 +21,14 @@ def answer(atoms: list[str], given: str) -> str:
     requests = {i: tuple(map(int, r)) for i, r in enumerate(lines[1 + m:1 + m + k], 1)}
     following = {}
     for a in atoms:
-        if mt := re.fullmatch(r"route\((\d+),(\d+),(\d+)\)", a):
-            i, u, v = map(int, mt.groups())
-            if i not in requests:
-                raise ValueError(f"no request {i}")
-            if (i, u) in following:
-                raise ValueError(f"the route of request {i} leaves intersection {u} twice")
-            following[i, u] = v
+        if not (mt := re.fullmatch(r"route\((\d+),(\d+),(\d+)\)", a)):
+            raise ValueError(f"not a route(I,U,V) atom of numbers: {a}")
+        i, u, v = map(int, mt.groups())
+        if i not in requests:
+            raise ValueError(f"no request {i}")
+        if (i, u) in following:
+            raise ValueError(f"the route of request {i} leaves intersection {u} twice")
+        following[i, u] = v
     routes = []
     for i in sorted({i for i, _ in following}):
         node, path = requests[i][0], [requests[i][0]]
@@ -36,5 +37,7 @@ def answer(atoms: list[str], given: str) -> str:
             path.append(node)
         if len(path) - 1 != sum(1 for j, _ in following if j == i):
             raise ValueError(f"the route(I,U,V) atoms of request {i} are not one path from its depot")
+        if path[-1] != requests[i][1]:  # the checker matches a route with any request of its two ends: not request i's
+            raise ValueError(f"the route of request {i} does not end at its hospital {requests[i][1]}")
         routes.append(" ".join(map(str, path)))
     return "\n".join([str(len(routes))] + routes) + "\n"

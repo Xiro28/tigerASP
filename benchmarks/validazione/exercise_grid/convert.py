@@ -18,12 +18,15 @@ def answer(atoms: list[str], given: str) -> str:
     """S lines of S integers from the assign(I,J,V) atoms, one for every cell."""
     size = int(given.split()[0])
     cells = {}
-    for a in atoms:
-        if m := re.fullmatch(r"assign\((\d+),(\d+),(\d+)\)", a):
-            i, j, v = map(int, m.groups())
-            if (i, j) in cells:
-                raise ValueError(f"two values for cell ({i},{j})")
-            cells[i, j] = v
+    for a in atoms:  # the statement: one atom per cell of the grid, V 0 or 1, nothing else
+        if not (m := re.fullmatch(r"assign\((\d+),(\d+),(\d+)\)", a)):
+            raise ValueError(f"not an assign(I,J,V) atom of numbers: {a}")
+        i, j, v = map(int, m.groups())
+        if not (1 <= i <= size and 1 <= j <= size) or v not in (0, 1):
+            raise ValueError(f"{a}: the cell must be in the grid and V 0 or 1")
+        if (i, j) in cells:
+            raise ValueError(f"two values for cell ({i},{j})")
+        cells[i, j] = v
     missing = [(i, j) for i in range(1, size + 1) for j in range(1, size + 1) if (i, j) not in cells]
     if missing:
         raise ValueError(f"no value for cell {missing[0]}")
