@@ -39,6 +39,7 @@ failures, a subproblem that cannot give what the node needs (blame).
 import asyncio
 import functools
 import inspect
+import json
 import os
 import re
 import shutil
@@ -533,6 +534,30 @@ def reminder(text: str) -> str:
 PLAN_FOUND = 2  # templates suggested for each part of a plan, at most
 
 
+def _decoded(method, arguments: dict) -> dict:
+    """The arguments of a tool call, those a list or an object (by the method's annotation) given as JSON text
+    decoded: some servers' tool-call parsers pass `"[{...}]"` for an array (qwen3.6 on vLLM, the plan's parts), and
+    the tool then saw no parts and said only to name them, call after call."""
+    import typing
+    try:
+        hints = typing.get_type_hints(method)
+    except Exception:
+        return arguments
+    def wants(hint) -> bool:
+        kinds = typing.get_args(hint) or (hint,)
+        return any((typing.get_origin(k) or k) in (list, dict) for k in kinds)
+    decoded = dict(arguments)
+    for k, v in arguments.items():
+        if isinstance(v, str) and v.strip()[:1] in ("[", "{") and k in hints and wants(hints[k]):
+            try:
+                value = json.loads(v)
+            except ValueError:
+                continue
+            if isinstance(value, (list, dict)):
+                decoded[k] = value
+    return decoded
+
+
 @dataclass
 class Workbench:
     """The tools on one node. run_child solves a subproblem in a session of its own and says how it went (None:
@@ -726,7 +751,7 @@ class Workbench:
             text = f"There is no tool {name!r}."
         else:
             try:
-                text = method(**arguments)
+                text = method(**_decoded(method, arguments))
                 if inspect.isawaitable(text):
                     text = await text
             except TypeError as e:

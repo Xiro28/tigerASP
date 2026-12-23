@@ -91,6 +91,17 @@ def test_a_recursion_lint_suspects_is_given_its_whole_time(tmp_path, monkeypatch
     assert given and set(given) == {30.0}
 
 
+def test_a_list_given_as_json_text_is_read_as_the_list(tmp_path):
+    """Some servers' tool-call parsers pass an array as its JSON text (qwen3.6 on vLLM: the plan's parts); the
+    tool reads it as the array, not as no parts at all."""
+    import json
+    bench = Workbench(guess(tmp_path), plan_first=True)
+    parts = [{"name": "cycle", "does": "guess the cycle"}, {"name": "check", "does": "every node on it"}]
+    said = bench.call("plan", {"parts": json.dumps(parts), "twice": "[]"})
+    assert not said.startswith("Not planned"), said
+    assert bench.planned and said.startswith("Planned: one program")
+
+
 def test_examples_are_checked_in_parallel(tmp_path, monkeypatch):
     from tiger import checks
     node = guess(tmp_path)
