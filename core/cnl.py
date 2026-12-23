@@ -67,7 +67,7 @@ def rule(head, body: list) -> str:
         return f"It is wrong when {there_are(outside(body))}{all_of(body)}."
     if head.ast_type == T.Aggregate:
         cases = f"For every {', '.join(outside(body))} such that {all_of(body)}: choose" if outside(body) else f"When {all_of(body)}: choose" if body else "Choose"
-        return f"{cases} {quantity(head)} of the atoms {atoms_of_set(head, outside(body))}."
+        return f"{cases} {quantity(head, choice=True)} of the atoms {atoms_of_set(head, outside(body))}."
     if head.ast_type == T.Literal and head.atom.ast_type == T.SymbolicAtom and getattr(head.atom.symbol, "name", "") == TEMPLATE:
         name, *pairs = head.atom.symbol.arguments
         renamed = ", ".join(f"its {p.arguments[0]} is your {p.arguments[1]}" for p in pairs if len(getattr(p, "arguments", [])) == 2)
@@ -135,8 +135,8 @@ def comparison(atom) -> str:
 
 
 def bare(term) -> str:
-    """A term without the parentheses the parser puts around an operation."""
-    return str(term)[1:-1] if term.ast_type == T.BinaryOperation else str(term)
+    """A term without the parentheses the parser puts around an operation or a range."""
+    return str(term)[1:-1] if term.ast_type in (T.BinaryOperation, T.Interval) and str(term).startswith("(") else str(term)
 
 
 def conditional(node, known: list[str] = ()) -> str:
@@ -188,7 +188,7 @@ def atoms_of_set(node, known: list[str]) -> str:
     return "; ".join(said)
 
 
-def quantity(node) -> str:
+def quantity(node, choice: bool = False) -> str:
     """How many, from the bounds of a choice or of an aggregate."""
     left, right = node.left_guard, node.right_guard
     if left and right and left.comparison == right.comparison == AT_MOST:
@@ -196,8 +196,10 @@ def quantity(node) -> str:
             return f"exactly {left.term}"
         if str(left.term) == "0":
             left = None
-    bounds = ([f"{QUANTITY[MIRRORED[left.comparison]]} {left.term}"] if left else []) + ([f"{QUANTITY[right.comparison]} {right.term}"] if right else [])
-    return " and ".join(bounds) or "any number"
+    bounds = ([f"{QUANTITY[MIRRORED[left.comparison]]} {bare(left.term)}"] if left else []) + ([f"{QUANTITY[right.comparison]} {bare(right.term)}"] if right else [])
+    ranges = [g.term for g in (left, right) if g and g.term.ast_type == T.Interval] if choice else []
+    all_at_once = "".join(f" (every value of {bare(t)} is a bound, all at once)" for t in ranges)  # { ... } 0..1 is at most 0 and at most 1
+    return (" and ".join(bounds) or "any number") + all_at_once
 
 
 # ---------------------------------------------------------------- variables

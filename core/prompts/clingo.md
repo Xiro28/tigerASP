@@ -72,7 +72,9 @@ How to write it:
     either-or: one rule per case:      p(X) :- a(X).   p(X) :- b(X).     (never p(X) :- (a(X) ; b(X)).)
     not both:  name the pair first:    both(X) :- a(X), b(X).   q(X) :- c(X), not both(X).
   In a rule body , and ; both separate the literals (the templates are written with ;).
-- In a choice an atom comes before the colon, never a bare variable: { pick(N) : num(N) } 1.
+- In a choice an atom comes before the colon, never a bare variable: { pick(N) : num(N) } 1. Its bounds are single
+  numbers, one on each side: { ... } 1 is none or one (never { ... } 0..1: every value of the range is a bound, all at
+  once, so none can be chosen).
 - An aggregate is never the head of a rule: to choose a number of atoms write a choice, to require one a constraint. Never
   { X : ... } without #count in front of it. It is a whole term, compared or assigned, never part of an operation:
   never S = 1 + #sum{ ... }, but S0 = #sum{ ... }, S = S0 + 1. After its colon a comma is "and", a ; starts another element:

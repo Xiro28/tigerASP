@@ -25,7 +25,9 @@ def test_the_manual_has_every_form():
 @pytest.mark.parametrize("rule, words", [
     ("{ a(X) : b(X) } = 2.", "Choose exactly 2 of the atoms a(X) where X is any value such that b(X) is true."),
     ("1 { a(X) : b(X) } 3.", "Choose at least 1 and at most 3 of the atoms a(X) where X is any value such that b(X) is true."),
+    ("{ a(X) : b(X) } 0..1.", "Choose at most 0..1 (every value of 0..1 is a bound, all at once) of the atoms a(X) where X is any value such that b(X) is true."),
     ("x :- 2 { b(Y) : c(Y) }.", "x is true when at least 2 are true of the atoms b(Y) where Y is any value such that c(Y) is true."),
+    ("x :- { b(Y) : c(Y) } 0..1.", "x is true when at most 0..1 are true of the atoms b(Y) where Y is any value such that c(Y) is true."),
     ("x :- 2 < #count{ Y : c(Y) }.", "x is true when the number of distinct Y such that c(Y) is true is more than 2."),
     ("#maximize{ W@2,I : p(I,W) }.", "The best answer has the largest sum of W over the distinct (W,I) such that p(I,W) is true, at level 2."),
     ("p(T+1) :- p(T), step(T).", "For every T: p(T+1) is true when p(T) is true and step(T) is true."),
