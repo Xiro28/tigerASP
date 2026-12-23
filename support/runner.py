@@ -5,7 +5,8 @@ SOLVE_EXAMPLE seconds), compared with what the instance must give (core/validate
 rules, and ground rules by origin (a library template, the encoding's own rules, the instance), tied to the rules
 and lines of the encoding that make them (own_rules). When it is UNSAT but must have an answer set, the run
 says without which constraints it has one (unsat_causes) and what each lacks (missing). When it has answer sets, but the
-expected output is not one of them, the run says what rejects it (rejection).
+expected output is not one of them, the run says what rejects it (rejection). When it is wrong and an instance has a known
+valid output (one of many), the run says whether the encoding admits it, its optimization aside (admission).
 
 The outcome: error (it cannot run: not an attempt), wrong (wrong, too large or too slow somewhere: an attempt), correct."""
 
@@ -41,6 +42,9 @@ def run_encoding(folder: Folder, k: int) -> dict:
             result["unsat"] = {"instance": unsat} | unsat_causes(program, folder.instances()[unsat], origins, rules)
         if rejected := first_rejected(instances, folder.instances()):
             result["rejection"] = {"instance": rejected} | rejection(program, folder.instances()[rejected], folder.expected(rejected), origins, rules)
+        if result["status"] == "wrong" and (known := [n for n in instances if folder.possible(n)]):
+            result["admission"] = {"instance": known[0]} | admission(program, folder.instances()[known[0]], folder.possible(known[0]), origins, rules,
+                                                                     why=not only_slow(instances))
     if result["status"] == "error":  # said on the encoding's lines, with the templates it comes from
         result["error"], result["templates"] = located(result["error"], folder.encoding(k))
     folder.save_run(k, result, "" if error else program)
@@ -156,6 +160,18 @@ def rejection(program: str, facts: str, expected: str, origins: dict[str, str], 
     return {"kind": "each" if alone else "together", "found": alone}
 
 
+def admission(program: str, facts: str, possible: str, origins: dict[str, str], rules: dict, why: bool) -> dict:
+    """Whether a valid output, one of many, is an answer set of the program, its optimization aside: kind "admitted",
+    else, when asked why, what rejects it (rejection). {} when clingo does not decide it in UNSAT_SECONDS. A program
+    that is only too slow is not asked why: it may leave that output out on purpose, to search less."""
+    statements, _ = constraints_of(program)
+    code = "\n".join([str(s) for s in statements if s.ast_type not in NOT_MEANT] + [facts, expected_constraints(output_of(possible), possible)])
+    status = run_limited(code, models=1, timeout=UNSAT_SECONDS, ground_limit=UNSAT_SECONDS)["status"] if statements else "UNKNOWN"
+    if status == "SAT":
+        return {"kind": "admitted"}
+    return rejection(program, facts, possible, origins, rules) if status == "UNSAT" and why else {}
+
+
 def not_derived(others: list, facts: str, expected: str) -> dict:
     """Of an expected output that the rules without constraints do not give: its atoms no answer set derives, traced
     (needed); when there is none, the atoms of the output that come with all of its own (besides)."""
@@ -250,7 +266,27 @@ def unsat_text(unsat: dict) -> str:
 
 def rejection_text(r: dict) -> str:
     """What rejects the expected output, as the agent reads it (rejection)."""
-    head = f"On {r['instance']}, why the expected output is not an answer set: "
+    return rejected_text(f"On {r['instance']}, why the expected output is not an answer set: ", r)
+
+
+def admission_text(r: dict) -> str:
+    """Whether the encoding admits the known valid output, as the agent reads it (admission)."""
+    if r["kind"] == "admitted":
+        return (f"On {r['instance']}, the known valid output ({r['instance']}.possible) is an answer set of the encoding, its "
+                "optimization aside: its rules do not forbid too much there.")
+    return rejected_text(
+        f"On {r['instance']}, the known valid output ({r['instance']}.possible) is not an answer set of the encoding. It is one of "
+        "many: this is no mistake when the encoding leaves it out on purpose (it keeps one of several equivalent outputs, or "
+        "only better ones). Why: ", r)
+
+
+def only_slow(instances: dict[str, dict]) -> bool:
+    """Every instance that is not right was stopped by the time limits."""
+    return all(i["status"] == "UNKNOWN" or any("is stopped" in e for e in i["errors"]) for i in instances.values() if i["errors"])
+
+
+def rejected_text(head: str, r: dict) -> str:
+    """What rejects an output (rejection), after its head."""
     listed = "; ".join((f"in the template {c['template']}: " if c.get("template") else "") + plain(c["rule"])[:200] for c in r.get("found", []))
     if r["kind"] == "one":
         only = "only this constraint rejects it" if len(r["found"]) == 1 else "without one of these constraints it is one"
@@ -426,7 +462,8 @@ def report(result: dict) -> str:
     if result["status"] == "error":
         return f"The encoding does not run: {result['error']}"
     lines = [f"Outcome: {summary(result)}"] + ([unsat_text(result["unsat"])] if result.get("unsat") else []) \
-        + ([rejection_text(result["rejection"])] if result.get("rejection", {}).get("kind") else [])
+        + ([rejection_text(result["rejection"])] if result.get("rejection", {}).get("kind") else []) \
+        + ([admission_text(result["admission"])] if result.get("admission", {}).get("kind") else [])
     for name, i in result["instances"].items():
         origins = ", ".join(f"{o} {n}" for o, n in list(i.get("by_origin", {}).items())[:8])
         lines.append(f"- {name}: {i['status']}, grounding {i['ground_s']} s, solving {i['solve_s']} s, {i['rules']} ground rules"

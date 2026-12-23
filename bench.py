@@ -157,6 +157,8 @@ def prepare_folder(problem: dict, path: Path) -> Folder:
     for file in (f for f in seen if f.exists()):
         (path / "instances").mkdir(exist_ok=True)
         shutil.copy(file, path / "instances" / file.name)
+        if file.with_suffix(".possible").exists():  # one valid output of an instance that has many
+            shutil.copy(file.with_suffix(".possible"), path / "instances" / f"{file.stem}.possible")
         expected = expected_of(problem["folder"], file)
         if isinstance(expected, Judge):
             (path / ".checker").write_text(str(Path(problem["folder"]).resolve()), encoding="utf-8")

@@ -51,7 +51,7 @@ The sentences are a controlled natural language: the code builds them from the p
 
 ```
 The files of the problem folder (your memory), as they are now:
-instances/: the instances, <name>.lp (facts), and <name>.expected, what an instance must give (UNSAT when it has no answer set), when it is known
+instances/: the instances, <name>.lp (facts), and <name>.expected, what an instance must give (UNSAT when it has no answer set), when it is known; <name>.possible, one valid output of an instance that has many, not always the best
   instances/example.lp (69 bytes)
   instances/i2_size5.lp (114 bytes)
   instances/u1_size2.expected (5 bytes)
@@ -667,6 +667,18 @@ On c1, why the expected output is not an answer set: no constraint is the cause:
 (choices and definitions) do not give it. Of its 10 atoms they never derive 10 atoms: move(1,l,4), move(10,u,2), ....
 - it needs move(1,l,4), which is never derived in any answer set. move derives 40 atoms: move(1,'d',2), move(1,'d',5), move(1,'l',4), ....
 ```
+
+**Whether the encoding admits a known valid output** (since 2026-12-23). The statements of the LPCP contests show the answer of their example, and the folder now has it. When it is the only answer, or the optimum, it is `example.expected`, compared like the others (4 test problems, 8 of validation; for minizinc_derby by the score of the order, not by its atoms). When the checker accepts many answers it is `example.possible`: one of them, not always the best (11 test problems, 8 of validation). It never decides whether an instance is right. When a run is wrong, the output is fixed to it, the optimization is left out, and the report says one of two things:
+
+- it is an answer set: the rules do not forbid too much there. When the run is only too slow, what lacks is time, as for crazy_frog;
+- it is not: what rejects it, found as for an expected output, with the warning that this is no mistake when the encoding leaves it out on purpose. When the only errors are time limits this is not looked for or said: a correct ball_sort encoding rejects it to break symmetries.
+
+```
+On example, the known valid output (example.possible) is an answer set of the encoding, its optimization aside: its rules do
+not forbid too much there.
+```
+
+Every answer was converted from the contest's text and verified, by the checker where there is one. No answer is given for sudoku, latin_diagonal and graeco_latin, which are not from the LPCP, nor for remote_lights and street_builder, whose example is also a hidden instance: it would give away one that is scored.
 
 **Why a program is UNSAT.** When the program is UNSAT on an instance that must have an answer set, the run takes the smallest such instance and removes the program's constraints one at a time (rules with an empty head, from the AST of the program with its templates expanded; all of them since 2026-12-22, at most 30 before; each run with 10 s of grounding and 10 s of solving). The report says without which constraints the program has an answer set: an own constraint with its line in the encoding, a template's constraint with the template's name. If no constraint alone does it, every two are removed together (since 2026-12-22), and the report names the pairs without which it has one; if none does, the report says so: the cause is in the rules or the choices. On sudoku, encoding 6 counted over every block at once, because `B` occurs only inside the `#count`:
 

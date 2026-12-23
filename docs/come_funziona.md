@@ -8,6 +8,13 @@ tigerASP prende il testo di un problema e produce un encoding ASP per clingo. Lo
 
 **Dal 23 dicembre: cosa scarta la risposta attesa** (idea presa da tiger di Alviano). Quando il programma ha answer set ma quella attesa non è tra loro, il run fissa l'output a quello atteso sull'istanza più piccola e dice quale caso è: i vincoli senza i quali sarebbe un answer set, con i valori che li violano; se nessuno basta da solo, quelli che la scartano ciascuno per conto suo; se i vincoli non c'entrano, gli atomi attesi che le altre regole non derivano mai, e cosa leggono quelle regole. Prima il modello vedeva solo atteso e ottenuto. Usa solo le istanze della cartella, con la risposta attesa che il modello già legge: mai l'encoding di riferimento né le istanze nascoste. Dove giudica un checker, o la risposta non è data (i problemi valutati sull'encoding di riferimento), non dice niente: vale per 3 problemi di test su 18 (centered_door, hot_pots, reversible_ledger) e 8 su 18 di validazione.
 
+**Dal 23 dicembre: le risposte degli esempi.** I testi dei concorsi LPCP mostrano la risposta dell'esempio, e ora l'ha anche l'agente. Se la risposta è unica (o è l'ottimo) è `example.expected`, e il run la confronta come le altre (per minizinc_derby conta il punteggio dell'ordine, non gli atomi): 4 problemi di test (hot_pots, centered_door, reversible_ledger, minizinc_derby) e 8 di validazione. Se le risposte valide sono tante è `example.possible`, una tra le tante, non sempre la migliore: 11 problemi di test e 8 di validazione. Questa non decide se l'encoding è giusto. Quando un run è sbagliato, dice se l'encoding la ammette, senza contare l'ottimizzazione:
+
+- la ammette: su quell'istanza le regole non vietano troppo. Se il run è solo lento, manca il tempo e non il significato (è il caso di crazy_frog);
+- la scarta: dice quali vincoli o regole, come per la risposta attesa, e avverte che non è un errore se è voluto. Se il run è solo lento non lo dice, perché l'encoding può scartarla apposta per cercare meno: lo fa un ball_sort giusto, che rompe le simmetrie.
+
+Ogni risposta è stata convertita dal testo del concorso e verificata, con il checker dove c'è. Non l'hanno sudoku, latin_diagonal e graeco_latin, che non sono di LPCP, e remote_lights e street_builder, dove l'esempio è anche un'istanza nascosta: la risposta ne svelerebbe una che conta nel punteggio. L'esempio di reversible_ledger è diventato quello del concorso (`max_digits(2)`, prima 3).
+
 **Dal 23 dicembre: `grep` dà le righe come sono.** Niente numeri di riga, e niente nome del file quando la ricerca riguarda un solo file; in una cartella ogni riga ha davanti il nome del suo file (`instances/c5.lp: ...`). Prima ogni riga iniziava con `file:numero:`, circa metà dei caratteri del risultato.
 
 **Dal 23 dicembre: la cartella `notes/` si scrive e non si legge.** In ANALYZE il modello può scrivere lì quello che vuole, con i nomi che vuole. I suoi file (e un `notes.md` fuori dalla cartella) non compaiono mai nella lista dei file, in `cat` o in `grep`, in nessun passo: fino al piano il testo degli appunti è già nella conversazione, e i passi del codice hanno il piano (`notes/direct.md`) nel primo messaggio. I file restano nella cartella, per chi guarda il run. Motivo: su 149 problemi del 22 e 23 dicembre WRITE rileggeva gli appunti 94 volte, anche se il piano ne riporta già l'essenziale, e spesso contengono algoritmi passo per passo (Kruskal, backtracking), non adatti ad ASP.
@@ -106,7 +113,7 @@ ANALYZE ─► PLAN (il problema spiegato a parole) ─► WRITE ─► run sull
 
 | file | cosa contiene |
 |---|---|
-| `problem.md`, `instances/<nome>.lp`, `instances/<nome>.expected` | il problema e le istanze; l'agente non può scriverli |
+| `problem.md`, `instances/<nome>.lp`, `instances/<nome>.expected`, `instances/<nome>.possible` | il problema, le istanze e le risposte: quella attesa, o una valida tra tante; l'agente non può scriverli |
 | `notes/direct.md` | il piano che il modello ha risposto in PLAN, testo libero in sei sezioni |
 | `encodings/encoding_K.lp` (+ `.json`) | gli encoding, numerati da 1; il json dice passo, fase, strategia e conversazione |
 | `runs/encoding_K.json` | come è andato l'encoding K su ogni istanza: esito, secondi di grounding e solving, regole ground divise per origine |

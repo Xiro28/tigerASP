@@ -705,12 +705,31 @@ def test_the_run_says_when_the_rules_and_not_the_constraints_miss_the_expected_o
     assert said.endswith("Its atoms are never all true together.")
 
 
+def test_a_wrong_run_says_whether_the_encoding_admits_the_known_valid_output(folder):
+    from support import runner
+    guess = "n(1..3).\n1 { pick(X) : n(X) } 2.\n:- pick(1).\n#maximize { X : pick(X) }.\n"
+    admission = lambda program, why=True: runner.admission(program, "", "pick(2).", {}, runner.own_rules(program), why)
+    assert admission(guess) == {"kind": "admitted"}  # it is not the best one: the optimization is left aside
+    out = admission(guess + ":- pick(2).")
+    said = runner.admission_text({"instance": "example"} | out)
+    assert out["kind"] == "one" and "It is one of many: this is no mistake when" in said and "only this constraint rejects it: #false :- pick(2)." in said
+    assert admission(guess + ":- pick(2).", why=False) == {}  # only too slow: it may be left out on purpose
+    late = {"status": "UNKNOWN", "errors": ["the grounding takes more than 60 s"]}
+    assert runner.only_slow({"a": late, "b": {"status": "SAT", "errors": []}})
+    assert not runner.only_slow({"a": late, "b": {"status": "UNSAT", "errors": ["it must have an answer set"]}})
+    (folder.path / "instances" / "i1.possible").write_text("reach(a). reach(b). reach(c).", encoding="utf-8")
+    assert "admission" not in runner.run_encoding(folder, folder.add_encoding(RIGHT, {"phase": "direct"}))
+    wrong = runner.run_encoding(folder, folder.add_encoding(WRONG, {"phase": "direct"}))
+    assert "the known valid output (i1.possible) is not an answer set" in runner.report(wrong)
+
+
 def test_only_the_expected_output_the_agent_sees_is_explained(folder):
     from support import runner
     (folder.path / "instances" / "i1.expected").write_text("reach(a). reach(b). reach(c).", encoding="utf-8")
     assert "rejection" not in runner.run_encoding(folder, folder.add_encoding(RIGHT, {"phase": "direct"}))
     wrong = runner.run_encoding(folder, folder.add_encoding(WRONG, {"phase": "direct"}))
     assert wrong["rejection"]["kind"] == "rules" and "why the expected output is not an answer set" in runner.report(wrong)
+    assert "admission" not in wrong
     facts = {"small": "a.", "large": "a. b. c."}
     sat = {"status": "SAT", "errors": ["x"]}
     assert runner.first_rejected({"small": sat, "large": sat | {"rejected": True}}, facts) == "large"

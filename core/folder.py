@@ -1,7 +1,8 @@
 """The folder of a problem: the only state of the agent.
 
     problem.md                  the problem
-    instances/<name>.lp         the instances; <name>.expected: what one must give (UNSAT: none), if known
+    instances/<name>.lp         the instances; <name>.expected: what one must give (UNSAT: none), if known;
+                                <name>.possible: one valid output among many, if known
     .checker                    (bench) the folder whose checker judges the instances
     encodings/encoding_K.lp     the encodings, from 1; encoding_K.json: step, phase, state, strategy, conversation
     runs/encoding_K.json        how encoding K ran (support/runner.py)
@@ -58,6 +59,11 @@ class Folder:
             if Judge.judges(benchmark, name):
                 return Judge(str(benchmark), name)
         file = self.path / "instances" / f"{name}.expected"
+        return file.read_text(encoding="utf-8") if file.exists() else ""
+
+    def possible(self, name: str) -> str:
+        """One valid output of an instance that has many, not always the best ("" when none is known)."""
+        file = self.path / "instances" / f"{name}.possible"
         return file.read_text(encoding="utf-8") if file.exists() else ""
 
     # ------------------------------------------------------------ encodings and runs

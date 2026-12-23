@@ -29,10 +29,22 @@ def test_the_folder_of_a_run_holds_the_problem_and_the_seen_instances_only(tmp_p
     folder = bench.prepare_folder(problem, tmp_path / "run")
     assert sorted(f.name for f in folder.path.iterdir()) == ["instances", "problem.md"]
     names = sorted(f.name for f in (folder.path / "instances").iterdir())
-    assert names == sorted(["example.lp"] + [f"{n}.lp" for n in problem["seen"]] + [f"{n}.expected" for n in problem["seen"]])
+    assert names == sorted(["example.lp", "example.expected"] + [f"{n}.lp" for n in problem["seen"]] + [f"{n}.expected" for n in problem["seen"]])
     assert folder.expected(problem["seen"][0]) == problem["expected"][problem["seen"][0]]
     checked = bench.prepare_folder(load_problems()["strawberry_vanilla"], tmp_path / "checked")
     assert (checked.path / ".checker").exists() and str(checked.expected("example")).startswith("any answer set")
+    assert checked.expected("example")(checked.possible("example").replace(".", " ").split()) == ""
+
+
+def test_the_answer_of_an_example_gives_away_no_hidden_instance():
+    import re
+
+    atoms = lambda file: sorted(re.findall(r"\w+\([^()]*\)", file.read_text()))
+    for name, problem in load_problems().items():
+        folder = problem["folder"] / "instances"
+        if (folder / "example.expected").exists() or (folder / "example.possible").exists():
+            same = [n for n in problem["instances"] if n not in problem["seen"] and atoms(folder / f"{n}.lp") == atoms(folder / "example.lp")]
+            assert not same, name
 
 
 def test_the_workers_share_the_items_and_each_has_its_server():

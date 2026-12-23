@@ -95,7 +95,8 @@ APPLY = ("\n\nA template is applied, not read: __apply_template__ with its name 
 FILES = {  # what each kind of file of the folder holds, said in the list of the files at the start of a step
     "problem.md": "the problem",
     "instances": "the instances, <name>.lp (facts), and <name>.expected, what an instance must give (UNSAT when it has "
-                 "no answer set), when it is known",
+                 "no answer set), when it is known; <name>.possible, one valid output of an instance that has many, "
+                 "not always the best",
     "encodings": "the encodings written so far, encoding_K.lp, numbered; encoding_K.json: what each one tried",
     "runs": "how each encoding ran on the instances, encoding_K.json: per instance the outcome, what went wrong, the "
             "seconds of grounding and solving, the ground rules, the ground rules counted by origin (a template of "
@@ -108,7 +109,8 @@ FILES = {  # what each kind of file of the folder holds, said in the list of the
 PLAIN_FILES = {  # the same for ANALYZE and PLAN, in plain words
     "problem.md": "the problem",
     "instances": "examples of the input, <name>.lp, and <name>.expected, what a solution of it must give (or that it has "
-                 "none), when it is known",
+                 "none), when it is known; <name>.possible, one valid solution of an input that has many, not always "
+                 "the best",
 }
 INSTANCE = "the name of an instance (e.g. c1 for instances/c1.lp), or empty for none"
 

@@ -35,7 +35,7 @@ without the loop), `v3` (one agent in one loop), `v4` (the first state machine),
 |---|---|
 | `benchmarks/test/` | the 18 problems used while building tigerASP |
 | `benchmarks/validazione/` | 18 problems never used while building it (LPCP 2020, 2023, 2024, 2025); its README says how they were made and checked |
-| `benchmarks/tools/` | the scripts that built the test set (`test/`); the reference encodings of the validation set and the scripts that check it (`validazione/`) |
+| `benchmarks/tools/` | the scripts that built the test set (`test/`); the import of the examples' answers from the LPCP statements (`import_examples.py`); the reference encodings of the validation set and the scripts that check it (`validazione/`) |
 | `core/`, `support/`, the files at the top | the code (below) |
 | `docs/` | the documentation |
 | `tests/` | the tests |
@@ -69,7 +69,7 @@ without the loop), `v3` (one agent in one loop), `v4` (the first state machine),
 ## The problem folder
 
 ```
-problem.md, instances/<name>.lp, .expected  the inputs (never written by the agent)
+problem.md, instances/<name>.lp, .expected  the inputs (never written by the agent); .possible: one valid output among many
 notes/direct.md                             the plan, written by the agent
 encodings/encoding_K.lp, encoding_K.json    the encodings, numbered from 1, and what each tried
 runs/encoding_K.json                        per instance: outcome, seconds, ground rules, by origin, the heaviest rules of the encoding (with their lines); unsat: the constraints that make it UNSAT, with what they lack
@@ -120,7 +120,7 @@ applies one does not run: "the template ... is hidden in this problem: write wha
 
 The LLM server: with `PROVIDER_BASE_URL` not set, the local Ollama (`http://localhost:11434`), when it answers; when it does not, the command stops and says so. An external Ollama server is `PROVIDER_BASE_URL` (its URL, without `/v1`) and `PROVIDER_API_KEY` (sent as a Bearer key); an OpenAI-compatible endpoint is `PROVIDER=openai` with its `/v1` URL. `.env.example` shows the three, and every other variable with its default. Before it starts, the console and every command check the servers: each LLM server must answer and have its model (`MODEL_NAME`), and the server of the template search (`EMBED_URL`, default the LLM's) its embedder (`EMBED_MODEL`); when one lacks, tigerASP does not start and says what is missing.
 
-A folder needs `problem.md` and the instances in `instances/` (`*.lp`, with `.expected` when known). The console makes one from a benchmark problem with `new PROBLEM`.
+A folder needs `problem.md` and the instances in `instances/` (`*.lp`, with `.expected` when known, or `.possible`, one valid output among many). The console makes one from a benchmark problem with `new PROBLEM`.
 
 ## Console
 
