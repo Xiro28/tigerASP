@@ -13,6 +13,7 @@ Applying a template, step by step:
        rel((D,X),(D,Y)) :- contact(D,X,Y).
        __apply_template__("@dumbo/transitive closure", (relation, rel), (closure, tc)).
        linked(D,X,Y) :- tc((D,X),(D,Y)).
+   What you #show has the arguments of the problem's output format, never the pairs of a template: here linked/3, not tc/2.
    An argument the template does not have goes into a tuple with one of its arguments (s1_in((T,X),Y) :- p(T,X,Y).).
 4. Never write __template__, __doc__ or __end__: the framework writes them. Never copy a template's rules into the
    encoding: an error clingo finds in them comes from what your call passes them.

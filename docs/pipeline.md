@@ -172,6 +172,8 @@ __apply_template__("@dumbo/transitive closure", (relation, rel), (closure, tc)).
 linked(D,X,Y) :- tc((D,X),(D,Y)).
 ```
 
+Since 2026-12-23 the procedure also says: "What you #show has the arguments of the problem's output format, never the pairs of a template: here linked/3, not tc/2." Why: on latin_diagonal (5292484) the encoding showed `assign((R,C),V)`, as `@dumbo/guess grid values` gives it, where the output format is `assign(R,C,V)`: 2 of 5 instances. The agent judged it right on its 3 instances, since those with a solution had no expected answer, and there any answer set is accepted.
+
 **An empty answer.** A message with reasoning and no content, or one stopped by `LLM_TIMEOUT` (600 s), is not kept: the same turn is asked again at once, without reasoning (`think: false`), with the reasoning it did in one more message:
 
 ```
