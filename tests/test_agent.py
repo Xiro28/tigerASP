@@ -447,6 +447,23 @@ def test_the_clingo_reminder_is_in_write_debug_and_ground_only(folder):
     assert all(reminder not in agent.decide("direct", s) for s in ("ANALYZE", "PLAN", "FIX"))
 
 
+def test_the_different_of_prolog_is_corrected(folder):
+    agent, code = Agent(folder, FakeLLM()), "far(X) :- edge(X,Y), X \\= Y.\n#show far/1."
+    assert "status: SAT" in agent.tool_clingo(code=code, instance="i1") and "far(a)" in agent.tool_clingo(code=code, instance="i1")
+    folder.write("solve.lp", code)
+    assert "far(a)" in agent.tool_clingo(path="solve.lp", instance="i1")  # from a file too
+    assert "status: SAT" in agent.tool_clingo(code="p(1..5). q(X) :- p(X), X\\2 = 1.")  # the modulo stays
+
+
+def test_the_different_of_prolog_is_corrected_in_the_encoding(folder):
+    class Prolog(FakeLLM):
+        def chat(self, *args, **kwargs):
+            message = super().chat(*args, **kwargs)
+            return message | {"content": message["content"].replace("reach(Y) :- reach(X), edge(X,Y).", "reach(Y) :- reach(X), edge(X,Y), X \\\\= Y.")}
+    k = Agent(folder, Prolog()).solve()
+    assert "X != Y" in folder.encoding(k) and folder.run(k)["status"] == "correct"
+
+
 def test_debug_reads_the_wrong_encoding_in_words(folder):
     agent = Agent(folder, FakeLLM())
     words = "For every X: reach(X) is true when start(X) is true."

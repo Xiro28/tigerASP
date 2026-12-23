@@ -38,7 +38,7 @@ from pydantic import BaseModel, Field, ValidationError
 from core import cnl, decomposition
 from core.fsm import FSM, State
 from support import progress, runner
-from core.asp import EXAMPLE_GROUND, SOLVE_EXAMPLE, directive_error, run_limited, shorten, strip_think
+from core.asp import EXAMPLE_GROUND, SOLVE_EXAMPLE, directive_error, run_limited, shorten, strip_think, with_different
 from core.folder import FRAMEWORK, INPUTS, Folder
 from core.library import hidden_error, hidden_patterns, is_hidden, load_libraries
 from core.llm import LLM, ROOT, env, prompt
@@ -499,7 +499,7 @@ class Agent:
         The encoding, its run and the step the model proposed."""
         with seeded(self.llm, self.without_code(where)):
             answer, state, path = self.step(where, state, self.subject(where, state), Code)
-        code, mismatch, portion = answer.code.strip() if answer else "", "", None
+        code, mismatch, portion = with_different(answer.code.strip()) if answer else "", "", None
         if state == "DECOMPOSE" and code:
             last = self.last_run(where)["encoding"]
             portion, whole = self.portion_of(last, "unsat"), self.folder.encoding(last)
@@ -1060,7 +1060,7 @@ class Agent:
     def tool_clingo(self, code: str = "", path: str = "", instance: str = "") -> str:
         if self.is_file(code):  # the name of a file written as the code (the schema asks for both fields)
             code, path = "", code.strip()
-        code = code or (self.tool_cat(path) if path else "")
+        code = with_different(code or (self.tool_cat(path) if path else ""))
         if not code.strip():
             return "give the code, or the path of a file with it"
         result = self.clingo_run(code, instance)

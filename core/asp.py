@@ -45,6 +45,11 @@ def to_ascii(code: str) -> str:
     return code
 
 
+def with_different(code: str) -> str:
+    """Code with != where it has \\=, "different" in Prolog: clingo never accepts \\=, so it can mean nothing else."""
+    return code.replace("\\=", "!=")
+
+
 def non_ascii_error(code: str) -> str:
     """Why clingo cannot be given the code ("" when it can)."""
     bad = non_ascii(code)
