@@ -28,7 +28,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from functools import cached_property, partial
 from pathlib import Path
-from typing import Literal, get_args
+from typing import Callable, Literal, get_args
 
 from clingo import ast
 from pydantic import BaseModel, Field, ValidationError
@@ -400,6 +400,8 @@ class Agent:
     portions: dict = field(default_factory=dict)  # (encoding, kind) -> the portion taken out of it (None: none can be)
     plan_templates: dict = field(default_factory=dict)  # a plan (or the problem, for PLAN) -> its templates
     started: float = field(default_factory=time.time)  # the start of the command (TIME_LIMIT)
+    heard: Callable[[], list[str]] = list  # the notes of the user, new since the last turn (the screen's box); it may raise, to stop
+    notes: list[str] = field(default_factory=list)  # those heard so far
 
     def time_up(self) -> bool:
         """Whether the command has run TIME_LIMIT minutes (never when 0)."""
@@ -776,11 +778,11 @@ class Agent:
         else:
             messages = self.opening(where, state, subject)
         base = self.last_run(where)
-        start = len(before) if before else 1
+        start, noted = len(before) if before else 1, len(self.notes)
         call, state = self.converse(where, state, messages, answer)
         if state in SHARED:
             runs = self.clingo_runs(messages[start:], base["encoding"] if base else None)
-            told = subject if before else self.told(where, "WRITE", subject, files=False)
+            told = subject + notes_text(self.notes[noted:]) if before else self.told(where, "WRITE", subject, files=False)
             self.remember(where, before or messages[:1], told + runs, call, messages)
         return call, state, self.folder.save_conversation(where, messages)
 
@@ -823,6 +825,9 @@ class Agent:
         naming another allowed step moves the conversation there. The answer (or None) and the step it ended in."""
         calls, reads, llm = 0, read_in(messages), self.llm  # reads: the files whose text is above, and how many times read
         while True:
+            if notes := self.heard():
+                self.notes += notes
+                messages.append({"role": "user", "content": notes_text(notes)})
             up = self.time_up()
             if (calls >= TOOL_CALLS or up) and state == "ANALYZE":  # enough reading: the plan
                 state, calls = "PLAN", 0
@@ -873,7 +878,7 @@ class Agent:
         return ((f"The files of the problem folder (your memory), as they are now:\n{self.folder.listing(PLAIN_FILES if state in PLAIN else FILES)}\n\n" if files else "") +
                 (f"{PROBLEM}{problem}\n\n" if problem else "") +
                 (prompt("agent", "your_plan", notes=notes_of(where), written_plan=written, found_templates=bool(found),
-                        interfaces=catalogue(found)) + "\n" if written else "") + f"{subject}\n")
+                        interfaces=catalogue(found)) + "\n" if written else "") + f"{subject}\n" + (notes_text(self.notes) if plan else ""))
 
     def found(self, plan: str) -> list:
         """The templates whose interfaces go under a plan: those it names, then those close to its sentences, up to
@@ -936,7 +941,7 @@ class Agent:
         in, the next step of a native tool call that names none."""
         progress.step("llm", f"turn {label}: waiting for the LLM", status="waiting", turn=label)
         progress.bind()  # the events of the streamed answer (core/llm.py) are of this run
-        start, tokens = time.time(), getattr(llm, "tokens", 0)
+        start, tokens, used = time.time(), getattr(llm, "tokens", 0), len(llm.usage)
         schema = restricted(schema_of(classes, steps), paths or {})
         message = native_call(llm.chat(messages, think=level_of(llm), schema=schema), state)
         if not (message.get("content") or "").strip():  # it reasoned and answered nothing: the answer from that reasoning
@@ -949,7 +954,9 @@ class Agent:
         messages.append(message)
         call = read(message.get("content") or "", classes)
         progress.step("llm", f"turn {label}: answered ({call.tool if call else 'unreadable'}, next step {call.next_step if call else '-'})",
-                      status="answered", turn=label, tokens=getattr(llm, "tokens", 0) - tokens, seconds=progress.since(start))
+                      status="answered", turn=label, tokens=getattr(llm, "tokens", 0) - tokens, seconds=progress.since(start),
+                      whole={"tool": call.tool if call else "", "thinking": message.get("thinking") or message.get("reasoning_content") or "",
+                             "read": sum(u.get("read", 0) for u in llm.usage[used:]), "generated": sum(u.get("generated", 0) for u in llm.usage[used:])})
         return call
 
     # ------------------------------------------------------------ the execution of a tool call
@@ -958,7 +965,7 @@ class Agent:
         """The result of a tool call (a repeated call runs again). A file read again with cat says how many times the
         step has read it (reads: the counts of the step), and every cat ends with the checklist of the files it has read."""
         args = call.model_dump(exclude={"tool", "next_step"})
-        progress.step("tool", f"{call.tool}: {args.get('code') or args.get('keywords') or json.dumps(args)}", tool=call.tool)
+        progress.step("tool", f"{call.tool}: {args.get('code') or args.get('keywords') or json.dumps(args)}", tool=call.tool, whole={"args": args})
         with llm.timed("tool", tool=call.tool):
             result = self.tool(call.tool, args | ({"above": self.plan_above(reads)} if isinstance(call, Grep) else {}))
         if isinstance(call, Cat) and reads is not None:
@@ -967,7 +974,7 @@ class Agent:
             n = reads[path]
             result = f"(you have read this file {n} times in this step)\n{result}" if n > 1 else result
             result = f"{result.rstrip()}\n\n{self.checklist(reads)}"
-        progress.step("result", f"{call.tool}: {result}", tool=call.tool)
+        progress.step("result", f"{call.tool}: {result}", tool=call.tool, whole={"result": result})
         self.folder.event("tool", f"{call.tool} {json.dumps(args, ensure_ascii=False)[:300]}", tool=call.tool, result=result[:500], echo=False)
         return result
 
@@ -1114,6 +1121,11 @@ def error_lines(error: str, code: str) -> list[str]:
 def error_key(error: str, code: str) -> str:
     """A clingo error without its positions, with the lines it names."""
     return re.sub(r"line \d+(:\d+(-\d+)?)?", "line", error).strip() + "\n" + "\n".join(error_lines(error, code))
+
+
+def notes_text(notes: list[str]) -> str:
+    """The notes the user wrote while the agent worked (the box of the screen), as the model reads them; "" for none."""
+    return "\nThe user, who is following your work, wrote:\n" + "\n".join(f"- {n}" for n in notes) + "\n" if notes else ""
 
 
 def notes_of(where: str) -> str:

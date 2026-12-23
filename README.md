@@ -51,6 +51,7 @@ without the loop), `v3` (one agent in one loop), `v4` (the first state machine),
 | `cli.py` | the command line, `tiger COMMAND` (typer and rich): the agent's commands, bench, chat, debugger, and ping, templates, template, expand, status, show (below) |
 | `run.py` | the agent's commands on a folder (solve, code, run), the settings they share, the check of the servers |
 | `bench.py` | the benchmark: a folder per problem (problem text, example, 2 seen instances), `solve`, scoring on every instance |
+| `screen.py`, `support/blocks.py`, `support/panels.py`, `support/highlight.py` | the screen of `tiger solve` and `tiger code` at a terminal (Textual, from Alviano's tiger): the work as it happens, the panels, the box for the notes to the model; its blocks, its panels, the colours of ASP |
 | `chat.py` | the console in the terminal (curses), in two panes: commands on the left (`cd`/`ls` through the folders, the agent's commands on the folder you are in, `cmd` for the shell, `set`/`load`/`env` for the environment variables), on the right what the agent does |
 | `debugger.py`, `debugger.html` | the web page (it only shows): run graph, history, live view, "Come funziona" |
 | `agent.py` | the loop: the classes of the tool calls (with `next_step`), decide (the task of a step), the execution of a call (`cat`, `grep`, `echo`, `search_parts`, `clingo`, `search_templates`), the loop of a step, the tables of the moves and the state machine of the code, the correction by the runs, the best encoding kept, the hidden templates left out |
@@ -103,6 +104,13 @@ tiger solve results/agent/<folder>
 tiger run results/agent/<folder> --encoding-n 2
 tiger status results/agent/<folder>          # every encoding and how it ran, the portions decomposed
 ```
+
+At a terminal `tiger solve` and `tiger code` open **the screen**: each step with its work under it, the reasoning as it
+comes, every tool call and every encoding on a line coloured by how it came back (a click, or `e` for all, shows it whole).
+What you write in the box at the bottom reaches the model at its next turn. Keys: `x` instances, `s` steps, `p` plan,
+`f` files, `m` time, `l` calls, `t` tokens, `?` all of them; ctrl+c stops before the next turn, twice at once. When the
+round ends, `q` leaves and prints the record on the terminal. `--plain`, or an output that is not a terminal (bench, the
+console), gives the log instead; with the screen the log goes to the folder's `terminal.log`.
 
 The commands that look and check, without the agent:
 

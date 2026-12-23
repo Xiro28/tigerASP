@@ -39,10 +39,10 @@ def env_file() -> Path | None:
     return next((p for p in (ROOT / ".env", ROOT.parent / "agentic-asp-solver" / ".env") if p.exists()), None)
 
 
-def setup_logging(file: Path | None = None, threads: bool = True) -> None:
-    """Log to the terminal (and to file, when given)."""
+def setup_logging(file: Path | None = None, threads: bool = True, terminal: bool = True) -> None:
+    """Log to the terminal (unless the screen has it) and to file, when given."""
     where = " %(threadName)s" if threads else ""
-    handlers = [logging.StreamHandler()] + ([logging.FileHandler(file, encoding="utf-8")] if file else [])
+    handlers = ([logging.StreamHandler()] if terminal else []) + ([logging.FileHandler(file, encoding="utf-8")] if file else [])
     logging.basicConfig(level=logging.INFO, format=f"%(asctime)s{where} %(levelname)s %(message)s", datefmt="%H:%M:%S", handlers=handlers)
     logging.getLogger("httpx").setLevel(logging.WARNING)
 
@@ -116,9 +116,11 @@ def running(folder: Folder, command: str):
         (folder.path / "running.json").unlink(missing_ok=True)
 
 
-def execute(folder: Folder, command: str, llm: LLM, k: int | None = None) -> dict:
-    """Run a command on a folder; what it gave: the encoding and its run."""
+def execute(folder: Folder, command: str, llm: LLM, k: int | None = None, heard=None) -> dict:
+    """Run a command on a folder; what it gave: the encoding and its run. heard: the notes of the user, asked before every
+    turn (Agent.heard)."""
     agent = Agent(folder, llm)
+    agent.heard = heard or agent.heard
     with running(folder, command + (f" --encoding-n={k}" if k else "")):
         try:
             if command == "run":

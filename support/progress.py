@@ -2,7 +2,7 @@
 to_file() they go to a jsonl file, one json per line (time, who, kind, text, fields). An event never stops a run.
 
 Kinds: component (a role starts or ends), activity (what a role does), llm (waiting, streaming, answered), tool (a
-tool called), result (what it gave), score (an instance scored)."""
+tool called), result (what it gave), instance (an encoding on an instance), score (an instance scored)."""
 
 import contextvars
 import json
@@ -18,11 +18,12 @@ TEXT = 400  # characters of the text of an event
 _lane = contextvars.ContextVar("lane", default="")  # the run an event belongs to, also in a worker thread (bind())
 
 
-def step(kind: str, text: str, **fields) -> None:
-    """Send an event (dropped when no file listens)."""
+def step(kind: str, text: str, whole: dict | None = None, **fields) -> None:
+    """Send an event (dropped when nothing listens). whole: what only the screen reads (screen.py), uncut: the arguments
+    of a tool call, its result; the files leave it out."""
     if log.handlers:
         lane = _lane.get() or threading.current_thread().name
-        log.info(" ".join(str(text).split())[:TEXT], extra={"step": {"kind": kind, **fields}, "lane": lane})
+        log.info(" ".join(str(text).split())[:TEXT], extra={"step": {"kind": kind, **fields}, "lane": lane, "whole": whole or {}})
 
 
 def bind() -> None:
@@ -57,8 +58,26 @@ def to_file(file: Path, lane: str = "") -> logging.Handler:
     return handler
 
 
+class _Queue(logging.Handler):
+    """Puts the events, whole, in a queue."""
+
+    def __init__(self, queue):
+        super().__init__()
+        self.queue = queue
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.queue.put({"text": record.getMessage()} | getattr(record, "step", {}) | getattr(record, "whole", {}))
+
+
+def to_queue(queue) -> logging.Handler:
+    """Put every event from now on, whole, in a queue (the screen reads it); the handler, to stop with stop()."""
+    handler = _Queue(queue)
+    log.addHandler(handler)
+    return handler
+
+
 def stop(handler: logging.Handler) -> None:
-    """Stop writing the events of a handler of to_file()."""
+    """Stop the events of a handler of to_file() or to_queue()."""
     log.removeHandler(handler)
 
 

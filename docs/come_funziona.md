@@ -306,6 +306,19 @@ On example, its constraints removed one at a time (3 of 3): without one of these
 - **Nodo "In corso"**: tutto il testo della chiamata al LLM in corso, il ragionamento e la risposta fin lì, in due riquadri. Ogni evento di streaming porta il testo arrivato dall'evento prima, e la pagina li rimette insieme dall'inizio della chiamata.
 - **Aggiornamento**: la pagina si ridisegna ogni pochi secondi senza spostare la vista. I `<details>` aperti restano aperti e ogni riquadro tiene il suo scroll; un riquadro scrollato in fondo segue il testo nuovo (la storia, il ragionamento).
 
+## La schermata di solve e code
+
+Dal 23 dicembre `tiger solve CARTELLA` e `tiger code CARTELLA`, lanciati da un terminale, aprono una schermata che mostra il lavoro mentre avviene. Viene dal tool di Alviano (`tiger/tui.py`, Textual), adattata ai passi di tigerASP.
+
+- **I passi**: ANALYZE, PLAN, WRITE, FIX, DEBUG, GROUND e DECOMPOSE sono titoli, con sotto quello che succede. Il ragionamento scorre mentre arriva, poi diventa una riga (`✻ thought for 12s, 840 tokens`).
+- **Le chiamate**: ogni tool è una riga (`● clingo(12 lines on c1)`) con la prima riga del risultato: verde se è andato bene, rossa per un errore. Un encoding mostra le righe cambiate rispetto a quello prima e le istanze su cui gira; a run finita è verde se è giusto, giallo se lo è su qualche istanza, rosso se su nessuna o se non gira. Un clic apre il blocco per intero (`e` tutti, `c` li chiude).
+- **La casella in basso**: quello che scrivi arriva al modello al turno dopo ("The user, who is following your work, wrote: ..."). Una nota resta anche per i passi seguenti: entra nella history dei passi sul codice. Se non scrivi niente, i prompt sono gli stessi di prima.
+- **I pannelli**, con un tasto o un clic sulla barra: `x` le istanze e il codice di ogni encoding, `s` i passi (ogni encoding con strategia ed esito), `p` il piano, `f` i file della cartella, `m` il tempo, `l` le chiamate, `t` i token, `?` tutti i tasti.
+- **Fermare**: ctrl+c si ferma prima del turno dopo (esc annulla), due volte subito, tre volte chiude. Quello che ha scritto resta nella cartella.
+- **Alla fine** la schermata resta aperta con il riepilogo; `q` esce e stampa le righe nel terminale.
+
+Con `--plain`, o quando l'uscita non è un terminale (il bench, i comandi lanciati dalla console), c'è il log di sempre. Con la schermata il log va in `terminal.log`, nella cartella.
+
 ## La console
 
 `tiger chat [CARTELLA]` apre nel terminale una schermata in due parti (curses), che parte da CARTELLA o dalla cartella in cui la si lancia. Ogni riga sta su una riga sola: quello che non ci entra si taglia.

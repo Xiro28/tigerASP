@@ -738,6 +738,15 @@ pos 8 (line 5), free 6 (line 3), seq 5 (line 6), jump 4 (line 14), constraint on
 
 Attempts are counted from the folder, so they add up across commands on the same folder. Each command writes a "running" marker (its process, command and start time) and streams the LLM's progress events to a live log. The web page reads both.
 
+At a terminal, solve and code show the round on a screen instead of the log (`--plain`: the log). The screen reads the same progress events, in the same process, with the arguments and the result of every tool call uncut; the live log keeps them cut. A box takes notes for the model: before each turn the loop asks for the new ones and appends them to the conversation as a user message:
+
+```
+The user, who is following your work, wrote:
+- the edges are directed
+```
+
+The notes are also kept in the history the code steps share, and in the first message of a step that starts from the plan. With no note, the messages are those of a run without the screen.
+
 ---
 
 ## 9. Workers

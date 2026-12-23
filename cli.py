@@ -8,6 +8,7 @@ servers), templates and template (the library), expand (an encoding as clingo re
 
 import json
 import logging
+import sys
 from pathlib import Path
 from typing import Annotated, Optional
 
@@ -29,6 +30,7 @@ ModelOpt = Annotated[Optional[str], typer.Option("--model", help="model name, ov
 EnvOpt = Annotated[Optional[Path], typer.Option("--env", help="settings file (default: tigerASP/.env, else agentic-asp-solver/.env)")]
 StreamOpt = Annotated[bool, typer.Option("--no-stream", help="Ollama answers in one piece (no progress events while it comes; LLM_STREAM=0)")]
 WorkersOpt = Annotated[Optional[Path], typer.Option("--workers", help="JSON file of the workers (LLM servers) and of the strategy (workers.example.json)")]
+PlainOpt = Annotated[bool, typer.Option("--plain", help="the log on the terminal, not the screen (as when the output is not a terminal)")]
 EncodingOpt = Annotated[Optional[int], typer.Option("--encoding-n", "-k", help="the number of the encoding (default: the last one)")]
 
 
@@ -56,28 +58,40 @@ def settings(env: Path | None = None) -> None:
 # ---------------------------------------------------------------- the agent's commands
 
 
-def command(name: str, path: Path, given, k: int | None = None) -> None:
-    """A command of the agent on a folder; at its end one JSON line (what the console reads), then the report."""
+def command(name: str, path: Path, given, k: int | None = None, plain: bool = True) -> None:
+    """A command of the agent on a folder, on the screen (unless plain, or not at a terminal: then its log); at its end
+    one JSON line (what the console reads), then the report."""
     from run import execute, setup, setup_logging
-    setup_logging(threads=False)
-    llm, _ = setup(given)
+    on_screen = not plain and console.is_terminal and sys.stdin.isatty()
     folder = folder_at(path)
+    setup_logging(folder.path / "terminal.log" if on_screen else None, threads=False, terminal=not on_screen)
+    llm, _ = setup(given)
     logging.info("%s on %s: model %s", name, folder.path, llm.model)
-    found = execute(folder, name, llm, k)
+    if on_screen:
+        import screen
+        try:
+            found = screen.show(lambda heard: execute(folder, name, llm, k, heard), folder, console, f"tiger {name} · {llm.model}")
+        except KeyboardInterrupt:
+            console.print("[yellow]stopped[/yellow]: what it wrote is in the folder, the same command goes on from there")
+            raise typer.Exit(130)
+    else:
+        found = execute(folder, name, llm, k)
     print(json.dumps({key: v for key, v in found.items() if key != "report"}), found.get("report", ""), sep="\n", flush=True)
 
 
 @app.command()
-def solve(path: FolderArg, model: ModelOpt = None, env: EnvOpt = None, no_stream: StreamOpt = False, workers: WorkersOpt = None):
+def solve(path: FolderArg, model: ModelOpt = None, env: EnvOpt = None, no_stream: StreamOpt = False, workers: WorkersOpt = None,
+          plain: PlainOpt = False):
     """A whole round on the folder, up to an encoding (also wrong): the encoding is written directly, and a portion of
     it whose grounding takes too long is decomposed."""
-    command("solve", path, options(model, env, no_stream, workers))
+    command("solve", path, options(model, env, no_stream, workers), plain=plain)
 
 
 @app.command()
-def code(path: FolderArg, model: ModelOpt = None, env: EnvOpt = None, no_stream: StreamOpt = False, workers: WorkersOpt = None):
+def code(path: FolderArg, model: ModelOpt = None, env: EnvOpt = None, no_stream: StreamOpt = False, workers: WorkersOpt = None,
+         plain: PlainOpt = False):
     """The encoding, once: until it runs, right or wrong."""
-    command("code", path, options(model, env, no_stream, workers))
+    command("code", path, options(model, env, no_stream, workers), plain=plain)
 
 
 @app.command()

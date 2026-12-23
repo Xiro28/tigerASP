@@ -18,6 +18,7 @@ from core.folder import Folder
 from core.library import hidden_error, hidden_patterns
 from core.templater import OWN, expand, located
 from core.validate import example_errors
+from support import progress
 
 INSTANCE = "instance"  # the origin of the facts of an instance
 _ATOM = re.compile(r"\b([a-z_][A-Za-z0-9_']*)\(([^()]*(?:\([^()]*\)[^()]*)*)\)")
@@ -33,10 +34,16 @@ def run_encoding(folder: Folder, k: int) -> dict:
         result = {"encoding": k, "status": "error", "error": error, "instances": {}, "by_origin": {}}
     else:
         rules = own_rules(folder.encoding(k))
-        instances = {name: on_instance(program, facts, folder.expected(name), origins, rules) for name, facts in folder.instances().items()}
+        instances = {}
+        for name, facts in folder.instances().items():
+            progress.step("instance", f"encoding {k} on {name}: running", instance=name, status="running")
+            instances[name] = on_instance(program, facts, folder.expected(name), origins, rules)
+            progress.step("instance", f"encoding {k} on {name}: {'wrong' if instances[name]['errors'] else 'right'}", instance=name,
+                          status="wrong" if instances[name]["errors"] else "right")
         result = {"encoding": k, "status": outcome(instances), "error": first_error(instances), "instances": instances,
                   "by_origin": dict(sum((Counter(i["by_origin"]) for i in instances.values()), Counter()).most_common())}
         if unsat := first_unsat(instances, folder.instances()):
+            progress.step("instance", f"encoding {k} is UNSAT on {unsat}: its constraints removed one at a time", instance=unsat, status="unsat")
             result["unsat"] = {"instance": unsat} | unsat_causes(program, folder.instances()[unsat], origins, rules)
     if result["status"] == "error":  # said on the encoding's lines, with the templates it comes from
         result["error"], result["templates"] = located(result["error"], folder.encoding(k))
