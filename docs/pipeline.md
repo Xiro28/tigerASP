@@ -660,7 +660,7 @@ A choice rule with a bound is printed by clingo as `#delayed(n) <=> ...`, with n
 - when no one alone is enough, the constraints that reject it on their own;
 - when it is not an answer set even without constraints, the atoms of it that the other rules never derive, with what the rules defining them read; or, when all are derived, the atoms that come with them.
 
-Each run has 10 s of grounding and 10 s of solving; what clingo does not decide is not said. Only the instances of the folder are used, with the expected output the agent already reads there: never the reference encoding or the hidden instances. A problem judged by a checker has no expected output, so nothing is said for it (14 of the 18 test problems). On hot_pots (ce9e7e7, encoding 1), the directions were written as strings:
+Each run has 10 s of grounding and 10 s of solving; what clingo does not decide is not said. Only the instances of the folder are used, with the expected output the agent already reads there: never the reference encoding or the hidden instances. Where a checker judges, or no answer is given (the problems scored on a reference encoding), nothing is said: it works on 3 of the 18 test problems (centered_door, hot_pots, reversible_ledger) and 8 of the 18 of validation. On hot_pots (ce9e7e7, encoding 1), the directions were written as strings:
 
 ```
 On c1, why the expected output is not an answer set: no constraint is the cause: even without constraints, the other rules
