@@ -8,7 +8,7 @@
     kept.json                   the best encoding so far: the one the round ends with
     failures.json               the failed attempts: [{"id": "F1", "encoding", "phase", "text"}]
     portions/P<n>.json          a portion of an encoding whose grounding took too long (core/decomposition.py)
-    notes.md                    the notes of the analysis, for the plan: the agent does not see them after it
+    notes.md                    the notes of the analysis: the agent writes them and never reads them again
     notes/direct.md             the plan of the encoding
     conversations/NNN_step.json every conversation with the LLM
     history.jsonl               the commands and actions (the page and the console show them)
@@ -173,12 +173,10 @@ class Folder:
         return "\n".join(lines) or "(empty)"
 
     def visible(self, file: Path) -> bool:
-        """Whether the agent sees a file: not hidden (.name), not internal, nor its notes of the analysis once the plan is
-        written (what counts of them is in the plan)."""
+        """Whether the agent sees a file: not hidden (.name), not internal, nor its notes of the analysis (their text is
+        in the conversation up to the plan, and what counts of them is in the plan)."""
         parts = file.relative_to(self.path).parts
-        if parts == (NOTES,) and (self.path / "notes" / "direct.md").exists():
-            return False
-        return not any(p.startswith(".") for p in parts) and parts[0] not in INTERNAL
+        return not any(p.startswith(".") for p in parts) and parts[0] not in INTERNAL and parts != (NOTES,)
 
     # ------------------------------------------------------------ files
 

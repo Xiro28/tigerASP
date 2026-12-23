@@ -192,7 +192,8 @@ class Code(Answer):
 
 
 class Note(Echo):
-    """Write a file of notes in the folder (created or replaced). Never problem.md or instances/."""
+    """Write your notes in notes.md (created or replaced). They cannot be read again: their text stays above."""
+    path: Literal["notes.md"] = Field(description="notes.md")
 
 
 class SearchParts(Call):
@@ -1049,8 +1050,9 @@ class Agent:
         relative = self.folder.inside(path).relative_to(self.folder.path)
         if relative.parts[0] in INPUTS:
             return f"{path} is an input of the problem: it cannot be written"
-        if str(relative) == NOTES and not self.folder.visible(self.folder.inside(path)):
-            return f"{path} is closed after the plan: write your own files elsewhere (e.g. notes/)"
+        if str(relative) == NOTES:
+            self.folder.write(NOTES, text)
+            return f"written {NOTES} ({len(text)} characters); it cannot be read again"
         if not self.folder.visible(self.folder.inside(path)) or relative.parts[0] in FRAMEWORK:
             return (f"{path} is written by the framework, it cannot be written: your answer gives the code, and the framework "
                     "saves it; write your own files elsewhere (e.g. notes/)")

@@ -903,16 +903,18 @@ def test_an_empty_answer_is_asked_again_at_once_without_reasoning(folder):
     assert len(folder.encodings()) == 1 and not folder.failures()  # neither an encoding nor an attempt
 
 
-def test_the_notes_of_the_analysis_are_out_of_reach_after_the_plan(folder):
+def test_the_notes_of_the_analysis_are_never_read_again(folder):
     agent = Agent(folder, FakeLLM())
-    assert agent.tool("echo", {"path": "notes.md", "text": "a zebra"}).startswith("written")
-    assert "notes.md" in agent.files() and "notes.md" in folder.listing() and "zebra" in agent.tool("cat", {"path": "notes.md"})
-    folder.write("notes/direct.md", ANALYSIS)
-    assert "notes.md" not in agent.files() and "notes.md (" not in folder.listing() and "notes/direct.md" in agent.files()
-    assert agent.tool("cat", {"path": "notes.md"}).startswith("there is no file")
-    assert agent.tool("grep", {"pattern": "zebra"}) == "no match"
-    assert agent.tool("echo", {"path": "./notes.md", "text": "a lion"}).startswith("./notes.md is closed after the plan")
+    assert agent.tool("echo", {"path": "notes.md", "text": "a zebra"}).startswith("written notes.md")
+    for _ in ("before the plan", "after it"):
+        assert "notes.md" not in agent.files() and "notes.md (" not in folder.listing()
+        assert agent.tool("cat", {"path": "notes.md"}).startswith("there is no file")
+        assert agent.tool("grep", {"pattern": "zebra"}) == "no match"
+        assert agent.tool("grep", {"pattern": "zebra", "path": "notes.md"}).startswith("there is no file")
+        folder.write("notes/direct.md", ANALYSIS)
     assert (folder.path / "notes.md").read_text() == "a zebra"  # it stays in the folder, for who reads the run
+    written = [loop.read(call("echo", "ANALYZE", path=p, text="x")["content"], loop.PLAIN_TOOLS) for p in ("notes.md", "notes/a.md")]
+    assert written[0] is not None and written[1] is None  # before the plan, no other file to write and read
 
 
 def test_a_file_read_in_the_conversation_is_out_of_reach(folder):
