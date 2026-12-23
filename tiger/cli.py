@@ -1251,8 +1251,10 @@ def bench_command(
     if claude_login:
         os.environ[bench.CLAUDE_LOGIN_ENV] = "1"
     chosen = [a.strip() for a in agents.split(",") if a.strip()]
-    if not chosen or set(chosen) - {"tiger", "claude-code", bench.CLAUDE_ASP, "kilo", bench.KILO_BARE}:
-        console.print(f"[red]--agent: tiger, claude-code, {bench.CLAUDE_ASP}, kilo, {bench.KILO_BARE} "
+    if not chosen or set(chosen) - {"tiger", "claude-code", bench.CLAUDE_ASP, "kilo", bench.KILO_BARE,
+                                    bench.KILO_TEMPLATE}:
+        console.print(f"[red]--agent: tiger, claude-code, {bench.CLAUDE_ASP}, kilo, {bench.KILO_BARE}, "
+                      f"{bench.KILO_TEMPLATE} "
                       f"(got {agents})[/red]")
         raise typer.Exit(2)
     if prepare is not None:
@@ -1296,10 +1298,11 @@ def bench_command(
             console.print(f"[bold]{f.name}[/bold] {who} run {i}: {root.path} ({len(root.examples)} examples, "
                           f"{len(root.holdout)} in the holdout)")
             clock["start"] = timing.monotonic()
-            if who in ("kilo", bench.KILO_BARE):
+            if who in ("kilo", bench.KILO_BARE, bench.KILO_TEMPLATE):
                 try:
                     with console.status(f"Kilo on {f.name} (up to {minutes:g} minutes)"):
-                        run = bench.kilo(root, settings, minutes, say=say, bare=who == bench.KILO_BARE)
+                        run = bench.kilo(root, settings, minutes, say=say, bare=who == bench.KILO_BARE,
+                                         template=who == bench.KILO_TEMPLATE)
                 except bench.LeftOut as e:
                     console.print(f"[red]{e}[/red]")
                     raise typer.Exit(2)

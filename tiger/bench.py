@@ -691,6 +691,7 @@ KILO_TOOLS_OFF = (  # Kilo's tools of no use here, left out of its prompt (quest
     "agent_manager_models", "link_pr", "skill")
 KILO_BASH = ("clingo *", "cat *", "ls *", "head *", "tail *", "wc *", "grep *", "sort *", "diff *", "pwd")
 KILO_BARE = "kilo-bare"  # Kilo as bare Claude Code runs: its own tools, Claude Code's prompt and shell, no tiger MCP
+KILO_TEMPLATE = "kilo-template"  # Kilo with tiger's tools, problem.md moved to problem.lp (tiger.problem_lp)
 
 
 def kilo_command() -> str:
@@ -738,13 +739,16 @@ def kilo_environment(settings, home: Path, work: Path, judging: Path) -> dict:
 
 
 def kilo(root: Node, settings, minutes: float, say: Callable[[str], None] = lambda text: None,
-         bare: bool = False) -> Run:
+         bare: bool = False, template: bool = False) -> Run:
     """Kilo (an OpenCode fork) headless on a copy of root's tree, as claude_code runs Claude Code: without the
     holdout, the judge out of its folder, its own configuration (no user settings or plugins), tiger's tools through
     MCP and AGENTS.md (claude_code.guide). Its events (kilo.jsonl in root) give its steps, tokens and tool calls.
-    bare (KILO_BARE): as bare Claude Code, Claude Code's prompt, Kilo's own tools and a shell, no MCP or AGENTS.md."""
-    from tiger import claude_code as guides
-    run = Run(problem="", run=0, folder=str(root.path), agent=KILO_BARE if bare else "kilo",
+    bare (KILO_BARE): as bare Claude Code, Claude Code's prompt, Kilo's own tools and a shell, no MCP or AGENTS.md.
+    template (KILO_TEMPLATE): the problem in problem.lp, a template whose body is solution.lp (tiger.problem_lp), its
+    guide and prompt saying so; problem.md has the front matter only."""
+    from tiger import claude_code as guides, problem_lp
+    run = Run(problem="", run=0, folder=str(root.path),
+              agent=KILO_BARE if bare else KILO_TEMPLATE if template else "kilo",
               started=datetime.now().isoformat(timespec="seconds"))
     command = kilo_command()
     output = int(os.environ.get(CLAUDE_OUTPUT_ENV, "8000") or 0) or 32000
@@ -752,6 +756,9 @@ def kilo(root: Node, settings, minutes: float, say: Callable[[str], None] = lamb
         work, judging = agent_copy(root, Path(temporary))
         if bare:
             (work / "scratch").mkdir(exist_ok=True)
+        elif template:
+            problem_lp.place(work)
+            (work / "AGENTS.md").write_text(problem_lp.guide(guides.guide(root, "mcp")))
         else:
             (work / "AGENTS.md").write_text(guides.guide(root, "mcp"))
         home = Path(temporary) / "home"
@@ -763,7 +770,8 @@ def kilo(root: Node, settings, minutes: float, say: Callable[[str], None] = lamb
         say(f"Kilo ({command}) with {settings.model} on {settings.url}, in {work}; its events: {log}")
         start = time.monotonic()
         snapshots: list[tuple[float, str]] = []
-        message, session, nudges, seen = CLAUDE_PROMPT if bare else KILO_PROMPT, None, 0, 0
+        message = CLAUDE_PROMPT if bare else problem_lp.PROMPT if template else KILO_PROMPT
+        session, nudges, seen = None, 0, 0
         log.write_text("")
         while True:
             args = [command, "run", "--pure", "--format", "json", "--dir", str(work)]

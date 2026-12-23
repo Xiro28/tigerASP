@@ -32,7 +32,7 @@ from pathlib import Path
 from mcp.server.mcpserver import Context, MCPServer
 from pydantic_ai.messages import ModelRequest, ModelResponse, ToolCallPart, ToolReturnPart
 
-from tiger import claude_code, context, skills
+from tiger import claude_code, context, problem_lp, skills
 from tiger.llm import Conversation
 from tiger.node import CONVERSATIONS, Node
 
@@ -88,7 +88,7 @@ def client_of(ctx: Context | None) -> str:
 def server(path: Path) -> MCPServer:
     node = Node(path.resolve())
     pushed: set[str] = set()  # the skills a result pushed already, in this server's life
-    mcp = MCPServer("tiger", instructions=INSTRUCTIONS, log_level="WARNING")
+    mcp = MCPServer("tiger", instructions=problem_lp.instructions(INSTRUCTIONS, node.path), log_level="WARNING")
     solution = node.path / claude_code.SOLUTION
     log = Log(node)
     mcp.tiger_log = log  # closed by main when the client goes away

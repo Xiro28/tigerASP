@@ -95,18 +95,21 @@ def _whole(expectation: str, atoms) -> str:
     return f"{expectation}({_atoms(atoms)})." if atoms else f"{expectation}."
 
 
-def blocks_of(node: Node, example: Example, apply: str | None) -> tuple[list[str], str]:
+def blocks_of(node: Node, example: Example, apply: str | None, inline: int | None = None,
+              judged: str = "") -> tuple[list[str], str]:
     """The test block of one example (apply: the template the test applies, None for a test of the program), and why
-    it is left out ('' when it is not)."""
+    it is left out ('' when it is not). An input of more than inline characters (MAX_INPUT) is read from its file. An
+    example a script judges is left out, unless judged says what to write of it (a comment in its block, which
+    expects an answer set: a judge rejects a program with none)."""
     from tiger import checks
     try:
         spec = checks.spec_of(example)
     except ValueError as e:
         return [], f"its expectations are not well formed: {e}"
-    if spec.judge is not None:
+    if spec.judge is not None and not judged:
         return [], "a script judges it"
     facts = example.input.read_text()
-    if len(facts) > MAX_INPUT:
+    if len(facts) > (MAX_INPUT if inline is None else inline):
         head = f'    __input_file__("{example.input.relative_to(node.path).as_posix()}").\n'
     else:
         head = _indent(facts, "    ") + ("\n" if facts.strip() else "")
@@ -118,6 +121,8 @@ def blocks_of(node: Node, example: Example, apply: str | None) -> tuple[list[str
     if spec.timeout != asp.TIMEOUT:
         head += f"    __timeout__({math.ceil(spec.timeout)}).\n"
     main: list[str] = []
+    if spec.judge is not None:
+        main += [f"% {judged}"] + ([] if spec.sat is not None else ["__expect__(sat)."])
     if spec.sat is not None:
         main.append(f"__expect__({'sat' if spec.sat else 'unsat'}).")
     if spec.models is not None:
@@ -147,11 +152,12 @@ def blocks_of(node: Node, example: Example, apply: str | None) -> tuple[list[str
     return [f'__test__("{example.name}").\n{head}' + "".join(f"    {m}\n" for m in main) + "__end_test__."], ""
 
 
-def exported(node: Node, apply: str | None) -> str:
-    """The examples of node as test blocks (apply: see blocks_of), with a comment for each one left out."""
+def exported(node: Node, apply: str | None, inline: int | None = None, judged: str = "") -> str:
+    """The examples of node as test blocks (apply, inline, judged: see blocks_of), with a comment for each one left
+    out."""
     parts = []
     for example in node.examples:
-        blocks, left = blocks_of(node, example, apply)
+        blocks, left = blocks_of(node, example, apply, inline, judged)
         if left:
             parts.append(f"% the example {example.name} is not a test: {left}")
         parts += blocks

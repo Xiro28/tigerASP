@@ -18,7 +18,8 @@ args = sys.argv[1:]
 here = Path(args[args.index("--dir") + 1])
 config = Path(os.environ["XDG_CONFIG_HOME"]) / "kilo" / "kilo.jsonc"
 with open(os.environ["CALLS"], "a") as calls:
-    calls.write(json.dumps({"args": args, "config": json.loads(config.read_text())}) + "\\n")
+    seen = {f: (here / f).read_text() for f in ("problem.md", "problem.lp", "AGENTS.md") if (here / f).exists()}
+    calls.write(json.dumps({"args": args, "config": json.loads(config.read_text()), "seen": seen}) + "\\n")
 def say(kind, **part):
     print(json.dumps({"type": kind, "sessionID": "ses_1", "part": part}), flush=True)
 again = "--session" in args
@@ -153,3 +154,20 @@ def test_kilo_on_the_screen(tmp_path, monkeypatch):
     app, record = asyncio.run(drive())
     assert app.finished and app.outcome.ended == "done"
     assert "write_solution" in record and "I fix it." in record and "asked again" in record
+
+
+def test_kilo_template_finds_the_problem_in_problem_lp(tmp_path, monkeypatch):
+    """tiger bench's kilo-template: problem.md moved to problem.lp in Kilo's copy, its guide and prompt saying so;
+    the tree's own problem.md as it was."""
+    from tiger import problem_lp
+    n = problem(tmp_path)
+    before = (n.path / "problem.md").read_text()
+    calls = fake(tmp_path, monkeypatch)
+    run = bench.kilo(n, settings(), 1, template=True)
+    assert run.agent == bench.KILO_TEMPLATE and n.solution == "a(X) :- p(X).\n"
+    first = calls()[0]
+    assert first["args"][-1] == problem_lp.PROMPT
+    seen = first["seen"]
+    assert seen["problem.lp"].startswith("% N\n\n__template__(\"N\").") and '__test__("e")' in seen["problem.lp"]
+    assert seen["problem.md"].endswith(problem_lp.POINTER) and problem_lp.GUIDE_TO in seen["AGENTS.md"]
+    assert (n.path / "problem.md").read_text() == before and not (n.path / "problem.lp").exists()
