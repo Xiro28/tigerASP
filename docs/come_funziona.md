@@ -343,7 +343,7 @@ Il bench (`tiger bench`) prepara per ogni problema una cartella con il testo, l'
 
 L'agente cronometra anche i tool e le run degli encoding sulle istanze con le stesse etichette. Ogni run tiene i record in `usage.jsonl`. `summary.md` finisce con la sezione "Statistics", calcolata da questi record e dalla cartella della run:
 - le porzioni (le regole che fanno più grounding, dette a GROUND);
-- per run: encoding, tentativi falliti, porzioni, encoding di DECOMPOSE (in tempo);
+- per run: encoding, tentativi falliti, porzioni;
 - le risposte tagliate (da `MAX_TOKENS` se impostato, o dal server), quelle vuote, i timeout, le chiamate a tool che il server non sa leggere;
 - una riga per run: token letti e generati, il prompt medio e il più grande, il più grande come quota della finestra di contesto (`NUM_CTX`, oppure il massimo del modello secondo `/api/show` di Ollama: 262.144 per qwen3.8:27b), le chiamate oltre metà finestra;
 - per passo e per pezzo di codice: chiamate, token, prompt più grande e secondi (LLM, tool, run);
