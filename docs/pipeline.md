@@ -65,7 +65,7 @@ The model proposes the step and the code corrects it:
   | step | messages | `next_step` |
   |---|---|---|
   | `ANALYZE` | commands only: `cat`, `grep`, `echo` (no answer) | `ANALYZE`, `PLAN` |
-  | `PLAN` | commands, or the answer with the plan | `PLAN` |
+  | `PLAN` | commands (`search_parts` too), or the answer with the plan | `PLAN` |
   | `WRITE`, `FIX` (no failed attempt yet) | commands, or the answer with the code | `WRITE`, `FIX`, `DONE` |
   | `WRITE`, `FIX` (after a failed attempt), `DEBUG`, `GROUND` | commands, or the answer with the code | `WRITE`, `FIX`, `DEBUG`, `GROUND`, `DONE` |
   | `DECOMPOSE` | commands, or the answer with the new rules of the portion | `DECOMPOSE`, `DONE` |
@@ -132,7 +132,7 @@ In that turn the schema allows only the answer. A tool result is cut at 6,000 ch
 
 **Reasoning.** Every turn of the agent, ANALYZE included, is sent with reasoning on at the level of `THINK` (`high` by default since 2026-12-21, before empty: the model's; the v6 benchmarks ran with `THINK=low`; on when it is not a level), and the model reasons as much as it wants, as Claude Code's adaptive thinking (`thinking: {"type": "adaptive"}`, `effort: high`), which Ollama turns into reasoning on for `/api/chat`. A turn has no limit of tokens: `MAX_TOKENS` is 0 by default, and only `LLM_TIMEOUT` (600 s) bounds it. The reasoning is kept in the saved conversation, where the page shows it, and never sent to the LLM again.
 
-Nothing the framework writes before WRITE names ASP or code (since 2026-12-22). ANALYZE and PLAN have their own system prompt ("You study a problem, working in its folder, and explain in plain words how its solutions are made."), with only these two steps and the tools `cat`, `grep` and `echo`; their own subject ("The problem to understand is in problem.md."); and their own words for the files (instances: "examples of the input, ... what a solution of it must give (or that it has none)"). Both say: "Here you reason and write in plain words, as a person explains the problem to another". PLAN adds: "The only names you use are those of problem.md; everything else you say in words, with sentences." There is no prohibition of code, since it would name it. What remains is in the files: the `.lp` names, the facts of the instances, and the formats of the problem. The code steps start a new conversation with the full system prompt, and ASP comes in their task: "The code is Answer Set Programming (ASP), for clingo. In this step you also have these tools:", `clingo` and `search_templates`, then the rules on templates and code.
+Nothing the framework writes before WRITE names ASP or code (since 2026-12-22). ANALYZE and PLAN have their own system prompt ("You study a problem, working in its folder, and explain in plain words how its solutions are made."), with only these two steps and the tools `cat`, `grep` and `echo` (PLAN also has `search_parts`, in its task); their own subject ("The problem to understand is in problem.md."); and their own words for the files (instances: "examples of the input, ... what a solution of it must give (or that it has none)"). Both say: "Here you reason and write in plain words, as a person explains the problem to another". PLAN adds: "The only names you use are those of problem.md and of the parts below; everything else you say in words, with sentences." There is no prohibition of code, since it would name it. What remains is in the files: the `.lp` names, the facts of the instances, and the formats of the problem. The code steps start a new conversation with the full system prompt, and ASP comes in their task: "The code is Answer Set Programming (ASP), for clingo. In this step you also have these tools:", `clingo` and `search_templates`, then the rules on templates and code.
 
 Why: until then the message of ANALYZE said "This step writes the encoding", the list of files "UNSAT when it has no answer set", the system prompt listed the steps on the code, and PLAN asked for "the parts of the code in the order you will write them" while forbidding code. In the 16 problems of the two benches of 2026-12-22 that reached PLAN, the model wrote rules (`:-`) in the reasoning of ANALYZE and PLAN in 13 (412 in remote_lights, 162 in buttons_and_scissors), and the plan of ball_sort named predicates of its own (`cnt(T,B)`, `col(T,B,P)`) and fixed the horizon at 12*F.
 
@@ -205,7 +205,8 @@ Before the JSON schema, in the run of 2026-12-06 with reasoning on every turn, m
 | `grep` | a regular expression, an optional path | `path:line: text` for each match |
 | `echo` | a path, the whole text | written, or the reason it is refused |
 | `clingo` | code or a file, an optional instance | status, seconds, ground rules, clingo's messages, up to 3 answer sets (the optimal ones when the code optimizes) |
-| `search_templates` | keywords | the 8 library templates closest by embedding, named as they are applied (`@dumbo/...` or `@lib/...`), and how to adapt their arguments |
+| `search_parts` | keywords (PLAN only) | the 8 library templates closest by their sentence in plain words: name and sentence, nothing of ASP |
+| `search_templates` | keywords (code steps) | the 8 library templates closest by embedding, named as they are applied (`@dumbo/...` or `@lib/...`), and how to adapt their arguments |
 
 **Only the folder.** The tools read and write only the folder, and never its hidden files (the checker's pointer, the hidden templates): `cat` and `grep` say "there is no file" for them, also when the path names one. Code with `#include` or `#script` (outside its comments) does not run, in the clingo tool or as an encoding: "#include is not allowed: the code is ASP rules alone (the framework adds the facts of the instance); write the rules here instead". Since 2026-12-20; before, `grep` with an explicit path read a hidden file and an `#include` could read any file. In the saved runs no tool call reached outside the folder.
 
@@ -296,10 +297,20 @@ each rule of the problem as "it is wrong when ...", with its exact scope;
 ## Check
 how a person, given a solution, would check that it is right.
 Here you reason and write in plain words, as a person explains the problem to another. The only names you use are those
-of problem.md; everything else you say in words, with sentences.
+of problem.md and of the parts below; everything else you say in words, with sentences.
+Many problems share some parts, and these are already solved. Those closest to this problem:
+- "@lib/hamiltonian cycle": Chooses one single closed loop that goes through every place exactly once and comes back to where it began.
+- ... (6 in all)
+You can search other parts that many problems share with this tool, as many times as you need:
+- search_parts: Search the parts already solved, common to many problems: ...
+Where one of these parts does what a decision, something derived or a condition says, name it there, exactly as written
+(with its @), and say what of the problem it is used on. A plan can join several parts, one working on what another
+gives; what no part does, you explain in words as the rest.
 You can still read what you need. Then answer, with "tool": "answer", "plan": the sections and "next_step": "PLAN".
 The plan is saved in notes/direct.md, for who will solve the problem.
 ```
+
+**The library in PLAN.** The parts in this message are the templates of the library, and nothing says so: PLAN reads them as parts already solved, each with its name and one sentence in plain words, without predicates or code. The sentences are kept apart from the templates, which stay as they are, and a test checks that every template has one and that none names ASP. The framework searches the 6 to propose with the sentences of the problem (25 characters or more): the closest template to each, the best 6 different ones. The model searches others with `search_parts`, which compares its keywords with the same plain sentences and returns the 8 closest. The plan names the parts it uses inside Choices, Derived and Conditions, and the code steps get the interfaces of those it names ("The templates under the plan", §6). An embedder that does not answer leaves the message without the proposals. Why, since 2026-12-23: with the templates only in the code steps, none was applied and none searched in the first 19 problems of ce9e7e7, nor, with the framework proposing them under the plan, in the first 4 of 87b6ea9; WRITE started from a plan already explained without them.
 
 The sections are an instruction: the code does not check them. Until 2026-12-20 (without `ADAPTIVE`), the message of PLAN held, in the form `search_templates` gives, the templates the searches of the conversation found, then the 8 (`PLAN_TEMPLATES`) closest to the text of the problem. From 2026-12-11 to 2026-12-15 it held the whole library, so that the plan did not depend on the keywords of a search (on 2026-12-11, ball_sort, gpt-oss:20b, ANALYZE searched "stack, move, planning, ball sort" up to nine times); with the supplementary templates the library grew to 77, about 21,000 characters of the 22,000 of the message of PLAN (graeco_latin, v4d), while the kept encodings of v4c and v4cfreeze applied 5 library templates in all. On graeco_latin ANALYZE had already found `@dumbo/Graeco-Latin squares` with its own search, then spent 5 calls trying to read its code with `cat` and `grep`: the result of `search_templates` in a code step now says that a template is applied, not read. WRITE starts from the task and the plan (above), followed by:
 
@@ -632,10 +643,10 @@ Why no full decomposition: until 2026-12-18 a hard problem was split into subtas
 
 A composite is defined after its modules in the program that applies it, each once, so dumbo-asp expands it in one pass. Its predicates and its tests are those of its rules expanded. The search and the plan still find it by its name, and its line in the catalogue lists its modules. A problem that needs the pattern but not one of its conditions applies the modules it needs. A path that need not visit every node is the first two modules on the nodes it chooses, without `every node reached`. Every module has its own tests, and the 21 earlier patterns keep theirs, which now run on the composites (71 cases in all). Why: in v4l and v4m (2026-12-13/14) the model found the right template and did not apply it, because one condition of it did not fit: the path of crazy_frog need not visit every node, and a goal can be reached before the horizon. A template made of one block is taken or dropped whole.
 
-**The templates under the plan.** Since 2026-12-23 the framework searches the library for the code steps. Each line of the sections Choices, Derived and Conditions of the plan (25 characters or more) is a query; for each one the closest template is taken, and the best 6 different ones go under the plan, in the form `search_templates` gives them:
+**The templates under the plan.** Since 2026-12-23 the framework searches the library for the code steps. The templates the plan names come first, all of them; the search fills the list up to 6. Each line of the sections Choices, Derived and Conditions of the plan (25 characters or more) is a query; for each one the closest template is taken, and the best different ones go under the plan, in the form `search_templates` gives them:
 
 ```
-Templates of the library close to parts of your plan (each sentence of it was searched):
+Templates of the library: those your plan names, then others close to parts of it (each sentence of it was searched):
 - "@lib/reachability": Compute the nodes reached (`reach/1`) from the start nodes (`start/1`) along the links (`link/2`, from, to), the start nodes included. Reads link(X,Y), start(X); defines reach(X).
 Apply those that fit; several can work together, each on its part, and what one defines another can read. They are only a
 start: before you write by hand a part they do not cover, search another template for it with search_templates (keywords
@@ -644,7 +655,7 @@ of that part), as many times as there are parts.
 
 The plan is in the history WRITE, FIX, DEBUG and GROUND share, so they stay there; the search is made once for a plan, and an embedder that does not answer leaves the plan without them. The message asks the model to search the parts they do not cover with `search_templates`, and the procedure for applying a template is always in WRITE.
 
-Why: ANALYZE and PLAN no longer see templates (their interfaces are predicates, §3), and with the search left to the model in the code steps it never searched: 0 searches and 0 templates applied in the first 14 problems of ce9e7e7, against 11 of 13 problems with a search and 4 with a template applied in 63ff822, when PLAN searched too. leaper_tours, right in 6 minutes with `@lib/hamiltonian cycle`, was without an encoding after 28. Why a query for each sentence: a solution often joins different templates, and the plan searched whole gives templates all alike (on a grid: Sudoku, Latin Square, generate grid). On the plans of ce9e7e7 the sentences also found `@dumbo/connected graph` for discrete_tomography, and the cycle, the adjacency and the count bounds together for campus_fence. From 2026-12-20 to 2026-12-22 the templates under the plan were those the plan named.
+Why: from 2026-12-22 to 2026-12-23 PLAN did not see templates (their interfaces are predicates), and with the search left to the model in the code steps it never searched: 0 searches and 0 templates applied in the first 14 problems of ce9e7e7, against 11 of 13 problems with a search and 4 with a template applied in 63ff822, when PLAN searched too. leaper_tours, right in 6 minutes with `@lib/hamiltonian cycle`, was without an encoding after 28. Why a query for each sentence: a solution often joins different templates, and the plan searched whole gives templates all alike (on a grid: Sudoku, Latin Square, generate grid). On the plans of ce9e7e7 the sentences also found `@dumbo/connected graph` for discrete_tomography, and the cycle, the adjacency and the count bounds together for campus_fence. From 2026-12-20 to 2026-12-22 the templates under the plan were those the plan named.
 
 ---
 

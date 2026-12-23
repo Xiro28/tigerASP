@@ -3,7 +3,8 @@
 Every message of the LLM is one JSON object (the classes below): a tool call or the answer, each with next_step,
 the step the model wants next. The steps of the encoding, always written directly:
     ANALYZE    read the folder, commands only; then PLAN
-    PLAN       the plan (notes/direct.md): the problem explained in plain words; never back to ANALYZE
+    PLAN       the plan (notes/direct.md): the problem explained in plain words, naming the templates that solve its
+               parts (shown as "parts already solved", without ASP); never back to ANALYZE
     WRITE      write the code
     FIX        a clingo error: not an attempt (ERROR_FIXES in a row)
     DEBUG      wrong results on an instance that grounds in time: an attempt
@@ -41,7 +42,7 @@ from core.asp import directive_error, run_limited, shorten, strip_think
 from core.folder import FRAMEWORK, INPUTS, Folder
 from core.library import hidden_error, hidden_patterns, is_hidden, load_libraries
 from core.llm import LLM, ROOT, env, prompt
-from core.template_search import DESCRIPTION as SEARCH, Search, catalogue
+from core.template_search import DESCRIPTION as SEARCH, PARTS, PLAN_TOP, Search, catalogue, in_plain_words
 from core.templater import applied_templates, expand, located
 
 TOOL_CALLS = int(env("TOOL_CALLS", "12"))  # tool calls in one step; then only the answer
@@ -57,8 +58,8 @@ TOOL_SOLVE = int(env("TOOL_SOLVE", "30"))  # seconds of solving of a run of the 
 DECOMPOSE = env("DECOMPOSE", "on") != "off"  # "off": an UNSAT that DEBUG does not fix stays in DEBUG, not DECOMPOSE
 # Every turn may reason (at THINK), as Claude Code's adaptive thinking, as much as the model wants (no limit of tokens);
 # ANALYZE and PLAN reason in plain words: their own system prompt, task and list of files, which name neither ASP nor code,
-# and only the tools that read and take notes; ASP (tools, templates, code) comes with the code steps. (Until 2026-12-20 this
-# was ADAPTIVE=on; off, the turns did not reason and the agent had a think tool.)
+# and only the tools that read and take notes (PLAN also the templates, as parts already solved, in plain words); ASP
+# (tools, templates, code) comes with the code steps. (Until 2026-12-20 this was ADAPTIVE=on; off, the turns did not reason and the agent had a think tool.)
 REMINDED = ("WRITE", "DEBUG", "GROUND")  # the steps whose message has the whole clingo reminder
 MODELS, ATOMS = 3, 80  # answer sets shown by the tool clingo, atoms shown of each
 LIBRARY = ROOT / "core" / "library" / "templates.yaml"
@@ -194,14 +195,23 @@ class Note(Echo):
     """Write a file of notes in the folder (created or replaced). Never problem.md or instances/."""
 
 
+class SearchParts(Call):
+    tool: Literal["search_parts"]
+    keywords: str = Field(description="keywords of the part of the problem, comma separated")
+
+
+SearchParts.__doc__ = PARTS
+
+
 PLAIN_TOOLS = [Cat, Grep, Note]  # the tools of ANALYZE and PLAN: echo described in plain words
 READ_TOOLS = [Cat, Grep, Echo]  # the tools of the system prompt of the code steps
 ASP_TOOLS = [Clingo, SearchTemplates]  # the tools a code step adds, in its task
 
 
 def tools(state: str | None) -> list[type["Call"]]:
-    """The tools of a step: ANALYZE and PLAN read and take notes, a code step adds clingo and search_templates."""
-    return PLAIN_TOOLS if state in PLAIN else READ_TOOLS + ASP_TOOLS
+    """The tools of a step: ANALYZE and PLAN read and take notes, PLAN also searches the templates in plain words
+    (search_parts), a code step adds clingo and search_templates."""
+    return PLAIN_TOOLS + [SearchParts] * (state == "PLAN") if state in PLAIN else READ_TOOLS + ASP_TOOLS
 
 
 def name_of(call: type[Call]) -> str:
@@ -390,7 +400,7 @@ class Agent:
     since: dict = field(default_factory=dict)  # the failures before the last plan (not shown)
     histories: dict = field(default_factory=dict)  # the history the code steps share since the plan
     portions: dict = field(default_factory=dict)  # (encoding, kind) -> the portion taken out of it (None: none can be)
-    plan_templates: dict = field(default_factory=dict)  # a plan -> the templates found for its sentences
+    plan_templates: dict = field(default_factory=dict)  # a plan (or the problem, for PLAN) -> its templates
     started: float = field(default_factory=time.time)  # the start of the command (TIME_LIMIT)
 
     def time_up(self) -> bool:
@@ -410,6 +420,11 @@ class Agent:
     @cached_property
     def search(self) -> Search:
         return Search(self.library, self.llm)
+
+    @cached_property
+    def search_plain(self) -> Search:
+        """The search of PLAN: by what the templates do in plain words."""
+        return Search(self.library, self.llm, plain=True)
 
     # ------------------------------------------------------------ the commands (run.py)
 
@@ -659,7 +674,8 @@ class Agent:
         if state == "ANALYZE":
             return prompt("agent", "task_analyze")
         if state == "PLAN":
-            return prompt("agent", "task_plan", notes=notes_of(where))
+            parts = in_plain_words(self.proposed())
+            return prompt("agent", "task_plan", notes=notes_of(where), parts_solved=bool(parts), parts=parts, parts_tool=listed([SearchParts]))
         names = self.procedures_of(where, state)
         reminder = {"reminder": prompt("agent", "clingo_reminder") + "\n"} if state in REMINDED else {"reminder": ""}
         return prompt("agent", "task_code", act=ACT[state], asp_tools=listed(ASP_TOOLS), procedure=procedure_text(names), **reminder,
@@ -849,7 +865,7 @@ class Agent:
 
     def told(self, where: str, state: str, subject: str, plan: bool = True, files: bool = True) -> str:
         """The start of a step's message: the files of the folder now, the subject, and the plan (not in ANALYZE and
-        PLAN), with the interfaces of the templates of the library close to its sentences."""
+        PLAN), with the interfaces of the templates it names and of those close to its sentences."""
         written = self.plan(where) if plan and state not in ("ANALYZE", "PLAN") else ""
         found = self.found(written)
         file = self.folder.path / "problem.md"
@@ -860,17 +876,39 @@ class Agent:
                         interfaces=catalogue(found)) + "\n" if written else "") + f"{subject}\n")
 
     def found(self, plan: str) -> list:
-        """The templates of the library close to the sentences of a plan: their interfaces go under it (searched once for a
-        plan; none when the embedder does not answer)."""
-        if plan not in self.plan_templates:
+        """The templates whose interfaces go under a plan: those it names, then those close to its sentences, up to
+        PLAN_TOP in all (every one it names)."""
+        if not plan:
+            return []
+        named = self.named(plan)
+        close = [t for t in self.searched_once("plan", plan, self.search.for_plan) if t not in named]
+        return named + close[:max(0, PLAN_TOP - len(named))]
+
+    def proposed(self) -> list:
+        """The templates close to the sentences of the problem, proposed to PLAN."""
+        file = self.folder.path / "problem.md"
+        return self.searched_once("problem", file.read_text(encoding="utf-8"), self.search_plain.for_problem) if file.is_file() else []
+
+    def searched_once(self, what: str, text: str, search) -> list:
+        """The templates a search finds for a text, searched once (none when the embedder does not answer)."""
+        if text not in self.plan_templates:
             try:
-                self.plan_templates[plan] = self.search.for_plan(plan) if plan else []
+                self.plan_templates[text] = search(text)
             except httpx.HTTPError as e:
-                self.folder.event("error", f"no templates searched for the plan: {e!r}")
-                self.plan_templates[plan] = []
-            if self.plan_templates[plan]:
-                self.folder.event("step", "templates found for the plan: " + ", ".join(t.call for t in self.plan_templates[plan]))
-        return self.plan_templates[plan]
+                self.folder.event("error", f"no templates searched for the {what}: {e!r}")
+                self.plan_templates[text] = []
+            if self.plan_templates[text]:
+                self.folder.event("step", f"templates found for the {what}: " + ", ".join(t.call for t in self.plan_templates[text]))
+        return self.plan_templates[text]
+
+    def named(self, plan: str) -> list:
+        """The templates of the library a plan names, by the name they are applied with (the longest, where two names start
+        at the same place)."""
+        by_call = {t.call.lower(): t for t in self.library}
+        if not by_call:
+            return []
+        names = "|".join(re.escape(c) for c in sorted(by_call, key=len, reverse=True))
+        return [by_call[c] for c in dict.fromkeys(f.lower() for f in re.findall(rf"(?:{names})(?!\w)", plan, re.IGNORECASE))]
 
     def attempts(self, where: str) -> str:
         """The attempts of the encoding and its failures since its last plan."""
@@ -1026,6 +1064,9 @@ class Agent:
             facts = instances[name]
         optimize = "#minimize" in program or "#maximize" in program or ":~" in program
         return run_limited(program + "\n" + facts, models=0 if optimize else MODELS, timeout=TOOL_SOLVE, ground_limit=TOOL_GROUND)
+
+    def tool_search_parts(self, keywords: str) -> str:
+        return self.search_plain(keywords)
 
     def tool_search_templates(self, keywords: str) -> str:
         found = self.search(keywords)

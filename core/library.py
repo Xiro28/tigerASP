@@ -1,6 +1,7 @@
 """The library of templates (core/library/templates.yaml, dumbo-asp's, applied as "@dumbo/<name>"; and
 core/library/supplementary.yaml, common patterns of ASP from textbooks and guides, applied as "@lib/<name>"): the
-agent finds them with search_templates (PLAN and the code steps) and applies them in its encoding. Each has dumbo-asp's
+agent finds them with search_templates and applies them in its encoding; PLAN reads of them only what each does in plain
+words (core/library/plain.yaml). Each has dumbo-asp's
 tests (core/library/tests.yaml, read on its own predicates: dumbo_test) or tests written for tigerASP
 (core/library/supplementary_tests.yaml for the supplementary ones)."""
 
@@ -36,6 +37,11 @@ class Template:
         """Its name as __apply_template__ takes it."""
         return self.prefix + self.name
 
+    @property
+    def plain(self) -> str:
+        """What it does in plain words, without ASP (core/library/plain.yaml): what PLAN reads of it."""
+        return plain_words()[self.call]
+
     @cached_property
     def parts(self) -> list[str]:
         """The templates a composite one applies, in order (its modules); [] for a module."""
@@ -62,6 +68,13 @@ class Template:
 
 
 SUPPLEMENTARY = Path(__file__).resolve().parent / "library" / "supplementary.yaml"  # the supplementary templates
+PLAIN = SUPPLEMENTARY.with_name("plain.yaml")  # what each template does, in plain words
+
+
+@cache
+def plain_words() -> dict[str, str]:
+    """What each template does in plain words, by its name as applied."""
+    return yaml.safe_load(PLAIN.read_text(encoding="utf-8"))
 
 
 def load_library(path: Path, prefix: str = "@dumbo/", tests: str = "tests.yaml") -> list[Template]:

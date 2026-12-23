@@ -24,15 +24,30 @@ PLAN_INSTRUCTION = ("Instruct: Given a sentence that explains a part of a combin
 DESCRIPTION = ("Search the library of tested ASP templates: give keywords of the piece you need, comma separated "
                "(e.g. \"graph, reachability, acyclic\" or \"assignment, all different\"); it returns the closest "
                "templates, with their name, description and predicates.")
-_vectors: dict[tuple, np.ndarray] = {}  # (url, model, names) -> the embeddings of the templates, one row each
+PARTS = ("Search the parts already solved, common to many problems: give keywords of the part of the problem, comma "
+         "separated; it returns the closest ones, each with its name and what it does.")  # the same search, as PLAN sees it
+PARTS_INSTRUCTION = "Instruct: Given a sentence of a problem, retrieve the known part that solves what it says\nQuery: "
+_vectors: dict[tuple, np.ndarray] = {}  # (url, model, plain, names) -> the embeddings of the templates, one row each
 _lock = threading.Lock()
 
 
 def catalogue(templates: list) -> str:
-    """The templates as search_templates and PLAN show them: name, description, and the predicates read and defined in the form
+    """The templates as search_templates shows them and as they come under the plan: name, description, and the predicates read and defined in the form
     of the template's code (assign((Row,Col),Value): 2 arguments, the first a pair)."""
     return "\n".join(f'- "{getattr(t, "call", t.name)}": {t.description} Reads {written(t, t.inputs)}; defines {written(t, t.outputs)}.'
                      + made_of(t) for t in templates)
+
+
+def in_plain_words(templates: list) -> str:
+    """The templates as PLAN shows them: name and what each does, in plain words."""
+    return "\n".join(f'- "{t.call}": {t.plain}' for t in templates)
+
+
+def problem_sentences(problem: str) -> list[str]:
+    """The sentences of the text of a problem."""
+    texts = (re.sub(r"^[\s\-*#\d.)]+", "", s).replace("**", "").strip()
+             for line in problem.splitlines() for s in re.split(r"(?<=[.;])\s+", line))
+    return list(dict.fromkeys(t for t in texts if len(t) >= SHORTEST))
 
 
 def sentences(plan: str) -> list[str]:
@@ -85,16 +100,18 @@ class Embedder:
 
 
 class Search(Embedder):
-    """search(keywords): the templates closest to the keywords, as catalogue text."""
+    """search(keywords): the templates closest to the keywords, as catalogue text; plain: searched and shown by what they do
+    in plain words (PLAN)."""
 
-    def __init__(self, templates: list, llm: LLM):
+    def __init__(self, templates: list, llm: LLM, plain: bool = False):
         super().__init__(llm)
-        self.templates = templates
+        self.templates, self.plain = templates, plain
+        self.shown = in_plain_words if plain else catalogue  # the templates as text
 
     def __call__(self, keywords: str) -> str:
         if not keywords.strip():
             return "give some keywords of the piece you need, comma separated"
-        return catalogue(self.closest(keywords))
+        return self.shown(self.closest(keywords, instruction=PARTS_INSTRUCTION if self.plain else None))
 
     def closest(self, query: str, top: int = TOP, instruction: str | None = None) -> list:
         """The top templates closest to the query (keywords; instruction: another one than INSTRUCTION)."""
@@ -102,12 +119,19 @@ class Search(Embedder):
         return [self.templates[i] for i in np.argsort(-scores)[:top]]
 
     def for_plan(self, plan: str, top: int = PLAN_TOP) -> list:
-        """The templates for the parts of a plan: the closest to each of its sentences, each once, the best first. (The
-        plan searched whole gives templates all alike: on a grid, those on grids.)"""
-        texts = sentences(plan)
+        """The templates for the parts of a plan (its sentences)."""
+        return self.for_each(sentences(plan), PLAN_INSTRUCTION, top)
+
+    def for_problem(self, problem: str, top: int = PLAN_TOP) -> list:
+        """The templates for the parts of a problem (the sentences of its text)."""
+        return self.for_each(problem_sentences(problem), PARTS_INSTRUCTION, top)
+
+    def for_each(self, texts: list[str], instruction: str, top: int) -> list:
+        """The closest template to each of the texts, each once, the best first. (A plan searched whole gives templates
+        all alike: on a grid, those on grids.)"""
         if not texts or not self.templates:
             return []
-        scores = self.embed([self.prefixed(t, "search_query", PLAN_INSTRUCTION) for t in texts]) @ self.vectors().T
+        scores = self.embed([self.prefixed(t, "search_query", instruction) for t in texts]) @ self.vectors().T
         best = {}
         for row in scores:
             i = int(np.argmax(row))
@@ -116,8 +140,8 @@ class Search(Embedder):
 
     def vectors(self) -> np.ndarray:
         """The embeddings of the templates (computed once per server, model and library)."""
-        key = (self.url, self.model, tuple(t.name for t in self.templates))
+        key = (self.url, self.model, self.plain, tuple(t.name for t in self.templates))
         with _lock:
             if key not in _vectors:
-                _vectors[key] = self.embed([self.prefixed(catalogue([t]), "search_document") for t in self.templates])
+                _vectors[key] = self.embed([self.prefixed(self.shown([t]), "search_document") for t in self.templates])
             return _vectors[key]

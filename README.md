@@ -22,7 +22,8 @@ ANALYZE ─► PLAN (the problem in plain words) ─► WRITE ─► run on the 
   call (`{"tool": "cat", "next_step": "ANALYZE", "path": ...}`) or the answer (`{"tool": "answer", "next_step": ...,
   "strategy": ..., "code": ...}`). The schema of each turn has only the steps that can follow.
 - **Steps.** ANALYZE reads the folder; PLAN explains the problem in plain words in `notes/direct.md` (neither
-  is told of ASP or code); WRITE finds templates with `search_templates`; WRITE, FIX, DEBUG and GROUND write code and share one compact history until a new plan;
+  is told of ASP or code) and names the library's templates that solve its parts, shown to it as parts already solved, in
+  words; WRITE applies them and finds others with `search_templates`; WRITE, FIX, DEBUG and GROUND write code and share one compact history until a new plan;
   DECOMPOSE has its own, on the portion alone. The task of a step holds its procedure.
 - **Runs.** The framework runs every encoding on the seen instances and checks the answers: the expected atoms must
   be the only answer set on the output (optimal, when the encoding optimizes), an expected UNSAT must be UNSAT, and an
@@ -52,7 +53,7 @@ without the loop), `v3` (one agent in one loop), `v4` (the first state machine),
 | `bench.py` | the benchmark: a folder per problem (problem text, example, 2 seen instances), `solve`, scoring on every instance |
 | `chat.py` | the console in the terminal (curses), in two panes: commands on the left (`cd`/`ls` through the folders, the agent's commands on the folder you are in, `cmd` for the shell, `set`/`load`/`env` for the environment variables), on the right what the agent does |
 | `debugger.py`, `debugger.html` | the web page (it only shows): run graph, history, live view, "Come funziona" |
-| `agent.py` | the loop: the classes of the tool calls (with `next_step`), decide (the task of a step), the execution of a call (`cat`, `grep`, `echo`, `clingo`, `search_templates`), the loop of a step, the tables of the moves and the state machine of the code, the correction by the runs, the best encoding kept, the hidden templates left out |
+| `agent.py` | the loop: the classes of the tool calls (with `next_step`), decide (the task of a step), the execution of a call (`cat`, `grep`, `echo`, `search_parts`, `clingo`, `search_templates`), the loop of a step, the tables of the moves and the state machine of the code, the correction by the runs, the best encoding kept, the hidden templates left out |
 | `core/decomposition.py` | the portions of an encoding (its rules, what it reads, what the rest needs of it): the rules that ground most, told to GROUND; the constraints of an UNSAT, rewritten by DECOMPOSE, with the check of its new rules and their place in the encoding |
 | `core/folder.py` | the problem folder: its layout, encodings, runs, failures, portions, conversations, history |
 | `support/runner.py` | runs an encoding on the instances, checks the answers, counts the ground rules by origin and by rule of the encoding (AST, with lines); when it is UNSAT but must have answer sets, the constraints without which it has one, and what each lacks (the atoms it needs never derived, what their rules read) |
@@ -64,7 +65,7 @@ without the loop), `v3` (one agent in one loop), `v4` (the first state machine),
 | `support/workers.py` | the LLM servers (one problem per worker at a time) from a JSON file |
 | `core/validate.py`, `core/asp.py` | clingo checks and runs with limits |
 | `core/llm.py` | LLM calls (Ollama or OpenAI-compatible, structured output) |
-| `core/template_search.py`, `core/library/` | the library of templates (dumbo-asp's, `@dumbo/`; the supplementary ones from ASP textbooks, `@lib/`: modules, and composite patterns made of them), its search by embeddings, the hidden templates (`HIDE_TEMPLATES`, `.hide_templates`) |
+| `core/template_search.py`, `core/library/` | the library of templates (dumbo-asp's, `@dumbo/`; the supplementary ones from ASP textbooks, `@lib/`: modules, and composite patterns made of them), what each does in plain words for PLAN (`plain.yaml`), its search by embeddings, the hidden templates (`HIDE_TEMPLATES`, `.hide_templates`) |
 | `core/prompts/` | the prompts: `agent/`, `clingo.md` |
 
 ## The problem folder

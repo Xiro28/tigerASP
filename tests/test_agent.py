@@ -295,6 +295,7 @@ def test_every_turn_reasons_at_think_and_there_is_no_think_tool(folder, one_atte
     assert analyze and not any('"clingo"' in s or '"search_templates"' in s for s in analyze)  # ANALYZE: read only
     plan = [json.dumps(s) for s in llm.schemas if '"plan"' in json.dumps(s) and '"ANALYZE"' not in json.dumps(s)]
     assert plan and not any('"search_templates"' in s or '"clingo"' in s for s in plan)  # PLAN neither
+    assert all('"search_parts"' in s for s in plan) and not any('"search_parts"' in s for s in analyze)  # PLAN: the same, in plain words
     assert any('"clingo"' in json.dumps(s) and '"code"' in json.dumps(s) for s in llm.schemas)  # WRITE runs clingo
     assert any(q.startswith("The code is Answer Set Programming") or "The code is Answer Set Programming" in q for q in llm.asked)
 
@@ -537,17 +538,46 @@ def test_the_templates_close_to_the_sentences_of_the_plan_come_under_it(folder, 
     agent.library = [t for t in agent.library if t.call in ("@lib/reachability", "@lib/every node reached")]
     opening = agent.told("direct", "WRITE", "S")
     assert '- "@lib/reachability": ' in opening and '- "@lib/every node reached": ' in opening  # two parts, two templates
-    assert "several can work together" in opening and "search another template for it with search_templates" in opening and "close to parts of your plan" not in agent.told("direct", "WRITE", "S", plan=False)
+    assert "several can work together" in opening and "search another template for it with search_templates" in opening and "close to parts of it" not in agent.told("direct", "WRITE", "S", plan=False)
     searches = len(asked)
     agent.told("direct", "WRITE", "S")
     assert len(asked) == searches  # once for a plan
     assert "template" not in agent.told("direct", "ANALYZE", "S")
 
 
+def test_plan_gets_the_templates_in_plain_words_and_those_it_names_come_under_it(folder, monkeypatch):
+    import numpy as np
+    from core.library import plain_words
+    from core.template_search import Search, problem_sentences
+    asked = []
+
+    def embed(self, texts):  # the loop is near everything
+        asked.append(texts)
+        return np.array([[1.0 if "closed loop that goes through" in t or "hamiltonian cycle" in t or "Given a sentence" in t or "Given keywords" in t
+                          else 0.0, 0.1] for t in texts])
+    monkeypatch.setattr(Search, "embed", embed)
+    agent = Agent(folder, FakeLLM())
+    assert set(plain_words()) == {t.call for t in agent.library}  # one sentence for each template
+    leaked = re.compile(r"\bASP\b|answer set|clingo|encod|predicate|template|\bcode\b|\bfacts?\b|ground|`|/\d", re.I)
+    assert not [w for w in plain_words().values() if leaked.search(w)]
+    assert problem_sentences("# Title\n- The fence is **one loop**, closed. It never crosses or touches itself; it goes through every point.") == [
+        "The fence is one loop, closed.", "It never crosses or touches itself;", "it goes through every point."]
+    task = agent.decide("direct", "PLAN")
+    line = '- "@lib/hamiltonian cycle": Chooses one single closed loop'
+    assert line in task and "- search_parts: " in task and "{parts" not in task and not leaked.search(task)
+    assert agent.tool("search_parts", {"keywords": "a loop"}).startswith(line)  # without how a template is applied
+    folder.write("notes/direct.md", "## Choices\nthe tour is made by @lib/Hamiltonian cycle on the towns, and the rest by @lib/count bounds")
+    opening = agent.told("direct", "WRITE", "S")
+    assert opening.index('- "@lib/hamiltonian cycle": Guess') < opening.index('- "@lib/count bounds": ')  # named: with their interfaces
+    assert opening.count('- "@lib/hamiltonian cycle"') == 1
+
+
 def test_without_the_embedder_the_plan_comes_without_templates(folder):
     folder.write("notes/direct.md", "## Derived\nthe nodes that can be reached from the start")
     opening = Agent(folder, FakeLLM()).told("direct", "WRITE", "S")
-    assert "the nodes that can be reached" in opening and "close to parts of your plan" not in opening
+    assert "the nodes that can be reached" in opening and "close to parts of it" not in opening
+    task = Agent(folder, FakeLLM()).decide("direct", "PLAN")
+    assert "Those closest to this problem" not in task and "- search_parts: " in task
 
 
 def test_the_procedures_of_a_step(folder):

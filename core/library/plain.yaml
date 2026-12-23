@@ -1,0 +1,79 @@
+# What each template does, in plain words: what PLAN reads of the library (nothing of ASP: no predicate, no code). The
+# templates themselves (templates.yaml, supplementary.yaml) stay as they are. One line for each template.
+"@dumbo/reflexive closure": Given a relation between things, adds that each thing is related to itself.
+"@dumbo/symmetric closure": Given a relation between things, makes it hold in both directions.
+"@dumbo/transitive closure": Given a relation between things, finds all the pairs joined directly or through a chain of others.
+"@dumbo/antisymmetric closure": Given a relation between things, removes the pairs that hold in both directions.
+"@dumbo/equivalence closure": Given a relation between things, finds which ones end up in the same group, going through chains in either direction.
+"@dumbo/inverse relation": Given a relation between things, turns every pair around.
+"@dumbo/relation composition": Given a relation between things, finds the pairs joined in exactly two passages.
+"@dumbo/reachable nodes": Finds every place that can be reached from the starting places along the links.
+"@dumbo/connected graph": Requires that all the places are connected, so that every place can be reached from every other.
+"@dumbo/spanning tree of undirected graph": Chooses links that join all the places together without forming any loop (a tree).
+"@dumbo/all simple directed paths and their length": Lists all the paths that never repeat a place, up to a longest length, with the length of each.
+"@dumbo/all simple directed paths": Lists all the paths that never repeat a place, up to a longest length.
+"@dumbo/all simple directed paths of given length": Lists all the paths of a given length that never repeat a place.
+"@dumbo/cycle detection": Finds the places that lie on a loop of the links.
+"@dumbo/strongly connected components": Splits the places into groups in which each one can be reached from every other of the group.
+"@dumbo/condensation graph": Splits the places into groups in which each one can be reached from every other, and finds the links between the groups.
+"@dumbo/generate grid": Lists the cells of a grid, its rows and its columns, from how many rows and columns there are.
+"@dumbo/guess grid values": Chooses one value for every cell of a grid.
+"@dumbo/enforce clues in assign": Requires that the cells whose value is given in advance keep that value.
+"@dumbo/Latin Square": Fills a square grid so that no value is repeated in a row or in a column, keeping the values given in advance.
+"@dumbo/Sudoku": Fills a square grid so that no value is repeated in a row, a column or a square block, keeping the values given in advance.
+"@dumbo/Diagonal Latin Square": Fills a square grid so that no value is repeated in a row, a column or one of the two diagonals, keeping the values given in advance.
+"@dumbo/Graeco-Latin squares": Fills two square grids, neither with a value repeated in a row or a column, so that the pair of values of each cell is found only once.
+"@dumbo/Diagonal Graeco-Latin squares": Fills two square grids, neither with a value repeated in a row, a column or a diagonal, so that the pair of values of each cell is found only once.
+"@dumbo/subsets": Given some sets, finds which are contained in which.
+"@dumbo/supersets": Given some sets, finds which contain which.
+"@dumbo/strict subsets": Given some sets, finds which are contained in which without being equal.
+"@dumbo/strict supersets": Given some sets, finds which contain which without being equal.
+"@dumbo/equal sets": Given some sets, finds which have the same members.
+"@dumbo/discard duplicate sets": Given some sets, keeps only one of those with the same members.
+"@lib/assign exactly one value": Chooses exactly one value for each thing; two things may get the same value.
+"@lib/at most one element per value": Requires that no value is given to two things or more.
+"@lib/exactly one element per value": Requires that every value is given to exactly one thing.
+"@lib/assign distinct values": Chooses one value for each thing, no two things with the same value.
+"@lib/bijection": Pairs things and positions one to one, each thing with one position and each position with one thing.
+"@lib/choose a subset": Chooses any number of things among those available, each one taken or left.
+"@lib/count bounds": Requires that the number of chosen things is at least a minimum and at most a maximum, or exactly a number.
+"@lib/subset with bounded size": Chooses some of the things available, at least a minimum and at most a maximum of them, or exactly a number.
+"@lib/positions for the elements": Counts the things and numbers as many positions from 1.
+"@lib/precedences respected": Requires that things already put in order respect which one must come before which.
+"@lib/order respecting precedences": Puts all the things in a row, one after the other, respecting which one must come before which.
+"@lib/graph colouring": Gives a colour to each place so that two linked places never have the same colour.
+"@lib/one successor and one predecessor": Chooses links so that every place has exactly one next and exactly one previous place, that is, closed loops through all of them.
+"@lib/at most one successor and one predecessor": Chooses links so that every place has at most one next and at most one previous place, that is, paths and loops that never branch.
+"@lib/single first node": Finds where a chosen path begins, and requires that there is only one beginning.
+"@lib/reachability": Finds every place that can be reached from the starting places along the links, the starting places included.
+"@lib/every node reached": Requires that every place is among those reached.
+"@lib/hamiltonian cycle": Chooses one single closed loop that goes through every place exactly once and comes back to where it began.
+"@lib/hamiltonian path": Chooses one single path that goes through every place exactly once, without coming back.
+"@lib/independent set": Chooses places so that no two of them are linked (or next to each other).
+"@lib/vertex cover": Chooses places so that every link has at least one of its two ends chosen.
+"@lib/clique": Chooses places that are all linked to each other.
+"@lib/matching": Chooses links so that no two of them share a place, that is, pairs of partners.
+"@lib/distances from the start": Finds the least number of links needed to get from the start to each place.
+"@lib/grid adjacency (4 neighbours)": Finds which cells of a grid are next to each other, horizontally or vertically.
+"@lib/grid adjacency (8 neighbours)": Finds which cells of a grid touch each other, diagonals included.
+"@lib/time steps": Numbers the moments and the moves of a sequence whose length is given.
+"@lib/one action per step": Chooses exactly one move at each moment of a sequence.
+"@lib/initial state": Says what is true at the beginning of a sequence of moves.
+"@lib/action effects": Finds what each move makes true and what it makes false.
+"@lib/inertia": Says that what a move does not change stays as it was at the moment before.
+"@lib/preconditions": Requires that a move is made only when what it needs is true just before it.
+"@lib/goal at the horizon": Requires that the goal is met at the end of the sequence of moves.
+"@lib/goal reached at some time": Finds the earliest moment at which the goal is met, and requires that there is one; useful for the shortest sequence of moves.
+"@lib/STRIPS state transition": Follows a whole sequence of moves, from the beginning to a goal at its end, when each move has a fixed list of things it needs, makes true and makes false.
+"@lib/STRIPS reaching the goal at some time": Follows a sequence of moves up to the earliest moment at which the goal is met, when each move has a fixed list of things it needs, makes true and makes false.
+"@lib/sum within capacity": Requires that the weights of the chosen things add up to no more than a limit.
+"@lib/maximize the value": Prefers the solutions where the chosen things are worth the most in total.
+"@lib/knapsack": Chooses things whose weights stay within a limit, worth the most in total.
+"@lib/capacity per bin": Requires that what is put in each container does not exceed how much it holds.
+"@lib/bin packing": Puts each thing in one container, never exceeding how much a container holds.
+"@lib/cover every element": Requires that the chosen groups together include every thing.
+"@lib/as few as possible": Prefers the solutions with the fewest chosen things.
+"@lib/minimum set cover": Chooses as few groups as possible that together include every thing.
+"@lib/start times within the horizon": Chooses when each task starts, so that all of them end in time.
+"@lib/no two tasks overlap": Requires that no two tasks go on at the same time.
+"@lib/no overlap on one resource": Chooses when each task starts, one task at a time, so that all of them end in time.
