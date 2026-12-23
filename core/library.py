@@ -1,9 +1,8 @@
-"""The library of templates (core/library/templates.yaml, dumbo-asp's, applied as "@dumbo/<name>"; and
+"""The library of templates: dumbo-asp's, from its own catalogue (applied as "@dumbo/<name>"), and
 core/library/supplementary.yaml, common patterns of ASP from textbooks and guides, applied as "@lib/<name>"): the
 agent finds them with search_templates and applies them in its encoding; PLAN reads of them only what each does in plain
-words (core/library/plain.yaml). Each has dumbo-asp's
-tests (core/library/tests.yaml, read on its own predicates: dumbo_test) or tests written for tigerASP
-(core/library/supplementary_tests.yaml for the supplementary ones)."""
+words (core/library/plain.yaml). dumbo-asp tests its own; the supplementary ones have tests written for tigerASP
+(core/library/supplementary_tests.yaml)."""
 
 import fnmatch
 import re
@@ -13,12 +12,12 @@ from pathlib import Path
 
 import yaml
 
-from core.asp import analyze, atoms_of, names, predicate_of, rename_atom, run
+from core.asp import analyze
 from dumbo_asp.primitives.programs import SymbolicProgram
 from dumbo_asp.primitives.templates import Template as DumboTemplate
 from core.llm import env
 from core.templater import applied_templates
-from core.validate import PAIR, read_test
+from core.validate import read_test
 
 
 @dataclass
@@ -28,9 +27,12 @@ class Template:
     name: str
     description: str
     code: str
-    tests: list[dict] = field(default_factory=list)  # its dumbo-asp tests, on its own predicates (template_test)
+    tests: list[dict] = field(default_factory=list)  # its tests, on its own predicates (the supplementary ones)
     prefix: str = "@dumbo/"  # what its name is applied with: "@dumbo/" (dumbo-asp's), "@lib/" (supplementary)
     source: str = ""  # where its pattern comes from (the supplementary ones)
+    topic: str = ""  # its topic in dumbo-asp's catalogue
+    interface: tuple = ()  # its predicates in dumbo-asp's catalogue, each with its name, arity, role and meaning
+    example: str = ""  # an example of its application, from dumbo-asp's catalogue
 
     @property
     def call(self) -> str:
@@ -44,8 +46,8 @@ class Template:
 
     @cached_property
     def parts(self) -> list[str]:
-        """The templates a composite one applies, in order (its modules); [] for a module."""
-        return applied_templates(self.code)
+        """The templates a composite supplementary one applies, in order (its modules); [] for a module."""
+        return [] if self.interface else applied_templates(self.code)
 
     @cached_property
     def rules(self) -> str:
@@ -58,11 +60,15 @@ class Template:
     @cached_property
     def outputs(self) -> list[str]:
         """Predicates the template defines (local __ predicates excluded)."""
+        if self.interface:
+            return [f"{p.name}/{p.arity}" for p in self.interface if p.role == "output"]
         return sorted(s for s in analyze(self.rules).heads if not s.startswith("__"))
 
     @cached_property
     def inputs(self) -> list[str]:
         """Predicates the template reads and does not define (local __ predicates excluded)."""
+        if self.interface:
+            return [f"{p.name}/{p.arity}" for p in self.interface if p.role == "input"]
         info = analyze(self.rules)
         return sorted(s for s in info.used - info.heads if not s.startswith("__"))
 
@@ -77,20 +83,46 @@ def plain_words() -> dict[str, str]:
     return yaml.safe_load(PLAIN.read_text(encoding="utf-8"))
 
 
-def load_library(path: Path, prefix: str = "@dumbo/", tests: str = "tests.yaml") -> list[Template]:
-    """The templates of a library file, applied with prefix, each with its tests (the file tests next to it)."""
-    templates = [Template(e["name"], e["description"], e["code"], prefix=prefix, source=e.get("source", ""))
-                 for e in yaml.safe_load(path.read_text(encoding="utf-8"))]
-    found = path.parent / tests
-    tests = yaml.safe_load(found.read_text(encoding="utf-8")) if found.exists() else []
+LEFT_OUT_TOPICS = ("utilities", "debugging")  # topics of dumbo-asp's catalogue that do no part of a problem
+NO_EFFECT = ("@dumbo/incremental *", "@dumbo/subset-minimal *")  # those that need clingo's incremental mode or its
+# preferred answer sets: the runs of tigerASP have neither
+FROM_BENCHMARKS = ("@dumbo/tree centroids", "@dumbo/undirected forest", "@dumbo/cells enclosed in grid", "@dumbo/no repeated state",
+                   "@dumbo/running total along sequence", "@dumbo/rectangular regions of grid cells")  # written from runs on
+# the benchmark's own problems (tiger/generated.py of branch tiger-pydantic-ai): never proposed
+TYPICAL = re.compile(r"\s*Typical uses?\b.*?(?:(?<!e\.g)(?<!i\.e)\.(?=\s+[A-Z])|$)|\s*\((?:Masyu|Slitherlink)\b[^)]*\)")  # what names
+# the puzzles a template is for, some of them in the benchmark: left out of its description
+
+
+def load_dumbo() -> list[Template]:
+    """dumbo-asp's templates that do a part of a problem, as its catalogue describes them; a family (one template for each
+    arity) is one of them, with the code of the smallest."""
+    found = []
+    for e in DumboTemplate.catalogue_entries():
+        if e.topic in LEFT_OUT_TOPICS or e.theories or is_hidden(e.name, NO_EFFECT + FROM_BENCHMARKS):
+            continue
+        lines = str(DumboTemplate.core_template(e.templates[0])).splitlines()
+        code = "\n".join(line for line in lines if not line.startswith(("__template__", "__end__"))) + "\n"
+        found.append(Template(e.name.removeprefix("@dumbo/"), TYPICAL.sub("", " ".join(e.description.split())), code,
+                              topic=e.topic, interface=e.interface, example=e.example))
+    return found
+
+
+def load_supplementary() -> list[Template]:
+    """The supplementary templates, each with its tests."""
+    templates = [Template(e["name"], e["description"], e["code"], prefix="@lib/", source=e.get("source", ""))
+                 for e in yaml.safe_load(SUPPLEMENTARY.read_text(encoding="utf-8"))]
+    tests = yaml.safe_load(SUPPLEMENTARY.with_name("supplementary_tests.yaml").read_text(encoding="utf-8"))
     for t in templates:
-        t.tests = [template_test(t, test) for test in tests if test["template"] == t.name]
+        t.tests = [read_test(test | {"case": test.get("case") or test["source"]}) for test in tests if test["template"] == t.name]
     return templates
 
 
-def load_libraries(path: Path, supplementary: bool = True) -> list[Template]:
-    """dumbo-asp's templates (path), and the supplementary ones ("@lib/") when supplementary."""
-    return load_library(path) + (load_library(SUPPLEMENTARY, "@lib/", "supplementary_tests.yaml") if supplementary else [])
+def load_libraries(supplementary: bool = True) -> list[Template]:
+    """dumbo-asp's templates, and the supplementary ones ("@lib/") when supplementary, without those that dumbo-asp has
+    under the same name (they stay applicable: other supplementary ones apply them)."""
+    dumbo = load_dumbo()
+    names = {t.name for t in dumbo}
+    return dumbo + ([t for t in load_supplementary() if t.name not in names] if supplementary else [])
 
 
 HIDE_FILE = ".hide_templates"  # the same for one problem folder, one per line (bench: hide_templates in its meta.yaml)
@@ -146,28 +178,3 @@ def supplementary_definitions(calls: list[str]) -> str | None:
         found.append(f'__template__("{call}").\n{code.rstrip()}\n__end__.\n')
         return True
     return "".join(found) if all(define(c) for c in calls) else None
-
-
-def template_test(template: Template, test: dict) -> dict:
-    """A test of a template on its own predicates: one written for tigerASP (facts and all the answer sets) as it is,
-    a dumbo-asp one (program) read by dumbo_test."""
-    if "program" not in test:
-        return read_test(test | {"case": test.get("case") or test["source"], "template": template.name})
-    return dumbo_test(template, test)
-
-
-def dumbo_test(template: Template, test: dict) -> dict:
-    """A dumbo-asp test on the template's own predicates: the facts of its inputs, from the test program without the
-    call, renamed back; what it expects on its outputs."""
-    call = re.search(rf'__apply_template__\(\s*"{re.escape(template.call)}"(.*?)\)\s*\.', test["program"], re.S)
-    pairs = dict(PAIR.findall(call.group(1)))
-    setup = DumboTemplate.expand_program(SymbolicProgram.parse(test["program"].replace(call.group(0), "")), prefix="auto")
-    model = run(str(setup))["answers"][0]
-    facts = [rename_atom(a, {pairs.get(p, p): p}) for p in sorted(names(template.inputs)) for a in model if predicate_of(a) == pairs.get(p, p)]
-    back = {pairs.get(o, o): o for o in names(template.outputs)}
-    expect = test["expect"]
-    found = {"case": f"dumbo-asp {test['source']}", "facts": " ".join(f"{a}." for a in facts), "template": template.name,
-             "unsat": expect.get("unsat", False)}
-    found |= {k: " ".join(rename_atom(a, back) for a in atoms_of(expect[k]) if predicate_of(a) in back) for k in ("exactly", "contains") if k in expect}
-    found |= {"count": {back[p]: n for p, n in expect["count"].items()}} if "count" in expect else {}
-    return read_test(found)

@@ -13,7 +13,7 @@ tiger = "cli:app"
 [tool.poetry.dependencies]
 python = ">=3.13,<4.0"  # dumbo-asp 0.5 needs 3.13
 clingo = "^5.8"
-dumbo-asp = "^0.5.1"  # the whole clingo syntax, cost tuples per application, its catalogue
+dumbo-asp = "^0.26.1"  # its catalogue of templates, with the meaning of their predicates
 httpx = "^0.28"
 numpy = "^2.0"
 pydantic = "^2.0"

@@ -553,7 +553,7 @@ def test_plan_gets_the_templates_in_plain_words_and_those_it_names_come_under_it
 
     def embed(self, texts):  # the loop is near everything
         asked.append(texts)
-        return np.array([[1.0 if "closed loop that goes through" in t or "hamiltonian cycle" in t or "Given a sentence" in t or "Given keywords" in t
+        return np.array([[1.0 if t.startswith("hamiltonian cycle") or "Given a sentence" in t or "Given keywords" in t
                           else 0.0, 0.1] for t in texts])
     monkeypatch.setattr(Search, "embed", embed)
     agent = Agent(folder, FakeLLM())
@@ -563,21 +563,35 @@ def test_plan_gets_the_templates_in_plain_words_and_those_it_names_come_under_it
     assert problem_sentences("# Title\n- The fence is **one loop**, closed. It never crosses or touches itself; it goes through every point.") == [
         "The fence is one loop, closed.", "It never crosses or touches itself;", "it goes through every point."]
     task = agent.decide("direct", "PLAN")
-    line = '- "@lib/hamiltonian cycle": Chooses one single closed loop'
+    line = '- "@dumbo/hamiltonian cycle": Chooses a closed tour'
     assert line in task and "- search_parts: " in task and "{parts" not in task and not leaked.search(task)
     assert agent.tool("search_parts", {"keywords": "a loop"}).startswith(line)  # without how a template is applied
-    folder.write("notes/direct.md", "## Choices\nthe tour is made by @lib/Hamiltonian cycle on the towns, and the rest by @lib/count bounds")
+    folder.write("notes/direct.md", "## Choices\nthe tour is made by @dumbo/Hamiltonian cycle on the towns, and the rest by @lib/count bounds")
     opening = agent.told("direct", "WRITE", "S")
-    assert opening.index('- "@lib/hamiltonian cycle": Guess') < opening.index('- "@lib/count bounds": ')  # named: with their interfaces
-    assert opening.count('- "@lib/hamiltonian cycle"') == 1
+    assert opening.index('- "@dumbo/hamiltonian cycle": Guess') < opening.index('- "@lib/count bounds": ')  # named: with their interfaces
+    assert opening.count('- "@dumbo/hamiltonian cycle"') == 1
 
 
-def test_without_the_embedder_the_plan_comes_without_templates(folder):
-    folder.write("notes/direct.md", "## Derived\nthe nodes that can be reached from the start")
-    opening = Agent(folder, FakeLLM()).told("direct", "WRITE", "S")
-    assert "the nodes that can be reached" in opening and "close to parts of it" not in opening
-    task = Agent(folder, FakeLLM()).decide("direct", "PLAN")
-    assert "Those closest to this problem" not in task and "- search_parts: " in task
+def test_a_template_is_proposed_only_when_close_enough_first_the_closest_of_each_sentence(folder, monkeypatch):
+    import numpy as np
+    from core.template_search import SIMILAR, Search
+    search = Search(Agent(folder, FakeLLM()).library[:4], FakeLLM())
+    a, b, c, _ = search.templates
+    rows = np.array([[0.9, 0.8, 0.7, 0.0], [0.0, 0.1, SIMILAR, 0.2], [0.1, 0.2, SIMILAR - 0.01, 0.3]])
+    monkeypatch.setattr(search, "by_meaning", lambda texts, instruction=None: rows[:len(texts)])
+    assert search.for_each(["x", "y", "z"], "", 6) == [a, c, b]  # two for a sentence at most, the second ones last
+    assert search.for_each(["x", "y", "z"], "", 2) == [a, c]
+    monkeypatch.setattr(search, "by_meaning", lambda texts, instruction=None: rows[2:] * 0.5)
+    assert search.for_each(["z"], "", 6) == []
+
+
+def test_without_the_embedder_the_templates_are_searched_by_words(folder):
+    folder.write("notes/direct.md", "## Derived\nthe nodes that can be reached from the start\n## Conditions\nit is wrong when a wizard sings loudly")
+    agent = Agent(folder, FakeLLM())
+    opening = agent.told("direct", "WRITE", "S")
+    assert '- "@dumbo/reachable nodes": ' in opening and "searched by words" in (folder.path / "history.jsonl").read_text()
+    assert agent.tool("search_templates", {"keywords": "transitive closure"}).startswith('- "@dumbo/transitive closure": ')
+    assert agent.search.for_plan("## Conditions\nit is wrong when a wizard sings loudly") == []
 
 
 def test_the_procedures_of_a_step(folder):

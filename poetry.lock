@@ -266,76 +266,43 @@ files = [
 ]
 
 [[package]]
-name = "dataclass-type-validator"
-version = "0.1.2"
-description = "Dataclass Type Validator Library"
-optional = false
-python-versions = ">=3.8"
-files = [
-    {file = "dataclass-type-validator-0.1.2.tar.gz", hash = "sha256:575f5ea89b5965ab5b3079cd67115b37a75a529fe221c35159e036e99faa0eb4"},
-    {file = "dataclass_type_validator-0.1.2-py3-none-any.whl", hash = "sha256:85b759f17ee106245f8748b9f5381bd9ad225dbeef573feee3ce46cdbfaaa8a7"},
-]
-
-[[package]]
-name = "decopatch"
-version = "1.4.10"
-description = "Create decorators easily in python."
-optional = false
-python-versions = "*"
-files = [
-    {file = "decopatch-1.4.10-py2.py3-none-any.whl", hash = "sha256:e151f7f93de2b1b3fd3f3272dcc7cefd1a69f68ec1c2d8e288ecd9deb36dc5f7"},
-    {file = "decopatch-1.4.10.tar.gz", hash = "sha256:957f49c93f4150182c23f8fb51d13bb3213e0f17a79e09c8cca7057598b55720"},
-]
-
-[package.dependencies]
-makefun = ">=1.5.0"
-
-[[package]]
-name = "distlib"
-version = "0.4.5"
-description = "Distribution utilities"
-optional = false
-python-versions = "*"
-files = [
-    {file = "distlib-0.4.5-py2.py3-none-any.whl", hash = "sha256:5ecb9de421959c555a9c322614685c4584c5875030047663ae54042ffca80a61"},
-    {file = "distlib-0.4.5.tar.gz", hash = "sha256:0e40821787eb8831fad1a5a240bc1492f4b206dac47b2f6307576109a6539020"},
-]
-
-[[package]]
 name = "dumbo-asp"
-version = "0.5.1"
+version = "0.26.1"
 description = "Utilities for Answer Set Programming"
 optional = false
 python-versions = "<4.0,>=3.13"
 files = [
-    {file = "dumbo_asp-0.5.1-py3-none-any.whl", hash = "sha256:0c41d4764c43342755e5cbdc13a905ec9c94f03e17b303ab354095de6c52be82"},
-    {file = "dumbo_asp-0.5.1.tar.gz", hash = "sha256:9d18f4cf822d40a408d27307bc8bf068275a3bca023070d19266557261c9884e"},
+    {file = "dumbo_asp-0.26.1-py3-none-any.whl", hash = "sha256:9a6f9c8d82bca0a01101e4eb930fe904be00f3194c96c37a5834c360c33bf953"},
+    {file = "dumbo_asp-0.26.1.tar.gz", hash = "sha256:9a69689850ff7fe333552acdee7de043655081a37666bc0678e11f5a2d6b37bf"},
 ]
 
 [package.dependencies]
 clingo = ">=5.8.3,<6.0.0"
 clingox = ">=1.2.1,<2.0.0"
-dumbo-utils = ">=0.4.1,<0.5.0"
+dumbo-utils = ">=0.7.0,<0.8.0"
 igraph = ">=1.0.0,<2.0.0"
+typeguard = ">=4.5.1,<5.0.0"
+
+[package.extras]
+clingcon = ["clingcon (>=5.2.2,<6.0.0)"]
+dl = ["clingo-dl (>=1.5.1,<2.0.0)"]
+lpx = ["clingo-lpx (>=1.3.1,<2.0.0)"]
+theories = ["clingcon (>=5.2.2,<6.0.0)", "clingo-dl (>=1.5.1,<2.0.0)", "clingo-lpx (>=1.3.1,<2.0.0)"]
 
 [[package]]
 name = "dumbo-utils"
-version = "0.4.1"
+version = "0.7.2"
 description = "Different utilities to be reused in other projects"
 optional = false
 python-versions = "<4.0,>=3.13"
 files = [
-    {file = "dumbo_utils-0.4.1-py3-none-any.whl", hash = "sha256:2d2666c2cbeb007384d9de92663b9ecddda6d5fa937afd92b75e3d2936e3f11b"},
-    {file = "dumbo_utils-0.4.1.tar.gz", hash = "sha256:0ee78cc18d09285e03938dc1b0af7d220f0cd72951b43d9af1471e093d34c1fd"},
+    {file = "dumbo_utils-0.7.2-py3-none-any.whl", hash = "sha256:a89d0870c2653d77f82ed20648bb39995f39c155b5f1df40f5169ce4fac1e8fc"},
+    {file = "dumbo_utils-0.7.2.tar.gz", hash = "sha256:750565efa53968028444b2e2979f83a34785576724546af4988c7b395552f629"},
 ]
 
 [package.dependencies]
-dataclass-type-validator = ">=0.1.2,<0.2.0"
-distlib = ">=0.4.0,<0.5.0"
-rich = ">=14.3.3,<15.0.0"
-typeguard = ">=4.5.1,<5.0.0"
-typer = ">=0.24.1,<0.25.0"
-valid8 = ">=5.1.2,<6.0.0"
+rich = ">=14.3.3,<16"
+typeguard = ">=4.5.1,<5"
 
 [[package]]
 name = "h11"
@@ -453,17 +420,6 @@ python-versions = ">=3.10"
 files = [
     {file = "iniconfig-2.3.1-py3-none-any.whl", hash = "sha256:9121e2c1fdb355232495be3194c8dfe87ccc2d5dee45947b78e68f499790d7a7"},
     {file = "iniconfig-2.3.1.tar.gz", hash = "sha256:67f4b9c50da0dedf52af349e7749a80a9057a5031199791b906c3bb3ae878960"},
-]
-
-[[package]]
-name = "makefun"
-version = "1.16.0"
-description = "Small library to dynamically create python functions."
-optional = false
-python-versions = "*"
-files = [
-    {file = "makefun-1.16.0-py2.py3-none-any.whl", hash = "sha256:43baa4c3e7ae2b17de9ceac20b669e9a67ceeadff31581007cca20a07bbe42c4"},
-    {file = "makefun-1.16.0.tar.gz", hash = "sha256:e14601831570bff1f6d7e68828bcd30d2f5856f24bad5de0ccb22921ceebc947"},
 ]
 
 [[package]]
@@ -973,17 +929,6 @@ files = [
 ]
 
 [[package]]
-name = "six"
-version = "1.17.0"
-description = "Python 2 and 3 compatibility utilities"
-optional = false
-python-versions = "!=3.0.*,!=3.1.*,!=3.2.*,>=2.7"
-files = [
-    {file = "six-1.17.0-py2.py3-none-any.whl", hash = "sha256:4721f391ed90541fddacab5acf947aa0d3dc7d27b2e1e8eda2be8970586c3274"},
-    {file = "six-1.17.0.tar.gz", hash = "sha256:ff70335d468e7eb6ec65b95b99d3a2836546063f63acc5171de367e834932a81"},
-]
-
-[[package]]
 name = "sympy"
 version = "1.14.0"
 description = "Computer algebra system (CAS) in Python"
@@ -1067,23 +1012,7 @@ files = [
 [package.dependencies]
 typing-extensions = ">=4.15.0"
 
-[[package]]
-name = "valid8"
-version = "5.1.2"
-description = "Yet another validation lib ;). Provides tools for general-purpose variable validation, function inputs/outputs validation as well as class fields validation. All entry points raise consistent ValidationError including all contextual details, with dynamic inheritance of ValueError/TypeError as appropriate."
-optional = false
-python-versions = "*"
-files = [
-    {file = "valid8-5.1.2-py2.py3-none-any.whl", hash = "sha256:cb545f1898085a9d0270eba1f0533c51e4c8e999ff397164c805b5c6b7a627a0"},
-    {file = "valid8-5.1.2.tar.gz", hash = "sha256:2a49bfe4679f92e0bcf6b61453bd1f0cb430044df2c358e85139206c9a98b765"},
-]
-
-[package.dependencies]
-decopatch = "*"
-makefun = "*"
-six = "*"
-
 [metadata]
 lock-version = "2.0"
 python-versions = ">=3.13,<4.0"
-content-hash = "8e34ce3a5630b98a3befe82a77ffeece8094f171a93ff9d96b3545ddb1643f72"
+content-hash = "79750585de1e016fe016f42b72ef4ec9f38cd303a2540eedac672837ed4fb808"

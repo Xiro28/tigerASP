@@ -1,16 +1,17 @@
 """The supplementary templates (core/library/supplementary.yaml): their tests, their application as "@lib/<name>", and
 the switch LIBRARY_SUPPLEMENTARY."""
 
+import re
+
 import pytest
 
 from core.asp import predicate_of, run
-from core.library import SUPPLEMENTARY, load_libraries, load_library, supplementary_template
-from core.template_search import catalogue
-from core.templater import applied_templates, expand
+from core.library import FROM_BENCHMARKS, load_dumbo, load_libraries, load_supplementary, supplementary_template
+from core.template_search import catalogue, text_of
+from core.llm import ROOT
+from core.templater import CALL, applied_templates, expand
 
-from agent import LIBRARY
-
-SUPPLEMENTARY_TEMPLATES = load_library(SUPPLEMENTARY, "@lib/", "supplementary_tests.yaml")
+SUPPLEMENTARY_TEMPLATES = load_supplementary()
 
 
 def test_every_supplementary_template_has_a_source_and_tests():
@@ -47,11 +48,31 @@ def test_an_unknown_supplementary_template_is_an_error_of_the_encoding():
 
 
 def test_the_catalogue_names_each_template_as_it_is_applied_and_the_switch_leaves_out_the_supplementary_ones():
-    both, dumbo = load_libraries(LIBRARY, True), load_libraries(LIBRARY, False)
-    assert len(both) == len(dumbo) + len(SUPPLEMENTARY_TEMPLATES) and all(t.prefix == "@dumbo/" for t in dumbo)
+    both, dumbo = load_libraries(True), load_libraries(False)
+    assert len(dumbo) > 150 and all(t.prefix == "@dumbo/" for t in dumbo)
+    assert len(both) > len(dumbo) + 30
     shown = catalogue(both)
-    assert '- "@dumbo/transitive closure":' in shown and '- "@lib/hamiltonian cycle":' in shown
-    assert len({t.name for t in both}) == len(both)  # no name in both libraries
+    assert '- "@dumbo/transitive closure":' in shown and '- "@dumbo/hamiltonian cycle":' in shown and '- "@lib/reachability":' in shown
+    assert len({t.name for t in both}) == len(both)  # a name in both libraries: dumbo-asp's
+
+
+def test_dumbo_asp_s_templates_come_from_its_catalogue_without_those_that_cannot_help():
+    dumbo = {t.call: t for t in load_dumbo()}
+    assert not set(FROM_BENCHMARKS) & set(dumbo) and not [c for c in dumbo if "incremental" in c or "debug" in c or "subset-minimal" in c]
+    reach = dumbo["@dumbo/reachable nodes"]
+    assert reach.inputs == ["start/1", "link/2"] and reach.outputs == ["reach/1"] and "reach(Y) :- reach(X)" in reach.code
+    assert "Reads start/1 [the source nodes], link/2 [directed edges]; defines reach/1 [" in catalogue([reach])
+    assert text_of(reach).startswith("reachable nodes (graphs): Compute the nodes reached") and "link: directed edges" in text_of(reach)
+    names = [d.name.replace("_", " ") for part in ("test", "validazione") for d in (ROOT / "benchmarks" / part).iterdir() if d.is_dir()]
+    named = {(c, n) for c, t in dumbo.items() for n in names if re.search(rf"\b{re.escape(n)}\b", text_of(t), re.I)}
+    assert named <= {("@dumbo/Sudoku", "sudoku")}  # no puzzle of the benchmark in a description (that one is hidden there)
+
+
+@pytest.mark.parametrize("template", load_dumbo(), ids=lambda t: t.name)
+def test_a_dumbo_asp_template_expands_as_its_example_applies_it(template):
+    call = CALL.search(template.example)
+    _, error, _ = expand(call.group(0))
+    assert not error, error
 
 
 def test_a_composite_template_is_its_modules_and_the_catalogue_says_so():

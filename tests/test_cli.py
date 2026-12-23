@@ -103,4 +103,4 @@ def test_the_console_starts_the_commands_through_the_command_line():
 
 def test_no_template_is_hidden_without_settings(folder, monkeypatch):
     monkeypatch.delenv("HIDE_TEMPLATES", raising=False)
-    assert len(Agent(folder, LLM()).library) == len(loop.load_libraries(loop.LIBRARY, loop.SUPPLEMENTARY))
+    assert len(Agent(folder, LLM()).library) == len(loop.load_libraries(loop.SUPPLEMENTARY))

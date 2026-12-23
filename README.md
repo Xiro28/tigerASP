@@ -65,7 +65,7 @@ without the loop), `v3` (one agent in one loop), `v4` (the first state machine),
 | `support/workers.py` | the LLM servers (one problem per worker at a time) from a JSON file |
 | `core/validate.py`, `core/asp.py` | clingo checks and runs with limits |
 | `core/llm.py` | LLM calls (Ollama or OpenAI-compatible, structured output) |
-| `core/template_search.py`, `core/library/` | the library of templates (dumbo-asp's, `@dumbo/`; the supplementary ones from ASP textbooks, `@lib/`: modules, and composite patterns made of them), what each does in plain words for PLAN (`plain.yaml`), its search by embeddings, the hidden templates (`HIDE_TEMPLATES`, `.hide_templates`) |
+| `core/template_search.py`, `core/library/` | the library of templates (dumbo-asp's, `@dumbo/`; the supplementary ones from ASP textbooks, `@lib/`: modules, and composite patterns made of them), what each does in plain words for PLAN (`plain.yaml`), its search by embeddings and by words, the hidden templates (`HIDE_TEMPLATES`, `.hide_templates`) |
 | `core/prompts/` | the prompts: `agent/`, `clingo.md` |
 
 ## The problem folder
@@ -86,7 +86,7 @@ history.jsonl, live.jsonl, running.json     commands and actions, LLM progress, 
 
 ## Install
 
-Python 3.13 or later (dumbo-asp 0.5 needs it; without one: `uv python install 3.13`, then `poetry env use` its path).
+Python 3.13 or later (dumbo-asp needs it; without one: `uv python install 3.13`, then `poetry env use` its path).
 
 ```bash
 poetry install --with bench,dev   # the dependencies and the command tiger; bench: the contest checkers, dev: the tests
@@ -181,7 +181,7 @@ tiger debugger               # http://0.0.0.0:8502, token WEB_TOKEN
 |---|---|
 | LLM | `PROVIDER`, `MODEL_NAME`, `PROVIDER_BASE_URL` (not set: the local Ollama, when it answers), `PROVIDER_API_KEY`, `TEMPERATURE` (0.6), `TOP_P` (0.95), `TOP_K` (20), `SEED`, `THINK` (the reasoning of every turn of the agent; high), `NUM_CTX` (131072), `LLM_TIMEOUT`, `MAX_TOKENS` (tokens of an answer, reasoning included; 0, the default: no limit, only `LLM_TIMEOUT`) |
 | agent | `TOOL_CALLS` (tool turns per step, 12), `DECOMPOSE` (off: an UNSAT that 3 DEBUG attempts do not fix stays in DEBUG), `MAX_ATTEMPTS` (failed attempts, then STOP, 10), `TIME_LIMIT` (minutes on a problem: the step in progress answers at once, then STOP; 60, 0 none), `HIDE_TEMPLATES` (templates the agent neither sees nor applies; none) |
-| template search | `EMBED_MODEL` (default `qwen3-embedding:8b`), `EMBED_URL` (default: the LLM's server) |
+| template search | `EMBED_MODEL` (default `qwen3-embedding:8b`), `EMBED_URL` (default: the LLM's server), `TEMPLATE_SIMILAR` (0.6: the least cosine of a template proposed) |
 | more | `ERROR_FIXES`, `TOOL_GROUND`, `TOOL_SOLVE`, `RESULT_CHARS`, `CAT_CHARS`, `LLM_STREAM`: the console's `help` lists them all, with default and meaning |
 | page | `WEB_TOKEN` |
 

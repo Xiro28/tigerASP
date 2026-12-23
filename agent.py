@@ -30,7 +30,6 @@ from functools import cached_property, partial
 from pathlib import Path
 from typing import Literal, get_args
 
-import httpx
 from clingo import ast
 from pydantic import BaseModel, Field, ValidationError
 
@@ -41,7 +40,7 @@ from support import progress, runner
 from core.asp import directive_error, run_limited, shorten, strip_think
 from core.folder import FRAMEWORK, INPUTS, Folder
 from core.library import hidden_error, hidden_patterns, is_hidden, load_libraries
-from core.llm import LLM, ROOT, env, prompt
+from core.llm import LLM, env, prompt
 from core.template_search import DESCRIPTION as SEARCH, PARTS, PLAN_TOP, Search, catalogue, in_plain_words
 from core.templater import applied_templates, expand, located
 
@@ -62,7 +61,6 @@ DECOMPOSE = env("DECOMPOSE", "on") != "off"  # "off": an UNSAT that DEBUG does n
 # (tools, templates, code) comes with the code steps. (Until 2026-12-20 this was ADAPTIVE=on; off, the turns did not reason and the agent had a think tool.)
 REMINDED = ("WRITE", "DEBUG", "GROUND")  # the steps whose message has the whole clingo reminder
 MODELS, ATOMS = 3, 80  # answer sets shown by the tool clingo, atoms shown of each
-LIBRARY = ROOT / "core" / "library" / "templates.yaml"
 SUPPLEMENTARY = env("LIBRARY_SUPPLEMENTARY", "on") != "off"  # the supplementary templates (@lib/) too ("off": dumbo-asp's only)
 WORK = ("ANALYZE", "PLAN", "WRITE", "FIX", "DEBUG", "GROUND")  # the steps a tool call can move to
 PLAIN = ("ANALYZE", "PLAN")  # the steps in plain words, before any code
@@ -415,7 +413,7 @@ class Agent:
     @cached_property
     def library(self) -> list:
         """The templates of the library, without the hidden ones."""
-        return [t for t in load_libraries(LIBRARY, SUPPLEMENTARY) if not is_hidden(t.call, self.hidden)]
+        return [t for t in load_libraries(SUPPLEMENTARY) if not is_hidden(t.call, self.hidden)]
 
     @cached_property
     def search(self) -> Search:
@@ -883,22 +881,20 @@ class Agent:
         if not plan:
             return []
         named = self.named(plan)
-        close = [t for t in self.searched_once("plan", plan, self.search.for_plan) if t not in named]
+        close = [t for t in self.searched_once("plan", plan, self.search) if t not in named]
         return named + close[:max(0, PLAN_TOP - len(named))]
 
     def proposed(self) -> list:
         """The templates close to the sentences of the problem, proposed to PLAN."""
         file = self.folder.path / "problem.md"
-        return self.searched_once("problem", file.read_text(encoding="utf-8"), self.search_plain.for_problem) if file.is_file() else []
+        return self.searched_once("problem", file.read_text(encoding="utf-8"), self.search_plain) if file.is_file() else []
 
-    def searched_once(self, what: str, text: str, search) -> list:
-        """The templates a search finds for a text, searched once (none when the embedder does not answer)."""
+    def searched_once(self, what: str, text: str, search: Search) -> list:
+        """The templates a search finds for a text, searched once (by words when the embedder does not answer)."""
         if text not in self.plan_templates:
-            try:
-                self.plan_templates[text] = search(text)
-            except httpx.HTTPError as e:
-                self.folder.event("error", f"no templates searched for the {what}: {e!r}")
-                self.plan_templates[text] = []
+            self.plan_templates[text] = search.for_plan(text) if what == "plan" else search.for_problem(text)
+            if search.failed:
+                self.folder.event("error", f"templates for the {what} searched by words, the embedder does not answer: {search.failed}")
             if self.plan_templates[text]:
                 self.folder.event("step", f"templates found for the {what}: " + ", ".join(t.call for t in self.plan_templates[text]))
         return self.plan_templates[text]

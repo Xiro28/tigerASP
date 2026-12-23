@@ -160,10 +160,10 @@ def server_facts(llm) -> tuple[int, bool]:
 
 def library(path: Path | None):
     """The templates of the library, and the hidden ones (HIDE_TEMPLATES, the folder's .hide_templates)."""
-    from agent import LIBRARY, SUPPLEMENTARY
+    from agent import SUPPLEMENTARY
     from core.library import hidden_patterns, is_hidden, load_libraries
     patterns = hidden_patterns(path)
-    found = load_libraries(LIBRARY, SUPPLEMENTARY)
+    found = load_libraries(SUPPLEMENTARY)
     return [t for t in found if not is_hidden(t.call, patterns)], [t for t in found if is_hidden(t.call, patterns)]
 
 
@@ -177,11 +177,10 @@ def templates(search: Annotated[str, typer.Option(help="the best matches for the
     if search:
         from core.llm import LLM
         from core.template_search import Search
-        try:
-            shown = Search(shown, LLM.from_env()).closest(search)
-        except httpx.HTTPError as e:
-            console.print(f"[red]the embedder does not answer ({e}): check EMBED_URL and EMBED_MODEL[/red]")
-            raise typer.Exit(2)
+        found = Search(shown, LLM.from_env())
+        shown = found.closest(search)
+        if found.failed:
+            console.print(f"[red]the embedder does not answer ({found.failed}): searched by words; check EMBED_URL and EMBED_MODEL[/red]")
     table = Table("template", "description", box=None, show_header=False, pad_edge=False)
     for t in shown:
         table.add_row(f"[bold]{t.call}[/bold]", " ".join(t.description.split()))
@@ -202,7 +201,10 @@ def template(name: Annotated[str, typer.Argument(help='its name as applied: "@du
     console.print(Panel(catalogue([found]).removeprefix("- "), title=found.call, title_align="left"))
     if found.source:
         console.print(f"[dim]from: {found.source}[/dim]")
-    console.print(f"[dim]{len(found.tests)} tests; applied as __apply_template__(\"{found.call}\", (its_predicate, yours), ...).[/dim]")
+    if found.example:
+        console.print(Syntax(found.example, "prolog", theme="ansi_dark"))
+    tests = f"{len(found.tests)} tests" if found.tests else "tested by dumbo-asp"
+    console.print(f"[dim]{tests}; applied as __apply_template__(\"{found.call}\", (its_predicate, yours), ...).[/dim]")
     console.print(Syntax(found.code.rstrip(), "prolog", theme="ansi_dark", line_numbers=True))
 
 
