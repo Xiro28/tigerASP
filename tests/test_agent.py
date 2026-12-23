@@ -468,6 +468,14 @@ def test_the_clingo_tool_and_the_report_say_why(folder):
     assert "why: line 1, X: only in comparisons" in runner.report(runner.run_encoding(folder, 2)) and "why: line 1, X" in agent.subject("direct", "FIX")
 
 
+def test_an_output_in_another_form_is_a_wrong_run(folder):
+    folder.path.joinpath("problem.md").write_text("Reach the nodes.\n## Output\n`reach(X,N)`: node X is reached, in N steps.")
+    folder.path.joinpath("instances", "i1.expected").unlink(missing_ok=True)
+    folder.add_encoding(RIGHT + "\n#show reach/1.", {"phase": "direct", "strategy": "x", "state": "WRITE", "templates": []})
+    run = runner.run_encoding(folder, 1)
+    assert run["status"] == "wrong" and "it asks for reach(X,N), that is reach/2, and the encoding shows reach/1" in runner.report(run)
+
+
 def test_the_comparisons_of_prolog_are_corrected(folder):
     agent, code = Agent(folder, FakeLLM()), "far(X) :- edge(X,Y), X \\= Y.\n#show far/1."
     assert "status: SAT" in agent.tool_clingo(code=code, instance="i1") and "far(a)" in agent.tool_clingo(code=code, instance="i1")

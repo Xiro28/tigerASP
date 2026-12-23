@@ -1,11 +1,14 @@
 """The checks with clingo, no LLM.
 
 read_test: a test of a library template (dumbo-asp's) in the form the library keeps.
-example_errors: what is wrong in a run of an encoding on an instance, against what the instance must give."""
+example_errors: what is wrong in a run of an encoding on an instance, against what the instance must give.
+output_errors: the atoms the problem asks for that an encoding does not show, from the text of the problem."""
 
 import re
 
-from core.asp import EXAMPLE_GROUND, SOLVE_EXAMPLE, atoms_of, run_limited, to_ascii
+from clingo import ast
+
+from core.asp import EXAMPLE_GROUND, SOLVE_EXAMPLE, analyze, atoms_of, run_limited, signature, statements, to_ascii
 
 _ATOM = re.compile(r"\b([a-z_][A-Za-z0-9_']*\([^()]*\))")
 PAIR = re.compile(r"\(\s*([\w']+)\s*,\s*([\w']+)\s*\)")  # (template predicate, new name) in an __apply_template__ call
@@ -33,6 +36,44 @@ def read_test(obj: dict) -> dict:
     if obj.get("template"):
         test["template"] = str(obj["template"])
     return test
+
+
+_HEADING = re.compile(r"^#+\s*(.*)$", re.M)
+_ASKED = re.compile(r"^\s*(?:[-*]\s+)?(?:Output format:\s*)?`?([a-z]\w*)\(([A-Z]\w*(?:\s*,\s*[A-Z]\w*)*)\)`?(?=\s*:|\s+for\b)", re.M)
+
+
+def output_asked(problem: str) -> dict[str, str]:
+    """The atoms a problem asks for, name/arity -> as its text writes them (assign(R,C,V)): those that open a line of its
+    section on the output, or follow "Output format:". {} when the text has no such line."""
+    parts = _HEADING.split(problem)  # text, heading, text, heading, text...
+    about = [body for title, body in zip(parts[1::2], parts[2::2]) if title.lower().startswith("output")]
+    about += [line for line in problem.splitlines() if line.startswith("Output format:")]
+    return {f"{m.group(1)}/{m.group(2).count(',') + 1}": f"{m.group(1)}({re.sub(r'\s+', '', m.group(2))})" for text in about for m in _ASKED.finditer(text)}
+
+
+def shown(program: str) -> set[str]:
+    """The predicates (name/arity) a program shows: those of its #show, all it defines when it has none."""
+    found, any_show = set(), False
+    for s in statements(program)[0]:
+        if s.ast_type == ast.ASTType.ShowSignature:
+            any_show = True
+            found |= {f"{s.name}/{s.arity}"} if s.name else set()
+        elif s.ast_type == ast.ASTType.ShowTerm:
+            any_show = True
+            found |= {signature(s.term)} - {None}
+    return found if any_show else analyze(program).heads
+
+
+def output_errors(program: str, asked: dict[str, str]) -> list[str]:
+    """What the problem asks for and a program does not show, with what it shows under the same name."""
+    has = shown(program) if asked else set()
+    errors = []
+    for wanted in [s for s in asked if s not in has]:
+        same = sorted(s for s in has if s.split("/")[0] == wanted.split("/")[0])
+        errors.append(f"the output does not have the form problem.md asks for: it asks for {asked[wanted]}, that is {wanted}, and the encoding "
+                      + (f"shows {', '.join(same)}: another number of arguments is another predicate, and (R,C) counts as one argument" if same else "does not show it")
+                      + f". Show it in that form: #show {asked[wanted]} : ..., with the conditions that give its arguments")
+    return errors
 
 
 def is_unsat(expected: str) -> bool:

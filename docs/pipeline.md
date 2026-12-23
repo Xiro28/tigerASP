@@ -45,6 +45,14 @@ why: line 3, X: only in comparisons (X >= 1; X <= N), which gives no value: put 
 
 The causes are: a lowercase name written for a variable (one or two letters, not a `#const`, not in the facts, not a value the program gives); a condition that no atom matches, with an atom of the predicate as an example; a predicate without rules or facts, with the one it may have been meant to be, or the missing facts when the tool runs without an instance; the predicates with rules that are never true; and, for an unsafe variable, where it is and what binds it. Lines are those of the encoding, in clingo's own messages too (before, the tool gave those of the program with its templates expanded). Why: on minizinc_derby (d65a324) the step index was written `i`, so `pos(i)` was never true and the objective always 0; the model read "atom does not occur in any rule head", blamed clingo's arithmetic, then the time, and lost the problem. With uppercase names alone the same encoding is optimal on c1 and c2 in 8 s.
 
+**The form of the output** (since 2026-12-24). The framework reads from `problem.md` the atoms the problem asks for (the lines of its output section, or after "Output format:", that start with an atom such as `assign(R,C,V)`) and compares them with the predicates the encoding shows. When one is missing, every instance with an answer set is wrong, and the error comes first:
+
+```
+the output does not have the form problem.md asks for: it asks for assign(R,C,V), that is assign/3, and the encoding shows assign/2: another number of arguments is another predicate, and (R,C) counts as one argument. Show it in that form: #show assign(R,C,V) : ..., with the conditions that give its arguments
+```
+
+A text without such lines is not checked. Why: on sudoku (d65a324) the rules were right, but the output was `assign((R,C),V)`, the form of the templates; without an expected output an instance only needs an answer set, so the agent counted 3 of 3 and the benchmark 1 of 4. With that line alone corrected it is 4 of 4. On 243 results of the benchmarks of 2026-12-21 to 24 the check flags 3, all lost for this reason, and none of the 197 with a full score.
+
 **Solving threads** (since 2026-12-23). clingo solves with 4 threads (`--parallel-mode=4`, `THREADS` in `core/asp.py`) in the tool, the runs of the encodings and the scoring of the bench; grounding has one. Earlier scores, with one thread, are not fully comparable.
 
 **The encoding in words** (since 2026-12-23). In DEBUG the message of the step also holds every rule of the wrong encoding, each followed by a sentence that says what it means:

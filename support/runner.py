@@ -19,7 +19,7 @@ from core.asp import EXAMPLE_GROUND, GROUND_COUNT, SOLVE_EXAMPLE, analyze, direc
 from core.folder import Folder
 from core.library import hidden_error, hidden_patterns
 from core.templater import OWN, expand, located, own_part
-from core.validate import example_errors, expected_constraints
+from core.validate import example_errors, expected_constraints, output_asked, output_errors
 
 INSTANCE = "instance"  # the origin of the facts of an instance
 _ATOM = re.compile(r"\b([a-z_][A-Za-z0-9_']*)\(([^()]*(?:\([^()]*\)[^()]*)*)\)")
@@ -34,8 +34,8 @@ def run_encoding(folder: Folder, k: int) -> dict:
     if error:
         result = {"encoding": k, "status": "error", "error": error, "instances": {}, "by_origin": {}}
     else:
-        rules = own_rules(folder.encoding(k))
-        instances = {name: on_instance(program, facts, folder.expected(name), origins, rules, own_part(folder.encoding(k))) for name, facts in folder.instances().items()}
+        rules, form = own_rules(folder.encoding(k)), output_errors(program, output_asked(folder.problem()))
+        instances = {name: on_instance(program, facts, folder.expected(name), origins, rules, own_part(folder.encoding(k)), form) for name, facts in folder.instances().items()}
         result = {"encoding": k, "status": outcome(instances), "error": first_error(instances), "instances": instances,
                   "causes": next((i["causes"] for i in instances.values() if i["status"] == "ERROR"), []),
                   "by_origin": dict(sum((Counter(i["by_origin"]) for i in instances.values()), Counter()).most_common())}
@@ -53,9 +53,11 @@ def run_encoding(folder: Folder, k: int) -> dict:
     return result
 
 
-def on_instance(program: str, facts: str, expected, origins: dict[str, str], rules: dict | None = None, own: str = "") -> dict:
+def on_instance(program: str, facts: str, expected, origins: dict[str, str], rules: dict | None = None, own: str = "",
+                form: list[str] | None = None) -> dict:
     """The run on one instance: its outcome and its measurements, with the heaviest own rules, and what in the encoding's
-    own rules (own) is never true or unsafe (core/causes.py)."""
+    own rules (own) is never true or unsafe (core/causes.py). form: what is wrong in the form of its output
+    (core/validate.py output_errors), an error where it has answer sets."""
     optimize = "#minimize" in program or "#maximize" in program or ":~" in program
     result = run_limited(program + "\n" + facts, models=0 if optimize else 3, timeout=SOLVE_EXAMPLE, ground_limit=EXAMPLE_GROUND,
                          own=(own, facts))
@@ -70,6 +72,7 @@ def on_instance(program: str, facts: str, expected, origins: dict[str, str], rul
         return found | {"errors": [f"the grounding takes more than {EXAMPLE_GROUND} s: the program grounds too many atoms"], "match": False}
     report = {"match": None}
     errors = example_errors(program + "\n" + facts, expected, output_of(expected), result, report, optimize)
+    errors = (form or []) + errors if result["status"] == "SAT" else errors
     if errors and (result["status"] == "UNKNOWN" or (optimize and result["status"] == "SAT" and not result["answers"])):
         errors.append(f"the solving takes more than {SOLVE_EXAMPLE} s and is stopped")
     return found | {"errors": errors, "match": report["match"] if not errors else False} | ({"rejected": True} if report.get("rejected") else {})
