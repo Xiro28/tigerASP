@@ -225,7 +225,7 @@ Before running, `clingo` expands every `__apply_template__` call of the library 
 | procedure | step | what it holds |
 |---|---|---|
 | write | WRITE | the method from the text to the rules: input, output, choices, derived predicates, conditions, optimum, show, check |
-| templates | WRITE when the plan names a template of the library; FIX of an error in a template call | how to call a template, rename its predicates, convert their arguments, check it |
+| templates | WRITE; FIX of an error in a template call | how to call a template, rename its predicates, convert their arguments, check it |
 | fix | FIX | each clingo message (unsafe variables, an aggregate added to, a disjunction in a body, `;` in an aggregate) with the wrong line and its rewrite |
 | debug | DEBUG | from the smallest wrong instance to the rule at fault |
 | ground | GROUND | from the run's heaviest rules to a smaller grounding |
@@ -632,14 +632,18 @@ Why no full decomposition: until 2026-12-18 a hard problem was split into subtas
 
 A composite is defined after its modules in the program that applies it, each once, so dumbo-asp expands it in one pass. Its predicates and its tests are those of its rules expanded. The search and the plan still find it by its name, and its line in the catalogue lists its modules. A problem that needs the pattern but not one of its conditions applies the modules it needs. A path that need not visit every node is the first two modules on the nodes it chooses, without `every node reached`. Every module has its own tests, and the 21 earlier patterns keep theirs, which now run on the composites (71 cases in all). Why: in v4l and v4m (2026-12-13/14) the model found the right template and did not apply it, because one condition of it did not fit: the path of crazy_frog need not visit every node, and a goal can be reached before the horizon. A template made of one block is taken or dropped whole.
 
-The code steps find the templates with `search_templates`; the procedure for applying one, always in WRITE, starts with the search. PLAN does not search (since 2026-12-22; from 2026-12-20 it had the same search described as a library of tested pieces of code): the results show predicates, and the plan is in plain words. If a plan names a template anyway, the framework puts, under the plan, the catalogue line of each template of the library the plan names (by the name it is applied with, in any case; the longest name where two start at the same place), as `search_templates` gives it:
+**The templates under the plan.** Since 2026-12-23 the framework searches the library for the code steps. Each line of the sections Choices, Derived and Conditions of the plan (25 characters or more) is a query; for each one the closest template is taken, and the best 6 different ones go under the plan, in the form `search_templates` gives them:
 
 ```
-The templates of the library your plan names, as search_templates gives them:
+Templates of the library close to parts of your plan (each sentence of it was searched):
 - "@lib/reachability": Compute the nodes reached (`reach/1`) from the start nodes (`start/1`) along the links (`link/2`, from, to), the start nodes included. Reads link(X,Y), start(X); defines reach(X).
+Apply those that fit; several can work together, each on its part, and what one defines another can read. A part none
+fits, you write yourself.
 ```
 
-The plan is in the history WRITE, FIX, DEBUG and GROUND share, so the interface stays there; step 1 of the procedure for applying a template reads it there and searches only the others. A name not in the library, or a hidden template, brings nothing. Why: PLAN's search results stay in PLAN's conversation, and WRITE got only the names. In the validation run of 2026-12-20 the plans named templates in 7 of 18 problems and the encodings applied them in 3, each time after WRITE searched again; where WRITE did not search again (shingoki, area_fifty_won) it wrote the parts by hand.
+The plan is in the history WRITE, FIX, DEBUG and GROUND share, so they stay there; the search is made once for a plan, and an embedder that does not answer leaves the plan without them. The model can still search other parts with `search_templates`, and the procedure for applying a template is always in WRITE.
+
+Why: ANALYZE and PLAN no longer see templates (their interfaces are predicates, §3), and with the search left to the model in the code steps it never searched: 0 searches and 0 templates applied in the first 14 problems of ce9e7e7, against 11 of 13 problems with a search and 4 with a template applied in 63ff822, when PLAN searched too. leaper_tours, right in 6 minutes with `@lib/hamiltonian cycle`, was without an encoding after 28. Why a query for each sentence: a solution often joins different templates, and the plan searched whole gives templates all alike (on a grid: Sudoku, Latin Square, generate grid). On the plans of ce9e7e7 the sentences also found `@dumbo/connected graph` for discrete_tomography, and the cycle, the adjacency and the count bounds together for campus_fence. From 2026-12-20 to 2026-12-22 the templates under the plan were those the plan named.
 
 ---
 

@@ -29,6 +29,7 @@ from functools import cached_property, partial
 from pathlib import Path
 from typing import Literal, get_args
 
+import httpx
 from clingo import ast
 from pydantic import BaseModel, Field, ValidationError
 
@@ -389,6 +390,7 @@ class Agent:
     since: dict = field(default_factory=dict)  # the failures before the last plan (not shown)
     histories: dict = field(default_factory=dict)  # the history the code steps share since the plan
     portions: dict = field(default_factory=dict)  # (encoding, kind) -> the portion taken out of it (None: none can be)
+    plan_templates: dict = field(default_factory=dict)  # a plan -> the templates found for its sentences
     started: float = field(default_factory=time.time)  # the start of the command (TIME_LIMIT)
 
     def time_up(self) -> bool:
@@ -847,26 +849,28 @@ class Agent:
 
     def told(self, where: str, state: str, subject: str, plan: bool = True, files: bool = True) -> str:
         """The start of a step's message: the files of the folder now, the subject, and the plan (not in ANALYZE and
-        PLAN), with the interfaces of the templates of the library it names (PLAN's search results stay in PLAN's
-        conversation)."""
+        PLAN), with the interfaces of the templates of the library close to its sentences."""
         written = self.plan(where) if plan and state not in ("ANALYZE", "PLAN") else ""
-        named = self.named(written)
+        found = self.found(written)
         file = self.folder.path / "problem.md"
         problem = file.read_text(encoding="utf-8").strip() if written and file.is_file() else ""
         return ((f"The files of the problem folder (your memory), as they are now:\n{self.folder.listing(PLAIN_FILES if state in PLAIN else FILES)}\n\n" if files else "") +
                 (f"{PROBLEM}{problem}\n\n" if problem else "") +
-                (prompt("agent", "your_plan", notes=notes_of(where), written_plan=written, named_templates=bool(named),
-                        interfaces=catalogue(named)) + "\n" if written else "") + f"{subject}\n")
+                (prompt("agent", "your_plan", notes=notes_of(where), written_plan=written, found_templates=bool(found),
+                        interfaces=catalogue(found)) + "\n" if written else "") + f"{subject}\n")
 
-    def named(self, plan: str) -> list:
-        """The templates of the library a plan names, by the name they are applied with (the longest, where two names
-        start at the same place): their interfaces go under the plan, as search_templates gives them."""
-        by_call = {t.call.lower(): t for t in self.library}
-        if not plan or not by_call:
-            return []
-        names = "|".join(re.escape(c) for c in sorted(by_call, key=len, reverse=True))
-        found = re.findall(rf"(?:{names})(?!\w)", plan, re.IGNORECASE)
-        return [by_call[c] for c in dict.fromkeys(f.lower() for f in found)]
+    def found(self, plan: str) -> list:
+        """The templates of the library close to the sentences of a plan: their interfaces go under it (searched once for a
+        plan; none when the embedder does not answer)."""
+        if plan not in self.plan_templates:
+            try:
+                self.plan_templates[plan] = self.search.for_plan(plan) if plan else []
+            except httpx.HTTPError as e:
+                self.folder.event("error", f"no templates searched for the plan: {e!r}")
+                self.plan_templates[plan] = []
+            if self.plan_templates[plan]:
+                self.folder.event("step", "templates found for the plan: " + ", ".join(t.call for t in self.plan_templates[plan]))
+        return self.plan_templates[plan]
 
     def attempts(self, where: str) -> str:
         """The attempts of the encoding and its failures since its last plan."""

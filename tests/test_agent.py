@@ -519,16 +519,35 @@ def test_the_procedure_of_a_step_is_in_its_message_and_there_are_no_skills(folde
     assert "Fixing a clingo error" in agent.decide("direct", "FIX")
 
 
-def test_the_templates_the_plan_names_come_with_their_interface_under_the_plan(folder):
+def test_the_templates_close_to_the_sentences_of_the_plan_come_under_it(folder, monkeypatch):
+    import numpy as np
+    from core.template_search import Search, sentences
+    plan = ("## Input\nthe links of the graph, from one node to another\n## Derived\n- the nodes that can be reached from the start\n"
+            "## Conditions\nIt is wrong when:\n1. some node of the graph is never reached at all\n2. a node is reached, but from no start")
+    assert sentences(plan) == ["the nodes that can be reached from the start", "some node of the graph is never reached at all",
+                               "a node is reached, but from no start"]
+    asked = []
+
+    def embed(self, texts):  # a template is near a sentence that says its word
+        asked.append(texts)
+        return np.array([[float("reach" in t and "never" not in t), float("never" in t or "every node" in t), 0.1] for t in texts])
+    monkeypatch.setattr(Search, "embed", embed)
+    folder.write("notes/direct.md", plan)
     agent = Agent(folder, FakeLLM())
-    folder.write("notes/direct.md", "## Plan\nthe reached nodes: @lib/reachability")
-    assert "The templates of the library" not in agent.told("direct", "WRITE", "S", plan=False)
+    agent.library = [t for t in agent.library if t.call in ("@lib/reachability", "@lib/every node reached")]
     opening = agent.told("direct", "WRITE", "S")
-    assert '- "@lib/reachability": ' in opening and "Reads link(X,Y), start(X); defines reach(X)." in opening
-    folder.write("notes/direct.md", "## Plan\nUse @LIB/Hamiltonian cycle, then @dumbo/all simple directed paths of given length.")
-    assert [t.call for t in agent.named(agent.plan("direct"))] == ["@lib/hamiltonian cycle", "@dumbo/all simple directed paths of given length"]
-    folder.write("notes/direct.md", "## Plan\nno template, and @lib/no such template")
-    assert agent.named(agent.plan("direct")) == [] and "The templates of the library" not in agent.told("direct", "WRITE", "S")
+    assert '- "@lib/reachability": ' in opening and '- "@lib/every node reached": ' in opening  # two parts, two templates
+    assert "several can work together" in opening and "close to parts of your plan" not in agent.told("direct", "WRITE", "S", plan=False)
+    searches = len(asked)
+    agent.told("direct", "WRITE", "S")
+    assert len(asked) == searches  # once for a plan
+    assert "template" not in agent.told("direct", "ANALYZE", "S")
+
+
+def test_without_the_embedder_the_plan_comes_without_templates(folder):
+    folder.write("notes/direct.md", "## Derived\nthe nodes that can be reached from the start")
+    opening = Agent(folder, FakeLLM()).told("direct", "WRITE", "S")
+    assert "the nodes that can be reached" in opening and "close to parts of your plan" not in opening
 
 
 def test_the_procedures_of_a_step(folder):
