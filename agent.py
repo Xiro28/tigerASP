@@ -38,7 +38,7 @@ from pydantic import BaseModel, Field, ValidationError
 from core import decomposition
 from core.fsm import FSM, State
 from support import progress, runner
-from core.asp import directive_error, run_limited, shorten, strip_think
+from core.asp import EXAMPLE_GROUND, SOLVE_EXAMPLE, directive_error, run_limited, shorten, strip_think
 from core.folder import FRAMEWORK, INPUTS, Folder
 from core.library import hidden_error, hidden_patterns, is_hidden, load_libraries
 from core.llm import LLM, ROOT, env, prompt
@@ -53,8 +53,8 @@ TIME_LIMIT = float(env("TIME_LIMIT", "60"))  # minutes of a command on a problem
 ERROR_FIXES = int(env("ERROR_FIXES", "3"))  # clingo-error fixes in a row; then it is an attempt
 RESULT_CHARS = int(env("RESULT_CHARS", "6000"))  # a tool result longer than this is cut (not cat's)
 CAT_CHARS = int(env("CAT_CHARS", "20000"))  # cat gives a file whole up to this
-TOOL_GROUND = int(env("TOOL_GROUND", "30"))  # seconds of grounding of a run of the tools
-TOOL_SOLVE = int(env("TOOL_SOLVE", "30"))  # seconds of solving of a run of the tools
+TOOL_GROUND = int(env("TOOL_GROUND", str(EXAMPLE_GROUND)))  # seconds of grounding of a run of the tools
+TOOL_SOLVE = int(env("TOOL_SOLVE", str(SOLVE_EXAMPLE)))  # seconds of solving of a run of the tools
 DECOMPOSE = env("DECOMPOSE", "on") != "off"  # "off": an UNSAT that DEBUG does not fix stays in DEBUG, not DECOMPOSE
 # Every turn may reason (at THINK), as Claude Code's adaptive thinking, as much as the model wants (no limit of tokens);
 # ANALYZE and PLAN reason in plain words: their own system prompt, task and list of files, which name neither ASP nor code,

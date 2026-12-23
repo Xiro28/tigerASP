@@ -4,6 +4,8 @@
 
 tigerASP prende il testo di un problema e produce un encoding ASP per clingo. Lo fa **un solo agente** (un LLM con dei tool) che lavora nella **cartella del problema**. Lo stato sta solo nei file: ogni passo parte con la lista dei file della cartella e il compito del passo, e tutto quello che l'agente produce viene salvato lì.
 
+**Dal 23 dicembre: gli stessi limiti di clingo ovunque.** 60 secondi di grounding e 120 di solving su ogni istanza, per il tool `clingo`, per le prove degli encoding e per il punteggio del bench. Prima erano 30 e 30, 30 e 120, 60 e 180: un encoding poteva essere giusto per il bench e troppo lento per l'agente. I punteggi dei bench di prima non sono del tutto confrontabili. Restano a 10 secondi le prove che cercano la causa di un UNSAT, perché sono molte (una per vincolo, o per coppia di vincoli).
+
 **Dal 23 dicembre: l'output ha il formato del problema.** La procedura dei template dice anche che ciò che si mostra con `#show` ha gli argomenti del formato di output del problema, mai le coppie di un template. Motivo: su latin_diagonal (5292484) l'encoding mostrava `assign((R,C),V)` invece di `assign(R,C,V)`: 2 istanze su 5, mentre l'agente si dava 3 su 3, perché sulle istanze senza risposta attesa basta che ci sia un answer set.
 
 **Dal 23 dicembre: i template tornano in PLAN, senza dire che sono ASP.** Il messaggio di PLAN propone 6 "parti già risolte, comuni a molti problemi": sono i template della libreria, ognuno con il suo nome (`@lib/...`, `@dumbo/...`) e una frase a parole, senza predicati né codice (es. "Chooses one single closed loop that goes through every place exactly once and comes back to where it began."). Le frasi stanno in un file a parte (`core/library/plain.yaml`): i template non cambiano. Il framework le sceglie cercando con ogni frase di problem.md; il modello può cercarne altre con `search_parts`, la stessa ricerca sulle frasi a parole. Il piano nomina la parte dove serve, in Choices, Derived o Conditions, e può unirne più di una. Sotto il piano, in WRITE, vengono prima i template che il piano nomina, con la loro interfaccia, poi quelli vicini alle sue frasi, fino a 6. Motivo: con i template solo da WRITE in poi non ne è stato applicato né cercato nessuno, nei primi 19 problemi di ce9e7e7 e nei primi 4 di 87b6ea9.
@@ -252,7 +254,7 @@ Files read in this step ([x]: its text is above, do not read it again):
 - altrimenti il passo continua dicendo al modello che la sua chiamata non si leggeva e di rifarla con argomenti validi, come fa OpenClaw.
 - qwen3.8 scrive le chiamate in XML: una chiamata che non si chiude torna come errore 500 con `{"error":"XML syntax error on line 331: unexpected EOF"}`. Su ball_sort (9 dicembre) la stessa richiesta ha dato lo stesso errore a ogni invio, fino al crash. Adesso anche questo errore vale come chiamata illeggibile: il modello viene avvisato e rifà la chiamata.
 
-Il risultato di un tool è tagliato a 6.000 caratteri; il `clingo` dei tool si ferma dopo 30 s di grounding e 30 s di solving. Dopo 12 chiamate in un passo l'agente deve rispondere.
+Il risultato di un tool è tagliato a 6.000 caratteri; il `clingo` dei tool si ferma dopo 60 s di grounding e 120 s di solving. Dopo 12 chiamate in un passo l'agente deve rispondere.
 
 ## Un esempio reale
 
