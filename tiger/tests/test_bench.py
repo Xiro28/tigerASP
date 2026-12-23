@@ -335,3 +335,18 @@ def test_run_says_what_the_judge_thinks_of_an_input_of_the_agents_own(tmp_path):
     assert "judge" not in run_program(root, right, mine)  # rules other than the solution: no verdict
     assert "judge" not in run_program(root, right, "example", judge=True)  # an example: check judges it
     assert "judge" not in run_program(root, right, "size(2).\n", judge=True)  # no input of the problem
+
+
+def test_with_tigers_tools_the_last_passing_solution_is_kept(tmp_path):
+    """Kilo with tiger's tools made a passing solution faster until its time was up, and its last version failed
+    every example: as tiger keeps its own solution, the last version that passed them all is scored."""
+    root = bench.make_tree(SUDOKU, tmp_path / "sudoku")
+    good, broken = (SUDOKU / "reference.lp").read_text(), "x(1,1,1).\n"
+    run = bench.Run(problem="sudoku", run=1, folder=str(root.path), agent="kilo")
+    (root.path / "solution.lp").write_text(broken)
+    bench.keep_passing(root, [(10.0, "y.\n"), (20.0, good), (30.0, good + "% faster?\n"), (40.0, broken)], run)
+    assert (root.path / "solution.lp").read_text() == good + "% faster?\n" and run.kept == 30.0
+    run = bench.Run(problem="sudoku", run=2, folder=str(root.path), agent="kilo")
+    (root.path / "solution.lp").write_text(good)
+    bench.keep_passing(root, [(20.0, "y.\n"), (40.0, good)], run)  # the final one passes: kept as it is
+    assert (root.path / "solution.lp").read_text() == good and run.kept is None

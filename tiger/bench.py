@@ -332,6 +332,8 @@ class Run:
     error: str = ""
     started: str = ""  # when the run began (ISO time)
     first_pass: float | None = None  # seconds from the start until a solution first passed every example
+    kept: float | None = None  # with tiger's tools: the final solution failed an example, so the one scored is the
+    # last that passed them all, written this many seconds from the start
 
     @property
     def holdout_correct(self) -> bool:
@@ -667,6 +669,8 @@ def claude_code(root: Node, settings, minutes: float, say: Callable[[str], None]
         run.llm_seconds = round(sum(c.get("seconds") or 0 for c in calls), 1)
     sessions_done(f"{root.path.name} {run.agent}")  # the GPU is free: the replay of the snapshots is clingo only
     run.first_pass = first_passing(root, snapshots)
+    if asp:
+        keep_passing(root, snapshots, run, say)
     if final := last_message(log):
         say(f"its last message: {final[:300]}")
     if run.error:
@@ -797,6 +801,8 @@ def kilo(root: Node, settings, minutes: float, say: Callable[[str], None] = lamb
     read_kilo(run, log)
     sessions_done(f"{root.path.name} {run.agent}")  # the GPU is free: the replay of the snapshots is clingo only
     run.first_pass = first_passing(root, snapshots)
+    if not bare:
+        keep_passing(root, snapshots, run, lambda text: None)
     return run
 
 
@@ -946,6 +952,28 @@ def sessions_done(line: str) -> None:
     if marker := os.environ.get(SESSION_DONE_ENV):
         with open(marker, "a") as file:
             file.write(line + "\n")
+
+
+def keep_passing(root: Node, snapshots: list[tuple[float, str]], run: "Run",
+                 say: Callable[[str], None] = lambda text: None) -> None:
+    """With tiger's tools (Kilo's, claude-asp's), as tiger keeps its own solution: when the final solution.lp of root
+    fails an example, the last snapshot that passed every example becomes it again (run.kept: when it was written).
+    In the round of 23 Dec, Kilo made a passing solution faster until its time was up, and its last version failed
+    every example."""
+    final = root.path / "solution.lp"
+    if not snapshots or not final.exists():
+        return
+    outcomes = checks.check_all(root, code=final.read_text())
+    if outcomes and all(o.ok for o in outcomes):
+        return
+    for seconds, code in reversed(snapshots[:-1] if snapshots[-1][1] == final.read_text() else snapshots):
+        outcomes = checks.check_all(root, code=code)
+        if outcomes and all(o.ok for o in outcomes):
+            final.write_text(code)
+            run.kept = seconds
+            say(f"its final solution.lp fails an example: the one written at {seconds / 60:.1f} min, the last that "
+                f"passed every example, is kept")
+            return
 
 
 def first_passing(root: Node, snapshots: list[tuple[float, str]]) -> float | None:
