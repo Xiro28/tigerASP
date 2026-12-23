@@ -527,7 +527,8 @@ def test_the_tools_read_and_write_only_the_folder_and_run_the_templates(folder):
     assert tool("echo", {"path": "instances/i2.lp", "text": "x"}).endswith("cannot be written")
     assert "written by the framework" in tool("echo", {"path": "encodings/encoding_1.lp", "text": "x"})
     assert tool("echo", {"path": "notes/plan.md", "text": "plan"}).startswith("written") and tool("cat", {"path": "notes/plan.md"}) == "plan"
-    assert "outside the folder" in tool("cat", {"path": "../x"}) and "instances/i1.lp:1:" in tool("grep", {"pattern": "edge\\(d"})
+    assert "outside the folder" in tool("cat", {"path": "../x"}) and "instances/i1.lp: start(a)" in tool("grep", {"pattern": "edge\\(d"})
+    assert tool("grep", {"pattern": "edge\\(d", "path": "instances/i1.lp"}).startswith("start(a)")  # one file: its lines alone
     assert "written by the framework" in tool("echo", {"path": "portions/P1.json", "text": "x"})
     found = tool("clingo", {"code": REACH + "\n" + "#show reach/1.", "instance": "i1"})
     assert "status: SAT" in found and "reach(c)" in found
@@ -927,8 +928,8 @@ def test_a_file_read_in_the_conversation_is_out_of_reach(folder):
     folder.write("notes/mine.md", "a zebra note")
     seen = [agent.execute(loop.Grep(tool="grep", next_step="WRITE", pattern="zebra", path=p), agent.llm, loop.Counter({"notes/direct.md": 1}))
             for p in ("", "notes")]
-    assert seen == ["notes/mine.md:1: a zebra note"] * 2  # nor in a search of all the files
-    assert "notes/direct.md:1" in agent.tool("grep", {"pattern": "zebra"})
+    assert seen == ["notes/mine.md: a zebra note"] * 2  # nor in a search of all the files
+    assert "notes/direct.md: " in agent.tool("grep", {"pattern": "zebra"})
     given = [{"role": "user", "content": Agent(folder, FakeLLM()).told("direct", "WRITE", "S")}]
     assert loop.read_in(given) == {"problem.md": 1, "notes/direct.md": 1}
     assert {"", "instances", "problem.md", "instances/i1.lp"} <= set(paths[2]["grep"])  # grep reaches every other file

@@ -1031,7 +1031,8 @@ class Agent:
                 f"first {len(shown.splitlines())}; read the rest with grep)")
 
     def tool_grep(self, pattern: str, path: str = "", above: tuple[str, ...] = ()) -> str:
-        """The matching lines; above: the files left out, whose text is in the conversation."""
+        """The matching lines, each after the name of its file unless the path names one file; above: the files left out,
+        whose text is in the conversation."""
         found, regex = [], re.compile(pattern)
         root = self.folder.inside(path or ".")
         if root != self.folder.path and not self.folder.visible(root):  # a hidden file named, as .checker
@@ -1040,7 +1041,8 @@ class Agent:
         for f in files:
             if str(f.relative_to(self.folder.path)) in above:
                 continue
-            found += [f"{f.relative_to(self.folder.path)}:{n}: {line}" for n, line in enumerate(self.shown(f).splitlines(), 1) if regex.search(line)]
+            name = "" if f == root else f"{f.relative_to(self.folder.path)}: "
+            found += [name + line for line in self.shown(f).splitlines() if regex.search(line)]
         return "\n".join(found) or "no match"
 
     def tool_echo(self, path: str, text: str) -> str:

@@ -4,6 +4,8 @@
 
 tigerASP prende il testo di un problema e produce un encoding ASP per clingo. Lo fa **un solo agente** (un LLM con dei tool) che lavora nella **cartella del problema**. Lo stato sta solo nei file: ogni passo parte con la lista dei file della cartella e il compito del passo, e tutto quello che l'agente produce viene salvato lì.
 
+**Dal 23 dicembre: `grep` dà le righe come sono.** Niente numeri di riga, e niente nome del file quando la ricerca riguarda un solo file; in una cartella ogni riga ha davanti il nome del suo file (`instances/c5.lp: ...`). Prima ogni riga iniziava con `file:numero:`, circa metà dei caratteri del risultato.
+
 **Dal 23 dicembre: `notes.md` si ferma al piano.** Gli appunti che il modello scrive in ANALYZE servono a scrivere il piano. Quando il piano c'è, `notes.md` sparisce dalla lista dei file, da `cat` e da `grep`, e non si può più scrivere; il file resta nella cartella. Motivo: su 149 problemi del 22 e 23 dicembre WRITE lo rileggeva 94 volte, anche se il piano ne riporta già l'essenziale, e spesso contiene algoritmi passo per passo (Kruskal, backtracking), non adatti ad ASP.
 
 **Dal 23 dicembre: `#program` non è ammesso.** Un codice diviso in parti con `#program` non gira, né nel tool `clingo` né come encoding: il messaggio chiede un programma unico. Si esegue solo la parte `base`, e i dati dell'istanza, scritti dopo il codice, finivano nell'ultima parte. Motivo: su crazy_frog (9bbf894) il programma girava così senza dati, rispondeva SAT senza atomi, e il modello lo ha rimandato 7 volte in 16 minuti. Il promemoria di clingo lo elencava tra le direttive permesse; ora lo vieta.
