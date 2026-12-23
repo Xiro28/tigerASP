@@ -204,7 +204,7 @@ Before the JSON schema, in the run of 2026-12-06 with reasoning on every turn, m
 | `cat` | a path | the whole file; past 20,000 characters, its first lines and how long it is |
 | `grep` | a regular expression, an optional path | `path:line: text` for each match |
 | `echo` | a path, the whole text | written, or the reason it is refused |
-| `clingo` | code or a file, an optional instance | status, seconds, ground rules, clingo's messages, up to 3 answer sets (the optimal ones when the code optimizes) |
+| `clingo` | code or a file (also when the name of the file is written as the code, since 2026-12-23), an optional instance | status, seconds, ground rules, clingo's messages, up to 3 answer sets (the optimal ones when the code optimizes) |
 | `search_parts` | keywords (PLAN only) | the 8 library templates closest by their sentence in plain words: name and sentence, nothing of ASP |
 | `search_templates` | keywords (code steps) | the 8 library templates closest by embedding, named as they are applied (`@dumbo/...` or `@lib/...`), and how to adapt their arguments |
 

@@ -183,7 +183,7 @@ Sono deterministici: il modello dà solo i contenuti (un percorso, un testo, del
 |---|---|
 | `cat`, `grep` | leggono la cartella (senza i file interni); `cat` dà il file intero. La lista dei file arriva già a ogni passo |
 | `echo` | scrive un file dell'agente (mai `problem.md`, un'istanza o un file del framework) |
-| `clingo` | gira codice ASP su un'istanza (stato, secondi di grounding e solving, regole ground, answer set), dopo aver espanso i template della libreria (`@dumbo/...`, `@lib/...`) con dumbo-asp |
+| `clingo` | gira codice ASP, o un file della cartella (dal 23 dicembre anche se il suo nome è scritto al posto del codice), su un'istanza (stato, secondi di grounding e solving, regole ground, answer set), dopo aver espanso i template della libreria (`@dumbo/...`, `@lib/...`) con dumbo-asp |
 | `search_templates` | i k template della libreria più vicini a delle parole chiave (embedding), con il nome con cui si applicano; solo nei passi che scrivono codice |
 
 **File interi.** `cat` dà il file intero, fino a 20.000 caratteri (circa 6.000 token). Solo un'istanza grande è più lunga (la più grande dei benchmark ha 196.530 caratteri, la mediana 354): allora `cat` dà le prime righe e dice quanto è lungo il file, e il resto si legge con `grep`.

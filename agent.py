@@ -802,6 +802,8 @@ class Agent:
                 continue
             result = messages[i + 1]["content"] if i + 1 < len(messages) and messages[i + 1].get("role") == "user" else ""
             code = call.get("code") or ""
+            if self.is_file(code):
+                call, code = call | {"path": code}, ""
             if not code and call.get("path"):
                 file = self.folder.path / str(call["path"]).strip().removeprefix("./")
                 code = file.read_text(encoding="utf-8") if file.is_file() else ""
@@ -1042,7 +1044,13 @@ class Agent:
         self.folder.write(str(relative), text)
         return f"written {relative} ({len(text)} characters)"
 
+    def is_file(self, text: str) -> bool:
+        """Whether a text is just the path of a file of the folder the agent sees."""
+        return text.strip().removeprefix("./") in self.files()
+
     def tool_clingo(self, code: str = "", path: str = "", instance: str = "") -> str:
+        if self.is_file(code):  # the name of a file written as the code (the schema asks for both fields)
+            code, path = "", code.strip()
         code = code or (self.tool_cat(path) if path else "")
         if not code.strip():
             return "give the code, or the path of a file with it"

@@ -870,6 +870,16 @@ def test_a_file_read_in_the_conversation_is_out_of_reach(folder):
     assert opening.index(loop.PROBLEM + PROBLEM) < opening.index("Your plan (saved in") < opening.index("This step writes the encoding")
 
 
+def test_the_name_of_a_file_given_as_the_code_runs_the_file(folder):
+    agent = Agent(folder, FakeLLM())
+    folder.write("solve.lp", RIGHT)
+    for args in ({"code": "solve.lp", "path": "solve.lp"}, {"code": "./solve.lp", "path": ""}, {"code": "", "path": "solve.lp"}):
+        assert "status: SAT" in agent.tool("clingo", args | {"instance": "i1"})
+    assert "status: ERROR" in agent.tool("clingo", {"code": "other.lp", "path": "", "instance": "i1"})
+    said = [call("clingo", "WRITE", code="solve.lp", path="solve.lp", instance="i1"), {"role": "user", "content": "status: SAT"}]
+    assert "the program: 2 rules of its own" in agent.clingo_runs(said, None)  # those of the file, in the history too
+
+
 def test_the_history_of_the_code_steps_keeps_their_runs_of_clingo(folder):
     llm = FakeLLM(codes=[WRONG, RIGHT])
     assert Agent(folder, llm).solve() == 2
