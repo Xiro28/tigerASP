@@ -33,10 +33,16 @@ def test_the_manual_has_every_form():
     ("p(T+1) :- p(T), step(T).", "For every T: p(T+1) is true when p(T) is true and step(T) is true."),
     ("x(Z) :- Z = (3+1)/2.", "For every Z: x(Z) is true when Z = (3+1)/2."),
     ("a;b.", "at least one is true of: a; b."),
-    ('__apply_template__("@lib/r", (link, edge)).', 'The template "@lib/r" is applied: its link is your edge.'),
+    ('__apply_template__("@lib/r", (link, edge)).', 'The template "@lib/r" is applied, where its link is your edge.'),
 ])
 def test_a_rule_in_words(rule, words):
     assert said(rule) == words
+
+
+def test_a_template_applied_comes_with_its_description():
+    words = in_words('__apply_template__("@lib/R", (link, edge), (reach, far)).', {"@lib/r": "Finds the nodes (`reach/1`)."})
+    assert words.splitlines()[1].strip() == ('The template "@lib/R" is applied, where its link is your edge, its reach is your far. '
+                                             "What it does: Finds the nodes (`reach/1`).")
 
 
 def test_an_encoding_in_words_has_its_rules_as_written_without_comments():

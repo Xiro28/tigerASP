@@ -19,8 +19,9 @@ TEMPLATE = "__apply_template__"
 _PARENTHESES = re.compile(r"(?<=[(,])\(([^(),]+)\)(?=[,)])")  # those the parser adds: p((T-1)) is p(T-1)
 
 
-def in_words(code: str) -> str:
-    """Each rule of some code as written, and under it what it says; "" when the code does not parse."""
+def in_words(code: str, templates: dict[str, str] | None = None) -> str:
+    """Each rule of some code as written, and under it what it says; "" when the code does not parse. templates: the
+    description of each template, by the name it is applied with: what its application says."""
     lines, last = code.splitlines(), None
     found = []
     for statement in statements(code)[0]:
@@ -29,7 +30,7 @@ def in_words(code: str) -> str:
         written = source(lines, statement.location.begin, statement.location.end)
         if statement.ast_type == T.Minimize and not written.startswith(":~"):  # the parser gives one for each element
             written = element(statement)
-        found += ([] if written == last else [written]) + ["    " + _PARENTHESES.sub(r"\1", sentence(statement))]
+        found += ([] if written == last else [written]) + ["    " + (applied(statement, templates or {}) or _PARENTHESES.sub(r"\1", sentence(statement)))]
         last = written
     return "\n".join(found)
 
@@ -62,21 +63,29 @@ def sentence(statement) -> str:
 
 
 def rule(head, body: list) -> str:
-    """A rule: a constraint, a choice, a template applied, or atoms that hold when the body does."""
+    """A rule: a constraint, a choice, or atoms that hold when the body does."""
     if head.ast_type == T.Literal and head.atom.ast_type == T.BooleanConstant and not head.atom.value:
         return f"It is wrong when {there_are(outside(body))}{all_of(body)}."
     if head.ast_type == T.Aggregate:
         cases = f"For every {', '.join(outside(body))} such that {all_of(body)}: choose" if outside(body) else f"When {all_of(body)}: choose" if body else "Choose"
         return f"{cases} {quantity(head, choice=True)} of the atoms {atoms_of_set(head, outside(body))}."
-    if head.ast_type == T.Literal and head.atom.ast_type == T.SymbolicAtom and getattr(head.atom.symbol, "name", "") == TEMPLATE:
-        name, *pairs = head.atom.symbol.arguments
-        renamed = ", ".join(f"its {p.arguments[0]} is your {p.arguments[1]}" for p in pairs if len(getattr(p, "arguments", [])) == 2)
-        return f"The template {name} is applied: {renamed}."
     said = literal(head) if head.ast_type == T.Literal else either(head) if head.ast_type == T.Disjunction else str(head)
     mine = names(head) if head.ast_type == T.Literal else outside(body)
     text = (f"for every {', '.join(mine)}: " if mine else "") + said
     text += f" when {there_are([v for v in outside(body) if v not in mine])}{all_of(body)}." if body else "."
     return text[0].upper() + text[1:] if mine else text
+
+
+def applied(statement, templates: dict[str, str]) -> str:
+    """The application of a template: its predicates with yours, then its description, as the library has it; "" for any
+    other statement."""
+    symbol = getattr(getattr(getattr(statement, "head", None), "atom", None), "symbol", None)
+    if getattr(symbol, "name", "") != TEMPLATE:
+        return ""
+    name, *pairs = symbol.arguments
+    renamed = ", ".join(f"its {p.arguments[0]} is your {p.arguments[1]}" for p in pairs if len(getattr(p, "arguments", [])) == 2)
+    described = {call.lower(): text for call, text in templates.items()}.get(str(name).strip('"').lower(), "")
+    return f"The template {name} is applied" + (f", where {renamed}" if renamed else "") + (f". What it does: {' '.join(described.split())}" if described else ".")
 
 
 def either(head) -> str:

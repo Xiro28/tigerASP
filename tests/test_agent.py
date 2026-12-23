@@ -457,6 +457,14 @@ def test_debug_reads_the_wrong_encoding_in_words(folder):
     assert words not in agent.subject("direct", "DEBUG")  # not in the history
 
 
+def test_debug_reads_the_description_of_a_template_applied(folder):
+    agent = Agent(folder, FakeLLM())
+    folder.add_encoding(REACH + "\n:- reach(c).", {"phase": "direct", "strategy": "a template", "state": "WRITE", "templates": []})
+    assert runner.run_encoding(folder, 1)["status"] == "wrong"
+    described = next(t.description for t in agent.library if t.call == "@lib/reachability")
+    assert "What it does: " + " ".join(described.split()) in agent.decide("direct", "DEBUG")
+
+
 def test_a_file_read_again_says_how_many_times_the_step_read_it(folder):
     from collections import Counter
     agent, reads = Agent(folder, FakeLLM()), Counter()

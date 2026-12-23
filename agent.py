@@ -685,7 +685,7 @@ class Agent:
         """The fields of in_words.md: in DEBUG, each rule of the wrong encoding with what it says (core/cnl.py). It is in
         what the step asks, not in its subject, so the history does not keep it."""
         run = self.last_run(where) if state == "DEBUG" else None
-        words = cnl.in_words(self.folder.encoding(run["encoding"])) if run and run["status"] == "wrong" else ""
+        words = cnl.in_words(self.folder.encoding(run["encoding"]), {t.call: t.description for t in self.library}) if run and run["status"] == "wrong" else ""
         if len(words) > CAT_CHARS:
             words = words[:CAT_CHARS].rpartition("\n")[0] + "\n... (cut)"
         return {"in_words": bool(words), "words": words, "encoding_path": f"encodings/encoding_{run['encoding']}.lp" if words else ""}
