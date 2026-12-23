@@ -22,6 +22,11 @@ TIMEOUT = 20.0
 # `__clingo_option__("--opt-strategy", "usc")` (resolved by dumbo-asp; also the older `%! clingo: --opt-strategy=usc`
 # lines): templates.expand writes them all as one directive. tiger's own options (--models, --enum-mode, ...) come last.
 CLINGO_ENV = "TIGER_CLINGO"
+# below them all, tiger's own default: clingo's parallel portfolio. In fortress, one thread stayed a wall above the
+# optimum for minutes, where four threads proved it at once; and only the best answer scores
+# (solve only: the effort of a search, conflicts and choices, stays on one thread, where it is the same from run to
+# run; and so do preferred answer sets, domRec)
+THREADS = ("--parallel-mode=4",)
 DIRECTIVE = re.compile(r"^[ \t]*%![ \t]*clingo:(.*)$", re.MULTILINE)
 # the options of clingo's search, as dumbo-asp has them (those `__clingo_option__` can suggest)
 SEARCH_OPTIONS = frozenset(f"--{o}" for o in DUMBO_SEARCH_OPTIONS)
@@ -737,7 +742,8 @@ def solve(program: str, models: int = 1, timeout: float = TIMEOUT, options: tupl
                              asked[-1] == "--enum-mode=brave")
     context = _CONTEXT
     receive, send = context.Pipe(duplex=False)
-    mine = [o for o in requested(program) if option_name(o) not in {option_name(t) for t in options}]
+    mine = [o for o in merged(() if preferred(program) else THREADS, requested(program))
+            if option_name(o) not in {option_name(t) for t in options}]
     child = context.Process(target=_child, args=(program, [*mine, str(models), *options], send, max_steps(), horizon),
                             daemon=True)
     with _STARTING, _no_main():
