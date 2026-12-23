@@ -8,6 +8,7 @@
     kept.json                   the best encoding so far: the one the round ends with
     failures.json               the failed attempts: [{"id": "F1", "encoding", "phase", "text"}]
     portions/P<n>.json          a portion of an encoding whose grounding took too long (core/decomposition.py)
+    notes.md                    the notes of the analysis, for the plan: the agent does not see them after it
     notes/direct.md             the plan of the encoding
     conversations/NNN_step.json every conversation with the LLM
     history.jsonl               the commands and actions (the page and the console show them)
@@ -24,6 +25,7 @@ from pathlib import Path
 from support import progress
 
 INTERNAL = {"history.jsonl", "live.jsonl", "running.json", "terminal.log", "conversations"}  # not shown to the agent
+NOTES = "notes.md"  # what the agent writes for itself in ANALYZE
 INPUTS = {"problem.md", "instances"}  # the inputs: the agent never writes them
 FRAMEWORK = {"encodings", "runs", "portions", "failures.json", "subtasks", "templates", "votes", "analysis.json"}  # written only
 # by the framework (the last four: of older versions)
@@ -171,8 +173,11 @@ class Folder:
         return "\n".join(lines) or "(empty)"
 
     def visible(self, file: Path) -> bool:
-        """Whether the agent sees a file: not hidden (.name), not internal."""
+        """Whether the agent sees a file: not hidden (.name), not internal, nor its notes of the analysis once the plan is
+        written (what counts of them is in the plan)."""
         parts = file.relative_to(self.path).parts
+        if parts == (NOTES,) and (self.path / "notes" / "direct.md").exists():
+            return False
         return not any(p.startswith(".") for p in parts) and parts[0] not in INTERNAL
 
     # ------------------------------------------------------------ files

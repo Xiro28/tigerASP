@@ -39,7 +39,7 @@ from core import cnl, decomposition
 from core.fsm import FSM, State
 from support import progress, runner
 from core.asp import EXAMPLE_GROUND, SOLVE_EXAMPLE, directive_error, run_limited, shorten, strip_think, without_prolog
-from core.folder import FRAMEWORK, INPUTS, Folder
+from core.folder import FRAMEWORK, INPUTS, NOTES, Folder
 from core.library import hidden_error, hidden_patterns, is_hidden, load_libraries
 from core.llm import LLM, ROOT, env, prompt
 from core.template_search import DESCRIPTION as SEARCH, PARTS, PLAN_TOP, Search, catalogue, in_plain_words
@@ -1047,6 +1047,8 @@ class Agent:
         relative = self.folder.inside(path).relative_to(self.folder.path)
         if relative.parts[0] in INPUTS:
             return f"{path} is an input of the problem: it cannot be written"
+        if str(relative) == NOTES and not self.folder.visible(self.folder.inside(path)):
+            return f"{path} is closed after the plan: write your own files elsewhere (e.g. notes/)"
         if not self.folder.visible(self.folder.inside(path)) or relative.parts[0] in FRAMEWORK:
             return (f"{path} is written by the framework, it cannot be written: your answer gives the code, and the framework "
                     "saves it; write your own files elsewhere (e.g. notes/)")
