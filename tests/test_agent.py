@@ -485,6 +485,18 @@ def test_debug_reads_the_wrong_encoding_in_words(folder):
     assert words not in agent.subject("direct", "DEBUG")  # not in the history
 
 
+def test_without_cnl_debug_reads_no_words_and_the_reminder_is_the_plain_one(folder, monkeypatch):
+    agent = Agent(folder, FakeLLM())
+    folder.add_encoding(WRONG, {"phase": "direct", "strategy": "the start only", "state": "WRITE", "templates": []})
+    runner.run_encoding(folder, 1)
+    with_words = agent.decide("direct", "DEBUG")
+    monkeypatch.setattr(loop, "CNL", False)
+    without = agent.decide("direct", "DEBUG")
+    assert "is true when" in with_words and "put in words" in with_words
+    assert "is true when" not in without and "in words" not in without and "- Names:" in without
+    assert agent.system("DEBUG") == Agent(folder, FakeLLM()).system("DEBUG")
+
+
 def test_debug_reads_the_description_of_a_template_applied(folder):
     agent = Agent(folder, FakeLLM())
     folder.add_encoding(REACH + "\n:- reach(c).", {"phase": "direct", "strategy": "a template", "state": "WRITE", "templates": []})

@@ -64,7 +64,7 @@ without the loop), `v3` (one agent in one loop), `v4` (the first state machine),
 | `core/validate.py`, `core/asp.py` | clingo checks and runs with limits |
 | `core/llm.py` | LLM calls (Ollama or OpenAI-compatible, structured output) |
 | `core/template_search.py`, `core/library/` | the library of templates (dumbo-asp's, `@dumbo/`; the supplementary ones from ASP textbooks, `@lib/`: modules, and composite patterns made of them), what each does in plain words for PLAN (`plain.yaml`), its search by embeddings, the hidden templates (`HIDE_TEMPLATES`, `.hide_templates`) |
-| `core/prompts/` | the prompts: `agent/`, `clingo.md` |
+| `core/prompts/` | the prompts: `agent/`, `clingo.md` (`clingo_plain.md` with `CNL=off`) |
 
 ## The problem folder
 

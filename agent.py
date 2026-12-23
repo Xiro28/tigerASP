@@ -38,7 +38,7 @@ from support import progress, runner
 from core.asp import EXAMPLE_GROUND, SOLVE_EXAMPLE, directive_error, run_limited, shorten, strip_think, without_prolog
 from core.folder import FRAMEWORK, INPUTS, NOTES, Folder
 from core.library import hidden_error, hidden_patterns, is_hidden, load_libraries
-from core.llm import LLM, ROOT, env, prompt
+from core.llm import LLM, PROMPTS, ROOT, env, prompt
 from core.template_search import DESCRIPTION as SEARCH, PARTS, PLAN_TOP, Search, catalogue, in_plain_words
 from core.templater import applied_templates, expand, located
 
@@ -61,6 +61,7 @@ REMINDED = ("WRITE", "DEBUG", "GROUND")  # the steps whose message has the whole
 MODELS, ATOMS = 3, 80  # answer sets shown by the tool clingo, atoms shown of each
 LIBRARY = ROOT / "core" / "library" / "templates.yaml"
 SUPPLEMENTARY = env("LIBRARY_SUPPLEMENTARY", "on") != "off"  # the supplementary templates (@lib/) too ("off": dumbo-asp's only)
+CNL = env("CNL", "on") != "off"  # DEBUG reads the wrong encoding in words, the clingo reminder says each form with the same sentences ("off": neither)
 WORK = ("ANALYZE", "PLAN", "WRITE", "FIX", "DEBUG", "GROUND")  # the steps a tool call can move to
 PLAIN = ("ANALYZE", "PLAN")  # the steps in plain words, before any code
 CODE = ("WRITE", "FIX", "DEBUG", "GROUND")  # the steps that write code; they share one history
@@ -630,13 +631,14 @@ class Agent:
             parts = in_plain_words(self.proposed())
             return prompt("agent", "task_plan", notes=notes_of(where), parts_solved=bool(parts), parts=parts, parts_tool=listed([SearchParts]))
         names = self.procedures_of(where, state)
-        reminder = {"reminder": prompt("agent", "clingo_reminder") + "\n"} if state in REMINDED else {"reminder": ""}
+        guide = (PROMPTS / ("clingo.md" if CNL else "clingo_plain.md")).read_text(encoding="utf-8").strip()
+        reminder = {"reminder": prompt("agent", "clingo_reminder", clingo=guide) + "\n"} if state in REMINDED else {"reminder": ""}
         return prompt("agent", "task_code", act=ACT[state], asp_tools=listed(ASP_TOOLS), procedure=procedure_text(names), **reminder, **self.in_words(where, state))
 
     def in_words(self, where: str, state: str) -> dict:
         """The fields of in_words.md: in DEBUG, each rule of the wrong encoding with what it says (core/cnl.py). It is in
         what the step asks, not in its subject, so the history does not keep it."""
-        run = self.last_run(where) if state == "DEBUG" else None
+        run = self.last_run(where) if CNL and state == "DEBUG" else None
         words = cnl.in_words(self.folder.encoding(run["encoding"]), {t.call: t.description for t in self.library}) if run and run["status"] == "wrong" else ""
         if len(words) > CAT_CHARS:
             words = words[:CAT_CHARS].rpartition("\n")[0] + "\n... (cut)"
