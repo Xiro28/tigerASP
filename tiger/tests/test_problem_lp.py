@@ -36,6 +36,8 @@ def test_the_text_and_the_interface_become_the_template():
     assert problem_lp.described(TEXT, "island/3").startswith("island(R,C,B): cell `(R,C)`")
     assert problem_lp.described(TEXT, "bridge/5").startswith("bridge(R1,C1,R2,C2,N): `N` bridges")
     assert problem_lp.described(TEXT, "grid/2") == ""
+    assert problem_lp.described("- budget(B): the costs add up to at most B.", "budget/1") == \
+        "budget(B): the costs add up to at most B."
 
 
 def test_problem_lp_states_the_problem_and_its_examples(ham):

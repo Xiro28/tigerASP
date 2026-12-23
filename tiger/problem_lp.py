@@ -53,9 +53,10 @@ def parts(description: str) -> tuple[str, str]:
 
 
 def described(description: str, signature: str) -> str:
-    """What problem.md's text says of a predicate: the line that starts with it (`name(X,Y)`: words), else ''."""
+    """What problem.md's text says of a predicate: the line that starts with it (`name(X,Y)`: words, the quotes
+    optional), else ''."""
     name, arity = asp.signature(signature)
-    head = rf"`{re.escape(name)}`" if arity == 0 else rf"`{re.escape(name)}\([^`]*\)`"
+    head = rf"`?{re.escape(name)}`?" if arity == 0 else rf"`?{re.escape(name)}\([^`()]*\)`?"
     for line in description.splitlines():
         if m := re.match(rf"\s*(?:[-*]\s*)?({head})\s*:\s*(.+)", line):
             return f"{m.group(1).strip('`')}: {m.group(2)}"
