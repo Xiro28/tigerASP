@@ -4,7 +4,8 @@ The encoding is expanded by dumbo-asp (core/templater.py), run by clingo on ever
 SOLVE_EXAMPLE seconds), compared with what the instance must give (core/validate.py), and measured: seconds, ground
 rules, and ground rules by origin (a library template, the encoding's own rules, the instance), tied to the rules
 and lines of the encoding that make them (own_rules). When it is UNSAT but must have an answer set, the run
-says without which constraints it has one (unsat_causes) and what each lacks (missing).
+says without which constraints it has one (unsat_causes) and what each lacks (missing). When it has answer sets, but the
+expected output is not one of them, the run says what rejects it (rejection).
 
 The outcome: error (it cannot run: not an attempt), wrong (wrong, too large or too slow somewhere: an attempt), correct."""
 
@@ -17,7 +18,7 @@ from core.asp import EXAMPLE_GROUND, GROUND_COUNT, SOLVE_EXAMPLE, analyze, direc
 from core.folder import Folder
 from core.library import hidden_error, hidden_patterns
 from core.templater import OWN, expand, located
-from core.validate import example_errors
+from core.validate import example_errors, expected_constraints
 
 INSTANCE = "instance"  # the origin of the facts of an instance
 _ATOM = re.compile(r"\b([a-z_][A-Za-z0-9_']*)\(([^()]*(?:\([^()]*\)[^()]*)*)\)")
@@ -38,6 +39,8 @@ def run_encoding(folder: Folder, k: int) -> dict:
                   "by_origin": dict(sum((Counter(i["by_origin"]) for i in instances.values()), Counter()).most_common())}
         if unsat := first_unsat(instances, folder.instances()):
             result["unsat"] = {"instance": unsat} | unsat_causes(program, folder.instances()[unsat], origins, rules)
+        if rejected := first_rejected(instances, folder.instances()):
+            result["rejection"] = {"instance": rejected} | rejection(program, folder.instances()[rejected], folder.expected(rejected), origins, rules)
     if result["status"] == "error":  # said on the encoding's lines, with the templates it comes from
         result["error"], result["templates"] = located(result["error"], folder.encoding(k))
     folder.save_run(k, result, "" if error else program)
@@ -62,7 +65,7 @@ def on_instance(program: str, facts: str, expected, origins: dict[str, str], rul
     errors = example_errors(program + "\n" + facts, expected, output_of(expected), result, report, optimize)
     if errors and (result["status"] == "UNKNOWN" or (optimize and result["status"] == "SAT" and not result["answers"])):
         errors.append(f"the solving takes more than {SOLVE_EXAMPLE} s and is stopped")
-    return found | {"errors": errors, "match": report["match"] if not errors else False}
+    return found | {"errors": errors, "match": report["match"] if not errors else False} | ({"rejected": True} if report.get("rejected") else {})
 
 
 UNSAT_SECONDS = 10  # seconds of grounding and of solving of each of those runs
@@ -80,23 +83,14 @@ def unsat_causes(program: str, facts: str, origins: dict[str, str], rules: dict)
     """Why the program is UNSAT on an instance that must have an answer set: every constraint removed one at a time;
     found, those without which it has one, each with its text and line (in the encoding) or its template; when no
     constraint alone does it, every two removed together: pairs, the two without which it has one; of, the constraints."""
-    statements: list = []
-    try:
-        ast.parse_string(program, statements.append)
-    except RuntimeError:
-        return {"found": [], "pairs": [], "of": 0}
-    constraints = [i for i, s in enumerate(statements) if s.ast_type == ast.ASTType.Rule and s.head.ast_type == ast.ASTType.Literal
-                   and s.head.atom.ast_type == ast.ASTType.BooleanConstant and not s.head.atom.value]
-    own = {text: line for entries in rules.values() for line, text in entries}
+    statements, constraints = constraints_of(program)
 
     def sat_without(*out: int) -> bool:
         rest = "\n".join(str(s) for j, s in enumerate(statements) if j not in out)
         return run_limited(rest + "\n" + facts, models=1, timeout=UNSAT_SECONDS, ground_limit=UNSAT_SECONDS)["status"] == "SAT"
 
     def said(i: int) -> dict:
-        text = " ".join(str(statements[i]).split())
-        template = next((origins[p] for p in sorted(predicates(statements[i].body)) if origins.get(p, OWN) != OWN), None)
-        return {"rule": text, "line": own.get(text)} | ({"template": template} if text not in own and template else {})
+        return constraint_said(statements[i], origins, rules)
 
     found = []
     for i in constraints:
@@ -106,11 +100,83 @@ def unsat_causes(program: str, facts: str, origins: dict[str, str], rules: dict)
     return {"found": found, "pairs": pairs, "of": len(constraints)}
 
 
+def constraints_of(program: str) -> tuple[list, list[int]]:
+    """The statements of a program, and which of them are constraints (none when it does not parse)."""
+    statements: list = []
+    try:
+        ast.parse_string(program, statements.append)
+    except RuntimeError:
+        return [], []
+    return statements, [i for i, s in enumerate(statements) if s.ast_type == ast.ASTType.Rule and s.head.ast_type == ast.ASTType.Literal
+                        and s.head.atom.ast_type == ast.ASTType.BooleanConstant and not s.head.atom.value]
+
+
+def constraint_said(statement, origins: dict[str, str], rules: dict) -> dict:
+    """A constraint: its text, and its line in the encoding or its template."""
+    own = {text: line for entries in rules.values() for line, text in entries}
+    text = " ".join(str(statement).split())
+    template = next((origins[p] for p in sorted(predicates(statement.body)) if origins.get(p, OWN) != OWN), None)
+    return {"rule": text, "line": own.get(text)} | ({"template": template} if text not in own and template else {})
+
+
+NOT_MEANT = (ast.ASTType.ShowSignature, ast.ASTType.ShowTerm, ast.ASTType.Minimize)  # statements that reject no answer set
+
+
+def first_rejected(instances: dict[str, dict], facts: dict[str, str]) -> str | None:
+    """The smallest instance on which the program has answer sets, but not the expected output (None when there is none)."""
+    rejected = [n for n, i in instances.items() if i["status"] == "SAT" and i.get("rejected")]
+    return min(rejected, key=lambda n: len(facts[n])) if rejected else None
+
+
+def rejection(program: str, facts: str, expected: str, origins: dict[str, str], rules: dict) -> dict:
+    """What keeps the expected output from being an answer set of the program, its output fixed to it: the constraints
+    without which it is one (kind "one"); when no one alone is enough, those that reject it on their own ("each"), or
+    none ("together"); when it is not one even without constraints ("rules"), its atoms the other rules never derive,
+    else those they derive besides it. {} when clingo does not decide it in UNSAT_SECONDS."""
+    statements, constraints = constraints_of(program)
+    fixed = expected_constraints(output_of(expected), expected)
+    others = [str(s) for i, s in enumerate(statements) if i not in constraints and s.ast_type not in NOT_MEANT]
+
+    def accepted(kept: list[int]) -> bool | None:
+        code = "\n".join(others + [str(statements[i]) for i in kept] + [facts, fixed])
+        status = run_limited(code, models=1, timeout=UNSAT_SECONDS, ground_limit=UNSAT_SECONDS)["status"]
+        return {"SAT": True, "UNSAT": False}.get(status)
+
+    without = accepted([])
+    if without is None:
+        return {}
+    if not without:
+        return {"kind": "rules"} | not_derived([s for i, s in enumerate(statements) if i not in constraints and s.ast_type not in NOT_MEANT],
+                                               facts, expected)
+    found = [constraint_said(statements[i], origins, rules) | (missing(statements, i, facts + "\n" + fixed) if n < UNSAT_TRACED else {})
+             for n, i in enumerate(i for i in constraints if accepted([j for j in constraints if j != i]))]
+    if found:
+        return {"kind": "one", "found": found}
+    alone = [constraint_said(statements[i], origins, rules) for i in constraints if accepted([i]) is False]
+    return {"kind": "each" if alone else "together", "found": alone}
+
+
+def not_derived(others: list, facts: str, expected: str) -> dict:
+    """Of an expected output that the rules without constraints do not give: its atoms no answer set derives, traced
+    (needed); when there is none, the atoms of the output that come with all of its own (besides)."""
+    code, output = "\n".join(map(str, others)) + "\n" + facts, output_of(expected)
+    wanted = {f"{name}({args})" for name, args in _ATOM.findall(re.sub(r"\s+", "", expected))}
+    brave = run_limited(code, models=0, timeout=UNSAT_SECONDS, ground_limit=UNSAT_SECONDS, options=("--enum-mode=brave",))
+    derived = set(brave["answers"][-1]) if brave["answers"] else set()
+    never = sorted(wanted - derived)
+    if never:
+        first = {a.split("(")[0]: a for a in reversed(never)}  # one of each predicate: the others have the same trace
+        return {"never": never, "of": len(wanted), "complete": brave["status"] == "SAT",
+                "needed": [traced(a, derived, others) for a in list(first.values())[:UNSAT_TRACED]]}
+    pinned = run_limited(code + "".join(f"\n:- not {a}." for a in sorted(wanted)), models=1, timeout=UNSAT_SECONDS, ground_limit=UNSAT_SECONDS)
+    besides = [a for signature in output for a in of_predicate(set(pinned["answers"][0]) - wanted, signature)] if pinned["answers"] else []
+    return {"besides": besides}
+
+
 def missing(statements: list, i: int, facts: str) -> dict:
     """What constraint i lacks, in the program without it: its variables' values in an answer set where its body
     holds, and for each negated atom whether some answer set derives it (traced). {} when it cannot be traced."""
-    skip = (ast.ASTType.ShowSignature, ast.ASTType.ShowTerm, ast.ASTType.Minimize)
-    kept = [s for j, s in enumerate(statements) if j != i and s.ast_type not in skip]
+    kept = [s for j, s in enumerate(statements) if j != i and s.ast_type not in NOT_MEANT]
     rest = "\n".join(map(str, kept)) + "\n" + facts
     model = run_limited(rest, models=1, timeout=UNSAT_SECONDS, ground_limit=UNSAT_SECONDS)
     if model["status"] != "SAT" or not model["answers"]:
@@ -182,20 +248,43 @@ def unsat_text(unsat: dict) -> str:
     return f"{head}, then two at a time: it is still UNSAT, so no constraint and no two of them make it UNSAT."
 
 
+def rejection_text(r: dict) -> str:
+    """What rejects the expected output, as the agent reads it (rejection)."""
+    head = f"On {r['instance']}, why the expected output is not an answer set: "
+    listed = "; ".join((f"in the template {c['template']}: " if c.get("template") else "") + plain(c["rule"])[:200] for c in r.get("found", []))
+    if r["kind"] == "one":
+        only = "only this constraint rejects it" if len(r["found"]) == 1 else "without one of these constraints it is one"
+        return f"{head}{only}: {listed}" + "".join("\n" + trace_text(c) for c in r["found"] if c.get("violated") is not None)
+    if r["kind"] == "each":
+        return f"{head}it breaks several constraints; each of these rejects it on its own: {listed}"
+    if r["kind"] == "together":
+        return f"{head}some constraints reject it only together, none of them on its own."
+    head += "no constraint is the cause: even without constraints, the other rules (choices and definitions) do not give it. "
+    if r.get("needed"):
+        return f"{head}Of its {r['of']} atoms they never derive {some(r['never'])}.\n" + plain("\n".join(need_text(n, r["complete"]) for n in r["needed"]))
+    if r.get("besides"):
+        return f"{head}With all of its atoms they also derive {some(r['besides'])}."
+    return f"{head}Its atoms are never all true together."
+
+
+def some(found: list[str]) -> str:
+    """How many atoms, and the first ones."""
+    return "none" if not found else f"{len(found)} atoms: " + ", ".join(found[:SHOWN]) + (", ..." if len(found) > SHOWN else "")
+
+
+def need_text(n: dict, complete: bool) -> str:
+    """An atom that is needed: whether it is derived, and what its rules read (traced)."""
+    said = "is derived in some answer set" if n["derived"] else f"is never derived in {'any answer set' if complete else f'the answer sets found in {UNSAT_SECONDS} s'}"
+    reads = "No rule of the program defines it: only the instance gives it." if not n.get("rules") else \
+        "The rules defining it read " + ("; ".join(f"{sig}: {some(found)}" for sig, found in n["reads"].items()) or "no other predicate") + "."
+    return f"- it needs {n['atom']}, which {said}. {n['atom'].split('(')[0]} derives {some(n['same'])}. {reads}"
+
+
 def trace_text(c: dict) -> str:
     """What a violated constraint lacks, as the agent reads it (missing)."""
-    def atoms(found: list[str]) -> str:
-        return "none" if not found else f"{len(found)} atoms: " + ", ".join(found[:SHOWN]) + (", ..." if len(found) > SHOWN else "")
     values = ", ".join(f"{k}={v}" for k, v in c["violated"].items()) or "no variables"
     lines = [f"Without the constraint {plain(c['rule'])[:160]}, an answer set violates it with {values}."]
-    scope = "any answer set" if c.get("complete") else f"the answer sets found in {UNSAT_SECONDS} s"
-    for n in c.get("needed", []):
-        said = "is derived in some answer set" if n["derived"] else f"is never derived in {scope}"
-        name = n["atom"].split("(")[0]
-        reads = "No rule of the program defines it: only the instance gives it." if not n.get("rules") else \
-            "The rules defining it read " + ("; ".join(f"{sig}: {atoms(found)}" for sig, found in n["reads"].items()) or "no other predicate") + "."
-        lines.append(f"- it needs {n['atom']}, which {said}. {name} derives {atoms(n['same'])}. {reads}")
-    return plain("\n".join(lines))
+    return plain("\n".join(lines + [need_text(n, c.get("complete")) for n in c.get("needed", [])]))
 
 
 def output_of(expected) -> list[str]:
@@ -336,7 +425,8 @@ def report(result: dict) -> str:
     """A run as the agent reads it: per instance the outcome, its errors, seconds and ground rules by origin."""
     if result["status"] == "error":
         return f"The encoding does not run: {result['error']}"
-    lines = [f"Outcome: {summary(result)}"] + ([unsat_text(result["unsat"])] if result.get("unsat") else [])
+    lines = [f"Outcome: {summary(result)}"] + ([unsat_text(result["unsat"])] if result.get("unsat") else []) \
+        + ([rejection_text(result["rejection"])] if result.get("rejection", {}).get("kind") else [])
     for name, i in result["instances"].items():
         origins = ", ".join(f"{o} {n}" for o, n in list(i.get("by_origin", {}).items())[:8])
         lines.append(f"- {name}: {i['status']}, grounding {i['ground_s']} s, solving {i['solve_s']} s, {i['rules']} ground rules"

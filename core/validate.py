@@ -88,14 +88,14 @@ def judged(judge, result: dict, report: dict) -> list[str]:
 
 def expected_errors(code: str, expected: str, result: dict, report: dict, optimize: bool) -> list[str]:
     """Whether the expected output is an answer set, with the same cost when optimizing (sets report["match"]); an
-    optimum not proven in time leaves match None, with a note."""
+    optimum not proven in time leaves match None, with a note; report["rejected"]: it is not an answer set."""
     forced = run_limited(code, models=0 if optimize else 1, timeout=SOLVE_EXAMPLE, ground_limit=EXAMPLE_GROUND)
     got = " ".join(result["answers"][-1]) if result["answers"] else "-"
     if forced["status"] == "UNKNOWN":  # not decided in time: not a proof that it is not an answer set
         report["match"], report["note"] = None, "the expected output was not checked: clingo did not decide it in time"
         return []
     if forced["status"] != "SAT":
-        report["match"] = False
+        report["match"], report["rejected"] = False, True
         return [f"the expected output is not an answer set. Expected: {expected} Got: {got}"]
     if optimize and not (forced["costs"] and result["costs"]):
         report["match"], report["note"] = None, "the expected output is an answer set; its cost was not compared: the optimum was not proven in time"

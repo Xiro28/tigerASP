@@ -682,6 +682,48 @@ def test_an_unsat_run_names_the_constraint_without_which_it_has_answer_sets(fold
     assert "line 3: #false :- reach(c)." in runner.report(result)
 
 
+def rejected(program: str, expected: str) -> tuple[dict, str]:
+    from support import runner
+    found = runner.rejection(program, "", expected, {}, runner.own_rules(program))
+    return found, runner.rejection_text({"instance": "c1"} | found)
+
+
+def test_the_run_says_which_constraints_reject_the_expected_output():
+    guess = "n(1..3).\n1 { pick(X) : n(X) } 2.\n"
+    found, said = rejected(guess + ":- pick(X), X > 2.\n:- not pick(1), not pick(3).", "pick(3).")
+    assert found["kind"] == "one" and len(found["found"]) == 1 and found["found"][0]["violated"] == {"X": "3"}
+    assert "only this constraint rejects it: #false :- pick(X); X > 2." in said and "line" not in said
+    found, said = rejected(guess + ":- pick(3).\n:- pick(X), X > 2.\n:- not pick(1), not pick(3).", "pick(3).")
+    assert found["kind"] == "each" and "each of these rejects it on its own: #false :- pick(3).; #false :- pick(X); X > 2." in said
+    assert "pick(1)" not in said
+
+
+def test_the_run_says_when_the_rules_and_not_the_constraints_miss_the_expected_output():
+    found, said = rejected("n(1..3).\nopens(X) :- n(X), X > 5.\nopens(-1) :- not opens(6).\n:- opens(7).", "opens(2).")
+    assert found["kind"] == "rules" and "no constraint is the cause" in said
+    assert "Of its 1 atoms they never derive 1 atoms: opens(2)." in said and "opens derives 1 atoms: opens(-1)" in said
+    found, said = rejected("a(1..3).", "a(1). a(2).")
+    assert found["besides"] == ["a(3)"] and "they also derive 1 atoms: a(3)." in said
+    found, said = rejected("1 { a(1..2) } 1.", "a(1). a(2).")
+    assert said.endswith("Its atoms are never all true together.")
+
+
+def test_only_the_expected_output_the_agent_sees_is_explained(folder):
+    from support import runner
+    (folder.path / "instances" / "i1.expected").write_text("reach(a). reach(b). reach(c).", encoding="utf-8")
+    assert "rejection" not in runner.run_encoding(folder, folder.add_encoding(RIGHT, {"phase": "direct"}))
+    wrong = runner.run_encoding(folder, folder.add_encoding(WRONG, {"phase": "direct"}))
+    assert wrong["rejection"]["kind"] == "rules" and "why the expected output is not an answer set" in runner.report(wrong)
+    facts = {"small": "a.", "large": "a. b. c."}
+    sat = {"status": "SAT", "errors": ["x"]}
+    assert runner.first_rejected({"small": sat, "large": sat | {"rejected": True}}, facts) == "large"
+    assert runner.first_rejected({"small": sat, "large": {"status": "UNSAT", "errors": ["x"]}}, facts) is None
+    report: dict = {}  # a problem with many solutions: the checker's verdict, no expected output to explain
+    from core.validate import example_errors
+    assert example_errors("a.", lambda answer: "no", [], {"status": "SAT", "answers": [["a"]], "costs": []}, report, False)
+    assert "rejected" not in report
+
+
 def test_a_call_without_its_full_stop_and_a_template_not_of_the_library_are_said_plainly():
     _, error, _ = expand(REACH.rstrip(".") + "\nok :- reach(c).")
     assert error.startswith("these __apply_template__ calls are not ended by a full stop") and "line 1:" in error

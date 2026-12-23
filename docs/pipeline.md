@@ -700,6 +700,20 @@ top (lines 20, 42, 44, 46: top(0,B,X) :- content(0,B,P,X); cnt(0,B,C); P = C.): 
 
 A choice rule with a bound is printed by clingo as `#delayed(n) <=> ...`, with no head predicate, so its ground rules are not counted under any key.
 
+**Why the expected output is rejected** (since 2026-12-23, the idea from Alviano's tiger). When the program has answer sets on an instance, but the expected output is not one of them, the run takes the smallest such instance, fixes the output to the expected one and leaves out the optimization. It then says which case it is:
+
+- constraints without which the expected output is an answer set, each with the values that violate it;
+- when no one alone is enough, the constraints that reject it on their own;
+- when it is not an answer set even without constraints, the atoms of it that the other rules never derive, with what the rules defining them read; or, when all are derived, the atoms that come with them.
+
+Each run has 10 s of grounding and 10 s of solving; what clingo does not decide is not said. Only the instances of the folder are used, with the expected output the agent already reads there: never the reference encoding or the hidden instances. A problem judged by a checker has no expected output, so nothing is said for it (14 of the 18 test problems). On hot_pots (ce9e7e7, encoding 1), the directions were written as strings:
+
+```
+On c1, why the expected output is not an answer set: no constraint is the cause: even without constraints, the other rules
+(choices and definitions) do not give it. Of its 10 atoms they never derive 10 atoms: move(1,l,4), move(10,u,2), ....
+- it needs move(1,l,4), which is never derived in any answer set. move derives 40 atoms: move(1,'d',2), move(1,'d',5), move(1,'l',4), ....
+```
+
 **Why a program is UNSAT.** When the program is UNSAT on an instance that must have an answer set, the run takes the smallest such instance and removes the program's constraints one at a time (rules with an empty head, from the AST of the program with its templates expanded; all of them since 2026-12-22, at most 30 before; each run with 10 s of grounding and 10 s of solving). The report says without which constraints the program has an answer set: an own constraint with its line in the encoding, a template's constraint with the template's name. If no constraint alone does it, every two are removed together (since 2026-12-22), and the report names the pairs without which it has one; if none does, the report says so: the cause is in the rules or the choices. These constraints, and the rules defining what they read, are the portion DECOMPOSE rewrites (§6). On sudoku, encoding 6 counted over every block at once, because `B` occurs only inside the `#count`:
 
 ```
