@@ -157,6 +157,11 @@ def _save(session: str, state: dict) -> None:
         pass
 
 
+def forget(session: str) -> None:
+    """What the hooks remember of a session, removed: once it can no longer be resumed (the bench, after a run)."""
+    _state_file(session).unlink(missing_ok=True)
+
+
 # ---------------------------------------------------------------- the hooks
 def node_of(file: Path) -> Node | None:
     """The node whose solution.lp this is (a folder with problem.md), else None."""

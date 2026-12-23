@@ -189,6 +189,33 @@ def test_claude_code_that_stops_early_is_asked_again(tmp_path, monkeypatch):
     assert result.stopped == "done" and result.holdout_correct
 
 
+HOOKED_CLAUDE = '''#!/usr/bin/env python3
+import json, os, tempfile
+from pathlib import Path
+(Path(tempfile.gettempdir()) / "tiger-claude-s9.json").write_text(json.dumps({"stops": 1}))  # as the Stop hook does
+print(json.dumps({"type": "result", "subtype": "success", "num_turns": 1, "is_error": False, "session_id": "s9",
+      "result": "done"}))
+'''
+
+
+def test_claude_asp_leaves_no_hook_state(tmp_path, monkeypatch):
+    """What the hooks of claude-asp remember of its session (its refused stops) is removed with its run: the
+    rounds of 22-23 Dec left a file in /tmp for each."""
+    import tempfile
+    from tiger.llm import Settings
+    fake = tmp_path / "claude"
+    fake.write_text(HOOKED_CLAUDE)
+    fake.chmod(0o755)
+    temp = tmp_path / "tmp"
+    temp.mkdir()
+    monkeypatch.setenv("TMPDIR", str(temp))
+    monkeypatch.setattr(tempfile, "tempdir", str(temp))
+    monkeypatch.setenv(bench.CLAUDE_ENV, str(fake))
+    root = bench.make_tree(SUDOKU, tmp_path / "sudoku")
+    bench.claude_code(root, Settings(model="m", url="http://server"), 1, asp=True)
+    assert not list(temp.glob("tiger-claude-*"))
+
+
 FORTRESS = bench.PROBLEMS / "fortress"
 BORDER = "wall(1,C) :- grid_size(R,K), C = 1..K. wall(R,C) :- grid_size(R,C0), C = C0, R = 1..R.\n"
 

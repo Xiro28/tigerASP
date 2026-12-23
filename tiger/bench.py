@@ -635,6 +635,9 @@ def claude_code(root: Node, settings, minutes: float, say: Callable[[str], None]
             (root.path / "claude-code.yaml").write_text(to_yaml(recorded))
         quiet(log)
         end_left_in(Path(temporary))
+        if asp:  # the Stop hook's count of refused stops, kept in the system's temporary folder
+            for id in stream_sessions(log):
+                plugin.forget(id)
         if (work / "solution.lp").exists():
             shutil.copy(work / "solution.lp", root.path / "solution.lp")
         bring_back(work, root)
@@ -856,6 +859,15 @@ def claude_nudge(node: Node, judging: Path) -> str:
     from tiger import context
     return (f"{len(failing)} of {len(outcomes)} examples fail on solution.lp, so the work is not done:\n"
             + context.outcome_lines(failing) + "\nRun the parts in question, fix the program, and go on.")
+
+
+def stream_sessions(log: Path) -> set[str]:
+    """Every session id in a Claude Code stream."""
+    ids = set()
+    for event in kilo_events(log):
+        if event.get("session_id"):
+            ids.add(event["session_id"])
+    return ids
 
 
 def stream_session(log: Path) -> str | None:
