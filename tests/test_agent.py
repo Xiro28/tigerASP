@@ -457,6 +457,17 @@ def test_the_clingo_reminder_is_in_write_debug_and_ground_only(folder):
     assert all(reminder not in agent.decide("direct", s) for s in ("ANALYZE", "PLAN", "FIX"))
 
 
+def test_the_clingo_tool_and_the_report_say_why(folder):
+    agent, code = Agent(folder, FakeLLM()), "\nreach(X) :- start(X).\nreach(y) :- reach(x), edge(x,y), x < y+1.\n#show reach/1."
+    said = agent.tool_clingo(code=code, instance="i1")
+    assert "why: x, y are constants, not variables" in said and "clingo says: line 3:" in said and "<block>" not in said, said
+    assert "why: line 1, X: only in comparisons" in (error := agent.tool_clingo(code="far(X) :- X > 1.", instance="i1")) and "clingo says" not in error
+    folder.add_encoding(code, {"phase": "direct", "strategy": "x", "state": "WRITE", "templates": []})
+    assert runner.report(runner.run_encoding(folder, 1)).count("x, y are constants, not variables") == 1  # once, not for each instance
+    folder.add_encoding("far(X) :- X > 1.", {"phase": "direct", "strategy": "x", "state": "WRITE", "templates": []})
+    assert "why: line 1, X: only in comparisons" in runner.report(runner.run_encoding(folder, 2)) and "why: line 1, X" in agent.subject("direct", "FIX")
+
+
 def test_the_comparisons_of_prolog_are_corrected(folder):
     agent, code = Agent(folder, FakeLLM()), "far(X) :- edge(X,Y), X \\= Y.\n#show far/1."
     assert "status: SAT" in agent.tool_clingo(code=code, instance="i1") and "far(a)" in agent.tool_clingo(code=code, instance="i1")

@@ -40,7 +40,7 @@ from core.folder import FRAMEWORK, INPUTS, NOTES, Folder
 from core.library import hidden_error, hidden_patterns, is_hidden, load_libraries
 from core.llm import LLM, PROMPTS, ROOT, env, prompt
 from core.template_search import DESCRIPTION as SEARCH, PARTS, PLAN_TOP, Search, catalogue, in_plain_words
-from core.templater import applied_templates, expand, located
+from core.templater import applied_templates, expand, located, own_part
 
 TOOL_CALLS = int(env("TOOL_CALLS", "12"))  # tool calls in one step; then only the answer
 RULES_SHOWN, RULE_SHOWN = 3, 160  # new rules of a clingo run shown in the history of the code steps, characters of each
@@ -604,7 +604,7 @@ class Agent:
             k = run["encoding"]
             code = self.folder.encoding(k)
             earlier = self.same_error(where, run)
-            return prompt("agent", "subject_error", path=f"encodings/encoding_{k}.lp", clingo_error=run["error"],
+            return prompt("agent", "subject_error", path=f"encodings/encoding_{k}.lp", clingo_error=run["error"] + "".join(f"\nwhy: {c}" for c in run.get("causes", [])),
                           error_in_template=bool(run.get("templates")), names=", ".join(run.get("templates", [])),
                           error_repeated=bool(earlier), count=str(len(earlier)),
                           earlier=", ".join(f"encodings/encoding_{e}.lp" for e in earlier[-3:]),
@@ -1017,7 +1017,8 @@ class Agent:
             return result
         lines = [f"status: {result['status']}", f"seconds: {json.dumps(result.get('times', {}))}, ground rules: {result.get('rules', 0)}"]
         lines += [f"error: {located(result['error'], code)[0]}"] if result["error"] else []
-        lines += [f"clingo says: {m}" for m in result["messages"][:10]]
+        lines += [f"why: {c}" for c in result.get("causes", [])]
+        lines += [f"clingo says: {located(m, code)[0]}" for m in result["messages"][:10]] if not result["error"] else []  # an error has them all
         lines += [f"answer sets (at most {MODELS}, the optimal ones when it optimizes):\n{shorten(result['answers'][-MODELS:], ATOMS)}"] if result["answers"] else []
         return "\n".join(lines)
 
@@ -1037,7 +1038,8 @@ class Agent:
                 return f"there is no instance {instance} (the instances: {', '.join(instances)})"
             facts = instances[name]
         optimize = "#minimize" in program or "#maximize" in program or ":~" in program
-        return run_limited(program + "\n" + facts, models=0 if optimize else MODELS, timeout=TOOL_SOLVE, ground_limit=TOOL_GROUND)
+        return run_limited(program + "\n" + facts, models=0 if optimize else MODELS, timeout=TOOL_SOLVE, ground_limit=TOOL_GROUND,
+                           own=(own_part(code), facts))
 
     def tool_search_parts(self, keywords: str) -> str:
         return self.search_plain(keywords)

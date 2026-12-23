@@ -9,7 +9,7 @@ clingo syntax (not Prolog). Use only these forms:
 - Ranges: define a domain, then use it in bodies:
     num(1..N) :- maxnum(N).
     p(X) :- num(X).
-  Never X in 1..N, X(1..N), between(1,N,X) or X = 1..N in a body.
+  Never X in 1..N, X(1..N) or between(1,N,X) in a body (X = 1..N is right).
 - Comparisons: = != < <= > >= (never =<, \=, ==, is).
 - Arithmetic: + - * / \ |X| on integers; integer division is / and modulo is \ : (R-1)/K, X\2 (never div, //,
   mod). There are no functions: never min(A,B) or max(A,B); compare instead (A <= B) or write one rule per case.

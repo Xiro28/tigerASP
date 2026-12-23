@@ -36,6 +36,17 @@ The agent can write files of its own, such as notes or test facts, with the `ech
 
 ## 3. The conversation of a step
 
+**Why clingo gives nothing, or does not run** (since 2026-12-23). clingo says that an atom does not occur in any rule head or that a variable is unsafe, not why, and says nothing of a predicate that has rules and is never true. The framework finds the cause from the parsed rules (AST) and the atoms of the grounding, without the LLM, and adds it as `why:` lines to the result of the tool `clingo` and to the error FIX reads; the report of a wrong run has the same sentences under the instance, each said once:
+
+```
+why: i is a constant, not a variable: a name that starts with a lowercase letter is one fixed value, and here nothing has it, so these never hold as meant: pos(i) (line 2). A variable starts with an uppercase letter: write I, in the whole rule
+why: line 3, X: only in comparisons (X >= 1; X <= N), which gives no value: put X = 1..N in place of its two bounds
+```
+
+The causes are: a lowercase name written for a variable (one or two letters, not a `#const`, not in the facts, not a value the program gives); a condition that no atom matches, with an atom of the predicate as an example; a predicate without rules or facts, with the one it may have been meant to be, or the missing facts when the tool runs without an instance; the predicates with rules that are never true; and, for an unsafe variable, where it is and what binds it. Lines are those of the encoding, in clingo's own messages too (before, the tool gave those of the program with its templates expanded). Why: on minizinc_derby (d65a324) the step index was written `i`, so `pos(i)` was never true and the objective always 0; the model read "atom does not occur in any rule head", blamed clingo's arithmetic, then the time, and lost the problem. With uppercase names alone the same encoding is optimal on c1 and c2 in 8 s.
+
+**Solving threads** (since 2026-12-23). clingo solves with 4 threads (`--parallel-mode=4`, `THREADS` in `core/asp.py`) in the tool, the runs of the encodings and the scoring of the bench; grounding has one. Earlier scores, with one thread, are not fully comparable.
+
 **The encoding in words** (since 2026-12-23). In DEBUG the message of the step also holds every rule of the wrong encoding, each followed by a sentence that says what it means:
 
 ```

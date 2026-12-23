@@ -56,6 +56,7 @@ without the loop), `v3` (one agent in one loop), `v4` (the first state machine),
 | `support/runner.py` | runs an encoding on the instances, checks the answers, counts the ground rules by origin and by rule of the encoding (AST, with lines); when it is UNSAT but must have answer sets, the constraints without which it has one, and what each lacks (the atoms it needs never derived, what their rules read) |
 | `support/progress.py` | the progress events of a run (the page) |
 | `core/templater.py` | expansion of `__apply_template__` calls of the library, one by one, with the origin of every predicate |
+| `core/causes.py` | why some code gives nothing or does not run, from its AST and the atoms of its grounding, without the LLM: lowercase names written for variables, conditions no atom matches, predicates without rules or never true, unsafe variables |
 | `core/cnl.py` | each rule of an encoding in words (controlled natural language), from the parsed code, without the LLM: DEBUG reads it, with the same sentences as `clingo.md` |
 | `core/fsm.py` | the state machine: states with an action and the states they may go to; a move elsewhere is an error |
 | `support/heat.py` | the heat of an encoding: how many times each part changed in the encodings of its phase before it (AST) |

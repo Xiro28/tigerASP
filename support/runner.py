@@ -18,7 +18,7 @@ from clingo import ast
 from core.asp import EXAMPLE_GROUND, GROUND_COUNT, SOLVE_EXAMPLE, analyze, directive_error, ground_counts, run_limited, variables
 from core.folder import Folder
 from core.library import hidden_error, hidden_patterns
-from core.templater import OWN, expand, located
+from core.templater import OWN, expand, located, own_part
 from core.validate import example_errors, expected_constraints
 
 INSTANCE = "instance"  # the origin of the facts of an instance
@@ -35,8 +35,9 @@ def run_encoding(folder: Folder, k: int) -> dict:
         result = {"encoding": k, "status": "error", "error": error, "instances": {}, "by_origin": {}}
     else:
         rules = own_rules(folder.encoding(k))
-        instances = {name: on_instance(program, facts, folder.expected(name), origins, rules) for name, facts in folder.instances().items()}
+        instances = {name: on_instance(program, facts, folder.expected(name), origins, rules, own_part(folder.encoding(k))) for name, facts in folder.instances().items()}
         result = {"encoding": k, "status": outcome(instances), "error": first_error(instances), "instances": instances,
+                  "causes": next((i["causes"] for i in instances.values() if i["status"] == "ERROR"), []),
                   "by_origin": dict(sum((Counter(i["by_origin"]) for i in instances.values()), Counter()).most_common())}
         if unsat := first_unsat(instances, folder.instances()):
             result["unsat"] = {"instance": unsat} | unsat_causes(program, folder.instances()[unsat], origins, rules)
@@ -52,12 +53,14 @@ def run_encoding(folder: Folder, k: int) -> dict:
     return result
 
 
-def on_instance(program: str, facts: str, expected, origins: dict[str, str], rules: dict | None = None) -> dict:
-    """The run on one instance: its outcome and its measurements, with the heaviest own rules."""
+def on_instance(program: str, facts: str, expected, origins: dict[str, str], rules: dict | None = None, own: str = "") -> dict:
+    """The run on one instance: its outcome and its measurements, with the heaviest own rules, and what in the encoding's
+    own rules (own) is never true or unsafe (core/causes.py)."""
     optimize = "#minimize" in program or "#maximize" in program or ":~" in program
-    result = run_limited(program + "\n" + facts, models=0 if optimize else 3, timeout=SOLVE_EXAMPLE, ground_limit=EXAMPLE_GROUND)
+    result = run_limited(program + "\n" + facts, models=0 if optimize else 3, timeout=SOLVE_EXAMPLE, ground_limit=EXAMPLE_GROUND,
+                         own=(own, facts))
     found = {"status": result["status"], "answer": (result["answers"] or [[]])[-1][:60], "ground_s": result.get("times", {}).get("ground"),
-             "solve_s": result.get("times", {}).get("solve"), "rules": result.get("rules", 0), "stats": result.get("stats", "")}
+             "solve_s": result.get("times", {}).get("solve"), "rules": result.get("rules", 0), "stats": result.get("stats", ""), "causes": result.get("causes", [])}
     if result["error"]:
         return found | {"status": "ERROR", "error": result["error"], "errors": [f"clingo error: {result['error']}"], "match": False, "by_origin": {}}
     counts = ground_counts(program + "\n" + facts, GROUND_COUNT)
@@ -460,10 +463,11 @@ def summary(result: dict) -> str:
 def report(result: dict) -> str:
     """A run as the agent reads it: per instance the outcome, its errors, seconds and ground rules by origin."""
     if result["status"] == "error":
-        return f"The encoding does not run: {result['error']}"
+        return f"The encoding does not run: {result['error']}" + "".join(f"\nwhy: {c}" for c in result.get("causes", []))
     lines = [f"Outcome: {summary(result)}"] + ([unsat_text(result["unsat"])] if result.get("unsat") else []) \
         + ([rejection_text(result["rejection"])] if result.get("rejection", {}).get("kind") else []) \
         + ([admission_text(result["admission"])] if result.get("admission", {}).get("kind") else [])
+    told = set()  # causes already said of an instance before
     for name, i in result["instances"].items():
         origins = ", ".join(f"{o} {n}" for o, n in list(i.get("by_origin", {}).items())[:8])
         lines.append(f"- {name}: {i['status']}, grounding {i['ground_s']} s, solving {i['solve_s']} s, {i['rules']} ground rules"
@@ -471,4 +475,7 @@ def report(result: dict) -> str:
         if i.get("heaviest"):
             lines.append(f"    the encoding's rules with most ground rules: {heaviest_text(i['heaviest'])}")
         lines += [f"    {' '.join(e.split())[:600]}" for e in i["errors"]]
+        if i["errors"]:  # what is never true matters when the results are wrong
+            lines += [f"    {c}" for c in i.get("causes", []) if c not in told]
+            told |= set(i.get("causes", []))
     return "\n".join(lines)

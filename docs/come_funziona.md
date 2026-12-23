@@ -4,6 +4,18 @@
 
 tigerASP prende il testo di un problema e produce un encoding ASP per clingo. Lo fa **un solo agente** (un LLM con dei tool) che lavora nella **cartella del problema**. Lo stato sta solo nei file: ogni passo parte con la lista dei file della cartella e il compito del passo, e tutto quello che l'agente produce viene salvato lì.
 
+**Dal 23 dicembre: il perché dei messaggi di clingo.** Clingo dice che un atomo non compare in nessuna testa, o che una variabile non è sicura, ma non il motivo; e di un predicato con regole che non è mai vero non dice niente. Ora il codice lo ricava dalla struttura delle regole (AST) e dagli atomi del grounding, senza LLM (`core/causes.py`), e lo scrive in righe `why:` nel tool `clingo`, nell'errore di FIX e nel resoconto dei run sbagliati:
+
+- un nome minuscolo al posto di una variabile: "i is a constant, not a variable ... write I", con le righe, e avverte se quella maiuscola è già usata nella regola;
+- una condizione che nessun atomo soddisfa, con un atomo vero come esempio;
+- un predicato senza regole né fatti, con quello che forse si intendeva (altro numero di argomenti, nome simile), o i fatti che mancano perché il tool è stato chiamato senza istanza;
+- i predicati che hanno regole ma non sono mai veri;
+- per ogni variabile non sicura, dove compare e cosa la lega; se ha due limiti, l'intervallo già scritto (`X = 1..N`).
+
+Le righe sono quelle dell'encoding, anche nei messaggi di clingo del tool, che prima citavano il programma con i template espansi. Motivo: su minizinc_derby (d65a324) l'indice dei passi era scritto `i`; `pos(i)` non era mai vero e l'obiettivo era sempre 0. Il modello ha letto "atom does not occur in any rule head", ha pensato a un limite dell'aritmetica di clingo e poi alla lentezza, e ha perso il problema. Con le sole maiuscole lo stesso encoding trova l'ottimo di c1 e c2 in 8 secondi.
+
+**Dal 23 dicembre: clingo cerca con 4 thread** (`--parallel-mode=4`, `THREADS` in `core/asp.py`) nel tool, nelle prove degli encoding e nel punteggio del bench; il grounding resta su uno. I punteggi di prima, con un thread, non sono del tutto confrontabili.
+
 **Dal 23 dicembre: niente DECOMPOSE.** L'encoding si scrive e si corregge sempre intero. Dal 22 dicembre un UNSAT che 3 DEBUG di fila non correggevano passava a DECOMPOSE, che riscriveva da sola la porzione dei vincoli colpevoli. Ora resta in DEBUG, che quei vincoli li legge già nel resoconto del run. GROUND ha ancora le regole che fanno più grounding, con cosa leggono e definiscono. Le note più sotto che parlano di DECOMPOSE raccontano le versioni precedenti.
 
 **Dal 23 dicembre: cosa scarta la risposta attesa** (idea presa da tiger di Alviano). Quando il programma ha answer set ma quella attesa non è tra loro, il run fissa l'output a quello atteso sull'istanza più piccola e dice quale caso è: i vincoli senza i quali sarebbe un answer set, con i valori che li violano; se nessuno basta da solo, quelli che la scartano ciascuno per conto suo; se i vincoli non c'entrano, gli atomi attesi che le altre regole non derivano mai, e cosa leggono quelle regole. Prima il modello vedeva solo atteso e ottenuto. Usa solo le istanze della cartella, con la risposta attesa che il modello già legge: mai l'encoding di riferimento né le istanze nascoste. Dove giudica un checker, o la risposta non è data (i problemi valutati sull'encoding di riferimento), non dice niente: vale per 3 problemi di test su 18 (centered_door, hot_pots, reversible_ledger) e 8 su 18 di validazione.

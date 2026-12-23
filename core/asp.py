@@ -13,6 +13,8 @@ from dataclasses import dataclass, field
 import clingo
 from clingo import ast
 
+from core import causes
+
 # What LLMs write in place of clingo's operators: typographic characters, and =< (Prolog) for <=
 _ASCII = {"≠": "!=", "≤": "<=", "≥": ">=", "−": "-", "‑": "-", "–": "-", "—": "-", "‘": "'", "’": "'", "“": '"', "”": '"', "\u00a0": " ",
           "=<": "<="}
@@ -86,33 +88,42 @@ def shorten(answers: list[list[str]], atoms: int) -> str:
     return "\n".join(" ".join(a[:atoms]) + (" ..." if len(a) > atoms else "") for a in answers)
 
 
-def run(code: str, models: int = 1, timeout: float = 10.0, grounded=None, project: bool = False, options: tuple = ()) -> dict:
+def run(code: str, models: int = 1, timeout: float = 10.0, grounded=None, project: bool = False, options: tuple = (),
+        own: tuple[str, str] | None = None) -> dict:
     """Ground and solve: status (SAT, UNSAT, UNKNOWN on a timeout, ERROR) and the shown atoms of each model (optimal
     ones when optimizing). The timeout stops the solving only (run_limited stops a grounding). grounded() is called
-    after grounding; project: answer sets differing only in hidden atoms count once; options: more clingo options."""
-    result = {"status": "ERROR", "answers": [], "costs": [], "messages": [], "error": non_ascii_error(code)}
+    after grounding; project: answer sets differing only in hidden atoms count once; options: more clingo options; own: the encoding's
+    own rules on their lines and the instance's facts, to say what in them is never true or unsafe (causes)."""
+    result = {"status": "ERROR", "answers": [], "costs": [], "messages": [], "causes": [], "error": non_ascii_error(code)}
     if result["error"]:
         return result
     try:
-        result["status"] = _solve(code, models, timeout, result, grounded or (lambda: None), project, options)
+        result["status"] = _solve(code, models, timeout, result, grounded or (lambda: None), project, options, own)
     except RuntimeError as e:
         result["error"] = "\n".join(result["messages"]) or str(e)
+        result["causes"] = causes.unsafe(own[0], own_start(code, own), result["messages"]) if own else []
     return result
 
 
 # The limits of clingo on an instance, the same for the tool clingo, the runs of the encodings and the scoring of the bench
 EXAMPLE_GROUND = 60  # seconds of grounding of a program on an example (an instance) before it is stopped
 SOLVE_EXAMPLE = 120  # seconds of solving of a program on an example before it is stopped
+THREADS = 4  # threads of the solving, in every run (grounding has one)
 GROUND = 120  # seconds of grounding of any other run before it is stopped
 
 
+def own_start(code: str, own: tuple[str, str]) -> int:
+    """The line of a program where the encoding's own rules start: after the templates, before the facts."""
+    return code[:code.index(own[0])].count("\n") + 1 if own[0] in code else 1
+
+
 def run_limited(code: str, models: int = 1, timeout: float = 10.0, ground_limit: float = GROUND, project: bool = False,
-                options: tuple = ()) -> dict:
+                options: tuple = (), own: tuple[str, str] | None = None) -> dict:
     """run() in a child process, killed when the grounding takes more than ground_limit seconds (status UNKNOWN):
     a grounding that blows up on a large instance would otherwise go on for hours, filling the memory."""
     context = multiprocessing.get_context("spawn")  # not fork: the caller has threads
     receive, send = context.Pipe(duplex=False)
-    child = context.Process(target=_run_child, args=(code, models, timeout, send, project, options), daemon=True)
+    child = context.Process(target=_run_child, args=(code, models, timeout, send, project, options, own), daemon=True)
     child.start()
     try:
         first = _receive(receive, child, ground_limit)
@@ -171,21 +182,25 @@ def _receive(receive, child, seconds: float):
     return None
 
 
-def _run_child(code: str, models: int, timeout: float, send, project: bool = False, options: tuple = ()) -> None:
+def _run_child(code: str, models: int, timeout: float, send, project: bool = False, options: tuple = (),
+               own: tuple[str, str] | None = None) -> None:
     """The child process of run_limited: it says when the grounding is over, then sends the result."""
-    send.send(run(code, models, timeout, lambda: send.send("grounded"), project, options))
+    send.send(run(code, models, timeout, lambda: send.send("grounded"), project, options, own))
 
 
-def _solve(code: str, models: int, timeout: float, result: dict, grounded, project: bool = False, extra: tuple = ()) -> str:
+def _solve(code: str, models: int, timeout: float, result: dict, grounded, project: bool = False, extra: tuple = (),
+           own: tuple[str, str] | None = None) -> str:
     """Ground and solve, adding the models, clingo's messages and the seconds of grounding and solving (times) to
     result; the status."""
-    options = [str(models), "--opt-mode=optN"] + (["--project=show"] if project else []) + list(extra)
+    options = [str(models), "--opt-mode=optN", f"--parallel-mode={THREADS}"] + (["--project=show"] if project else []) + list(extra)
     ctl = clingo.Control(options, logger=lambda _, message: result["messages"].append(message.strip()))
     start = time.time()
     ctl.add("base", [], code)
     ctl.ground([("base", [])])
     result["times"] = {"ground": round(time.time() - start, 3)}
     grounded()
+    if own:
+        result["causes"] = causes.never_true(own[0], ctl.symbolic_atoms, own[1], analyze(code[:code.index(own[0])] if own[0] in code else "").heads)
     start = time.time()
     with ctl.solve(on_model=lambda model: _add_model(result, model), async_=True) as handle:
         if not handle.wait(timeout):
