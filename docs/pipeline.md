@@ -36,6 +36,17 @@ The agent can write files of its own, such as notes or test facts, with the `ech
 
 ## 3. The conversation of a step
 
+**The encoding in words** (since 2026-12-23). In DEBUG the message of the step also holds every rule of the wrong encoding, each followed by a sentence that says what it means:
+
+```
+{ open(M) : machine(M) } 3.
+    Choose at most 3 of the atoms open(M) where M is any value such that machine(M) is true.
+:- job(J), not done(J).
+    It is wrong when there is J such that job(J) is true and done(J) is not true.
+```
+
+The sentences are a controlled natural language: the code builds them from the parsed rule, always the same sentence for the same form, without the LLM, so they say what the program says and not what its author meant. The model is asked to compare them with the plan, whose conditions are already written as "it is wrong when ...". They are part of the instructions of the step, so the shared history does not keep them; GROUND does not get them, as its problem is time. Longer than `CAT_CHARS`, they are cut. The clingo reminder has three parts: what each form of rule says (an example with its sentence, the same the translation gives), how to write it, how to program with it. Why: clingo says whether a program runs, not whether it says what was meant. The idea comes from an earlier branch that also had the rules and the plan in JSON and a check of each block of rules: on the validation problems it scored 90 of 95, as the version without them, in 788 minutes instead of 311, so only the words are kept.
+
 **Messages.** The system prompt describes the tools and how to apply templates. The clingo reminder is in the messages of WRITE, DEBUG and GROUND (from 2026-12-16 to 2026-12-19 in WRITE only; before, in every system prompt, votes included: 5,350 of its 10,000 characters); with the shared history it leaves with the instructions of the step once the step ends (until 2026-12-20 FIX also got the rules an error breaks, §5). Why DEBUG and GROUND too: a wrong result is not a clingo error, so it brings no rule, and the step that looks for its cause did not see the reminder. On 2026-12-19 (v4l, hashi) DEBUG fixed lowercase variables and shortened the degree sum to `#sum{ N : bridge(R,C,R2,C2,N) ; N : bridge(R2,C2,R,C,N) }`: two single bridges are one tuple `(1)` and count once, every instance was UNSAT, and four more DEBUG encodings went by (one fixed a known solution and the degree constraint alone, still UNSAT) before a `#count` of the 1- and 2-bridges worked around it; the rule "equal tuples count once" is in the reminder. Claude Code on the same problem read the reminder at the start and wrote `#sum{ N,R1,C1,R2,C2 : ... }` at once. The reminder says that `,` and `;` both separate the literals of a body (the expanded templates are written with `;`): on 2026-12-09 (v3k, ball_sort) gemma4:31b read the template of S3, whose tests passed, and concluded it was "fundamentally broken because it uses semicolons (`;`) instead of commas". The user message is:
 
 ```

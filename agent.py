@@ -35,7 +35,7 @@ from clingo import ast
 from pydantic import BaseModel, Field, ValidationError
 
 
-from core import decomposition
+from core import cnl, decomposition
 from core.fsm import FSM, State
 from support import progress, runner
 from core.asp import EXAMPLE_GROUND, SOLVE_EXAMPLE, directive_error, run_limited, shorten, strip_think
@@ -678,8 +678,17 @@ class Agent:
             return prompt("agent", "task_plan", notes=notes_of(where), parts_solved=bool(parts), parts=parts, parts_tool=listed([SearchParts]))
         names = self.procedures_of(where, state)
         reminder = {"reminder": prompt("agent", "clingo_reminder") + "\n"} if state in REMINDED else {"reminder": ""}
-        return prompt("agent", "task_code", act=ACT[state], asp_tools=listed(ASP_TOOLS), procedure=procedure_text(names), **reminder,
+        return prompt("agent", "task_code", act=ACT[state], asp_tools=listed(ASP_TOOLS), procedure=procedure_text(names), **reminder, **self.in_words(where, state),
                       **(PORTION if state == "DECOMPOSE" else ENCODING))
+
+    def in_words(self, where: str, state: str) -> dict:
+        """The fields of in_words.md: in DEBUG, each rule of the wrong encoding with what it says (core/cnl.py). It is in
+        what the step asks, not in its subject, so the history does not keep it."""
+        run = self.last_run(where) if state == "DEBUG" else None
+        words = cnl.in_words(self.folder.encoding(run["encoding"])) if run and run["status"] == "wrong" else ""
+        if len(words) > CAT_CHARS:
+            words = words[:CAT_CHARS].rpartition("\n")[0] + "\n... (cut)"
+        return {"in_words": bool(words), "words": words, "encoding_path": f"encodings/encoding_{run['encoding']}.lp" if words else ""}
 
     def procedures_of(self, where: str, state: str) -> list[str]:
         """The procedures of a step: WRITE write and templates; DECOMPOSE

@@ -447,6 +447,16 @@ def test_the_clingo_reminder_is_in_write_debug_and_ground_only(folder):
     assert all(reminder not in agent.decide("direct", s) for s in ("ANALYZE", "PLAN", "FIX"))
 
 
+def test_debug_reads_the_wrong_encoding_in_words(folder):
+    agent = Agent(folder, FakeLLM())
+    words = "For every X: reach(X) is true when start(X) is true."
+    folder.add_encoding(WRONG, {"phase": "direct", "strategy": "the start only", "state": "WRITE", "templates": []})
+    runner.run_encoding(folder, 1)
+    assert words in agent.decide("direct", "DEBUG") and "encodings/encoding_1.lp says" in agent.decide("direct", "DEBUG")
+    assert all(words not in agent.decide("direct", s) for s in ("WRITE", "FIX", "GROUND"))
+    assert words not in agent.subject("direct", "DEBUG")  # not in the history
+
+
 def test_a_file_read_again_says_how_many_times_the_step_read_it(folder):
     from collections import Counter
     agent, reads = Agent(folder, FakeLLM()), Counter()
