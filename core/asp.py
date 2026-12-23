@@ -22,13 +22,16 @@ _HINTS = {"unexpected EOF": "the code ends inside a rule: every rule must end wi
           "unexpected :": "inside { } an atom must come before the colon; to count, write #count{ X : ... }"}
 
 
-DIRECTIVE = re.compile(r"#\s*(include|script)\b")  # what would read or run something outside the code: never allowed
+DIRECTIVE = re.compile(r"#\s*(include|script|program)\b")  # what would read or run something outside the code, or split it into parts: never allowed
 
 
 def directive_error(code: str) -> str:
-    """Why code cannot run when it holds #include or #script, outside its comments ("" when it holds neither): the code
-    is ASP alone, and an instance's facts come from the framework, so nothing outside the folder is ever read."""
+    """Why code cannot run when it holds #include, #script or #program, outside its comments ("" when it holds none): the
+    code is ASP alone, and an instance's facts come from the framework, so nothing outside the folder is ever read; it is
+    one program, as only the part base is run, and the facts, written after the code, would be in its last part."""
     found = next((m.group(1) for line in code.splitlines() if (m := DIRECTIVE.search(line.split("%", 1)[0]))), "")
+    if found == "program":
+        return "#program is not allowed: the code is one program, all of it run at once; write its rules without parts"
     return (f"#{found} is not allowed: the code is ASP rules alone (the framework adds the facts of the instance); "
             "write the rules here instead") if found else ""
 

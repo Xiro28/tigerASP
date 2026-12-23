@@ -62,8 +62,8 @@ What each form says:
 How to write it:
 - Names: a predicate or a constant starts with a lowercase letter, a variable with an uppercase one, and a variable
   never takes arguments (never Ns(N)). dp(l,c) has two constants, dp(L,C) two variables.
-- Every rule ends with a period, every comment starts with %. The directives are #show, #const, #minimize, #maximize,
-  #program; the aggregates #count, #sum, #min, #max (never #hide, #product, #include or #script).
+- Every rule ends with a period, every comment starts with %. The directives are #show, #const, #minimize and
+  #maximize; the aggregates #count, #sum, #min, #max (never #program, #hide, #product, #include or #script).
 - Comparisons: = != < <= > >= (never =<, \=, ==, is). Never X in 1..N, X(1..N) or between(1,N,X).
 - Arithmetic on integers: + - * / \ |X|; / is the integer division, \ the modulo (never div, //, mod). There are no
   functions: never min(A,B); compare (A <= B), or write one rule per case.

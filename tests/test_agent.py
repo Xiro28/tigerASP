@@ -534,6 +534,13 @@ def test_nothing_outside_the_folder_is_read_by_grep_include_or_script(folder):
     assert runner.run_encoding(folder, 1)["error"].startswith("#include is not allowed")
 
 
+def test_a_program_in_parts_does_not_run(folder):
+    code = "reach(X) :- start(X).\n#program step2.\nreach(Y) :- reach(X), edge(X,Y)."
+    assert Agent(folder, FakeLLM()).tool("clingo", {"code": code, "instance": "i1"}).startswith("#program is not allowed")
+    folder.add_encoding(code, {"step": "WRITE"})
+    assert runner.run_encoding(folder, 1)["error"].startswith("#program is not allowed")
+
+
 def test_cat_gives_a_file_whole_and_cuts_only_a_very_long_one(folder):
     tool = Agent(folder, FakeLLM()).tool
     tool("echo", {"path": "notes/long.lp", "text": "\n".join(f"p({i})." for i in range(1, 1001))})

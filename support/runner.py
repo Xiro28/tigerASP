@@ -28,7 +28,7 @@ def run_encoding(folder: Folder, k: int) -> dict:
     folder.event("run", f"encoding {k}: running on {len(folder.instances())} instances", encoding=k)
     program, error, origins = expand(folder.encoding(k))
     error = hidden_error(folder.encoding(k), hidden_patterns(folder.path)) or directive_error(folder.encoding(k)) or error  # a hidden
-    # template, #include or #script do not run
+    # template, #include, #script or #program do not run
     if error:
         result = {"encoding": k, "status": "error", "error": error, "instances": {}, "by_origin": {}}
     else:
