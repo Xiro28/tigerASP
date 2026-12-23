@@ -962,7 +962,7 @@ class Agent:
         args = call.model_dump(exclude={"tool", "next_step"})
         progress.step("tool", f"{call.tool}: {args.get('code') or args.get('keywords') or json.dumps(args)}", tool=call.tool)
         with llm.timed("tool", tool=call.tool):
-            result = self.tool(call.tool, args)
+            result = self.tool(call.tool, args | ({"above": self.plan_above(reads)} if isinstance(call, Grep) else {}))
         if isinstance(call, Cat) and reads is not None:
             path = call.path.strip().removeprefix("./")
             reads[path] += 1
@@ -977,12 +977,17 @@ class Agent:
         """The files of the folder the agent sees, now."""
         return [str(f.relative_to(self.folder.path)) for f in sorted(self.folder.path.rglob("*")) if f.is_file() and self.folder.visible(f)]
 
+    def plan_above(self, reads: Counter | None) -> tuple[str, ...]:
+        """The plan, when its text is in the conversation: out of reach of grep too, also in a search of all the files."""
+        return tuple(f for f in (notes_of("direct"),) if reads and reads[f])
+
     def unread(self, reads: Counter) -> dict[str, list[str]]:
-        """The paths a step may still give, by tool: cat the files it has not read; grep those, its folders, or ""
-        (all)."""
+        """The paths a step may still give, by tool: cat the files it has not read; grep all of them but a plan already
+        above, their folders, or "" (all)."""
         files = self.files()
-        folders = sorted({str(Path(f).parent) for f in files if Path(f).parent != Path(".")})
-        return {"cat": [f for f in files if not reads[f]], "grep": [""] + folders + files}
+        searched = [f for f in files if f not in self.plan_above(reads)]
+        folders = sorted({str(Path(f).parent) for f in searched if Path(f).parent != Path(".")})
+        return {"cat": [f for f in files if not reads[f]], "grep": [""] + folders + searched}
 
     def checklist(self, reads: Counter) -> str:
         """The files of the folder now, each [x] when the step has read it with cat (its text is above), else [ ]."""
@@ -1014,13 +1019,16 @@ class Agent:
         return (f"{shown}\n... (cut: the file has {len(text.splitlines())} lines and {len(text)} characters, these are the "
                 f"first {len(shown.splitlines())}; read the rest with grep)")
 
-    def tool_grep(self, pattern: str, path: str = "") -> str:
+    def tool_grep(self, pattern: str, path: str = "", above: tuple[str, ...] = ()) -> str:
+        """The matching lines; above: the files left out, whose text is in the conversation."""
         found, regex = [], re.compile(pattern)
         root = self.folder.inside(path or ".")
         if root != self.folder.path and not self.folder.visible(root):  # a hidden file named, as .checker
             return f"there is no file {path} (see the files of the folder)"
         files = [root] if root.is_file() else sorted(f for f in root.rglob("*") if f.is_file() and self.folder.visible(f))
         for f in files:
+            if str(f.relative_to(self.folder.path)) in above:
+                continue
             found += [f"{f.relative_to(self.folder.path)}:{n}: {line}" for n, line in enumerate(self.shown(f).splitlines(), 1) if regex.search(line)]
         return "\n".join(found) or "no match"
 

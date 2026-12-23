@@ -849,15 +849,22 @@ def test_an_empty_answer_is_asked_again_at_once_without_reasoning(folder):
 
 def test_a_file_read_in_the_conversation_is_out_of_reach(folder):
     llm = FakeLLM()
-    Agent(folder, llm).solve()
+    agent = Agent(folder, llm)
+    agent.solve()
     paths = [{o["properties"]["tool"]["const"]: o["properties"].get("path", {}).get("enum") for o in s["anyOf"]} for s in llm.schemas]
     assert "problem.md" in paths[0]["cat"] and "instances/i1.lp" in paths[0]["cat"]  # ANALYZE, before it reads
     assert "problem.md" not in paths[1]["cat"] and "instances/i1.lp" in paths[1]["cat"]  # PLAN: problem.md is above
     assert "problem.md" not in paths[2]["cat"] and "notes/direct.md" not in paths[2]["cat"]  # WRITE: both are above
-    assert "notes/direct.md" in paths[2]["grep"]
+    assert "notes/direct.md" not in paths[2]["grep"] and "problem.md" in paths[2]["grep"]  # grep: all but the plan
+    folder.write("notes/direct.md", "the zebra plan")
+    folder.write("notes/mine.md", "a zebra note")
+    seen = [agent.execute(loop.Grep(tool="grep", next_step="WRITE", pattern="zebra", path=p), agent.llm, loop.Counter({"notes/direct.md": 1}))
+            for p in ("", "notes")]
+    assert seen == ["notes/mine.md:1: a zebra note"] * 2  # nor in a search of all the files
+    assert "notes/direct.md:1" in agent.tool("grep", {"pattern": "zebra"})
     given = [{"role": "user", "content": Agent(folder, FakeLLM()).told("direct", "WRITE", "S")}]
     assert loop.read_in(given) == {"problem.md": 1, "notes/direct.md": 1}
-    assert {"", "instances", "problem.md", "instances/i1.lp"} <= set(paths[2]["grep"])  # grep reaches every file
+    assert {"", "instances", "problem.md", "instances/i1.lp"} <= set(paths[2]["grep"])  # grep reaches every other file
     assert loop.read_in([call("cat", "PLAN", path="./problem.md"), {"role": "user", "content": "x"}]) == {"problem.md": 1}
     opening = saved(folder, 1)[1]["content"]
     assert opening.index(loop.PROBLEM + PROBLEM) < opening.index("Your plan (saved in") < opening.index("This step writes the encoding")
