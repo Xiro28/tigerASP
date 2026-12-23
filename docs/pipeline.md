@@ -392,7 +392,7 @@ Steps: every message says in "next_step" the step that follows it: the step you 
 ...
 ```
 
-The code reads the object, runs the tool and sends the result in a user message, `Result of cat:` followed by the text. These are the first turns of gemma4:31b on ball_sort (2026-12-09, `THINK=low`), each a few seconds:
+The code reads the object, runs the tool and sends the result in a user message, as it is (until 2026-12-23 it opened with `Result of cat:`). These are the first turns of gemma4:31b on ball_sort (2026-12-09, `THINK=low`), each a few seconds:
 
 ```
 turn 1: answered (cat)    2,606 tokens   9.5 s

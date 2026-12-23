@@ -39,6 +39,19 @@ def call(tool: str, next_step: str, **args) -> dict:
     return said({"tool": tool, "next_step": next_step, **args})
 
 
+def results(messages: list[dict], tool: str = "") -> list[str]:
+    """The results of the tool calls of a conversation (of one tool): each is the message after its call."""
+    found = []
+    for asked, given in zip(messages, messages[1:]):
+        if asked["role"] == "assistant" and given["role"] == "user" and given["content"].strip():
+            try:
+                name = json.loads(asked["content"]).get("tool")
+            except ValueError:  # a cut message: no call
+                continue
+            found += [given["content"]] if name and name != "answer" and name in (tool or name) else []
+    return found
+
+
 MARKS = {"This is the step ANALYZE": "ANALYZE", "This is the step PLAN": "PLAN", "Write the code now": "WRITE", "Fix the error": "FIX",
          "Find the rule at fault": "DEBUG", "Make its grounding smaller": "GROUND", "Rewrite only the rules of the portion": "DECOMPOSE"}
 
@@ -91,7 +104,7 @@ class FakeLLM:
             return call("cat", "PLAN", path="problem.md")
         if "This is the step PLAN" in last:
             return answer("PLAN", plan=ANALYSIS)
-        if "This step writes the encoding of the problem" in task and not last.startswith("Result of clingo"):
+        if "This step writes the encoding of the problem" in task and last not in results(messages, "clingo"):
             return call("clingo", current(messages), code=self.codes[0], instance="i1")
         if "This step writes the encoding of the problem" in task or "does not run" in task:
             return answer(strategy="a try", code=self.codes.pop(0) if len(self.codes) > 1 or "does not run" not in task else RIGHT)
@@ -158,10 +171,10 @@ def test_after_the_plan_the_code_starts_from_the_plan_alone(folder):
     analysis = folder.read(str(next((folder.path / "conversations").glob("*_direct_plan_1.json")).relative_to(folder.path)))
     users = [m["content"] for m in analysis if m["role"] == "user"]
     assert "This is the step ANALYZE" in users[0] and "The problem to understand is in problem.md." in users[0] and "DECOMPOSE" not in users[0]
-    assert users[1].startswith("Result of cat:\n") and "This is the step PLAN" in users[2]  # PLAN still has what was read
+    assert users[1] == results(analysis, "cat")[0] and users[1].startswith(folder.problem().rstrip()) and "This is the step PLAN" in users[2]  # PLAN still has what was read
     write = saved(folder, 1)  # after the plan: the system prompt, then the step, with the plan as text
     assert [m["role"] for m in write][:2] == ["system", "user"]
-    assert not any(m["content"].startswith("Result of cat:\n") for m in write)  # not the analysis
+    assert not results(write, "cat")  # not the analysis
     assert not any("This is the step PLAN" in m["content"] or m["content"].startswith('{"tool": "answer", "plan"') for m in write)
     step = write[1]["content"]
     assert "This step writes the encoding" in step and "Your plan (saved in" in step and ANALYSIS in step and "Write the code now" in step
@@ -181,7 +194,7 @@ def test_after_the_plan_there_is_no_way_back_to_analyze(folder):
     llm = ReplanningLLM()
     assert Agent(folder, llm).solve() == 1
     write = saved(folder, 1)
-    assert any("Result of grep" in m["content"] for m in write)
+    assert results(write, "grep")
     assert not any("This is the step ANALYZE" in m["content"] for m in write)  # it stayed in WRITE
     steps = [s["anyOf"][0]["properties"]["next_step"]["enum"] for s in llm.schemas]
     assert steps[:2] == [["ANALYZE", "PLAN"], ["PLAN"]]
@@ -226,7 +239,7 @@ def test_after_wrong_results_debug_and_after_a_clingo_error_fix_with_their_proce
     answered = json.loads(answered)
     assert "Your plan (saved in" in written and ANALYSIS in written and "The files of the problem folder" not in written
     assert "This is the step" not in written and answered["tool"] == "answer" and answered["code"] == WRONG  # WRITE: its task and its code
-    assert "Result of" not in written + task  # not the tool calls of WRITE
+    assert not results(debug[:4]) and "status: SAT" not in written  # not the tool calls of WRITE
     assert "The files of the problem folder" in task and "Finding why an encoding is wrong, step by step" in task
     assert "Your plan (saved in" not in task and "runs but gives wrong results" in task
     fix = saved(folder, 3)  # the same history: WRITE and DEBUG, then FIX
@@ -252,8 +265,8 @@ class MovingLLM(FakeLLM):
     """After the first clingo result of a conversation, a clingo call with next_step GROUND."""
 
     def agent(self, messages, fields):
-        results = [m for m in messages if m["role"] == "user" and m["content"].startswith("Result of clingo")]
-        if len(results) == 1 and messages[-1] is results[0]:
+        clingo = results(messages, "clingo")
+        if len(clingo) == 1 and messages[-1]["content"] == clingo[0]:
             return call("clingo", "GROUND", code=RIGHT, instance="")
         return super().agent(messages, fields)
 
@@ -351,7 +364,7 @@ class SilentOnceLLM(FakeLLM):
 
     def agent(self, messages, fields):
         self.seeds = getattr(self, "seeds", []) + [self.seed]
-        if messages[-1]["content"].startswith("Result of clingo") and not getattr(self, "silent", False):
+        if messages[-1]["content"] in results(messages, "clingo") and not getattr(self, "silent", False):
             self.silent = True
             return answer(strategy="ready", code="")
         return super().agent(messages, fields)
@@ -423,7 +436,7 @@ class RepeatingLLM(FakeLLM):
     """A clingo call made twice, then the right encoding."""
 
     def agent(self, messages, fields):
-        done = sum(1 for m in messages if m["content"].startswith("Result of"))  # the echo of ANALYZE is the first
+        done = len(results(messages))  # the echo of ANALYZE is the first
         script = [("clingo", {"code": RIGHT, "instance": "i1"}), ("clingo", {"code": RIGHT, "instance": "i1"})]
         if done == 0:
             return super().agent(messages, fields)
@@ -435,8 +448,7 @@ class RepeatingLLM(FakeLLM):
 
 def test_a_repeated_call_runs_again(folder):
     assert Agent(folder, RepeatingLLM()).solve() == 1
-    results = [m["content"].removeprefix("Result of ").split(":\n", 1) for m in saved(folder, 1) if m["content"].startswith("Result of ")]
-    clingo = [c for n, c in results if n == "clingo"]
+    clingo = [re.sub(r"seconds: \{.*?\}", "", c) for c in results(saved(folder, 1), "clingo")]  # the times change
     assert "status: SAT" in clingo[0] and clingo[1] == clingo[0]  # the same call, run again
 
 
@@ -694,7 +706,7 @@ class AnalyzingLLM(FakeLLM):
 
     def agent(self, messages, fields):
         if current(messages) == "ANALYZE":
-            reads = sum(m["content"].startswith("Result of") for m in messages if m["role"] == "user")
+            reads = len(results(messages))
             return call("cat", "ANALYZE" if self.stay or reads < 3 else "PLAN", path="problem.md")
         return super().agent(messages, fields)
 
@@ -702,7 +714,7 @@ class AnalyzingLLM(FakeLLM):
 def test_analyze_stays_until_the_model_moves_to_plan(folder):
     assert Agent(folder, AnalyzingLLM()).solve() == 1
     plan = folder.read(str(next((folder.path / "conversations").glob("*_direct_plan_1.json")).relative_to(folder.path)))
-    assert sum(m["content"].startswith("Result of cat") for m in plan if m["role"] == "user") == 4
+    assert len(results(plan, "cat")) == 4
     assert [e["text"] for e in events(folder, "state")][:2] == ["direct: ANALYZE", "direct: PLAN (the model moved)"]
 
 

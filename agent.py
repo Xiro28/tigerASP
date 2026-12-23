@@ -859,7 +859,7 @@ class Agent:
                 continue
             with llm.tagged(where=where, state=state):
                 result = self.execute(call, llm, reads)
-            messages.append({"role": "user", "content": f"Result of {call.tool}:\n{result}"})
+            messages.append({"role": "user", "content": result})
             moved = self.moved(where, state, call.next_step)
             if moved != state:  # PLAN counts its calls again; the other moves go on counting
                 state, calls = moved, 0 if moved == "PLAN" else calls
