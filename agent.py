@@ -93,7 +93,6 @@ LAST_CODE = ('You reached the limit of tool calls: answer now, with "tool": "ans
 TIME_UP = 'The time for this problem is up: answer now, with "tool": "answer", with what you have.'
 TIME_UP_CODE = ('The time for this problem is up: answer now, with "tool": "answer". Its "code" is {whole}: your best '
                 'one so far, not a program that tests a part of it. It is your last answer.')  # the last turn of all
-PLAN_GIVEN = re.compile(r"^Your plan \(saved in (notes/\w+\.md)\)", re.MULTILINE)  # the start of the plan (your_plan.md)
 PROBLEM = "The problem (problem.md):\n"  # the start of the problem's text in the history of the code steps
 UNREAD = "Your message could not be read as one JSON object (it was cut): nothing ran. Write it again, shorter."
 NO_CODE = "your answer has no code"
@@ -115,7 +114,6 @@ FILES = {  # what each kind of file of the folder holds, said in the list of the
     "failures.json": "the failed attempts (wrong results, or errors not fixed), and what they tried",
     "portions": "the portions of the encodings taken out because their grounding took too long (P1.json: its lines, "
                 "its code, what it reads and defines, the rules that ground most)",
-    "notes": "your plan (direct.md), in sections: what the later steps on the code start from",
 }
 PLAIN_FILES = {  # the same for ANALYZE and PLAN, in plain words
     "problem.md": "the problem",
@@ -192,8 +190,9 @@ class Code(Answer):
 
 
 class Note(Echo):
-    """Write your notes in notes.md (created or replaced). They cannot be read again: their text stays above."""
-    path: Literal["notes.md"] = Field(description="notes.md")
+    """Write a file of notes in notes/ (created or replaced), whatever you want. The files of notes/ cannot be read
+    again: their text stays above."""
+    path: str = Field(description="its path, in notes/")
 
 
 class SearchParts(Call):
@@ -246,8 +245,8 @@ def restricted(schema: dict, paths: dict[str, list[str]]) -> dict:
 
 
 def read_in(messages: list[dict]) -> Counter:
-    """The files whose text is in a conversation: those it read with cat (its assistant messages), and the problem and
-    the plan, given in the first message of the code steps."""
+    """The files whose text is in a conversation: those it read with cat (its assistant messages), and the problem,
+    given in the first message of the code steps."""
     reads = Counter()
     for m in messages:
         if m.get("role") == "assistant":
@@ -259,7 +258,7 @@ def read_in(messages: list[dict]) -> Counter:
                 reads[call["path"].strip().removeprefix("./")] += 1
         elif m.get("role") == "user":
             text = m.get("content") or ""
-            reads.update((["problem.md"] if PROBLEM in text else []) + PLAN_GIVEN.findall(text)[:1])
+            reads.update(["problem.md"] if PROBLEM in text else [])
     return reads
 
 
@@ -974,7 +973,7 @@ class Agent:
         args = call.model_dump(exclude={"tool", "next_step"})
         progress.step("tool", f"{call.tool}: {args.get('code') or args.get('keywords') or json.dumps(args)}", tool=call.tool)
         with llm.timed("tool", tool=call.tool):
-            result = self.tool(call.tool, args | ({"above": self.plan_above(reads)} if isinstance(call, Grep) else {}))
+            result = self.tool(call.tool, args)
         if isinstance(call, Cat) and reads is not None:
             path = call.path.strip().removeprefix("./")
             reads[path] += 1
@@ -989,17 +988,12 @@ class Agent:
         """The files of the folder the agent sees, now."""
         return [str(f.relative_to(self.folder.path)) for f in sorted(self.folder.path.rglob("*")) if f.is_file() and self.folder.visible(f)]
 
-    def plan_above(self, reads: Counter | None) -> tuple[str, ...]:
-        """The plan, when its text is in the conversation: out of reach of grep too, also in a search of all the files."""
-        return tuple(f for f in (notes_of("direct"),) if reads and reads[f])
-
     def unread(self, reads: Counter) -> dict[str, list[str]]:
-        """The paths a step may still give, by tool: cat the files it has not read; grep all of them but a plan already
-        above, their folders, or "" (all)."""
+        """The paths a step may still give, by tool: cat the files it has not read; grep all of them, their
+        folders, or "" (all)."""
         files = self.files()
-        searched = [f for f in files if f not in self.plan_above(reads)]
-        folders = sorted({str(Path(f).parent) for f in searched if Path(f).parent != Path(".")})
-        return {"cat": [f for f in files if not reads[f]], "grep": [""] + folders + searched}
+        folders = sorted({str(Path(f).parent) for f in files if Path(f).parent != Path(".")})
+        return {"cat": [f for f in files if not reads[f]], "grep": [""] + folders + files}
 
     def checklist(self, reads: Counter) -> str:
         """The files of the folder now, each [x] when the step has read it with cat (its text is above), else [ ]."""
@@ -1031,17 +1025,14 @@ class Agent:
         return (f"{shown}\n... (cut: the file has {len(text.splitlines())} lines and {len(text)} characters, these are the "
                 f"first {len(shown.splitlines())}; read the rest with grep)")
 
-    def tool_grep(self, pattern: str, path: str = "", above: tuple[str, ...] = ()) -> str:
-        """The matching lines, each after the name of its file unless the path names one file; above: the files left out,
-        whose text is in the conversation."""
+    def tool_grep(self, pattern: str, path: str = "") -> str:
+        """The matching lines, each after the name of its file unless the path names one file."""
         found, regex = [], re.compile(pattern)
         root = self.folder.inside(path or ".")
         if root != self.folder.path and not self.folder.visible(root):  # a hidden file named, as .checker
             return f"there is no file {path} (see the files of the folder)"
         files = [root] if root.is_file() else sorted(f for f in root.rglob("*") if f.is_file() and self.folder.visible(f))
         for f in files:
-            if str(f.relative_to(self.folder.path)) in above:
-                continue
             name = "" if f == root else f"{f.relative_to(self.folder.path)}: "
             found += [name + line for line in self.shown(f).splitlines() if regex.search(line)]
         return "\n".join(found) or "no match"
@@ -1050,12 +1041,12 @@ class Agent:
         relative = self.folder.inside(path).relative_to(self.folder.path)
         if relative.parts[0] in INPUTS:
             return f"{path} is an input of the problem: it cannot be written"
-        if str(relative) == NOTES:
-            self.folder.write(NOTES, text)
-            return f"written {NOTES} ({len(text)} characters); it cannot be read again"
+        if relative.parts[0] in NOTES:
+            self.folder.write(str(relative), text)
+            return f"written {relative} ({len(text)} characters); it cannot be read again"
         if not self.folder.visible(self.folder.inside(path)) or relative.parts[0] in FRAMEWORK:
             return (f"{path} is written by the framework, it cannot be written: your answer gives the code, and the framework "
-                    "saves it; write your own files elsewhere (e.g. notes/)")
+                    "saves it; write your own files elsewhere (e.g. facts/)")
         self.folder.write(str(relative), text)
         return f"written {relative} ({len(text)} characters)"
 
@@ -1066,6 +1057,8 @@ class Agent:
     def tool_clingo(self, code: str = "", path: str = "", instance: str = "") -> str:
         if self.is_file(code):  # the name of a file written as the code (the schema asks for both fields)
             code, path = "", code.strip()
+        if not code and path and not self.folder.visible(self.folder.inside(path)):  # as a file of notes/
+            return self.tool_cat(path)  # there is no file
         code = without_prolog(code or (self.tool_cat(path) if path else ""))
         if not code.strip():
             return "give the code, or the path of a file with it"

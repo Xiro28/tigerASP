@@ -8,7 +8,7 @@
     kept.json                   the best encoding so far: the one the round ends with
     failures.json               the failed attempts: [{"id": "F1", "encoding", "phase", "text"}]
     portions/P<n>.json          a portion of an encoding whose grounding took too long (core/decomposition.py)
-    notes.md                    the notes of the analysis: the agent writes them and never reads them again
+    notes/                      the notes of the agent, which it writes and never reads again
     notes/direct.md             the plan of the encoding
     conversations/NNN_step.json every conversation with the LLM
     history.jsonl               the commands and actions (the page and the console show them)
@@ -25,7 +25,7 @@ from pathlib import Path
 from support import progress
 
 INTERNAL = {"history.jsonl", "live.jsonl", "running.json", "terminal.log", "conversations"}  # not shown to the agent
-NOTES = "notes.md"  # what the agent writes for itself in ANALYZE
+NOTES = {"notes", "notes.md"}  # the notes and the plan: the agent writes there and never reads them again
 INPUTS = {"problem.md", "instances"}  # the inputs: the agent never writes them
 FRAMEWORK = {"encodings", "runs", "portions", "failures.json", "subtasks", "templates", "votes", "analysis.json"}  # written only
 # by the framework (the last four: of older versions)
@@ -173,10 +173,10 @@ class Folder:
         return "\n".join(lines) or "(empty)"
 
     def visible(self, file: Path) -> bool:
-        """Whether the agent sees a file: not hidden (.name), not internal, nor its notes of the analysis (their text is
-        in the conversation up to the plan, and what counts of them is in the plan)."""
+        """Whether the agent sees a file: not hidden (.name), not internal, nor its notes (their text is in the
+        conversation up to the plan, and the code steps have the plan in their first message)."""
         parts = file.relative_to(self.path).parts
-        return not any(p.startswith(".") for p in parts) and parts[0] not in INTERNAL and parts != (NOTES,)
+        return not any(p.startswith(".") for p in parts) and parts[0] not in INTERNAL | NOTES
 
     # ------------------------------------------------------------ files
 

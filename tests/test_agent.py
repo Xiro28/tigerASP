@@ -526,7 +526,7 @@ def test_the_tools_read_and_write_only_the_folder_and_run_the_templates(folder):
     assert tool("echo", {"path": "problem.md", "text": "x"}).endswith("cannot be written")
     assert tool("echo", {"path": "instances/i2.lp", "text": "x"}).endswith("cannot be written")
     assert "written by the framework" in tool("echo", {"path": "encodings/encoding_1.lp", "text": "x"})
-    assert tool("echo", {"path": "notes/plan.md", "text": "plan"}).startswith("written") and tool("cat", {"path": "notes/plan.md"}) == "plan"
+    assert tool("echo", {"path": "facts/plan.md", "text": "plan"}).startswith("written") and tool("cat", {"path": "facts/plan.md"}) == "plan"
     assert "outside the folder" in tool("cat", {"path": "../x"}) and "instances/i1.lp: start(a)" in tool("grep", {"pattern": "edge\\(d"})
     assert tool("grep", {"pattern": "edge\\(d", "path": "instances/i1.lp"}).startswith("start(a)")  # one file: its lines alone
     assert "written by the framework" in tool("echo", {"path": "portions/P1.json", "text": "x"})
@@ -556,10 +556,10 @@ def test_a_program_in_parts_does_not_run(folder):
 
 def test_cat_gives_a_file_whole_and_cuts_only_a_very_long_one(folder):
     tool = Agent(folder, FakeLLM()).tool
-    tool("echo", {"path": "notes/long.lp", "text": "\n".join(f"p({i})." for i in range(1, 1001))})
-    assert tool("cat", {"path": "notes/long.lp"}).endswith("p(1000).")  # 1000 lines, about 9,000 characters: whole
-    tool("echo", {"path": "notes/huge.lp", "text": "\n".join(f"p({i})." for i in range(1, 5001))})
-    huge = tool("cat", {"path": "notes/huge.lp"})
+    tool("echo", {"path": "facts/long.lp", "text": "\n".join(f"p({i})." for i in range(1, 1001))})
+    assert tool("cat", {"path": "facts/long.lp"}).endswith("p(1000).")  # 1000 lines, about 9,000 characters: whole
+    tool("echo", {"path": "facts/huge.lp", "text": "\n".join(f"p({i})." for i in range(1, 5001))})
+    huge = tool("cat", {"path": "facts/huge.lp"})
     assert huge.startswith("p(1).") and "p(5000)." not in huge and huge.endswith("read the rest with grep)")
     assert "the file has 5000 lines" in huge
 
@@ -903,18 +903,19 @@ def test_an_empty_answer_is_asked_again_at_once_without_reasoning(folder):
     assert len(folder.encodings()) == 1 and not folder.failures()  # neither an encoding nor an attempt
 
 
-def test_the_notes_of_the_analysis_are_never_read_again(folder):
+def test_the_notes_are_written_and_never_read_again(folder):
     agent = Agent(folder, FakeLLM())
-    assert agent.tool("echo", {"path": "notes.md", "text": "a zebra"}).startswith("written notes.md")
-    for _ in ("before the plan", "after it"):
-        assert "notes.md" not in agent.files() and "notes.md (" not in folder.listing()
-        assert agent.tool("cat", {"path": "notes.md"}).startswith("there is no file")
-        assert agent.tool("grep", {"pattern": "zebra"}) == "no match"
-        assert agent.tool("grep", {"pattern": "zebra", "path": "notes.md"}).startswith("there is no file")
-        folder.write("notes/direct.md", ANALYSIS)
-    assert (folder.path / "notes.md").read_text() == "a zebra"  # it stays in the folder, for who reads the run
-    written = [loop.read(call("echo", "ANALYZE", path=p, text="x")["content"], loop.PLAIN_TOOLS) for p in ("notes.md", "notes/a.md")]
-    assert written[0] is not None and written[1] is None  # before the plan, no other file to write and read
+    for path in ("notes/input.md", "notes/deep/a.md", "notes.md"):  # any name in notes/
+        assert loop.read(call("echo", "ANALYZE", path=path, text="a zebra")["content"], loop.PLAIN_TOOLS) is not None
+        assert agent.tool("echo", {"path": path, "text": "a zebra"}) == f"written {path} (7 characters); it cannot be read again"
+        assert agent.tool("cat", {"path": path}).startswith("there is no file")
+        assert agent.tool("grep", {"pattern": "zebra", "path": path}).startswith("there is no file")
+        assert agent.tool("clingo", {"code": "", "path": path, "instance": ""}).startswith("there is no file")
+        assert (folder.path / path).read_text() == "a zebra"  # it stays in the folder, for who reads the run
+    folder.write("notes/direct.md", "the zebra plan")
+    assert agent.tool("grep", {"pattern": "zebra"}) == "no match"
+    assert agent.tool("grep", {"pattern": "zebra", "path": "notes"}).startswith("there is no file")
+    assert not [f for f in agent.files() if f.startswith("notes")] and "notes" not in folder.listing()
 
 
 def test_a_file_read_in_the_conversation_is_out_of_reach(folder):
@@ -926,14 +927,8 @@ def test_a_file_read_in_the_conversation_is_out_of_reach(folder):
     assert "problem.md" not in paths[1]["cat"] and "instances/i1.lp" in paths[1]["cat"]  # PLAN: problem.md is above
     assert "problem.md" not in paths[2]["cat"] and "notes/direct.md" not in paths[2]["cat"]  # WRITE: both are above
     assert "notes/direct.md" not in paths[2]["grep"] and "problem.md" in paths[2]["grep"]  # grep: all but the plan
-    folder.write("notes/direct.md", "the zebra plan")
-    folder.write("notes/mine.md", "a zebra note")
-    seen = [agent.execute(loop.Grep(tool="grep", next_step="WRITE", pattern="zebra", path=p), agent.llm, loop.Counter({"notes/direct.md": 1}))
-            for p in ("", "notes")]
-    assert seen == ["notes/mine.md: a zebra note"] * 2  # nor in a search of all the files
-    assert "notes/direct.md: " in agent.tool("grep", {"pattern": "zebra"})
     given = [{"role": "user", "content": Agent(folder, FakeLLM()).told("direct", "WRITE", "S")}]
-    assert loop.read_in(given) == {"problem.md": 1, "notes/direct.md": 1}
+    assert loop.read_in(given) == {"problem.md": 1}
     assert {"", "instances", "problem.md", "instances/i1.lp"} <= set(paths[2]["grep"])  # grep reaches every other file
     assert loop.read_in([call("cat", "PLAN", path="./problem.md"), {"role": "user", "content": "x"}]) == {"problem.md": 1}
     opening = saved(folder, 1)[1]["content"]
