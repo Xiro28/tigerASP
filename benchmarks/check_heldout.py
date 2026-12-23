@@ -1,6 +1,6 @@
-"""Check a problem of the held-out set (benchmarks/heldout/NAME) as tiger bench will score it: its tree is made
+"""Check a problem of the held-out set (HELDOUT/problems/NAME) as tiger bench will score it: its tree is made
 (make_tree: the example, the smallest and the largest instance seen, the others hidden), the reference encoding
-(benchmarks/heldout_references/NAME.lp) is its solution, and every example and hidden instance must pass, each
+(HELDOUT/references/NAME.lp) is its solution, and every example and hidden instance must pass, each
 judged by the problem's checker through convert.py; each wrong answer of WRONG (a file of answer sets, one per
 line, each an instance name then its atoms) must be rejected by the checker.
 
@@ -9,6 +9,7 @@ line, each an instance name then its atoms) must be rejected by the checker.
 It prints, for each problem, the instances seen and hidden with their outcome and seconds, and exits 1 when one
 fails."""
 
+import os
 import sys
 import tempfile
 import time
@@ -18,8 +19,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from tiger import bench, checks  # noqa: E402
 
-HELDOUT = Path(__file__).resolve().parent / "heldout"
-REFERENCES = Path(__file__).resolve().parent / "heldout_references"
+ROOT = Path(os.environ.get("TIGER_HELDOUT") or Path.home() / "tiger-heldout")
+HELDOUT, REFERENCES = ROOT / "problems", ROOT / "references"
 
 
 def check(name: str, folder: Path | None = None, reference: Path | None = None) -> bool:
