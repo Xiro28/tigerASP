@@ -4,6 +4,8 @@
 
 tigerASP prende il testo di un problema e produce un encoding ASP per clingo. Lo fa **un solo agente** (un LLM con dei tool) che lavora nella **cartella del problema**. Lo stato sta solo nei file: ogni passo parte con la lista dei file della cartella e il compito del passo, e tutto quello che l'agente produce viene salvato lì.
 
+**Dal 23 dicembre: gli stessi limiti di clingo ovunque.** 30 secondi di grounding e 60 di solving su ogni istanza, per il tool `clingo`, per le prove degli encoding e per il punteggio del bench. Prima erano 30 e 30, 30 e 120, 60 e 180: un encoding poteva essere giusto per il bench e troppo lento per l'agente. I punteggi dei bench di prima non sono del tutto confrontabili. Restano a 10 secondi le prove che cercano la causa di un UNSAT, perché sono molte (una per vincolo, o per coppia di vincoli).
+
 **Dal 23 dicembre: tutti i template di dumbo-asp, e una soglia nella ricerca.** I template `@dumbo/` vengono dal catalogo di dumbo-asp 0.26.1 e non più da una copia: da 30 a 161. Fuori restano quelli che non fanno una parte di un problema (utilità, debug), quelli che le run non sanno eseguire (teorie esterne, `incremental`, `subset-minimal`) e 6 scritti dai run sui problemi del benchmark. Se un template c'è sia in `@dumbo/` sia in `@lib/`, si propone quello di dumbo-asp (11 casi): in tutto sono 197. La ricerca confronta nome, argomento, descrizione e significato di ogni predicato; le frasi "Typical uses" sono tolte, perché nominano puzzle, alcuni del benchmark. Per ogni frase del problema o del piano si propongono al massimo 2 template, solo con coseno almeno 0,6 (`TEMPLATE_SIMILAR`), e al massimo 6 in tutto: prima il più vicino di ogni frase, poi i secondi. Se nessuno è abbastanza vicino, non se ne propone nessuno. `search_templates` e `search_parts` danno i 6 più vicini per significato e fino a 2 per parole in comune; senza embedder si cerca solo per parole. Nei passi del codice ogni predicato di un template `@dumbo/` ha accanto il suo significato; PLAN continua a leggere solo una frase a parole. Motivo: con la ricerca di prima c'erano sempre 6 proposte, anche quando nessuna era adatta.
 
 **Dal 23 dicembre: l'output ha il formato del problema.** La procedura dei template dice anche che ciò che si mostra con `#show` ha gli argomenti del formato di output del problema, mai le coppie di un template. Motivo: su latin_diagonal (5292484) l'encoding mostrava `assign((R,C),V)` invece di `assign(R,C,V)`: 2 istanze su 5, mentre l'agente si dava 3 su 3, perché sulle istanze senza risposta attesa basta che ci sia un answer set.
@@ -254,7 +256,7 @@ Files read in this step ([x]: its text is above, do not read it again):
 - altrimenti il passo continua dicendo al modello che la sua chiamata non si leggeva e di rifarla con argomenti validi, come fa OpenClaw.
 - qwen3.8 scrive le chiamate in XML: una chiamata che non si chiude torna come errore 500 con `{"error":"XML syntax error on line 331: unexpected EOF"}`. Su ball_sort (9 dicembre) la stessa richiesta ha dato lo stesso errore a ogni invio, fino al crash. Adesso anche questo errore vale come chiamata illeggibile: il modello viene avvisato e rifà la chiamata.
 
-Il risultato di un tool è tagliato a 6.000 caratteri; il `clingo` dei tool si ferma dopo 30 s di grounding e 30 s di solving. Dopo 12 chiamate in un passo l'agente deve rispondere.
+Il risultato di un tool è tagliato a 6.000 caratteri; il `clingo` dei tool si ferma dopo 30 s di grounding e 60 s di solving. Dopo 12 chiamate in un passo l'agente deve rispondere.
 
 ## Un esempio reale
 

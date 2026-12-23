@@ -33,7 +33,7 @@ from pathlib import Path
 import yaml
 
 from support import progress, stats
-from core.asp import names, run_limited
+from core.asp import EXAMPLE_GROUND, SOLVE_EXAMPLE, names, run_limited
 from core.folder import Folder
 from core.library import HIDE_FILE
 from core.llm import LLM, ROOT
@@ -44,8 +44,8 @@ from run import Options, execute, setup, setup_logging
 BENCH = ROOT / "benchmarks"
 SETS = ["test", "validazione"]  # the folders of benchmarks/ with problems; with no --problems, only the test set runs
 VERSION = 400  # tigerASP v4 (v3: 300, v2: 100, v1: up to 53)
-GROUND_LIMIT = 60  # seconds of grounding of a program on an instance when scoring; beyond, the instance is UNKNOWN (not correct)
-SOLVE_LIMIT = 180  # seconds of solving when scoring (an optimum must be proven in it)
+GROUND_LIMIT = EXAMPLE_GROUND  # seconds of grounding of a program on an instance when scoring; beyond, the instance is UNKNOWN (not correct)
+SOLVE_LIMIT = SOLVE_EXAMPLE  # seconds of solving when scoring (an optimum must be proven in it)
 SCORE_MODELS = 1000  # answer sets enumerated (projected on the output) to compare a program with the reference encoding
 CRITERIA = {  # how the instances of a problem are scored: different properties, reported apart (criterion_of)
     "reference": "the same answer sets as the reference encoding, projected on the output, all of them (up to SCORE_MODELS: beyond, inconclusive and not correct)",
