@@ -36,6 +36,7 @@ import re
 import time
 import shlex
 import subprocess
+import tempfile
 import sys
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -1008,6 +1009,36 @@ MESSAGE = re.compile(r"^<(block|string)>:(\d+):(\d+)[\d:-]*: (error|info|warning
 BARE_VARIABLE = re.compile(r"(?:^|:-|,|;)\s*([A-Z]\w*)\s*$")  # a variable alone, as if it were a literal
 NOTE = re.compile(r"^<(?:block|string)>:\d+:[\d:-]+: note: '([^']+)' is unsafe")
 AGGREGATE_WITHOUT_HEAD = re.compile(r"^\s*([a-z]\w*)\s*\(([^()]*)\)\s*=\s*#(count|sum|min|max)\b")
+
+
+def judge_of_facts(node: Node, facts: str, atoms: list[str]) -> tuple[bool, str] | None:
+    """The verdict of the problem's judge (the one of node's judged examples) on an answer set of facts of the
+    agent's own: whether it accepts the answer set, and what it said; None when no example is judged, or the judge cannot judge facts (it
+    exits 2: it has no conversion of them, or they are no input of the problem)."""
+    command = None
+    for example in node.examples:
+        try:
+            command = spec_of(example).judge
+        except ValueError:
+            continue
+        if command:
+            break
+    if not command:
+        return None
+    root = Path(os.environ.get(JUDGE_ROOT_ENV) or node.root.path)
+    output = sorted(asp.project(atoms, node.outputs))
+    with tempfile.NamedTemporaryFile("w", suffix=".lp") as given:
+        given.write(facts)
+        given.flush()
+        try:
+            done = subprocess.run([sys.executable, "-W", "ignore", str((root / command[0]).resolve()), "--facts",
+                                   given.name], cwd=root, input="".join(f"{a}\n" for a in output),
+                                  capture_output=True, text=True, timeout=JUDGE_TIMEOUT)
+        except (subprocess.TimeoutExpired, OSError):
+            return None
+    if done.returncode == 2:
+        return None
+    return done.returncode == 0, judge_said(done.stdout + done.stderr) or f"exit code {done.returncode}"
 
 
 def judge_said(text: str, limit: int = 600) -> str:

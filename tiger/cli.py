@@ -1049,7 +1049,8 @@ def run(path: PathArg,
     node = node_at(path)
     facts = Path(given).read_text() if Path(given).is_file() else given
     shown = [s for s in re.split(r"[,\s]+", show) if s] or None
-    console.print(run_program(node, program.read_text(), facts, shown), markup=False, highlight=False, soft_wrap=True)
+    judged = program.resolve() == (node.path / "solution.lp").resolve()  # the solution itself, not a scratch encoding
+    console.print(run_program(node, program.read_text(), facts, shown, judge=judged), markup=False, highlight=False, soft_wrap=True)
 
 
 @app.command(rich_help_panel="Other")

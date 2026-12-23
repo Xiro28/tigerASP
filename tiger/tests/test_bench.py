@@ -305,3 +305,33 @@ def test_mcp_conversations_are_not_counted_again(tmp_path):
     shutil.copy(session, root.path / CONVERSATIONS / "mcp-20261222-220314-1.yaml")
     bench.measure(result, root)
     assert result.tools == {"write": 1, "done": 1} and result.steps == 2
+
+
+def test_every_converter_writes_the_contests_input_of_its_facts():
+    """input_text(facts(x)) is x, line by line (the checkers read lines): the judge reads the contest's input, and
+    an agent's own input comes as facts."""
+    import importlib.util
+    for convert in sorted(bench.PROBLEMS.glob("*/convert.py")):
+        spec = importlib.util.spec_from_file_location("convert", convert)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        for given in sorted((convert.parent / "instances").glob("*.in")):
+            text = given.read_text()
+            lines = lambda t: [line.split() for line in t.splitlines() if line.strip()]
+            assert lines(module.input_text(module.facts(text))) == lines(text), given
+
+
+def test_run_says_what_the_judge_thinks_of_an_input_of_the_agents_own(tmp_path):
+    """crazy_frog: an encoding that passed its examples had no answer set on a hidden instance; on an input of its
+    own, run says whether the judge accepts the solution's answer set."""
+    from tiger.tools import run_program
+    root = bench.make_tree(bench.PROBLEMS / "crazy_frog", tmp_path / "f")
+    mine = "size(2). start(1,1).\n"
+    right = "jump(1,1,2). jump(2,2,2). jump(3,2,1).\n"
+    said = run_program(root, right, mine, judge=True)
+    assert "the problem's judge accepts answer set 1" in said, said
+    said = run_program(root, "jump(1,1,2).\n", mine, judge=True)
+    assert "the problem's judge rejects answer set 1: Cell (2, 1) was not visited." in said, said
+    assert "judge" not in run_program(root, right, mine)  # rules other than the solution: no verdict
+    assert "judge" not in run_program(root, right, "example", judge=True)  # an example: check judges it
+    assert "judge" not in run_program(root, right, "size(2).\n", judge=True)  # no input of the problem

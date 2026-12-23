@@ -127,7 +127,8 @@ def server(path: Path) -> MCPServer:
     def run(input: str, ctx: Context, rules: str = "", show: str = "", solution_too: bool = True) -> str:
         """The first answer sets of some rules on one input: input is the name of an example (e.g. "c1") or facts.
         rules are added to solution.lp (solution_too: false runs them alone, e.g. a scratch encoding or one template
-        call). show: the predicates to show, comma-separated (default: all but __helpers)."""
+        call). show: the predicates to show, comma-separated (default: all but __helpers). On facts and no rules: also
+        whether the problem's judge, when its examples have one, accepts each answer set of solution.lp."""
         from tiger.tools import empty_template_inputs, endless, reminder, run_program
         arguments = {"input": input, "rules": rules, "show": show, "solution_too": solution_too}
         code = (solution.read_text() if solution.exists() else "") if solution_too else ""
@@ -135,7 +136,7 @@ def server(path: Path) -> MCPServer:
         if not program.strip():
             return log.add(ctx, "run", arguments, "Nothing to run: solution.lp is empty and no rules were given.")
         shown = [s for s in re.split(r"[,\s]+", show) if s] or None
-        said = run_program(node, program, input, shown)
+        said = run_program(node, program, input, shown, judge=solution_too and not rules.strip())
         if notes := empty_template_inputs(node, program) + endless(program):
             said += "\n" + reminder("\n".join(notes))
         return log.add(ctx, "run", arguments, said)

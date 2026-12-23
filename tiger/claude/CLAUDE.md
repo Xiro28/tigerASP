@@ -36,7 +36,11 @@ Commands (the shell runs these and commands that only read):
 - `tiger check .`: the examples on `solution.lp`, in a table.
 - `tiger run . FILE INPUT [--show p,q]`: the rules of FILE (they may apply templates) on INPUT, the name of an
   example (`example`, `c1`) or a file of facts; the first answer sets. Use it to try a part, a scratch encoding,
-  or a template call alone.
+  or a template call alone. `tiger run . solution.lp FILE` on facts of your own also says whether the problem's
+  judge (when its examples have one) accepts each answer set.
+- Once every example passes, run `solution.lp` on a few inputs of your own (files of facts in `scratch/`), of
+  other shapes and sizes than the examples: no answer set on an input that has a solution, or an answer set the
+  judge rejects, is a mistake the examples miss.
 - `tiger templates . --search WORDS`: the templates that do a step, found by meaning; `tiger templates . NAME`:
   one's documentation (what it reads, what it defines, an example call).
 - `clingo FILE ... 0`: plain clingo, for a program that applies no template.

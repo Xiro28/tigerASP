@@ -1339,7 +1339,7 @@ class Workbench:
             return "Nothing to run: the draft is empty and no rules were given."
         if isinstance(show, str):
             show = [s for s in re.split(r"[,\s]+", show) if s]
-        said = run_program(self.node, program, str(input), show or None)
+        said = run_program(self.node, program, str(input), show or None, judge=not alone and not str(rules or "").strip())
         if "(" in str(input) and str(input).strip() not in self.ran:
             self.ran = [*self.ran, str(input).strip()][-RAN_KEPT:]
         if empty := empty_template_inputs(self.node, program) + endless(program):
@@ -2519,9 +2519,10 @@ def _arity(atom: str) -> int:
     return count
 
 
-def run_program(node: Node, program: str, given: str, show: list[str] | None = None) -> str:
+def run_program(node: Node, program: str, given: str, show: list[str] | None = None, judge: bool = False) -> str:
     """The first answer sets of program on an example of node or on facts (the predicates asked for, or all but
-    those named __x), or the error, with the lines it points at."""
+    those named __x), or the error, with the lines it points at. judge: program is the solution (no rules added),
+    and on facts the problem's judge, when it has one, says whether its answer sets are right."""
     example = next((e for e in node.examples if e.name == given.strip()), None)
     if example is None and re.fullmatch(r"[A-Za-z_][\w-]*", given.strip()) and given.strip() not in node.inputs:
         return (f"There is no example {given.strip()!r}: the examples are "
@@ -2568,6 +2569,13 @@ def run_program(node: Node, program: str, given: str, show: list[str] | None = N
         shown.append(f"answer set {i}{cost}: " + (text if len(text) <= RUN_CHARS else text[:RUN_CHARS] + " ..."))
         if said := debugging.messages(m.atoms):  # shown whatever show says: an assertion of the program broke
             shown += [f"  debug: {d}" for d in said[:debugging.SHOWN]]
+    if judge and example is None:  # facts of the agent's own: is the solution right on them?
+        for i, m in enumerate(result.models[:checks.JUDGED], 1):
+            if (verdict := checks.judge_of_facts(node, facts, m.atoms)) is None:
+                break
+            accepted, said = verdict
+            shown.append(f"the problem's judge accepts answer set {i}" if accepted
+                         else f"the problem's judge rejects answer set {i}: {said}")
     count = len(result.models)
     head = (f"{RUN_MODELS + 1}+ answer sets (more than {RUN_MODELS}: the first {RUN_MODELS} shown; check counts "
             f"them on the output predicates)" if count > RUN_MODELS  # in graeco_latin, "3 (the first ones)" was

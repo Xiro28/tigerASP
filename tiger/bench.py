@@ -102,6 +102,9 @@ def order_of(atoms: list, instances: set):
 
 
 if __name__ == "__main__":
+    if sys.argv[1] == "--facts":
+        print("an input of your own cannot be judged: the optimum of its entertainment is not known")
+        sys.exit(2)
     instance = sys.argv[1]
     facts = (FOLDER / "instances" / f"{{instance}}.lp").read_text()
     instances = set(re.findall(r"score\\((\\w+),", facts))
@@ -122,12 +125,20 @@ import importlib.util, subprocess, sys, tempfile
 from pathlib import Path
 
 FOLDER = Path(__file__).resolve().parent / ".judge"  # the checker, convert.py and the contest's inputs
-instance = sys.argv[1]
 atoms = [line.strip() for line in sys.stdin if line.strip()]
 spec = importlib.util.spec_from_file_location("convert", FOLDER / "convert.py")
 convert = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(convert)
-given = (FOLDER / "instances" / f"{{instance}}.in").read_text()
+if sys.argv[1] == "--facts":  # an input of the agent's own, as facts: no best known; exit 2 when it cannot be judged
+    instance = None
+    try:
+        given = convert.input_text(Path(sys.argv[2]).read_text())
+    except Exception as e:
+        print(f"the facts are not an input of this problem: {{e}}")
+        sys.exit(2)
+else:
+    instance = sys.argv[1]
+    given = (FOLDER / "instances" / f"{{instance}}.in").read_text()
 try:
     answer = convert.answer(atoms, given)
 except Exception as e:
@@ -144,7 +155,7 @@ with tempfile.TemporaryDirectory() as work:
 printed = result.stdout.strip().splitlines()
 if result.returncode == 0 and printed and (printed[-1].strip().startswith("CORRECT") or printed[-1].strip() == "OK"):
     best = FOLDER / "instances" / f"{{instance}}.best"
-    if not best.exists():
+    if instance is None or not best.exists():
         sys.exit(0)
     # the best known: "label: number" lines, the first the most important, lower better; the checker prints the same.
     # "margin: 1%": each bound that much higher (the time and the load of a machine change what a search reaches)
@@ -668,7 +679,8 @@ KILO_ENV = "TIGER_KILO"  # the kilo command (default: kilo on the PATH, else ~/.
 KILO_PROMPT = """Write solution.lp, an answer set program for clingo 5.8 that solves the problem in problem.md and \
 passes the examples in examples/ (AGENTS.md says how to work). Write and change solution.lp only with tiger's tools \
 write_solution and edit_solution: each answers with the results on every example. The program is scored on other \
-instances too, which you do not see: it must be correct in general. Stop when every example passes."""
+instances too, which you do not see: it must be correct in general. Stop when every example passes and it is right \
+on inputs of your own too (AGENTS.md says how to try them)."""
 KILO_TOOLS_OFF = (  # Kilo's tools of no use here, left out of its prompt (question would wait for a human)
     "question", "task", "suggest", "goal_report", "goal", "board_read", "board_post", "kilo_local_recall",
     "background_process", "schedule_wakeup", "cancel_wakeup", "cron_create", "cron_list", "cron_delete",

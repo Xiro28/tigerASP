@@ -110,7 +110,11 @@ come from tiger: act on them. The work is done when every example passes.
 - `check`: the results of `solution.lp` again.
 - `run`: the first answer sets of some `rules` on one `input` (the name of an example, or facts), added to
   `solution.lp` or alone (`solution_too: false`); `show` the predicates in question. Use it to try a part, a
-  scratch encoding, or a template call alone.
+  scratch encoding, or a template call alone. On facts of your own and no `rules`, it also says whether the
+  problem's judge (when its examples have one) accepts each answer set of `solution.lp`.
+- Once every example passes, `run` `solution.lp` on a few inputs of your own (facts), of other shapes and sizes
+  than the examples: no answer set on an input that has a solution, or an answer set the judge rejects, is a
+  mistake the examples miss.
 - `find_templates`: the templates that do a step, found by meaning; `template`: one's documentation.
 - `skill`: a note on ASP for a kind of problem (choices, grids, reachability, planning, optimization, grounding,
   debugging, examples, templates, decomposition).
