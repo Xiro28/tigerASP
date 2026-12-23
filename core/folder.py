@@ -7,7 +7,7 @@
     runs/encoding_K.json        how encoding K ran (support/runner.py)
     kept.json                   the best encoding so far: the one the round ends with
     failures.json               the failed attempts: [{"id": "F1", "encoding", "phase", "text"}]
-    portions/P<n>.json          a portion of an encoding whose grounding took too long (core/decomposition.py)
+    portions/P<n>.json          the rules of an encoding that ground most, when its grounding took too long (core/portions.py)
     notes/                      the notes of the agent, which it writes and never reads again
     notes/direct.md             the plan of the encoding
     conversations/NNN_step.json every conversation with the LLM
@@ -131,7 +131,7 @@ class Folder:
         return f"Attempts done: {len(found)}. List of failures{' since your last plan' if since else ''}:\n" + "\n".join(lines)
 
     def portions(self) -> list[dict]:
-        """The portions taken out of the encodings, in order."""
+        """The rules that ground most of the encodings too slow to ground, in order."""
         files = sorted((self.path / "portions").glob("P*.json"), key=lambda f: int(f.stem[1:]))
         return [json.loads(f.read_text(encoding="utf-8")) for f in files]
 

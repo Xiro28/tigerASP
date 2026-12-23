@@ -12,9 +12,6 @@ ANALYZE ─► PLAN (the problem in plain words) ─► WRITE ─► run on the 
    clingo error: FIX at once (ERROR_FIXES=3 in a row), not an attempt
    wrong: attempt F<n> ─► DEBUG (wrong results on an instance that grounds in time: first)
                        ─► GROUND (grounding or solving too long; told the rules that ground most)
-                       ─► DECOMPOSE (UNSAT where an answer set must be, after 3 DEBUG in a row): only the
-                          constraints without which it has one, and the rules defining what they read, are
-                          rewritten, the rest stays as it is, and the whole encoding runs again
    after MAX_ATTEMPTS=10: STOP, with the best encoding (most seen instances right)
 ```
 
@@ -23,8 +20,8 @@ ANALYZE ─► PLAN (the problem in plain words) ─► WRITE ─► run on the 
   "strategy": ..., "code": ...}`). The schema of each turn has only the steps that can follow.
 - **Steps.** ANALYZE reads the folder; PLAN explains the problem in plain words in `notes/direct.md` (neither
   is told of ASP or code) and names the library's templates that solve its parts, shown to it as parts already solved, in
-  words; WRITE applies them and finds others with `search_templates`; WRITE, FIX, DEBUG and GROUND write code and share one compact history until a new plan;
-  DECOMPOSE has its own, on the portion alone. The task of a step holds its procedure.
+  words; WRITE applies them and finds others with `search_templates`; WRITE, FIX, DEBUG and GROUND write code and share one compact history until a new plan.
+  The task of a step holds its procedure.
 - **Runs.** The framework runs every encoding on the seen instances and checks the answers: the expected atoms must
   be the only answer set on the output (optimal, when the encoding optimizes), an expected UNSAT must be UNSAT, and an
   instance with many answers is judged by the problem's checker. The best encoding is kept.
@@ -54,7 +51,7 @@ without the loop), `v3` (one agent in one loop), `v4` (the first state machine),
 | `chat.py` | the console in the terminal (curses), in two panes: commands on the left (`cd`/`ls` through the folders, the agent's commands on the folder you are in, `cmd` for the shell, `set`/`load`/`env` for the environment variables), on the right what the agent does |
 | `debugger.py`, `debugger.html` | the web page (it only shows): run graph, history, live view, "Come funziona" |
 | `agent.py` | the loop: the classes of the tool calls (with `next_step`), decide (the task of a step), the execution of a call (`cat`, `grep`, `echo`, `search_parts`, `clingo`, `search_templates`), the loop of a step, the tables of the moves and the state machine of the code, the correction by the runs, the best encoding kept, the hidden templates left out |
-| `core/decomposition.py` | the portions of an encoding (its rules, what it reads, what the rest needs of it): the rules that ground most, told to GROUND; the constraints of an UNSAT, rewritten by DECOMPOSE, with the check of its new rules and their place in the encoding |
+| `core/portions.py` | the rules of an encoding that ground most, with what they read and what the rest needs of them: told to GROUND |
 | `core/folder.py` | the problem folder: its layout, encodings, runs, failures, portions, conversations, history |
 | `support/runner.py` | runs an encoding on the instances, checks the answers, counts the ground rules by origin and by rule of the encoding (AST, with lines); when it is UNSAT but must have answer sets, the constraints without which it has one, and what each lacks (the atoms it needs never derived, what their rules read) |
 | `support/progress.py` | the progress events of a run (the page) |
@@ -62,7 +59,7 @@ without the loop), `v3` (one agent in one loop), `v4` (the first state machine),
 | `core/cnl.py` | each rule of an encoding in words (controlled natural language), from the parsed code, without the LLM: DEBUG reads it, with the same sentences as `clingo.md` |
 | `core/fsm.py` | the state machine: states with an action and the states they may go to; a move elsewhere is an error |
 | `support/heat.py` | the heat of an encoding: how many times each part changed in the encodings of its phase before it (AST) |
-| `support/stats.py` | the statistics of a run of the benchmark: tokens read and generated, context pressure, seconds per step, the portions decomposed |
+| `support/stats.py` | the statistics of a run of the benchmark: tokens read and generated, context pressure, seconds per step, the portions told to GROUND |
 | `support/workers.py` | the LLM servers (one problem per worker at a time) from a JSON file |
 | `core/validate.py`, `core/asp.py` | clingo checks and runs with limits |
 | `core/llm.py` | LLM calls (Ollama or OpenAI-compatible, structured output) |
@@ -79,7 +76,7 @@ runs/encoding_K.json                        per instance: outcome, seconds, grou
 runs/encoding_K.lp                          the program that ran: the encoding with its templates expanded as they were then
 kept.json                                   {"encoding": K}: the encoding the round ends with (the best)
 failures.json                               [{"id": "F1", "phase", "encoding", "text"}]
-portions/P<n>.json                          a portion decomposed: encoding, instances, heaviest rules, lines, code, inputs, outputs
+portions/P<n>.json                          the rules that ground most: encoding, instances, heaviest rules, lines, code, inputs, outputs
 conversations/NNN_step.json                 every conversation (not shown to the agent)
 history.jsonl, live.jsonl, running.json     commands and actions, LLM progress, the running command (for the page)
 .hide_templates                             templates the agent neither sees nor applies, one per line (not shown to the agent)
@@ -102,7 +99,7 @@ cp .env.example .env      # or reuse agentic-asp-solver/.env (used when tigerASP
 tiger ping                                   # the LLM servers: model, context loaded, thinking, the embedder
 tiger solve results/agent/<folder>
 tiger run results/agent/<folder> --encoding-n 2
-tiger status results/agent/<folder>          # every encoding and how it ran, the portions decomposed
+tiger status results/agent/<folder>          # every encoding and how it ran, the rules that ground most
 ```
 
 The commands that look and check, without the agent:
@@ -113,7 +110,7 @@ The commands that look and check, without the agent:
 | `tiger templates [--search WORDS] [--folder F]` | the templates the agent may apply, or the closest to the keywords as `search_templates` gives them; the hidden ones named apart |
 | `tiger template NAME` | one template: description, predicates read and defined, source, tests, code |
 | `tiger expand FOLDER [-k K] [-o FILE]` | an encoding (default: the one kept) with its templates expanded: plain ASP for clingo |
-| `tiger status FOLDER` | the command running, every encoding (step, portion rewritten, outcome, instances right, templates, strategy), the portions decomposed |
+| `tiger status FOLDER` | the command running, every encoding (step, outcome, instances right, templates, strategy), the rules that ground most |
 | `tiger show FOLDER [-k K]` | problem.md, the instances with what they must give, an encoding and the report of its run |
 
 Hidden templates: `HIDE_TEMPLATES` (names or glob patterns, comma-separated: `@dumbo/*Latin*,@lib/reachability`) and
@@ -162,7 +159,7 @@ the end. `workers.example.json` shows the workers file (a token written `"$LAIA_
 environment). Results go to `results/bench/<time>-<label>/`: `summary.md`, `runs.jsonl`, and the folder of every run,
 which the page opens like any other. Each run folder has `usage.jsonl`: one record per LLM call, tool and run of code,
 tagged with its piece of code and step. `summary.md` ends with "Statistics": tokens read and generated, the largest
-prompt against the context window, the seconds of each step, and the portions decomposed. Never run two benchmarks on
+prompt against the context window, the seconds of each step, and the portions told to GROUND. Never run two benchmarks on
 the same server: they slow each other down and the times are no longer comparable.
 
 ## Web page
@@ -173,7 +170,7 @@ tiger debugger               # http://0.0.0.0:8502, token WEB_TOKEN
 
 - The page only shows: commands are given from the console (`tiger chat`).
 - The option bar chooses the collection (single runs or a benchmark) and the run, and shows the benchmark's summary.
-- The graph shows what the agent did in order: problem, encodings and the portions decomposed (folders of older versions also show their votes, decomposition and subtasks). A click opens a node: code, its heatmap (how many times each part changed in the encodings of its phase before it, through the AST), per-instance run with ground rules by origin, attempts, conversations.
+- The graph shows what the agent did in order: problem, encodings and the portions told to GROUND (folders of older versions also show their votes, decomposition and subtasks). A click opens a node: code, its heatmap (how many times each part changed in the encodings of its phase before it, through the AST), per-instance run with ground rules by origin, attempts, conversations.
 - The left column is the live history of commands and actions, with what the LLM is doing now.
 
 ## Settings (`.env`)
@@ -181,7 +178,7 @@ tiger debugger               # http://0.0.0.0:8502, token WEB_TOKEN
 | what | variables |
 |---|---|
 | LLM | `PROVIDER`, `MODEL_NAME`, `PROVIDER_BASE_URL` (not set: the local Ollama, when it answers), `PROVIDER_API_KEY`, `TEMPERATURE` (0.6), `TOP_P` (0.95), `TOP_K` (20), `SEED`, `THINK` (the reasoning of every turn of the agent; high), `NUM_CTX` (131072), `LLM_TIMEOUT`, `MAX_TOKENS` (tokens of an answer, reasoning included; 0, the default: no limit, only `LLM_TIMEOUT`) |
-| agent | `TOOL_CALLS` (tool turns per step, 12), `DECOMPOSE` (off: an UNSAT that 3 DEBUG attempts do not fix stays in DEBUG), `MAX_ATTEMPTS` (failed attempts, then STOP, 10), `TIME_LIMIT` (minutes on a problem: the step in progress answers at once, then STOP; 60, 0 none), `HIDE_TEMPLATES` (templates the agent neither sees nor applies; none) |
+| agent | `TOOL_CALLS` (tool turns per step, 12), `MAX_ATTEMPTS` (failed attempts, then STOP, 10), `TIME_LIMIT` (minutes on a problem: the step in progress answers at once, then STOP; 60, 0 none), `HIDE_TEMPLATES` (templates the agent neither sees nor applies; none) |
 | template search | `EMBED_MODEL` (default `qwen3-embedding:8b`), `EMBED_URL` (default: the LLM's server) |
 | more | `ERROR_FIXES`, `TOOL_GROUND`, `TOOL_SOLVE`, `RESULT_CHARS`, `CAT_CHARS`, `LLM_STREAM`: the console's `help` lists them all, with default and meaning |
 | page | `WEB_TOKEN` |

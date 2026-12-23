@@ -17,9 +17,7 @@ Steps: every message says in "next_step" the step that follows it: the step you 
   back to ANALYZE: you go on with the code.
 - WRITE: write the code. FIX: fix an error of the code. DEBUG: find why the results are wrong and fix it. GROUND:
   make the code faster on the largest instances.
-- DECOMPOSE: the framework moves there when the code has no answer on an instance that must have one, and DEBUG did
-  not fix it: it takes out the part that forbids it, and you rewrite that part alone; the rest of the code stays as it is.
 - DONE: with your answer, when you think its code is right.
 When you move to another step, its task, with the procedure to follow, comes in the next message. After your answer
 the framework runs your code, and the run decides the step that follows it: a code that does not run goes to FIX, a
-right one to DONE, a wrong one to DEBUG, GROUND (too slow) or DECOMPOSE (no answer, after DEBUG).
+right one to DONE, a wrong one to DEBUG or GROUND (too slow).

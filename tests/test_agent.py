@@ -9,7 +9,7 @@ import pytest
 
 import agent as loop
 from agent import ASP_TOOLS, READ_TOOLS, Agent, Code, schema_of
-from core import decomposition as decomposing
+from core import portions as portioning
 from core.folder import Folder
 from core.llm import LLM
 from support import runner, stats
@@ -53,10 +53,10 @@ def results(messages: list[dict], tool: str = "") -> list[str]:
 
 
 MARKS = {"This is the step ANALYZE": "ANALYZE", "This is the step PLAN": "PLAN", "Write the code now": "WRITE", "Fix the error": "FIX",
-         "Find the rule at fault": "DEBUG", "Make its grounding smaller": "GROUND", "Rewrite only the rules of the portion": "DECOMPOSE"}
+         "Find the rule at fault": "DEBUG", "Make its grounding smaller": "GROUND"}
 
 
-SUBJECTS = ("This step writes the encoding", "does not run", "Rewrite only the rules of the portion")  # the subjects of the steps
+SUBJECTS = ("This step writes the encoding", "does not run")  # the subjects of the steps
 
 
 def task_of(messages: list[dict]) -> str:
@@ -71,7 +71,7 @@ def current(messages: list[dict]) -> str:
 
 
 class FakeLLM:
-    """Answers each step as scripted: codes (the encodings, in order); DECOMPOSE answers portion (the new rules)."""
+    """Answers each step as scripted: codes (the encodings, in order)."""
 
     model, temperature, seed, tokens, calls, base_url = "fake", 0.0, 0, 0, 0, "http://fake"
 
@@ -80,8 +80,8 @@ class FakeLLM:
 
     tagged, timed, note = LLM.tagged, LLM.timed, LLM.note  # the usage, as the real one (support/stats.py)
 
-    def __init__(self, codes=(RIGHT,), portion=""):
-        self.codes, self.asked, self.schemas, self.portion, self.turn_thinks = list(codes), [], [], portion, []
+    def __init__(self, codes=(RIGHT,)):
+        self.codes, self.asked, self.schemas, self.turn_thinks = list(codes), [], [], []
         self.tag, self.usage = {}, []
 
     def chat(self, messages, think=None, schema=None):
@@ -96,10 +96,8 @@ class FakeLLM:
 
     def agent(self, messages, fields):
         """The agent's steps: ANALYZE reads problem.md and moves to PLAN, which answers the plan; the encoding runs clingo
-        once before answering; DECOMPOSE answers the new rules of the portion."""
+        once before answering."""
         task, last = task_of(messages), messages[-1]["content"]
-        if "Rewrite only the rules of the portion" in task:
-            return answer("DECOMPOSE", strategy="the portion again", code=self.portion)
         if "This is the step ANALYZE" in last:
             return call("cat", "PLAN", path="problem.md")
         if "This is the step PLAN" in last:
@@ -320,11 +318,11 @@ def test_the_usage_is_tagged_and_the_statistics_say_what_the_agent_did(folder, o
     assert {(u["where"], u["state"], u["tool"]) for u in llm.usage if u["kind"] == "tool"} >= {("direct", "ANALYZE", "cat")}
     found = stats.run_stats(folder, llm.usage + [{"kind": "llm", "where": "direct", "state": "PLAN", "seconds": 2.0, "read": 900,
                                                   "generated": 50, "cut": True, "empty": True}], 1000)
-    assert found["encodings"] == 1 and found["attempts"] == 1 and found["portions"] == found["decompose_encodings"] == 0
+    assert found["encodings"] == 1 and found["attempts"] == 1 and found["portions"] == 0
     assert found["read"] == 900 and found["max_window"] == 0.9 and found["over_half"] == 1 and found["cut"] == found["empty"] == 1
     assert found["steps"]["PLAN"]["llm_s"] == 2.0 and found["tools"]["cat"] >= 1 and "pieces" not in found
     table = "\n".join(stats.tables([{"config": "agent", "problem": "p", "run": 1, "llm_calls": 1, "stats": found}]))
-    assert "| p | 1 | 1 | 1 | 0 | 0 (0) | 1 |" in table and "| PLAN | 1 | 900 | 50 | 900 | 2 | 2 | 0 | 0 | 1 | 1 |" in table
+    assert "| p | 1 | 1 | 1 | 0 | 1 |" in table and "| PLAN | 1 | 900 | 50 | 900 | 2 | 2 | 0 | 0 | 1 | 1 |" in table
 
 
 def test_the_unsat_trace_says_which_atom_the_goal_needs_and_what_its_rules_read():
@@ -572,7 +570,6 @@ def test_the_procedure_of_a_step_is_in_its_message_and_there_are_no_skills(folde
     assert "Applying a template, step by step" in agent.decide("direct", "WRITE")
     assert "Finding why an encoding is wrong" in agent.decide("direct", "DEBUG")
     assert "Shrinking the grounding" in agent.decide("direct", "GROUND")
-    assert "Rewriting a portion, step by step" in agent.decide("direct", "DECOMPOSE")
     assert "Fixing a clingo error" in agent.decide("direct", "FIX")
 
 
@@ -818,7 +815,7 @@ def test_a_call_sent_as_a_native_tool_call_is_read_as_the_text():
     assert call.tool == "search_templates" and call.keywords == "stack, move" and call.next_step == "ANALYZE"
 
 
-# ---------------------------------------------------------------- portions: the rules that ground most (GROUND), the constraints of an UNSAT (DECOMPOSE)
+# ---------------------------------------------------------------- portions: the rules that ground most (GROUND)
 
 
 TIMED_OUT = {"encoding": 3, "instances": {"big": {"errors": ["the grounding takes more than 20 s: the program grounds too many atoms"],
@@ -828,21 +825,13 @@ HEAVY = "num(1..300).\n% pairs\npair(X,Y,Z) :- num(X), num(Y), num(Z), X < Y.\ns
 
 
 def test_a_portion_is_the_heaviest_rules_and_those_that_read_them_with_what_the_rest_needs():
-    portion = decomposing.portion_of(HEAVY, TIMED_OUT, ["out(1) out(2)", None], 1)
+    portion = portioning.portion_of(HEAVY, TIMED_OUT, ["out(1) out(2)", None], 1)
     assert portion.id == "P1" and portion.instances == ["big"] and portion.spans == [(3, 3), (4, 4)]  # pair makes 95%: alone
     assert portion.code == "pair(X,Y,Z) :- num(X), num(Y), num(Z), X < Y.\nsum(X,Y) :- pair(X,Y,_)."  # and the rule that reads it
     assert portion.inputs == ["num/1"] and portion.outputs == ["sum/2"]  # pair/3 is inside: it may change
-    assert decomposing.portion_of(HEAVY, {"encoding": 3, "instances": {"big": {"errors": ["wrong"]}}}, [], 1) is None
+    assert portioning.portion_of(HEAVY, {"encoding": 3, "instances": {"big": {"errors": ["wrong"]}}}, [], 1) is None
     few = {"encoding": 3, "instances": {"big": TIMED_OUT["instances"]["big"] | {"heaviest": [{"key": "pair", "ground": 10000, "lines": [3], "rules": ["..."]}]}}}
-    assert decomposing.portion_of(HEAVY, few, [], 1) is None  # 10,000 counted: the rules that explode were not reached
-    new = "pair2(X,Y) :- num(X), num(Y), X < Y.\nsum(X,Y) :- pair2(X,Y)."
-    assert decomposing.mismatch(new, portion, HEAVY) == ""
-    assert "do not define sum/2" in decomposing.mismatch("pair2(X,Y) :- num(X), num(Y).", portion, HEAVY)
-    assert "define out/1, which the rest of the encoding also has" in decomposing.mismatch(new + "\nout(1).", portion, HEAVY)
-    assert "do not parse" in decomposing.mismatch("sum(X,Y) :- ", portion, HEAVY)
-    whole = decomposing.assembled(HEAVY, portion, new)
-    assert whole.splitlines()[2:6] == ["% portion P1, rewritten: reads num/1; defines sum/2", *new.splitlines(), "% end of portion P1"]
-    assert "pair(X,Y,Z)" not in whole and whole.endswith(":- sum(X,Y), X+Y > 1000.\nout(X) :- sum(X,_).\n#show out/1.\n")
+    assert portioning.portion_of(HEAVY, few, [], 1) is None  # 10,000 counted: the rules that explode were not reached
 
 
 def test_a_grounding_too_long_goes_to_ground_told_the_rules_that_ground_most(folder, monkeypatch):
@@ -853,14 +842,14 @@ def test_a_grounding_too_long_goes_to_ground_told_the_rules_that_ground_most(fol
     assert Agent(folder, FakeLLM(codes=[heavy, RIGHT])).solve() == 2
     assert "the grounding takes more than 1 s" in folder.run(1)["instances"]["i1"]["errors"][0]
     portion = folder.read("portions/P1.json")
-    assert portion["kind"] == "grounding" and portion["code"] == "big(X,Y,Z) :- n(X), n(Y), n(Z).\nfar(X) :- big(X,_,_), reach(a)."
+    assert portion["code"] == "big(X,Y,Z) :- n(X), n(Y), n(Z).\nfar(X) :- big(X,_,_), reach(a)."
     assert folder.encoding_info(2)["state"] == "GROUND" and "portion" not in folder.encoding_info(2)  # the whole encoding
     told = next(m["content"] for m in saved(folder, 2) if m["role"] == "user" and "Make its grounding smaller" in m["content"])
     assert "The grounding of encodings/encoding_1.lp takes too long on i1" in told and "are lines 4, 5:" in told
     assert "define far/1" in told and "your answer is still the whole encoding" in told
 
 
-def test_a_grounding_too_long_never_decomposes_and_a_wrong_instance_goes_to_debug_first(folder):
+def test_a_grounding_too_long_goes_to_ground_and_a_wrong_instance_goes_to_debug_first(folder):
     agent = Agent(folder, FakeLLM())
     k = folder.add_encoding(RIGHT, {"phase": "direct"})
     heavy = {"encoding": k, "status": "wrong", "instances": {"i1": {"errors": ["the grounding takes more than 1 s: ..."],
@@ -877,25 +866,10 @@ def test_a_grounding_too_long_never_decomposes_and_a_wrong_instance_goes_to_debu
 UNSAT = RIGHT + "\n:- reach(c)."
 
 
-def test_an_unsat_that_debug_does_not_fix_in_three_attempts_decomposes_its_constraints(folder):
-    llm = FakeLLM(codes=[UNSAT] * 4, portion=RIGHT)
-    assert Agent(folder, llm).solve() == 5
-    assert [folder.encoding_info(k)["state"] for k in range(1, 6)] == ["WRITE", "DEBUG", "DEBUG", "DEBUG", "DECOMPOSE"]
-    portion = folder.read("portions/P1.json")
-    assert portion["kind"] == "unsat" and portion["encoding"] == 4 and portion["instances"] == ["i1"]
-    assert portion["code"] == UNSAT and portion["inputs"] == ["edge/2", "start/1"] and portion["outputs"] == ["reach/1"]
-    assert folder.encoding_info(5)["portion"] == "P1" and folder.run(5)["status"] == "correct"
-    asked = saved(folder, 5)
-    assert "has no answer set on i1, which must have one, after 3 attempts of DEBUG" in asked[1]["content"]
-    assert "Rewriting a portion, step by step" in asked[1]["content"]
-
-
-def test_an_unsat_portion_is_its_constraints_and_the_rules_defining_what_they_read():
-    code = "num(1..3).\nodd(X) :- num(X), X \\ 2 = 1.\npick(X) :- num(X).\n:- pick(X), odd(X).\n#show pick/1."
-    run = {"encoding": 2, "unsat": {"instance": "c1", "found": [{"rule": "#false :- pick(X); odd(X).", "line": 4}], "pairs": []}}
-    portion = decomposing.unsat_portion(code, run, [], 1)
-    assert portion.spans == [(2, 2), (3, 3), (4, 4)] and portion.inputs == ["num/1"] and portion.outputs == ["pick/1"]
-    assert decomposing.unsat_portion(code, run | {"unsat": {"instance": "c1", "found": [{"rule": "x", "template": "@lib/t"}]}}, [], 1) is None
+def test_an_unsat_stays_in_debug_however_many_attempts(folder):
+    assert Agent(folder, FakeLLM(codes=[UNSAT] * 5 + [RIGHT])).solve() == 6
+    assert [folder.encoding_info(k)["state"] for k in range(1, 7)] == ["WRITE"] + ["DEBUG"] * 5
+    assert not folder.portions() and "DECOMPOSE" not in json.dumps(saved(folder, 6))
 
 
 def test_when_no_constraint_alone_makes_it_unsat_two_are_removed_together():

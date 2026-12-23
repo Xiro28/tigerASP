@@ -18,6 +18,6 @@ Follow this procedure:
 
 {in_words}{reminder}Run your code with the tool clingo before you answer. Then answer, with "tool": "answer" ("next_step": "DONE" when
 you think it is right):
-- "strategy": what {it} does, in one line;
-- "code": {whole}, as clingo reads it (without ``` marks);
+- "strategy": what your encoding does, in one line;
+- "code": the whole encoding, as clingo reads it (without ``` marks);
 

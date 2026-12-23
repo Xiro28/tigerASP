@@ -177,7 +177,7 @@ def final_program(folder: Folder) -> str:
 
 def agent_fields(folder: Folder) -> dict:
     """What the agent did in a run: the outcome of the encoding it ends with (Folder.kept) on the instances it saw, the encodings, the
-    attempts, the portions decomposed and the library templates the encoding applies."""
+    attempts, the portions (rules that ground most) told to GROUND and the library templates the encoding applies."""
     found, k = folder.encodings(), folder.kept()
     run = folder.run(k) if k else None
     return {"outcome": (run or {}).get("status", "none"), "encodings": len(found), "attempts": len(folder.failures()),

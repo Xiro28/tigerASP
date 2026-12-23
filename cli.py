@@ -69,8 +69,7 @@ def command(name: str, path: Path, given, k: int | None = None) -> None:
 
 @app.command()
 def solve(path: FolderArg, model: ModelOpt = None, env: EnvOpt = None, no_stream: StreamOpt = False, workers: WorkersOpt = None):
-    """A whole round on the folder, up to an encoding (also wrong): the encoding is written directly, and a portion of
-    it whose grounding takes too long is decomposed."""
+    """A whole round on the folder, up to an encoding (also wrong): the encoding is written and corrected whole."""
     command("solve", path, options(model, env, no_stream, workers))
 
 
@@ -239,19 +238,19 @@ STYLE = {"correct": "green", "wrong": "red", "error": "yellow", "none": "dim"}
 
 @app.command()
 def status(path: FolderArg = Path(".")):
-    """A folder at a glance: the command running, every encoding and how it ran, the portions decomposed."""
+    """A folder at a glance: the command running, every encoding and how it ran, the rules that ground too much."""
     from core.templater import applied_templates
     folder = folder_at(path)
     running = folder.read("running.json")
     kept = folder.kept()
     console.print(f"[bold]{folder.path}[/bold]  {len(folder.instances())} instances"
                   + (f", [cyan]running: {running['command']}[/cyan]" if running else ""))
-    table = Table("k", "step", "portion", "outcome", "right", "templates", "strategy")
+    table = Table("k", "step", "outcome", "right", "templates", "strategy")
     for k in folder.encodings():
         info, ran = folder.encoding_info(k), folder.run(k) or {}
         outcome = ran.get("status", "none")
         right = sum(not i.get("errors") for i in ran.get("instances", {}).values())
-        table.add_row(f"{k}{' *' if k == kept else ''}", info.get("state", ""), info.get("portion", ""),
+        table.add_row(f"{k}{' *' if k == kept else ''}", info.get("state", ""),
                       f"[{STYLE.get(outcome, '')}]{outcome}[/]", f"{right}/{len(ran.get('instances', {}))}" if ran.get("instances") else "-",
                       ", ".join(applied_templates(folder.encoding(k))), " ".join((info.get("strategy") or "").split())[:80])
     console.print(table if folder.encodings() else "[dim]no encoding yet[/dim]")
@@ -260,7 +259,7 @@ def status(path: FolderArg = Path(".")):
         portions.add_row(found["id"], str(found["encoding"]), ", ".join(f"{a}-{b}" for a, b in found["spans"]),
                          ", ".join(found["inputs"]), ", ".join(found["outputs"]))
     if portions.rows:
-        console.print("[bold]portions decomposed[/bold]", portions)
+        console.print("[bold]rules that ground most[/bold]", portions)
     console.print(f"[dim]* the encoding kept; {len(folder.failures())} failed attempts[/dim]")
 
 
