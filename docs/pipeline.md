@@ -637,11 +637,12 @@ A composite is defined after its modules in the program that applies it, each on
 ```
 Templates of the library close to parts of your plan (each sentence of it was searched):
 - "@lib/reachability": Compute the nodes reached (`reach/1`) from the start nodes (`start/1`) along the links (`link/2`, from, to), the start nodes included. Reads link(X,Y), start(X); defines reach(X).
-Apply those that fit; several can work together, each on its part, and what one defines another can read. A part none
-fits, you write yourself.
+Apply those that fit; several can work together, each on its part, and what one defines another can read. They are only a
+start: before you write by hand a part they do not cover, search another template for it with search_templates (keywords
+of that part), as many times as there are parts.
 ```
 
-The plan is in the history WRITE, FIX, DEBUG and GROUND share, so they stay there; the search is made once for a plan, and an embedder that does not answer leaves the plan without them. The model can still search other parts with `search_templates`, and the procedure for applying a template is always in WRITE.
+The plan is in the history WRITE, FIX, DEBUG and GROUND share, so they stay there; the search is made once for a plan, and an embedder that does not answer leaves the plan without them. The message asks the model to search the parts they do not cover with `search_templates`, and the procedure for applying a template is always in WRITE.
 
 Why: ANALYZE and PLAN no longer see templates (their interfaces are predicates, §3), and with the search left to the model in the code steps it never searched: 0 searches and 0 templates applied in the first 14 problems of ce9e7e7, against 11 of 13 problems with a search and 4 with a template applied in 63ff822, when PLAN searched too. leaper_tours, right in 6 minutes with `@lib/hamiltonian cycle`, was without an encoding after 28. Why a query for each sentence: a solution often joins different templates, and the plan searched whole gives templates all alike (on a grid: Sudoku, Latin Square, generate grid). On the plans of ce9e7e7 the sentences also found `@dumbo/connected graph` for discrete_tomography, and the cycle, the adjacency and the count bounds together for campus_fence. From 2026-12-20 to 2026-12-22 the templates under the plan were those the plan named.
 

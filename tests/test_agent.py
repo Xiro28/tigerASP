@@ -537,7 +537,7 @@ def test_the_templates_close_to_the_sentences_of_the_plan_come_under_it(folder, 
     agent.library = [t for t in agent.library if t.call in ("@lib/reachability", "@lib/every node reached")]
     opening = agent.told("direct", "WRITE", "S")
     assert '- "@lib/reachability": ' in opening and '- "@lib/every node reached": ' in opening  # two parts, two templates
-    assert "several can work together" in opening and "close to parts of your plan" not in agent.told("direct", "WRITE", "S", plan=False)
+    assert "several can work together" in opening and "search another template for it with search_templates" in opening and "close to parts of your plan" not in agent.told("direct", "WRITE", "S", plan=False)
     searches = len(asked)
     agent.told("direct", "WRITE", "S")
     assert len(asked) == searches  # once for a plan
