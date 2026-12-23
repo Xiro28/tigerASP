@@ -447,15 +447,16 @@ def test_the_clingo_reminder_is_in_write_debug_and_ground_only(folder):
     assert all(reminder not in agent.decide("direct", s) for s in ("ANALYZE", "PLAN", "FIX"))
 
 
-def test_the_different_of_prolog_is_corrected(folder):
+def test_the_comparisons_of_prolog_are_corrected(folder):
     agent, code = Agent(folder, FakeLLM()), "far(X) :- edge(X,Y), X \\= Y.\n#show far/1."
     assert "status: SAT" in agent.tool_clingo(code=code, instance="i1") and "far(a)" in agent.tool_clingo(code=code, instance="i1")
     folder.write("solve.lp", code)
     assert "far(a)" in agent.tool_clingo(path="solve.lp", instance="i1")  # from a file too
+    assert "q(2)" in (small := agent.tool_clingo(code="p(1..5). q(X) :- p(X), X =< 2. #show q/1.")) and "q(3)" not in small
     assert "status: SAT" in agent.tool_clingo(code="p(1..5). q(X) :- p(X), X\\2 = 1.")  # the modulo stays
 
 
-def test_the_different_of_prolog_is_corrected_in_the_encoding(folder):
+def test_the_comparisons_of_prolog_are_corrected_in_the_encoding(folder):
     class Prolog(FakeLLM):
         def chat(self, *args, **kwargs):
             message = super().chat(*args, **kwargs)
