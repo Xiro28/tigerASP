@@ -852,9 +852,9 @@ def check_all(node: Node, timeout: float | None = None, code: str | None = None,
 def _check_all(node: Node, examples: list[Example], program: str, code: str, timeout: float | None, holdout: bool,
                tell, until_failure: bool) -> list[Outcome]:
     from tiger import lint  # lint imports this module
+    # a recursion lint suspects of growing without bound: its note says why if it times out (no profile, no test
+    # blocks then), but it gets its whole time: a walk that cannot go round a cycle ends, and lint cannot tell
     endless = bool(lint.unbounded_recursion(code))
-    if endless:  # its grounding cannot end: no need to wait the whole timeout
-        timeout = min(timeout or ENDLESS_TIMEOUT, ENDLESS_TIMEOUT)
     def one(e: Example) -> Outcome:
         tell("start", e.name)
         began = time.monotonic()
@@ -935,8 +935,6 @@ def _warn_slow(examples: list[Example], outcomes: list[Outcome], program: str, t
             f"early, symmetry breaking, tighter bounds) while the examples keep passing; the skills grounding and "
             f"optimization")
 
-
-ENDLESS_TIMEOUT = 3.0  # seconds per example, for a program with a recursion whose numbers grow without bound
 
 # examples checked at once: an edit whose examples all time out waits one timeout, not one per example
 PARALLEL = int(os.environ.get("TIGER_PARALLEL") or min(4, os.cpu_count() or 1))

@@ -71,9 +71,24 @@ def test_a_recursion_whose_numbers_grow_without_bound_is_said(tmp_path):
     node = guess(tmp_path)
     said = Workbench(node).write("len(X,0) :- node(X). len(Y,L) :- len(X,M), edge(X,Y), L = M+1.\n"
                                  "cycle(X,Y) :- edge(X,Y).\n")
-    assert "Grounding never ends" in said and "L grows" in said
-    assert "Grounding never ends" not in Workbench(node).write(
+    assert "Grounding may never end" in said and "L grows" in said
+    assert "Grounding may never end" not in Workbench(node).write(
         "len(X,0) :- node(X). len(Y,L) :- len(X,M), edge(X,Y), L = M+1, L < 5.\ncycle(X,Y) :- edge(X,Y).\n")
+
+
+def test_a_recursion_lint_suspects_is_given_its_whole_time(tmp_path, monkeypatch):
+    """The lint's suspicion of an endless recursion is a note, not a verdict: a walk to the edge of a grid carries a
+    growing number and still ends, so its examples (and holdout) get their whole time, not a shorter one."""
+    from tiger import checks, lint
+    node = guess(tmp_path)
+    walk = "arm(C,0) :- node(C), not node(C+1). arm(C,L+1) :- node(C), arm(C+1,L).\ncycle(X,Y) :- edge(X,Y).\n"
+    assert lint.unbounded_recursion(walk)
+    given = []
+    real = checks.check
+    monkeypatch.setattr(checks, "check", lambda node, e, program, timeout, **kw: given.append(timeout) or real(
+        node, e, program, timeout, **kw))
+    checks.check_all(node, timeout=30.0, code=walk, fresh=True)
+    assert given and set(given) == {30.0}
 
 
 def test_examples_are_checked_in_parallel(tmp_path, monkeypatch):

@@ -2357,14 +2357,16 @@ def alike(a: str, b: str) -> bool:
 
 
 def endless(program: str) -> list[str]:
-    """Recursive rules whose numbers grow without bound: grounding never ends, so every example times out. Of an
+    """Recursive rules whose numbers grow with nothing in the rule to bound them: grounding never ends if the
+    recursion can go round a cycle (lint cannot tell; one that cannot, as a walk to the edge of a grid, ends). Of an
     incremental program, its base part only (a step's rules are grounded once per horizon)."""
     found = lint.unbounded_recursion(program)
     if not found:
         return []
-    return ["Grounding never ends (every example would time out): " + "; ".join(found) + ". Bound the number in "
-            "the rule (`L <= D`, with D given), or derive it from a finite domain (`step(N)`); for a shortest "
-            "distance, compute it with a bound, or reach the targets with a recursion that carries no number."]
+    return ["Grounding may never end: " + "; ".join(found) + ". It ends only if the recursion can never go round "
+            "a cycle; if it can, bound the number in the rule (`L <= D`, with D given), or derive it from a finite "
+            "domain (`step(N)`); for a shortest distance, compute it with a bound, or reach the targets with a "
+            "recursion that carries no number."]
 
 
 def code_required() -> bool:
