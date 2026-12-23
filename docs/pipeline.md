@@ -459,7 +459,7 @@ Why: in the runs of 2026-12-07 and 2026-12-08, the answer that should hold the c
 **What the code does with the answer:**
 
 1. It saves the code as the next encoding, with its strategy and the templates it applies.
-2. It expands the templates and runs the encoding on every instance of the folder: 30 s of grounding and 60 s of solving. A program that optimizes enumerates its optimal answer sets; any other enumerates up to 3.
+2. It expands the templates and runs the encoding on every instance of the folder: 60 s of grounding and 120 s of solving. A program that optimizes enumerates its optimal answer sets; any other enumerates up to 3.
 3. It compares each answer with the expected output: `UNSAT`, the expected atoms projected on the output predicates, or the contest's checker on the first answer set. Expected atoms are the answer of the instance, not one of several: the program must give them and nothing else on the output predicates, as an expected `UNSAT` means no answer set. The run asks clingo for two answer sets projected on the output (optimal ones when it optimizes), and an encoding with another one is wrong, with the atoms it has more and less ("the expected output is the answer of this instance, but the program has more than one answer set on the output: ...: a condition of the problem is missing or too weak"). An instance with many answers comes with a judge instead of atoms: the contest's checker, or for minizinc_derby (many optimal orders) the check of the entertainment. The rule depends on what an expected output means, not on the problem or on how it is scored (since 2026-12-20; before, an encoding with the expected output among other answer sets was right on the seen instances).
 4. It counts the ground rules by origin (§7), ties the counts of the encoding's own rules to those rules (below), and saves the run.
 
@@ -770,7 +770,7 @@ A command on one folder uses the first worker.
 
 For each problem the benchmark makes a folder with the problem text, the example, and the 2 seen instances: the smallest and the largest by size, preferring those with an official solution. It then runs `solve`. Every other instance stays hidden from the agent and is used only for the score.
 
-The encoding the round ends with is scored on **every** instance, with 30 s of grounding and 60 s of solving, the same limits as the runs of the agent and the tool `clingo` (since 2026-12-23; before, the tool had 30 and 30, the runs 30 and 120, the scoring 60 and 180, so scores from before may be higher on slow encodings). It is the right encoding, or the best one kept (§5), taken as it ran, with its templates expanded as they were then:
+The encoding the round ends with is scored on **every** instance, with 60 s of grounding and 120 s of solving, the same limits as the runs of the agent and the tool `clingo` (since 2026-12-23; before, the tool had 30 and 30, the runs 30 and 120, the scoring 60 and 180, so an encoding that solves in 120 to 180 s was right in the scores from before). It is the right encoding, or the best one kept (§5), taken as it ran, with its templates expanded as they were then:
 
 | criterion | an instance is correct when |
 |---|---|
@@ -830,7 +830,7 @@ Why: the run v3l (qwen3.8:27b, 2026-12-09) was stopped for its cost (ball_sort 2
 | `LIBRARY_SUPPLEMENTARY` | on | the supplementary templates (`@lib/`) in the library; `off`: dumbo-asp's only |
 | `MAX_TOKENS` | 0 | tokens of one LLM answer, reasoning included (0: no limit, only `LLM_TIMEOUT`) |
 | `RESULT_CHARS` / `CAT_CHARS` | 6000 / 20000 | a tool result is cut at this length / `cat` gives a file whole up to this |
-| `TOOL_GROUND` / `TOOL_SOLVE` | 30 / 60 | seconds of grounding / of solving of the tool `clingo` |
+| `TOOL_GROUND` / `TOOL_SOLVE` | 60 / 120 | seconds of grounding / of solving of the tool `clingo` |
 | `THINK` / `TEMPERATURE` / `TOP_P` / `TOP_K` / `SEED` | `true` / 0.6 / 0.95 / 20 / 0 | reasoning of every turn of the agent; sampling |
 | `NUM_CTX` | 131072 | context size of Ollama, in tokens (qwen3.8:27b: up to 262144, in 17 GB of VRAM) |
 | `LLM_TIMEOUT` | 600 | seconds per LLM call |

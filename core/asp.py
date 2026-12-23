@@ -92,8 +92,8 @@ def run(code: str, models: int = 1, timeout: float = 10.0, grounded=None, projec
 
 
 # The limits of clingo on an instance, the same for the tool clingo, the runs of the encodings and the scoring of the bench
-EXAMPLE_GROUND = 30  # seconds of grounding of a program on an example (an instance) before it is stopped
-SOLVE_EXAMPLE = 60  # seconds of solving of a program on an example before it is stopped
+EXAMPLE_GROUND = 60  # seconds of grounding of a program on an example (an instance) before it is stopped
+SOLVE_EXAMPLE = 120  # seconds of solving of a program on an example before it is stopped
 GROUND = 120  # seconds of grounding of any other run before it is stopped
 
 
