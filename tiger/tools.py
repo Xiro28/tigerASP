@@ -50,6 +50,7 @@ from typing import Awaitable, Callable
 
 import yaml
 from pydantic_ai import RunContext, Tool
+from pydantic_core import SchemaValidator, core_schema
 from pydantic_ai.tools import ToolDefinition
 from pydantic_ai.toolsets import AbstractToolset, FunctionToolset
 
@@ -518,7 +519,26 @@ def toolset() -> AbstractToolset:
     workbench as given (acall), one at a time; which are offered is decided before each request."""
     tools = [Tool.from_schema(_tool_function(name), name, "", {"type": "object", "properties": {}},
                               takes_ctx=True, sequential=True) for name in TOOL_NAMES]
+    for tool in tools:
+        tool.function_schema.validator = ARGUMENTS
     return FunctionToolset(tools).prepared(_prepare)
+
+
+def _object(arguments):
+    """A tool call's arguments given as the JSON text of an object (encoded twice: qwen3.8 on vLLM, an edit's
+    arguments as one string), as the object."""
+    while isinstance(arguments, str):
+        try:
+            arguments = json.loads(arguments)
+        except ValueError:
+            break
+    return arguments
+
+
+# a tool's arguments: an object, or the JSON text of one; anything else goes back to the model as an error to fix
+# (Pydantic AI's validator of a schema tool takes anything, and `call(**arguments)` then fails on a string: the run
+# ended there, on 23 Dec)
+ARGUMENTS = SchemaValidator(core_schema.no_info_before_validator_function(_object, core_schema.dict_schema()))
 
 
 def example_name(name) -> str:

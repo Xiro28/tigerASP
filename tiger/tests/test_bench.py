@@ -350,3 +350,16 @@ def test_with_tigers_tools_the_last_passing_solution_is_kept(tmp_path):
     (root.path / "solution.lp").write_text(good)
     bench.keep_passing(root, [(20.0, "y.\n"), (40.0, good)], run)  # the final one passes: kept as it is
     assert (root.path / "solution.lp").read_text() == good and run.kept is None
+
+
+def test_arguments_given_as_the_json_text_of_an_object_are_the_object(tmp_path):
+    """A model whose tool calls come encoded twice (qwen3.8 on vLLM: an edit's arguments as one string): the tool
+    reads the object; arguments that are no object go back to the model to fix, and the run goes on."""
+    import json
+    root = bench.make_tree(SUDOKU, tmp_path / "sudoku")
+    reference = (SUDOKU / "reference.lp").read_text()
+    llm = Tools([("write", "not an object")], [("write", json.dumps({"program": reference}))],
+                [("done", {"reason": "it passes"})])
+    result = bench.solve(root, Session(llm, turns=10), sessions=1, minutes=5)
+    bench.measure(result, root)
+    assert result.stopped == "done" and result.holdout_correct and result.tools.get("write") == 2  # the first refused
