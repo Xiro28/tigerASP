@@ -8,9 +8,10 @@ import re
 
 from clingo import ast
 
-from core.asp import EXAMPLE_GROUND, SOLVE_EXAMPLE, analyze, atoms_of, run_limited, signature, statements, to_ascii
+from core.asp import EXAMPLE_GROUND, SOLVE_EXAMPLE, analyze, atoms_of, run_limited, shorten, signature, statements, to_ascii
 
 _ATOM = re.compile(r"\b([a-z_][A-Za-z0-9_']*\([^()]*\))")
+WRONG_ATOMS = 40  # atoms shown of an answer set the checker does not accept
 PAIR = re.compile(r"\(\s*([\w']+)\s*,\s*([\w']+)\s*\)")  # (template predicate, new name) in an __apply_template__ call
 
 
@@ -119,12 +120,18 @@ def other_answer(code: str, expected: str, output: list[str], report: dict) -> l
 
 def judged(judge, result: dict, report: dict) -> list[str]:
     """Errors of a run judged by a function of an answer set (the contest's checker of a problem with many solutions:
-    "" when it accepts the answer set, else why not); sets report["match"]."""
+    "" when it accepts the answer set, else why not), with the answer set it does not accept: its atoms of the output
+    (judge.shown), or that it has none; sets report["match"]."""
     if result["status"] != "SAT":
         return [f"the program is {result['status']}, it must have an answer set"]
-    complaints = [c for c in (judge(sorted(answer)) for answer in result["answers"][-3:]) if c]
-    report["match"] = not complaints
-    return [f"an answer set is not a solution, the checker says: {complaints[0]}"] if complaints else []
+    wrong = next(((answer, said) for answer in result["answers"][-3:] if (said := judge(sorted(answer)))), None)
+    report["match"] = wrong is None
+    if wrong is None:
+        return []
+    atoms = sorted(getattr(judge, "shown", list)(wrong[0]), key=lambda a: [int(p) if p.isdigit() else p for p in re.split(r"(\d+)", a)])
+    if not atoms:
+        return [f"an answer set is not a solution: it is empty, it has no atom of the output. The checker says: {wrong[1]}"]
+    return [f"an answer set is not a solution, the checker says: {wrong[1]}", f"that answer set: {shorten([atoms], WRONG_ATOMS)}"]
 
 
 def expected_errors(code: str, expected: str, result: dict, report: dict, optimize: bool) -> list[str]:

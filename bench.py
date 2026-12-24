@@ -270,12 +270,17 @@ class Judge:
 
     def __call__(self, atoms: list[str]) -> str:
         """The verdict on the atoms of the output predicates (meta.yaml output), as the score shows them."""
-        meta = yaml.safe_load((Path(self.folder) / "meta.yaml").read_text())
-        output = {o.split("/")[0] for o in meta["output"]}
-        shown = [a for a in atoms if a.split("(")[0] in output]
-        if meta.get("score") == "derby":
-            return derby_verdict(Path(self.folder), self.instance, shown)
-        return verdict(Path(self.folder), self.instance, shown)
+        judge = derby_verdict if self.meta().get("score") == "derby" else verdict
+        return judge(Path(self.folder), self.instance, self.shown(atoms))
+
+    def meta(self) -> dict:
+        """The meta.yaml of the problem."""
+        return yaml.safe_load((Path(self.folder) / "meta.yaml").read_text())
+
+    def shown(self, atoms: list[str]) -> list[str]:
+        """The atoms of the output predicates."""
+        output = {o.split("/")[0] for o in self.meta()["output"]}
+        return [a for a in atoms if a.split("(")[0] in output]
 
     @staticmethod
     def judges(folder: Path, instance: str) -> bool:

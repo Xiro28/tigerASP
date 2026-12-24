@@ -687,6 +687,13 @@ On c1, why the expected output is not an answer set: no constraint is the cause:
 - it needs move(1,l,4), which is never derived in any answer set. move derives 40 atoms: move(1,'d',2), move(1,'d',5), move(1,'l',4), ....
 ```
 
+**The answer set the checker does not accept** (since 2026-12-24). With the checker's words the report gives the atoms of the output of that answer set (at most 40, in the order of their numbers), or says that it is empty; the `clingo` tool writes `(empty: this answer set shows no atom)` where it left a blank line. Why: on ball_sort (00da114) `{ n(N) : num(N) } 1` also allowed no N, so no moves. The checker rejected that answer set, the model read only its complaint on the final state, and it looked for the mistake elsewhere until the 60 minutes were up.
+
+```
+an answer set is not a solution: it is empty, it has no atom of the output. The checker says: Wrong final state: bottle 1 is
+neither empty nor filled with the same color.
+```
+
 **Whether the encoding admits a known valid output** (since 2026-12-23). The statements of the LPCP contests show the answer of their example, and the folder now has it. When it is the only answer, or the optimum, it is `example.expected`, compared like the others (4 test problems, 8 of validation; for minizinc_derby by the score of the order, not by its atoms). When the checker accepts many answers it is `example.possible`: one of them, not always the best (11 test problems, 8 of validation). It never decides whether an instance is right. When a run is wrong, the output is fixed to it, the optimization is left out, and the report says one of two things:
 
 - it is an answer set: the rules do not forbid too much there. When the run is only too slow, what lacks is time, as for crazy_frog;

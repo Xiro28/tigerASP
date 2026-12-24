@@ -84,8 +84,8 @@ def names(signatures) -> set[str]:
 
 
 def shorten(answers: list[list[str]], atoms: int) -> str:
-    """Answer sets one per line, each cut to its first atoms ("..." when longer)."""
-    return "\n".join(" ".join(a[:atoms]) + (" ..." if len(a) > atoms else "") for a in answers)
+    """Answer sets one per line, each cut to its first atoms ("..." when longer); one without atoms says it is empty."""
+    return "\n".join((" ".join(a[:atoms]) or "(empty: this answer set shows no atom)") + (" ..." if len(a) > atoms else "") for a in answers)
 
 
 def run(code: str, models: int = 1, timeout: float = 10.0, grounded=None, project: bool = False, options: tuple = (),

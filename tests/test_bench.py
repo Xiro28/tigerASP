@@ -115,3 +115,23 @@ def test_expected_atoms_are_the_only_answer_set_and_many_answers_come_with_a_jud
     assert isinstance(judge, bench.Judge) and not (derby.path / "instances" / f"{seen}.expected").exists()
     official = (Path(judge.folder) / "instances" / f"{seen}.expected").read_text().replace(".", " ").split()
     assert judge(official) == "" and "not one position per instance" in judge([])
+
+
+def test_the_answer_set_the_checker_does_not_accept_is_shown():
+    from core.asp import shorten
+    from core.validate import example_errors
+
+    judge = bench_judge("ball_sort", "example")
+    known = (Path(judge.folder) / "instances" / "example.possible").read_text().replace(".", " ").split()
+    told = lambda *answers: example_errors("", judge, [], {"status": "SAT", "answers": list(answers), "costs": []}, {}, False)
+    assert told(known) == []
+    empty = told(["step(1)"], known)  # the last one is right: the one that is not is said
+    assert len(empty) == 1 and "it is empty, it has no atom of the output. The checker says: Wrong final state" in empty[0]
+    cut = told(["step(1)"] + [a for a in known if not a.startswith("move(11,")])
+    assert cut[1].startswith("that answer set: move(1,1,6) move(2,2,6)") and cut[1].endswith("move(10,2,5)")
+    assert shorten([[], ["a", "b"]], 1) == "(empty: this answer set shows no atom)\na ..."
+
+
+def bench_judge(problem: str, instance: str):
+    from bench import Judge
+    return Judge(str(load_problems()[problem]["folder"]), instance)
