@@ -1,5 +1,6 @@
 """What runs, but seldom says what was meant, from the parsed rules (AST), without the LLM: a choice no number can satisfy, one
-choice for all the cases in place of one each, a choice that took nothing, a total that counts equal values once."""
+choice for all the cases in place of one each, a choice that took nothing, a total that counts equal values once, a total that
+adds the number of an element in place of its value."""
 
 import re
 from dataclasses import dataclass
@@ -46,7 +47,29 @@ def doubtful(own: str, status: str, answers: list[list[str]]) -> list[str]:
         said += [one_for_all(s, own) for s in choices if not impossible(s, own)]
     if status == "SAT" and [] in answers:
         said += [may_take_none(s, own) for s in choices]
+    said += added_numbers(code, own)
     return [text for text in said if text][:2 * SAID]
+
+
+def added_numbers(code: list, own: str) -> list[str]:
+    """#sum{ I,S : at(I,P), score(I,S) } adds the I, not the S: its first term joins two atoms of the case, so it says which element
+    it is, and another term is in one atom only, as a value is."""
+    totals = [(s, "the #sum", list(e.terms), e.condition) for s in code if s.ast_type == T.Rule for lit in s.body
+              if lit.ast_type == T.Literal and lit.atom.ast_type == T.BodyAggregate and lit.atom.function in SUMS for e in lit.atom.elements]
+    totals += [(s, "the #minimize, #maximize or :~", [s.weight, *s.terms], s.body) for s in code if s.ast_type == T.Minimize]
+    said = []
+    for s, what, terms, conditions in totals:
+        atoms = [variables(lit) for lit in conditions if lit.ast_type == T.Literal and lit.sign == ast.Sign.NoSign and lit.atom.ast_type == T.SymbolicAtom]
+        others = [variables(lit) for lit in conditions if not (lit.ast_type == T.Literal and lit.atom.ast_type == T.SymbolicAtom)]
+        names = [t.name for t in terms if t.ast_type == T.Variable]
+        if len(names) < 2 or terms[0].ast_type != T.Variable or sum(names[0] in a for a in atoms) < 2:
+            continue
+        values = [v for v in names[1:] if v != names[0] and sum(v in a for a in atoms) == 1 and not any(v in o for o in others)]
+        if len(values) == 1 and all(sum(v in a for a in atoms) > 1 for v in names if v != values[0]):
+            said.append(cause(f"{what} adds {names[0]}, the first term of its tuple, and {names[0]} says which element it is; {values[0]} looks like its value", [s], own,
+                              f"Only the first term is added, the others tell the cases apart: to add {values[0]} write {', '.join([values[0]] + [n for n in names if n != values[0]])}. "
+                              "In #max and #min too the first term is the one compared"))
+    return said[:SAID]
 
 
 def bounds(head) -> tuple[int | None, int | None]:

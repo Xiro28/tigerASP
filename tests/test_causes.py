@@ -69,3 +69,12 @@ def test_the_rules_are_those_of_the_encoding_after_a_template():
         pytest.skip(error)
     assert causes(code)[0].startswith("X:") and causes(code)[0].endswith("\n    p(X) :- size(N), X <= N.")
     assert causes(code.replace("X <= N", "seen(i), X = N"))[0].startswith("i is a constant")
+
+
+def test_a_case_this_instance_has_not_is_not_said():
+    facts = "kind(a,1). kind(b,1)."
+    cases = "cost(X,5) :- kind(X,1).\ncost(X,9) :- kind(X,2)."
+    assert causes(cases, facts) == []
+    assert any("kind(X,2) matches no atom" in c for c in causes("cost(X,9) :- kind(X,2).", facts))  # nothing else gives cost
+    assert any("kind(X,2) matches no atom" in c for c in causes(cases + "\n:- kind(X,2).", facts))  # a constraint that never holds
+    assert any("matches no atom" in c for c in causes("cost(X,5) :- kind(X,1).\ncost(X,9) :- kind((X,Y),2).", facts))  # another form, not another case

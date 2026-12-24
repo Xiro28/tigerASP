@@ -675,6 +675,10 @@ The history keeps one line of it, in the subject: `They grow from: pos (4,304,83
         ball_in(T2,(S2+1),C,T) :- step(T); size(T2,S2,(T-1)); part2(T,T2,C).
 ```
 
+A total of chosen atoms given to a variable of a constraint is said too, among the causes of a stopped grounding: with `S = #sum{ ... }, S > M` clingo writes the constraint once for every value `S` could have, and the message asks to compare the #sum itself. On an encoding of centered_door the grounding went from more than 50 s without an end to 72,378 rules.
+
+Two more checks on what runs (2026-12-24): a `#sum` whose first term is the number of an element and not its value, as in `#sum{ I,S : position(I,P), score(I,S) }` (the first term joins two atoms of the case, and one other term is in one atom only; on 235 encodings of the test benchmark it speaks twice, both on wrong ones); and a condition that matches no atom is no longer said when only its number is one the instance has not, and other rules make the head true.
+
 Measured on wrong encodings of the test benchmark, all their rules split: ball_sort from 2,293,211 to 288,840 ground rules and from 1,607,942 to 127,113; crazy_frog and centered_door gain nothing from it. The recursive total of centered_door did not end in 40 s on its largest instance, and the running sum takes 0.04 s. The history does not keep this text.
 
 Why no full decomposition: until 2026-12-18 a hard problem was split into subtasks, each implemented and tested as a template before a final encoding wrote the rest (a vote on the difficulty of the plan, or `DIRECT_ATTEMPTS` wrong direct encodings, decided it). In the benchmarks with `DECOMPOSE_FROM=5` (v4j, v4k) no problem was decomposed, and the full decomposition rewrote the whole problem even when only one part of the encoding was at fault.

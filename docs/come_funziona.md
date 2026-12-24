@@ -21,6 +21,12 @@ Il dettaglio è solo nel messaggio del passo. Nella history resta il vincolo con
 
 In fondo ricorda che, se ogni soluzione valida va bene, forse si può costruire con le regole, senza scelte. Non resta nella history.
 
+**Dal 24 dicembre (sera): tre controlli in più**, sempre dal codice, senza LLM:
+
+- **Un totale dato a una variabile in un vincolo** (`core/heavy.py`), quando il grounding è fermato: con `S = #sum{ ... }, S > M` clingo scrive il vincolo per ogni valore che `S` potrebbe avere. Il messaggio dice di confrontare direttamente la somma, `#sum{ ... } > M`. Su un encoding di `centered_door`, da più di 50 secondi senza finire a 72 mila regole.
+- **Una somma che aggiunge il numero dell'elemento al posto del suo valore** (`core/doubtful.py`): in `#sum{ I,S : position(I,P), score(I,S) }` conta solo il primo termine, `I`. Lo dice quando il primo termine lega due atomi e un solo altro termine sta in un atomo solo. Su 235 encoding del test parla 2 volte, tutte e due su encoding sbagliati.
+- **Meno rumore sulle condizioni senza atomi** (`core/causes.py`): `kind(X,2)` quando l'istanza ha solo `kind(_,1)` è un caso che quell'istanza non ha. Non si dice più, se altre regole danno già il predicato della testa.
+
 **Dal 24 dicembre: dopo un encoding sbagliato si riparte puliti.** Ogni tentativo fallito chiude la conversazione. Il passo dopo comincia da zero con il problema, il piano, l'elenco dei tentativi con il loro esito, e il codice e il referto dell'encoding tenuto (il migliore finora). Prima la history restava la stessa per tutti i tentativi. Un errore di clingo non è un tentativo: FIX continua la conversazione in cui è nato.
 
 **Dal 24 dicembre `CNL` è spento di default** (`CNL=on` lo accende): sui primi 5 problemi del test i punti erano quasi uguali (36 e 35 su 45), con più tempo.

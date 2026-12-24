@@ -137,7 +137,7 @@ def never_true(own: str, atoms, facts: str, templates: set[str]) -> list[str]:
             names = [c for c in names if VARIABLE.match(c)]
             for c in names:
                 lower.setdefault(c, []).append((str(term), s))
-            if not names and sig in true:
+            if not names and sig in true and not other_case(s, term, atoms, sig, set_by, true):
                 shapes.setdefault(str(term), (sig, s))
     lower = {c: places for c, places in lower.items() if not re.search(rf"(?<![\w']){re.escape(c)}(?![\w'(])", facts)
              and not is_value(c, code)}
@@ -155,6 +155,20 @@ def never_true(own: str, atoms, facts: str, templates: set[str]) -> list[str]:
         said.append(cause(f"never true here, though {'it has' if len(empty) == 1 else 'they have'} rules: {listed(empty[:8])}" + (" and others" if len(empty) > 8 else "")
                     + ("; each condition of these rules has atoms, but never all together" if roots else ""), [s for _, s in roots[:2]], own))
     return said
+
+
+def other_case(statement, term, atoms, sig, set_by: set[str], true: set) -> bool:
+    """Whether a condition that matches no atom is only a case this instance has not: its numbers are what no atom has (kind(X,2)
+    when all are kind(_,1)), and other rules make the predicates of the head true."""
+    heads = [head for head, _ in head_atoms(statement.head)] if statement.ast_type == T.Rule else []
+    return bool(heads) and all(head in true for head in heads) and matched(_AnyValue()(term), atoms, sig, set_by)
+
+
+class _AnyValue(ast.Transformer):
+    """A term with a variable in place of each number."""
+
+    def visit_SymbolicTerm(self, term):
+        return ast.Variable(term.location, "_") if term.symbol.type == clingo.SymbolType.Number else term
 
 
 def head_atoms(head) -> list:

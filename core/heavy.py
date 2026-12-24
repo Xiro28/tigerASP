@@ -1,5 +1,6 @@
-"""Why a grounding that would end is too long, said from the parsed rules (AST), without the LLM: three ways to make clingo write
-an atom for every value something may take, before any choice is made. A total of chosen atoms kept in an atom, a number
+"""Why a grounding that would end is too long, said from the parsed rules (AST), without the LLM: four ways to make clingo write
+an atom for every value something may take, before any choice is made. A total of chosen atoms kept in an atom, or given to
+a variable of a constraint, a number
 counted along chosen links, the pairs of a closure on chosen links. It is asked only of a program whose grounding was
 stopped."""
 
@@ -19,6 +20,7 @@ def heavy(own: str, program: str) -> list[str]:
     everything = [_Rule(s) for s in statements(program)[0] if s.ast_type == T.Rule]
     chosen, reach = decided(everything), reachable(everything)
     said = [text for rule in mine for text in (total(rule, chosen, own), counter(rule, chosen, reach, own), pairs(rule, chosen, reach, own)) if text]
+    said += [text for rule in mine if (text := assigned(rule, chosen, own))]
     return said[:SAID]
 
 
@@ -39,19 +41,32 @@ def named(sig: tuple[str, int]) -> str:
 
 def total(rule: _Rule, chosen: set, own: str) -> str:
     """tree_weight(W) :- W = #sum{ L,A,B : in_tree(A,B), wire(A,B,L) }: one atom for each total the choice can give."""
-    if not rule.heads:
-        return ""  # a constraint compares the total, and keeps it in no atom
+    for name, of in totals(rule, chosen) if rule.heads else ():  # a constraint keeps it in no atom (assigned)
+        return cause(f"{name} is a total of {named(of)}, which a choice decides, kept in {named(rule.heads[0][0])}", [rule.statement], own,
+                     "clingo works out every total the choice could give before solving, and they can be as many as the subsets. Keep the total in no atom: "
+                     "write the #sum where it is used, in the constraint that compares it or in #minimize (a difference is one #sum with negative weights). "
+                     "When a rule needs its value, compute it from facts alone, without the choice, if the problem determines it")
+    return ""
+
+
+def assigned(rule: _Rule, chosen: set, own: str) -> str:
+    """:- S = #sum{ L,A,B : in_tree(A,B), wire(A,B,L) }, S > M: the constraint once for each total the choice can give."""
+    for name, of in totals(rule, chosen) if not rule.heads else ():
+        return cause(f"{name} is a total of {named(of)}, which a choice decides, given to a variable of a constraint", [rule.statement], own,
+                     f"clingo writes this constraint once for every value {name} could have, before solving. Compare the #sum itself, with no variable for it: "
+                     f"in place of {name} = #sum{{ ... }}, {name} + D > M write #sum{{ ... }} > M - D, the other terms on the other side")
+    return ""
+
+
+def totals(rule: _Rule, chosen: set):
+    """The variables a rule gives a #sum of chosen atoms to, each with the predicate chosen."""
     for lit in rule.statement.body:
         if lit.ast_type != T.Literal or lit.atom.ast_type != T.BodyAggregate or lit.atom.function not in (ast.AggregateFunction.Sum, ast.AggregateFunction.SumPlus):
             continue
         guard = lit.atom.left_guard
         of = [sig for e in lit.atom.elements for sig, _ in reads(e.condition).atoms if sig in chosen]
         if of and guard and guard.comparison == C.Equal and guard.term.ast_type == T.Variable:
-            return cause(f"{guard.term.name} is a total of {named(of[0])}, which a choice decides, kept in {named(rule.heads[0][0])}", [rule.statement], own,
-                         "clingo works out every total the choice could give before solving, and they can be as many as the subsets. Keep the total in no atom: "
-                         "write the #sum where it is used, in the constraint that compares it or in #minimize (a difference is one #sum with negative weights). "
-                         "When a rule needs its value, compute it from facts alone, without the choice, if the problem determines it")
-    return ""
+            yield guard.term.name, of[0]
 
 
 def counter(rule: _Rule, chosen: set, reach: dict, own: str) -> str:

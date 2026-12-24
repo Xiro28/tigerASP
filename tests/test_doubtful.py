@@ -73,3 +73,25 @@ def test_a_choice_whose_numbers_make_it_unsat_is_found():
 def test_a_choice_is_shown_as_it_is_written():
     assert ":\n    1 { q(X) : p(X) } 0 :- r.\n" in doubtful("1 { q(X) : p(X) } 0 :- r.", "SAT", [["a"]])[0]
     assert ":\n    { q(X,Y) : p(X), p(Y) } 1.\n" in doubtful("{ q(X,Y) : p(X), p(Y) } 1.", "UNSAT", [])[0]
+
+
+@pytest.mark.parametrize("rule, first, value", [
+    ("cum(P,T,S) :- pos(P), team(T), S = #sum{ I,V : at(I,Q), Q <= P, score(I,T,V) }.", "I", "V"),
+    ("#minimize{ J,W : late(J), weight(J,W) }.", "J", "W"),
+    (":~ late(J), weight(J,W). [J,W]", "J", "W"),
+])
+def test_a_total_of_the_numbers_of_the_elements_is_said(rule, first, value):
+    said, = doubtful(rule, "SAT", [["a"]])
+    assert f"adds {first}, the first term of its tuple" in said and f"to add {value} write {value}, {first}." in said
+
+
+@pytest.mark.parametrize("rule", [
+    "cum(P,T,S) :- pos(P), team(T), S = #sum{ V,I : at(I,Q), Q <= P, score(I,T,V) }.",
+    "tot(S) :- S = #sum{ V,I : score(I,V) }.",
+    "tot(S) :- S = #sum{ I,V : score(I,V) }.",  # one atom: it does not tell which is the value
+    "tot(S) :- S = #count{ I,V : at(I,Q), score(I,V) }.",  # nothing is added
+    "tot(S) :- S = #sum{ 1,I : at(I,Q), score(I,V) }.",
+    "tot(S) :- S = #sum{ N,I : at(I,N), at(N,I), V = N + I, score(I,V) }.",
+])
+def test_a_total_of_values_is_not_said(rule):
+    assert not any("first term of its tuple" in text for text in doubtful(rule, "SAT", [["a"]]))
