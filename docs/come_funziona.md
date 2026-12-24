@@ -4,6 +4,18 @@
 
 tigerASP prende il testo di un problema e produce un encoding ASP per clingo. Lo fa **un solo agente** (un LLM con dei tool) che lavora nella **cartella del problema**. Lo stato sta solo nei file: ogni passo parte con la lista dei file della cartella e il compito del passo, e tutto quello che l'agente produce viene salvato lì.
 
+**Dal 24 dicembre: il perché degli errori di sintassi** (`core/syntax.py`). Per un errore di sintassi clingo dice solo quale simbolo non si aspettava, per esempio `unexpected <, expecting )`. Ora il codice legge le parole della regola rifiutata, senza LLM, e aggiunge una riga `why:` con cosa c'è che in clingo non esiste e come si scrive, nel tool `clingo` e in FIX. Riconosce:
+
+- più predicati in un solo `#show`, con la correzione già scritta (`#show a/1. #show b/2.`);
+- `(A ; B)`, `or` e gruppi tra parentesi, anche dopo `not`; ricorda che due coppie si confrontano direttamente (`(A,B) < (C,D)`);
+- un aggregato dentro un calcolo, dentro un altro aggregato o confrontato con un altro;
+- `mod`, `div`, `//`, `<<`, `is`, `in`, e `%` usato come modulo, che in clingo è un commento e nasconde il resto della riga;
+- un predicato o una costante con la maiuscola, e una variabile sola al posto di una condizione (`#sum{ W : X, a(X,W) }`);
+- `{ X : p(X) }` senza `#count`, il peso fuori dalle graffe di `#minimize`, il punto dopo il peso di `:~`;
+- il punto o la virgola che mancano, con la riga; il codice fatto di una sola parola (`placeholder`).
+
+Se l'errore è dentro un template non dice niente. Motivo: nei bench di test dal 19 al 24 dicembre 17 encoding diversi non giravano per la sintassi. Due usavano `\=` o `=<`, che il framework corregge già; gli altri 15 hanno ora una causa. Su tutti i codici di test rifiutati, tool compreso, ce l'hanno 110 su 114. Le forme sono state scelte guardando quegli stessi codici.
+
 **Dal 23 dicembre: il perché dei messaggi di clingo.** Clingo dice che un atomo non compare in nessuna testa, o che una variabile non è sicura, ma non il motivo; e di un predicato con regole che non è mai vero non dice niente. Ora il codice lo ricava dalla struttura delle regole (AST) e dagli atomi del grounding, senza LLM (`core/causes.py`), e lo scrive in righe `why:` nel tool `clingo`, nell'errore di FIX e nel resoconto dei run sbagliati:
 
 - un nome minuscolo al posto di una variabile: "i is a constant, not a variable ... write I", con le regole, e avverte se quella maiuscola è già usata nella regola;

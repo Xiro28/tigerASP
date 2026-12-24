@@ -101,8 +101,14 @@ def run(code: str, models: int = 1, timeout: float = 10.0, grounded=None, projec
         result["status"] = _solve(code, models, timeout, result, grounded or (lambda: None), project, options, own)
     except RuntimeError as e:
         result["error"] = "\n".join(result["messages"]) or str(e)
-        result["causes"] = causes.unsafe(own[0], own_start(code, own), result["messages"]) if own else []
+        result["causes"] = refused_causes(own[0], own_start(code, own), result["messages"]) if own else []
     return result
+
+
+def refused_causes(own: str, first: int, messages: list[str]) -> list[str]:
+    """Why clingo does not run the encoding's own rules: their syntax (core/syntax.py), else their unsafe variables."""
+    from core.syntax import refused
+    return refused(own, first, messages) or causes.unsafe(own, first, messages)
 
 
 # The limits of clingo on an instance, the same for the tool clingo, the runs of the encodings and the scoring of the bench

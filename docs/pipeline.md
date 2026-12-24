@@ -47,6 +47,16 @@ why: X: only in comparisons (X >= 1; X <= N), which gives no value: put X = 1..N
 
 The causes are: a lowercase name written for a variable (one or two letters, not a `#const`, not in the facts, not a value the program gives); a condition that no atom matches, with an atom of the predicate as an example; a predicate without rules or facts, with the one it may have been meant to be, or the missing facts when the tool runs without an instance; the predicates with rules that are never true; and, for an unsafe variable, where it is and what binds it. The model does not see the numbers of the lines, so every message it reads shows the rule itself, as the encoding writes it (since 2026-12-24): the causes, clingo's errors, also a syntax error (from the line that ends the rule before to the one that ends it), the heaviest rules, the constraints of an UNSAT. Why: on minizinc_derby (d65a324) the step index was written `i`, so `pos(i)` was never true and the objective always 0; the model read "atom does not occur in any rule head", blamed clingo's arithmetic, then the time, and lost the problem. With uppercase names alone the same encoding is optimal on c1 and c2 in 8 s.
 
+**Why a rule has a syntax error** (since 2026-12-24). clingo names only the symbol it did not expect. There is no AST of a rule that does not parse, so the framework reads the words of the refused statement and says, in the same `why:` lines of the tool and of FIX, what it has that clingo has not and how to write it:
+
+```
+error: syntax error, unexpected ","
+    #show main/2, sub/2.
+why: a #show takes one predicate: write #show main/2. #show sub/2.
+```
+
+It knows: more than one predicate in a `#show`; "or", `(A ; B)` and conditions in parentheses, also after `not`; an aggregate in an operation, in another aggregate, or compared with another; `mod`, `div`, `//`, `<<`, `>>`, `is`, `in`, and `%` written for the modulo (a comment in clingo); uppercase predicates and constants; a variable alone as a condition; `{ X : p(X) }` without `#count`; the weight of `#minimize` outside its braces, a period after the weight of `:~`; a missing period or comma, with its line; code that is one word. Each cause is said once, at most 6; nothing is said of an error inside a template. When no form is known, the unsafe variables are looked at as before. Why: in the test runs of 2026-12-19 to 24, 17 different encodings did not run for their syntax; the framework already rewrites two (`\=`, `=<`), the other 15 now have a cause, as 110 of the 114 refused codes of those runs, tool calls included. The forms were chosen on the same codes.
+
 **Why a grounding is stopped** (since 2026-12-24). When the grounding of an instance goes over its limit, the error names a cause read from the AST instead of "the program grounds too many atoms", and the whole sentence follows under the instance, or in the `why:` lines of the tool. First what nothing limits:
 
 ```
@@ -70,7 +80,7 @@ When no constraint alone makes the program UNSAT, each choice is also tried with
 **The form of the output** (since 2026-12-24). The framework reads from `problem.md` the atoms the problem asks for (the lines of its output section, or after "Output format:", that start with an atom such as `assign(R,C,V)`) and compares them with the predicates the encoding shows. When one is missing, every instance with an answer set is wrong, and the error comes first:
 
 ```
-the output does not have the form problem.md asks for: it asks for assign(R,C,V), that is assign/3, and the encoding shows assign/2: another number of arguments is another predicate, and (R,C) counts as one argument. Show it in that form: #show assign(R,C,V) : ..., with the conditions that give its arguments
+the output does not have the form problem.md asks for: it asks for assign(R,C,V), that is assign/3, and the encoding shows assign/2: another number of arguments is another predicate, and a pair (X,Y) counts as one argument. Show it in that form: #show assign(R,C,V) : ..., with the conditions that give its arguments
 ```
 
 A text without such lines is not checked. Why: on sudoku (d65a324) the rules were right, but the output was `assign((R,C),V)`, the form of the templates; without an expected output an instance only needs an answer set, so the agent counted 3 of 3 and the benchmark 1 of 4. With that line alone corrected it is 4 of 4. On 243 results of the benchmarks of 2026-12-21 to 24 the check flags 3, all lost for this reason, and none of the 197 with a full score.

@@ -72,7 +72,7 @@ def output_errors(program: str, asked: dict[str, str]) -> list[str]:
     for wanted in [s for s in asked if s not in has]:
         same = sorted(s for s in has if s.split("/")[0] == wanted.split("/")[0])
         errors.append(f"the output does not have the form problem.md asks for: it asks for {asked[wanted]}, that is {wanted}, and the encoding "
-                      + (f"shows {', '.join(same)}: another number of arguments is another predicate, and (R,C) counts as one argument" if same else "does not show it")
+                      + (f"shows {', '.join(same)}: another number of arguments is another predicate, and a pair (X,Y) counts as one argument" if same else "does not show it")
                       + f". Show it in that form: #show {asked[wanted]} : ..., with the conditions that give its arguments")
     return errors
 
