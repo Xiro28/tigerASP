@@ -17,11 +17,11 @@ def test_a_call_the_server_cannot_read_as_xml_is_rejected():
 
 def test_every_call_is_in_the_usage_with_its_tag_and_its_tokens():
     class Counting(LLM):
-        def _send(self, url, body):
+        def _send(self, url, body, most=0):
             return {"message": {"role": "assistant", "content": "" if self.calls else "ok"}, "done_reason": "length" if self.calls else "stop",
                     "prompt_eval_count": 700, "eval_count": 30}
 
-        def _stream(self, url, body):
+        def _stream(self, url, body, most=0):
             return self._send(url, body)
     llm = Counting(max_tokens=30)
     with llm.tagged(where="direct", state="WRITE"):
@@ -91,6 +91,35 @@ def test_a_timeout_keeps_the_reasoning_streamed_until_then(monkeypatch):
     assert message == {"role": "assistant", "content": "", "thinking": 'one two\n{"tool": "ans'}
     assert llm.calls == 1 and llm.usage[0]["timeout"] is True
     assert served([])[1] == {"role": "assistant", "content": ""}
+
+
+def test_the_reasoning_stops_at_its_limit_and_the_answer_does_not(monkeypatch):
+    import json
+    from contextlib import contextmanager
+    import httpx
+    read = []
+
+    class Served:
+        status_code = 200
+
+        def iter_lines(self):
+            for p in pieces:
+                read.append(p)
+                yield json.dumps({"message": p})
+            yield json.dumps({"message": {}, "done": True, "done_reason": "stop", "prompt_eval_count": 7, "eval_count": len(pieces)})
+
+    @contextmanager
+    def stream(*args, **kwargs):
+        yield Served()
+    monkeypatch.setattr(httpx, "stream", stream)
+    llm = LLM(model="m")
+    pieces = [{"thinking": str(k)} for k in range(9)]
+    assert llm.chat([], most=3) == {"role": "assistant", "content": "", "thinking": "012"} and len(read) == 3  # the rest is not waited for
+    assert llm.cut and llm.calls == 1 and llm.tokens == 3
+    assert llm.usage[0] | {"seconds": 0} == {"kind": "llm", "seconds": 0, "reasoning": True, "generated": 3, "cut": True, "empty": True}
+    assert llm.chat([])["thinking"] == "012345678" and not llm.cut  # no limit
+    pieces = [{"thinking": "a"}, {"thinking": "b"}] + [{"content": "x"}] * 9
+    assert llm.chat([], most=3)["content"] == "x" * 9 and not llm.cut  # the answer is not counted
 
 
 def test_the_reasoning_of_a_step_stays_up_to_a_limit():

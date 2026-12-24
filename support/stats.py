@@ -33,7 +33,7 @@ def run_stats(folder, usage: list[dict], context: int) -> dict:
 def cost(usage: list[dict], context: int) -> dict:
     """Tokens, context pressure and seconds, in all and per step and per piece of code."""
     calls = [u for u in usage if u["kind"] == "llm"]
-    reads = [u.get("read", 0) for u in calls if not u.get("timeout")]
+    reads = [u["read"] for u in calls if "read" in u]  # not said by a call stopped before its end
     biggest = max(reads, default=0)
     return {"window": context, "read": sum(reads), "generated": sum(u.get("generated", 0) for u in calls),
             "max_read": biggest, "mean_read": round(sum(reads) / len(reads)) if reads else 0,

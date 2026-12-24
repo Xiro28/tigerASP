@@ -64,10 +64,10 @@ def test_the_screen_shows_the_round_and_its_panels(folder):  # noqa: F811
 class Noting(FakeLLM):
     """The user writes a note, or stops, while the first turn is asked."""
 
-    def chat(self, messages, think=None, schema=None):
+    def chat(self, messages, think=None, schema=None, most=0):
         if not self.calls:
             self.first()
-        return super().chat(messages, think, schema)
+        return super().chat(messages, think, schema, most)
 
 
 def test_a_note_reaches_the_model_at_its_next_turn(folder):  # noqa: F811

@@ -82,16 +82,17 @@ class FakeLLM:
     tagged, timed, note = LLM.tagged, LLM.timed, LLM.note  # the usage, as the real one (support/stats.py)
 
     def __init__(self, codes=(RIGHT,)):
-        self.codes, self.asked, self.schemas, self.turn_thinks = list(codes), [], [], []
+        self.codes, self.asked, self.schemas, self.turn_thinks, self.limits = list(codes), [], [], [], []
         self.tag, self.usage = {}, []
 
-    def chat(self, messages, think=None, schema=None):
+    def chat(self, messages, think=None, schema=None, most=0):
         self.calls += 1
         last = messages[-1]
         self.asked.append(last.get("content", ""))
         if schema and "anyOf" in schema:
             self.schemas.append(schema)
             self.turn_thinks.append(think)
+            self.limits.append((self.tag.get("state"), most))
             return self.agent(messages, schema["anyOf"][-1]["properties"])
         return {"role": "assistant", "content": ""}
 
@@ -1001,15 +1002,23 @@ def test_a_plan_without_text_is_asked_again(folder):
     assert not any('"plan": " "' in m["content"] for m in plan)  # the second plan starts again from the analysis
 
 
+def test_only_the_turns_of_write_debug_and_ground_reason_up_to_a_limit(folder):
+    llm = FakeLLM([BROKEN, WRONG, RIGHT])
+    Agent(folder, llm).solve()
+    limits = dict(llm.limits)
+    assert limits["WRITE"] == limits["DEBUG"] == 8192 and limits["ANALYZE"] == limits["PLAN"] == 0
+    assert set(loop.LIMITED) == {"WRITE", "DEBUG", "GROUND"}
+
+
 def test_an_empty_answer_is_asked_again_at_once_without_reasoning(folder):
     class Empty(FakeLLM):
         """Its first answer in WRITE is empty (all reasoning), unless it may not reason."""
-        def chat(self, messages, think=None, schema=None):
+        def chat(self, messages, think=None, schema=None, most=0):
             if schema and "Write the code now" in messages[-1]["content"] and think != "false" and not self.__dict__.get("emptied"):
                 self.emptied, self.calls = True, self.calls + 1
                 self.turn_thinks.append(think)
                 return {"role": "assistant", "content": "", "thinking": "the reach of the start, then along the edges"}
-            return super().chat(messages, think, schema)
+            return super().chat(messages, think, schema, most)
     llm = Empty()
     assert Agent(folder, llm).solve() == 1 and folder.run(1)["status"] == "correct"
     assert "false" in llm.turn_thinks  # the turn again, without reasoning again

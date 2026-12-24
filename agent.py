@@ -51,13 +51,16 @@ ERROR_FIXES = int(env("ERROR_FIXES", "3"))  # clingo-error fixes in a row; then 
 RESULT_CHARS = int(env("RESULT_CHARS", "6000"))  # a tool result longer than this is cut (not cat's)
 CAT_CHARS = int(env("CAT_CHARS", "20000"))  # cat gives a file whole up to this
 BLAME_CHARS = 4000  # characters of blame.md's lines, in DEBUG
+THINK_LIMIT = int(env("THINK_LIMIT", "8192"))  # tokens of reasoning of a turn of WRITE, DEBUG and GROUND, then it answers from it; 0: no limit
 TOOL_GROUND = int(env("TOOL_GROUND", str(EXAMPLE_GROUND)))  # seconds of grounding of a run of the tools
 TOOL_SOLVE = int(env("TOOL_SOLVE", str(SOLVE_EXAMPLE)))  # seconds of solving of a run of the tools
 
-# Every turn may reason (at THINK), as Claude Code's adaptive thinking, as much as the model wants (no limit of tokens);
+# Every turn may reason (at THINK), as Claude Code's adaptive thinking, as much as the model wants, but
+# in WRITE, DEBUG and GROUND, where the reasoning stops at THINK_LIMIT tokens and the answer is asked from it;
 # ANALYZE and PLAN reason in plain words: their own system prompt, task and list of files, which name neither ASP nor code,
 # and only the tools that read and take notes (PLAN also the templates, as parts already solved, in plain words); ASP
 # (tools, templates, code) comes with the code steps. (Until 2026-12-20 this was ADAPTIVE=on; off, the turns did not reason and the agent had a think tool.)
+LIMITED = ("WRITE", "DEBUG", "GROUND")  # the steps whose turns reason up to THINK_LIMIT
 REMINDED = ("WRITE", "DEBUG", "GROUND")  # the steps whose message has the whole clingo reminder
 MODELS, ATOMS = 3, 80  # answer sets shown by the tool clingo, atoms shown of each
 SUPPLEMENTARY = env("LIBRARY_SUPPLEMENTARY", "on") != "off"  # the supplementary templates (@lib/) too ("off": dumbo-asp's only)
@@ -914,20 +917,20 @@ class Agent:
 
     def turn(self, llm: LLM, messages: list[dict], classes: list[type[Call]], label: str, steps: tuple[str, ...],
              state: str, paths: dict | None = None) -> Call | None:
-        """One message of the LLM under the schema, with reasoning at THINK, as much as the model wants (no limit of
-        tokens): its call (None when unreadable). paths: the paths cat and grep may still give. An empty message (all
-        reasoning, no answer, or stopped by LLM_TIMEOUT) is not kept: the same turn is asked again at once, with that reasoning in a message and
+        """One message of the LLM under the schema, with reasoning at THINK (up to THINK_LIMIT tokens in the steps
+        LIMITED): its call (None when unreadable). paths: the paths cat and grep may still give. An empty message (all
+        reasoning, no answer, or stopped by THINK_LIMIT or LLM_TIMEOUT) is not kept: the same turn is asked again at once, with that reasoning in a message and
         without reasoning again, and the answer keeps it as its reasoning; it counts as one turn. state: the step it is
         in, the next step of a native tool call that names none."""
         progress.step("llm", f"turn {label}: waiting for the LLM", status="waiting", turn=label)
         progress.bind()  # the events of the streamed answer (core/llm.py) are of this run
         start, tokens, used = time.time(), getattr(llm, "tokens", 0), len(llm.usage)
         schema = restricted(schema_of(classes, steps), paths or {})
-        message = native_call(llm.chat(messages, think=level_of(llm), schema=schema), state)
+        message = native_call(llm.chat(messages, think=level_of(llm), schema=schema, most=THINK_LIMIT if state in LIMITED else 0), state)
         if not (message.get("content") or "").strip():  # it reasoned and answered nothing: the answer from that reasoning
             reasoning = (message.get("thinking") or message.get("reasoning_content") or "").strip()
             self.folder.event("error", f"turn {label}: an empty answer, asked again from its reasoning, without reasoning again "
-                                       f"({len(reasoning)} characters of reasoning; not counted)")
+                                       f"({len(reasoning)} characters of reasoning{f', stopped at {THINK_LIMIT} tokens' if getattr(llm, 'cut', False) else ''}; not counted)")
             told = [{"role": "user", "content": prompt("agent", "empty_answer", reasoning=reasoning)}] if reasoning else []
             message = native_call(llm.chat(messages + told, think="false", schema=schema), state)
             message |= {"thinking": reasoning} if reasoning else {}  # kept as the reasoning of the answer
