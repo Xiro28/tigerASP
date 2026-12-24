@@ -35,6 +35,7 @@ from pydantic_ai.messages import ModelRequest, ModelResponse, ToolCallPart, Tool
 from tiger import claude_code, context, problem_lp, skills
 from tiger.llm import Conversation
 from tiger.node import CONVERSATIONS, Node
+from tiger.templates import Template
 
 INSTRUCTIONS = """tiger checks answer set programs (clingo 5.8) for the problem in this folder: problem.md (the text and its \
 interface), examples/ (NAME.in.lp the input facts, NAME.expect.yaml what the answer sets must be), solution.lp (the \
@@ -160,8 +161,20 @@ def server(path: Path) -> MCPServer:
     return mcp
 
 
+def warm() -> None:
+    """dumbo-asp's templates loaded before the first call: an agent may send several template calls at once, and
+    up to dumbo-asp 0.26.1 two threads loading them together (in a fresh cache: Kilo's is one per session) broke the
+    table for the server's life ("Error executing tool find_templates" for every call, in 6 of the 10 sessions of
+    23 Dec that asked for templates). A failure here is left to the tools, which say it."""
+    try:
+        Template.core_template_names()
+    except Exception:
+        pass
+
+
 def main(path: Path) -> None:
     mcp = server(path)
+    warm()
     try:
         mcp.run("stdio")
     finally:

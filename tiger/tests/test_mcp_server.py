@@ -127,3 +127,34 @@ def test_a_server_never_called_leaves_nothing(tmp_path):
     server = mcp_server.server(n.path)
     server.tiger_log.close()
     assert not (n.path / CONVERSATIONS).exists() or not list((n.path / CONVERSATIONS).glob("mcp-*"))
+
+
+PARALLEL_CALLS = """
+import asyncio, sys
+from pathlib import Path
+from tiger import mcp_server
+from tiger.node import init
+n = init(Path(sys.argv[1]) / "n", "N", ["p/1"], ["a/1"])
+if sys.argv[2] == "warm":
+    mcp_server.warm()
+server = mcp_server.server(n.path)
+calls = [server.call_tool("find_templates", {"query": "nodes reachable from a start"}) for _ in range(3)] + \\
+    [server.call_tool("template", {"name": "@dumbo/transitive closure"}) for _ in range(3)]
+async def all_of():
+    return await asyncio.gather(*calls, return_exceptions=True)
+print(sum(isinstance(r, Exception) for r in asyncio.run(all_of())))
+"""
+
+
+def test_template_calls_at_once_in_a_fresh_cache(tmp_path):
+    """Several template calls at once, as an agent sends them, in a fresh dumbo-asp cache (Kilo's is one per session):
+    none fails once the server has loaded the templates before its first call (tiger mcp does)."""
+    import os
+    import subprocess
+    import sys
+    env = {k: v for k, v in os.environ.items() if not k.startswith("DUMBO_ASP_")} | {
+        "XDG_CACHE_HOME": str(tmp_path / "cache"), "TIGER_EMBED_MODEL": "off"}
+    done = subprocess.run([sys.executable, "-c", PARALLEL_CALLS, str(tmp_path), "warm"], capture_output=True,
+                          text=True, env=env)
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == "0", done.stdout
