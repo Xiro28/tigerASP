@@ -14,6 +14,7 @@ import clingo
 from clingo import ast
 
 from core import causes
+from core.endless import endless
 
 # What LLMs write in place of clingo's operators: typographic characters, and =< (Prolog) for <=
 _ASCII = {"≠": "!=", "≤": "<=", "≥": ">=", "−": "-", "‑": "-", "–": "-", "—": "-", "‘": "'", "’": "'", "“": '"', "”": '"', "\u00a0": " ",
@@ -120,7 +121,8 @@ def own_start(code: str, own: tuple[str, str]) -> int:
 def run_limited(code: str, models: int = 1, timeout: float = 10.0, ground_limit: float = GROUND, project: bool = False,
                 options: tuple = (), own: tuple[str, str] | None = None) -> dict:
     """run() in a child process, killed when the grounding takes more than ground_limit seconds (status UNKNOWN):
-    a grounding that blows up on a large instance would otherwise go on for hours, filling the memory."""
+    a grounding that blows up on a large instance would otherwise go on for hours, filling the memory. Its causes then are the
+    variables of the own rules that nothing limits (core/endless.py)."""
     context = multiprocessing.get_context("spawn")  # not fork: the caller has threads
     receive, send = context.Pipe(duplex=False)
     child = context.Process(target=_run_child, args=(code, models, timeout, send, project, options, own), daemon=True)
@@ -129,7 +131,7 @@ def run_limited(code: str, models: int = 1, timeout: float = 10.0, ground_limit:
         first = _receive(receive, child, ground_limit)
         if first is None:
             return {"status": "UNKNOWN", "answers": [], "costs": [], "messages": [f"grounding over {ground_limit:.0f} s"], "error": "",
-                    "times": {"ground": ground_limit}}
+                    "causes": endless(own[0]) if own else [], "times": {"ground": ground_limit}}
         if first != "grounded":  # it ended before grounding (an error), or the child died
             return first
         return _receive(receive, child, timeout + 60) or {"status": "UNKNOWN", "answers": [], "costs": [], "messages": ["no answer"], "error": ""}

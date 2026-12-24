@@ -69,7 +69,8 @@ def on_instance(program: str, facts: str, expected, origins: dict[str, str], rul
     found["by_origin"] = by_origin(counts, origins, facts)
     found["heaviest"] = heaviest_rules(counts, rules or {})
     if result["status"] == "UNKNOWN" and any("grounding over" in m for m in result["messages"]):
-        return found | {"errors": [f"the grounding takes more than {EXAMPLE_GROUND} s: the program grounds too many atoms"], "match": False}
+        reason = "; ".join(found.pop("causes")) or "the program grounds too many atoms"
+        return found | {"errors": [f"the grounding takes more than {EXAMPLE_GROUND} s: {reason}"], "match": False}
     report = {"match": None}
     errors = example_errors(program + "\n" + facts, expected, output_of(expected), result, report, optimize)
     errors = (form or []) + errors if result["status"] == "SAT" else errors
