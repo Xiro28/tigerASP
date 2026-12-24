@@ -642,9 +642,21 @@ pair(X,Y,Z) :- num(X), num(Y), num(Z), X < Y.
 sum(X,Y) :- pair(X,Y,_).
 Their ground rules, counted on those instances:
 - pair: 900000 ground rules
+They grow from: pair (900,000 ground rules)
 These rules read num/1 and define sum/2, which the rest of the encoding reads, shows or must give. Change these
 rules; your answer is still the whole encoding.
 ```
+
+**Where the grounding grows** (since 2026-12-24). The heaviest rule is often not the one to change: it only joins a predicate that is already too large. On the smallest instance whose grounding was stopped the framework counts ground rules and atoms for 10 s more (choices without their bounds, because clingo writes those only at the end), and goes from the heaviest predicate back through the largest one its rule joins, to one under 1,000 atoms or given by the instance. GROUND reads the chain, here on crazy_frog, cut:
+
+```
+1. pos, 51,667 atoms, 4,304,833 ground rules. The rule that joins most: pos(Y,(P+1)) :- path(X,Y); pos(X,P); P < F; free_count(F).
+2. path, 242,046 atoms, 242,046 ground rules. The rule that joins most: { path(X,Y): link(X,Y), node(X), node(Y), X != Y }.
+3. link, 242,046 atoms, 242,046 ground rules. The rule that joins most: link((I,J),(I2,J2)) :- free(I,J); free(I2,J2); I = I2; ...
+4. free, 2,720 atoms, 2,720 ground rules. ...
+```
+
+The history keeps one line of it, in the subject: `They grow from: pos (4,304,833 ground rules) <- path (242,046 ground rules) <- link (...) <- free (...)`. Nothing is said when fewer than 100,000 ground rules were counted, or none of the predicates makes 40% of them: clingo was held inside one rule, and the counts do not tell which. On 21 stopped groundings of the test benchmark, 14 have a chain.
 
 Why no full decomposition: until 2026-12-18 a hard problem was split into subtasks, each implemented and tested as a template before a final encoding wrote the rest (a vote on the difficulty of the plan, or `DIRECT_ATTEMPTS` wrong direct encodings, decided it). In the benchmarks with `DECOMPOSE_FROM=5` (v4j, v4k) no problem was decomposed, and the full decomposition rewrote the whole problem even when only one part of the encoding was at fault.
 
@@ -770,6 +782,19 @@ water_sort, final encoding 8 (v3p), whose `shots/3` was derived only at step 0:
 ```
 
 A predicate that no rule defines is said to come only from the instance. Before, the report named the constraint alone, and for a goal constraint that says only that the goal is not reached.
+
+**How a violation comes about** (since 2026-12-24). In the same answer set the framework goes from the constraint back, rule by rule, to what the choices take, without the LLM. On an encoding whose diagonals make cycles (slant):
+
+```
+#false :- cycle(_).
+  cycle((1,1)): by cycle(X) :- link(X,Y); __path(Y,X), from link((1,1),(2,2)), __path((2,2),(1,1))
+  link((1,1),(2,2)): by link((R,C),((R+1),(C+1))) :- bridge(R,C,b); cell(R,C), from bridge(1,1,b)
+  __path((2,2),(1,1)): by __path(X,Y) :- link(X,Y), from link((2,2),(1,1))
+  link((2,2),(1,1)): by link(((R+1),(C+1)),(R,C)) :- bridge(R,C,b); cell(R,C), from bridge(1,1,b)
+  bridge(1,1,b): chosen by 1 <= { bridge(R,C,b); bridge(R,C,f) } <= 1 :- cell(R,C)
+```
+
+One diagonal, linked in both directions, is already a cycle: the rule to fix is the one of the links, not the constraint. It is a list and not a tree, to stay short: what only the instance decides is left out, a recursive rule is said once ("39 times in a row, from ..."), an aggregate shows 4 of the elements it counts, the atoms of one choice are on one line, and at most 8 atoms a constraint are followed; an atom that is not true names the one condition it lacks, when it lacks only one. All of it is cut at 4,000 characters (on 20 UNSAT encodings of the test benchmark: at most 1,600). It is in what DEBUG asks, not in its subject, so the history does not keep it: there only the constraint with its values stays. When every line is as meant, the constraint itself is wrong.
 
 ---
 

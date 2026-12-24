@@ -4,7 +4,7 @@ The encoding is expanded by dumbo-asp (core/templater.py), run by clingo on ever
 SOLVE_EXAMPLE seconds), compared with what the instance must give (core/validate.py), and measured: seconds, ground
 rules, and ground rules by origin (a library template, the encoding's own rules, the instance), tied to the rules
 and lines of the encoding that make them (own_rules). When it is UNSAT but must have an answer set, the run
-says without which constraints it has one (unsat_causes) and what each lacks (missing). When it has answer sets, but the
+says without which constraints it has one (unsat_causes), what each lacks and how it comes to be violated (missing, core/blame.py). When it has answer sets, but the
 expected output is not one of them, the run says what rejects it (rejection). When it is wrong and an instance has a known
 valid output (one of many), the run says whether the encoding admits it, its optimization aside (admission).
 
@@ -15,7 +15,9 @@ from collections import Counter
 
 from clingo import ast
 
-from core.asp import EXAMPLE_GROUND, GROUND_COUNT, SOLVE_EXAMPLE, analyze, directive_error, ground_counts, run_limited, variables
+from core.asp import EXAMPLE_GROUND, GROUND_COUNT, SOLVE_EXAMPLE, analyze, directive_error, ground_counts, run_limited
+from core.blame import Blame, outside
+from core.explosion import explosion, without_bounds
 from core.folder import Folder
 from core.library import hidden_error, hidden_patterns
 from core.templater import OWN, expand, located, own_part
@@ -54,6 +56,9 @@ def run_encoding(folder: Folder, k: int) -> dict:
         if result["status"] == "wrong" and (known := [n for n in instances if folder.possible(n)]):
             result["admission"] = {"instance": known[0]} | admission(program, folder.instances()[known[0]], folder.possible(known[0]), origins, rules,
                                                                      why=not only_slow(instances))
+        if stopped := [n for n, i in instances.items() if any("the grounding takes more than" in e for e in i["errors"])]:
+            least = min(stopped, key=lambda n: len(folder.instances()[n]))
+            result["explosion"] = {"instance": least, "chain": explosion(program, folder.instances()[least], GROUND_COUNT)}
     if result["status"] == "error":  # said on the encoding's lines, with the templates it comes from
         result["error"], result["templates"] = located(result["error"], folder.encoding(k))
     folder.save_run(k, result, "" if error else program)
@@ -127,20 +132,19 @@ def unsat_causes(program: str, facts: str, origins: dict[str, str], rules: dict)
     return {"found": found, "choices": choices, "pairs": pairs, "of": len(constraints)}
 
 
-def without_bounds(statement):
-    """A choice rule without the numbers of atoms it has to take; None for a rule that has none."""
-    if statement.ast_type != ast.ASTType.Rule or statement.head.ast_type != ast.ASTType.Aggregate or not (statement.head.left_guard or statement.head.right_guard):
-        return None
-    return statement.update(head=statement.head.update(left_guard=None, right_guard=None))
+def statements_of(code: str) -> list:
+    """The statements of some code (none when it does not parse)."""
+    found: list = []
+    try:
+        ast.parse_string(code, found.append)
+    except RuntimeError:
+        return []
+    return found
 
 
 def constraints_of(program: str) -> tuple[list, list[int]]:
     """The statements of a program, and which of them are constraints (none when it does not parse)."""
-    statements: list = []
-    try:
-        ast.parse_string(program, statements.append)
-    except RuntimeError:
-        return [], []
+    statements = statements_of(program)
     return statements, [i for i, s in enumerate(statements) if s.ast_type == ast.ASTType.Rule and s.head.ast_type == ast.ASTType.Literal
                         and s.head.atom.ast_type == ast.ASTType.BooleanConstant and not s.head.atom.value]
 
@@ -221,14 +225,15 @@ def not_derived(others: list, facts: str, expected: str) -> dict:
 
 def missing(statements: list, i: int, facts: str) -> dict:
     """What constraint i lacks, in the program without it: its variables' values in an answer set where its body
-    holds, and for each negated atom whether some answer set derives it (traced). {} when it cannot be traced."""
+    holds, for each negated atom whether some answer set derives it (traced), and how the violation comes about
+    (core/blame.py). {} when it cannot be traced."""
     kept = [s for j, s in enumerate(statements) if j != i and s.ast_type not in NOT_MEANT]
     rest = "\n".join(map(str, kept)) + "\n" + facts
     model = run_limited(rest, models=1, timeout=UNSAT_SECONDS, ground_limit=UNSAT_SECONDS)
     if model["status"] != "SAT" or not model["answers"]:
         return {}
     rule, atoms = statements[i], model["answers"][0]
-    names = sorted(v for v in variables(rule.body) if not v.startswith("_"))
+    names = sorted(outside(list(rule.body)))
     head = f"__violated({','.join(names)})" if names else "__violated"
     probe = "\n".join(f"{a}." for a in atoms) + f"\n{head} :- {'; '.join(str(b) for b in rule.body)}.\n#show {head.split('(')[0]}/{len(names)}."
     found = run_limited(probe, models=1, timeout=UNSAT_SECONDS, ground_limit=UNSAT_SECONDS)
@@ -239,7 +244,10 @@ def missing(statements: list, i: int, facts: str) -> dict:
     derived = set(brave["answers"][-1]) if brave["answers"] else set(atoms)
     needed = [traced(substituted(str(lit.atom), values), derived, kept) for lit in rule.body
               if lit.ast_type == ast.ASTType.Literal and lit.sign == ast.Sign.Negation and lit.atom.ast_type == ast.ASTType.SymbolicAtom]
-    return {"violated": values, "needed": needed[:3], "complete": brave["status"] == "SAT"}
+    cautious = {"status": ""} if brave["status"] != "SAT" else run_limited(rest, models=0, timeout=UNSAT_SECONDS, ground_limit=UNSAT_SECONDS, options=("--enum-mode=cautious",))
+    forced = set(cautious["answers"][-1]) if cautious["status"] == "SAT" and cautious["answers"] else None
+    return {"violated": values, "needed": needed[:3], "complete": brave["status"] == "SAT",
+            "blame": [plain(line) for line in Blame(kept + statements_of(facts), atoms, forced).lines(rule, values)]}
 
 
 def of_predicate(atoms: set[str], signature: str) -> list[str]:

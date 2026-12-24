@@ -35,6 +35,7 @@ from core import cnl, portions
 from core.fsm import FSM, State
 from support import progress, runner
 from core.asp import EXAMPLE_GROUND, SOLVE_EXAMPLE, directive_error, run_limited, shorten, strip_think, without_prolog
+from core.explosion import explosion_line, explosion_text
 from core.folder import FRAMEWORK, INPUTS, NOTES, Folder
 from core.library import hidden_error, hidden_patterns, is_hidden, load_libraries
 from core.llm import LLM, PROMPTS, ROOT, env, prompt
@@ -49,6 +50,7 @@ TIME_LIMIT = float(env("TIME_LIMIT", "60"))  # minutes of a command on a problem
 ERROR_FIXES = int(env("ERROR_FIXES", "3"))  # clingo-error fixes in a row; then it is an attempt
 RESULT_CHARS = int(env("RESULT_CHARS", "6000"))  # a tool result longer than this is cut (not cat's)
 CAT_CHARS = int(env("CAT_CHARS", "20000"))  # cat gives a file whole up to this
+BLAME_CHARS = 4000  # characters of blame.md's lines, in DEBUG
 TOOL_GROUND = int(env("TOOL_GROUND", str(EXAMPLE_GROUND)))  # seconds of grounding of a run of the tools
 TOOL_SOLVE = int(env("TOOL_SOLVE", str(SOLVE_EXAMPLE)))  # seconds of solving of a run of the tools
 
@@ -618,8 +620,9 @@ class Agent:
         and define."""
         heavy = "\n".join(f"- {'constraints on ' + h['key'][2:] if h['key'].startswith(':-') else h['key']}: {h['ground']} ground rules"
                           for h in portion.heaviest)
+        chain = run.get("explosion", {}).get("chain") or []
         return prompt("agent", "subject_heavy", path=f"encodings/encoding_{run['encoding']}.lp", instances=", ".join(portion.instances),
-                      heaviest=heavy, rules=portion.code, inputs=", ".join(portion.inputs) or "nothing",
+                      heaviest=heavy, grows=f"They grow from: {runner.plain(explosion_line(chain))}\n" if chain else "", rules=portion.code, inputs=", ".join(portion.inputs) or "nothing",
                       outputs=", ".join(portion.outputs) or "nothing (only constraints)")
 
     def decide(self, where: str, state: str) -> str:
@@ -633,7 +636,8 @@ class Agent:
         names = self.procedures_of(where, state)
         guide = (PROMPTS / ("clingo.md" if CNL else "clingo_plain.md")).read_text(encoding="utf-8").strip()
         reminder = {"reminder": prompt("agent", "clingo_reminder", clingo=guide) + "\n"} if state in REMINDED else {"reminder": ""}
-        return prompt("agent", "task_code", act=ACT[state], asp_tools=listed(ASP_TOOLS), procedure=procedure_text(names), **reminder, **self.in_words(where, state))
+        return prompt("agent", "task_code", act=ACT[state], asp_tools=listed(ASP_TOOLS), procedure=procedure_text(names), **reminder, **self.in_words(where, state),
+                      **self.traces(where, state))
 
     def in_words(self, where: str, state: str) -> dict:
         """The fields of in_words.md: in DEBUG, each rule of the wrong encoding with what it says (core/cnl.py). It is in
@@ -643,6 +647,20 @@ class Agent:
         if len(words) > CAT_CHARS:
             words = words[:CAT_CHARS].rpartition("\n")[0] + "\n... (cut)"
         return {"in_words": bool(words), "words": words, "encoding_path": f"encodings/encoding_{run['encoding']}.lp" if words else ""}
+
+    def traces(self, where: str, state: str) -> dict:
+        """The fields of blame.md (DEBUG: how the constraints at fault come to be violated) and explosion.md (GROUND: where the
+        grounding grows), from the last run. The history does not keep them: only the values of a violation, and the chain
+        on one line, are in the subject."""
+        run = self.last_run(where) or {}
+        found = [c for part in ("unsat", "rejection") for c in (run.get(part) or {}).get("found", []) if c.get("blame")] if state == "DEBUG" else []
+        grown = run.get("explosion", {}) if state == "GROUND" else {}
+        lines = "\n".join(f"{runner.plain(c['rule'])[:200]}\n" + "\n".join(f"  {line}" for line in c["blame"]) for c in found)
+        if len(lines) > BLAME_CHARS:
+            lines = lines[:BLAME_CHARS].rpartition("\n")[0] + "\n... (cut)"
+        return {"blame": bool(found), "blame_lines": lines,
+                "explosion": bool(grown.get("chain")), "instance": grown.get("instance", ""), "seconds": str(runner.GROUND_COUNT),
+                "explosion_lines": runner.plain(explosion_text(grown.get("chain") or []))}
 
     def procedures_of(self, where: str, state: str) -> list[str]:
         """The procedures of a step: WRITE write and templates; FIX, DEBUG, GROUND those of the last run."""

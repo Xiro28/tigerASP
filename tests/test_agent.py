@@ -505,6 +505,18 @@ def test_debug_reads_the_wrong_encoding_in_words(folder):
     assert words not in agent.subject("direct", "DEBUG")  # not in the history
 
 
+def test_debug_reads_how_a_constraint_comes_to_be_violated_and_the_history_does_not_keep_it(folder):
+    code = RIGHT + "\n3 { stop(X) : reach(X) }.\nhalt(X) :- stop(X), start(X).\n:- not halt(b)."
+    agent = Agent(folder, FakeLLM(codes=[code, RIGHT]))
+    assert agent.solve() == 2 and folder.run(1)["unsat"]["found"][0]["blame"]
+    told = [m["content"] for m in saved(folder, 2) if "come to be violated" in m["content"]]
+    assert len(told) == 1 and "halt(b) is not true: halt(X) :- stop(X); start(X) lacks only start(b)" in told[0]
+    assert "{blame" not in told[0] and "{explosion" not in told[0]
+    kept = "\n".join(m["content"] for m in agent.histories["direct"])
+    assert "Find the rule at fault" not in kept and "come to be violated" not in kept and "without one of these it has an answer set" in kept
+    assert all("come to be violated" not in agent.decide("direct", s) for s in ("WRITE", "FIX", "GROUND"))
+
+
 def test_without_cnl_debug_reads_no_words_and_the_reminder_is_the_plain_one(folder, monkeypatch):
     agent = Agent(folder, FakeLLM())
     folder.add_encoding(WRONG, {"phase": "direct", "strategy": "the start only", "state": "WRITE", "templates": []})
@@ -904,7 +916,8 @@ def test_a_grounding_too_long_goes_to_ground_told_the_rules_that_ground_most(fol
     monkeypatch.setattr(runner, "GROUND_COUNT", 1)
     monkeypatch.setattr(loop, "TOOL_GROUND", 1)
     heavy = RIGHT + "\nn(1..400).\nbig(X,Y,Z) :- n(X), n(Y), n(Z).\nfar(X) :- big(X,_,_), reach(a).\n:- far(X), X > 400.\n#show reach/1."
-    assert Agent(folder, FakeLLM(codes=[heavy, RIGHT])).solve() == 2
+    agent = Agent(folder, FakeLLM(codes=[heavy, RIGHT]))
+    assert agent.solve() == 2
     assert "the grounding takes more than 1 s" in folder.run(1)["instances"]["i1"]["errors"][0]
     portion = folder.read("portions/P1.json")
     assert portion["code"] == "big(X,Y,Z) :- n(X), n(Y), n(Z).\nfar(X) :- big(X,_,_), reach(a)."
@@ -912,6 +925,10 @@ def test_a_grounding_too_long_goes_to_ground_told_the_rules_that_ground_most(fol
     told = next(m["content"] for m in saved(folder, 2) if m["role"] == "user" and "Make its grounding smaller" in m["content"])
     assert "The grounding of encodings/encoding_1.lp takes too long on i1" in told and "These rules make most of its ground rules" in told and "line" not in told.split("Their ground rules")[0]
     assert "define far/1" in told and "your answer is still the whole encoding" in told
+    assert folder.run(1)["explosion"]["instance"] == "i1" and "Where the grounding grows on i1" in told
+    assert "1. big, " in told and "It joins n/1 (400 atoms) with n/1 (400 atoms) with n/1 (400 atoms)" in told
+    kept = "\n".join(m["content"] for m in agent.histories["direct"])  # the history keeps one line of it
+    assert "They grow from: big (" in kept and "Where the grounding grows" not in kept
 
 
 def test_a_grounding_too_long_goes_to_ground_and_a_wrong_instance_goes_to_debug_first(folder):

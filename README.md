@@ -55,6 +55,8 @@ without the loop), `v3` (one agent in one loop), `v4` (the first state machine),
 | `core/portions.py` | the rules of an encoding that ground most, with what they read and what the rest needs of them: told to GROUND |
 | `core/folder.py` | the problem folder: its layout, encodings, runs, failures, portions, conversations, history |
 | `support/runner.py` | runs an encoding on the instances, checks the answers, counts the ground rules by origin and by rule of the encoding (AST, with lines); when it is UNSAT but must have answer sets, the constraints without which it has one, and what each lacks (the atoms it needs never derived, what their rules read) |
+| `core/blame.py` | how a constraint comes to be violated, from its atoms back to the choices, in a few lines, without the LLM: DEBUG reads it |
+| `core/explosion.py` | where a grounding that was stopped grows, from the heaviest predicate back to what its rule reads, without the LLM: GROUND reads it |
 | `support/progress.py` | the progress events of a run (the page) |
 | `core/templater.py` | expansion of `__apply_template__` calls of the library, one by one, with the origin of every predicate |
 | `core/causes.py` | why some code gives nothing or does not run, from its AST and the atoms of its grounding, without the LLM: lowercase names written for variables, conditions no atom matches, predicates without rules or never true, unsafe variables |
@@ -75,7 +77,7 @@ without the loop), `v3` (one agent in one loop), `v4` (the first state machine),
 problem.md, instances/<name>.lp, .expected  the inputs (never written by the agent); .possible: one valid output among many
 notes/direct.md                             the plan, written by the agent
 encodings/encoding_K.lp, encoding_K.json    the encodings, numbered from 1, and what each tried
-runs/encoding_K.json                        per instance: outcome, seconds, ground rules, by origin, the heaviest rules of the encoding (with their lines); unsat: the constraints that make it UNSAT, with what they lack
+runs/encoding_K.json                        per instance: outcome, seconds, ground rules, by origin, the heaviest rules of the encoding (with their lines); unsat: the constraints that make it UNSAT, with what they lack and how they come to be violated; explosion: where a stopped grounding grows
 runs/encoding_K.lp                          the program that ran: the encoding with its templates expanded as they were then
 kept.json                                   {"encoding": K}: the encoding the round ends with (the best)
 failures.json                               [{"id": "F1", "phase", "encoding", "text"}]

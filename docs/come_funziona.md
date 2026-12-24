@@ -4,6 +4,13 @@
 
 tigerASP prende il testo di un problema e produce un encoding ASP per clingo. Lo fa **un solo agente** (un LLM con dei tool) che lavora nella **cartella del problema**. Lo stato sta solo nei file: ogni passo parte con la lista dei file della cartella e il compito del passo, e tutto quello che l'agente produce viene salvato lì.
 
+**Dal 24 dicembre: da dove viene un errore, e da dove esplode un grounding.** Due catene ricavate dal codice, senza LLM.
+
+- **In DEBUG** (`core/blame.py`): per ogni vincolo che rende il programma UNSAT, come si arriva a violarlo. Si parte dal vincolo e si torna indietro, regola per regola, fino alle scelte. È un elenco breve, non un albero: quello che decide solo l'istanza non c'è, una regola ricorsiva è detta una volta ("39 times in a row, from ..."), un aggregato mostra 4 degli elementi che conta, e si seguono al massimo 8 atomi per vincolo.
+- **In GROUND** (`core/explosion.py`): dal predicato con più regole ground indietro, ogni volta al predicato più grande che la sua regola unisce, con gli atomi contati. Spesso la regola più pesante legge solo un predicato già troppo grande, e quella da cambiare è più indietro. Se i conteggi non bastano a dirlo (clingo è rimasto dentro una sola regola) non dice niente.
+
+Il dettaglio è solo nel messaggio del passo. Nella history resta il vincolo con i valori che lo violano, e per il grounding una riga: `They grow from: pos (4,304,833 ground rules) <- path (...) <- link (...) <- free (...)`. Il blame è tagliato a 4.000 caratteri; su 20 encoding UNSAT del test ne usa al massimo 1.600. Su 21 grounding fermati del test, 14 hanno una catena.
+
 **Dal 24 dicembre: il perché degli errori di sintassi** (`core/syntax.py`). Per un errore di sintassi clingo dice solo quale simbolo non si aspettava, per esempio `unexpected <, expecting )`. Ora il codice legge le parole della regola rifiutata, senza LLM, e aggiunge una riga `why:` con cosa c'è che in clingo non esiste e come si scrive, nel tool `clingo` e in FIX. Riconosce:
 
 - più predicati in un solo `#show`, con la correzione già scritta (`#show a/1. #show b/2.`);
@@ -430,9 +437,11 @@ Ogni ruolo ha una cartella in `core/prompts/`. `{nome}` dentro un testo viene so
 | | `agent/task_code.md` | il compito di WRITE, FIX, DEBUG, GROUND: l'ASP e i suoi tool, le regole su template e codice, cosa chiede il passo, la sua procedura |
 | | `agent/subject_encoding.md`, con `agent/searched_before.md` e `agent/last_wrong.md` | il soggetto di un passo sull'encoding; le ricerche già fatte senza risultato; l'ultimo encoding sbagliato e la sua run |
 | | `agent/subject_error.md`, con `agent/error_repeated.md` e `agent/error_in_template.md` | il soggetto di FIX: l'errore di clingo; quando si ripete nella stessa regola; quando è in un template |
-| | `agent/subject_heavy.md` | in fondo al soggetto di GROUND, quando il grounding va in timeout: le regole più pesanti (righe, codice, regole ground, cosa leggono e definiscono) |
+| | `agent/subject_heavy.md` | in fondo al soggetto di GROUND, quando il grounding va in timeout: le regole più pesanti (righe, codice, regole ground, cosa leggono e definiscono, da dove crescono) |
 | | `agent/your_plan.md`, con `agent/found_templates.md` | il piano nella history; sotto, la voce di catalogo dei template della libreria che nomina |
 | | `agent/in_words.md` | in DEBUG, le regole dell'encoding sbagliato con la loro frase |
+| | `agent/blame.md` | in DEBUG, come si arriva a violare i vincoli di un UNSAT |
+| | `agent/explosion.md` | in GROUND, da dove cresce il grounding |
 | | `agent/clingo_reminder.md` | il promemoria di clingo (sotto) in WRITE, DEBUG e GROUND |
 | agente (WRITE, DEBUG, GROUND) | `clingo.md` | promemoria di clingo, dove c'è `{clingo}`: dal 19 dicembre nei messaggi di WRITE, DEBUG e GROUND; dal 16 al 19 dicembre solo in WRITE (prima era nel prompt di sistema di ogni conversazione e dei voti, 5.350 dei suoi 10.000 caratteri). Motivo: un risultato sbagliato non è un errore di clingo e non porta regole, e DEBUG non vedeva il promemoria; il 19 dicembre su hashi DEBUG ha accorciato la somma dei ponti a `#sum{ N : ... }` (due ponti singoli contano una volta) e ha perso quattro tentativi, mentre il promemoria dice che le tuple uguali contano una volta |
 | agente | `agent/procedure_write.md`, `procedure_templates.md`, `procedure_fix.md`, `procedure_debug.md`, `procedure_ground.md`, `procedure_decompose.md` | le procedure dei passi, nel compito del passo |
