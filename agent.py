@@ -61,10 +61,10 @@ TOOL_SOLVE = int(env("TOOL_SOLVE", str(SOLVE_EXAMPLE)))  # seconds of solving of
 REMINDED = ("WRITE", "DEBUG", "GROUND")  # the steps whose message has the whole clingo reminder
 MODELS, ATOMS = 3, 80  # answer sets shown by the tool clingo, atoms shown of each
 SUPPLEMENTARY = env("LIBRARY_SUPPLEMENTARY", "on") != "off"  # the supplementary templates (@lib/) too ("off": dumbo-asp's only)
-CNL = env("CNL", "on") != "off"  # DEBUG reads the wrong encoding in words, the clingo reminder says each form with the same sentences ("off": neither)
+CNL = env("CNL", "off") == "on"  # DEBUG reads the wrong encoding in words, the clingo reminder says each form with the same sentences ("off", the default: neither)
 WORK = ("ANALYZE", "PLAN", "WRITE", "FIX", "DEBUG", "GROUND")  # the steps a tool call can move to
 PLAIN = ("ANALYZE", "PLAN")  # the steps in plain words, before any code
-CODE = ("WRITE", "FIX", "DEBUG", "GROUND")  # the steps that write code; they share one history
+CODE = ("WRITE", "FIX", "DEBUG", "GROUND")  # the steps that write code; they share one history until an attempt fails
 
 # The steps a message may name, from the step it is in; DEBUG and GROUND only after a failed attempt.
 MOVES = {"ANALYZE": ("ANALYZE", "PLAN"),
@@ -391,7 +391,7 @@ class Agent:
     llm: LLM
     errors: dict = field(default_factory=dict)
     since: dict = field(default_factory=dict)  # the failures before the last plan (not shown)
-    histories: dict = field(default_factory=dict)  # the history the code steps share since the plan
+    histories: dict = field(default_factory=dict)  # the history the code steps share since the plan, or since the last failed attempt
     heavy: dict = field(default_factory=dict)  # encoding -> its rules that ground most (None: none known)
     plan_templates: dict = field(default_factory=dict)  # a plan (or the problem, for PLAN) -> its templates
     started: float = field(default_factory=time.time)  # the start of the command (TIME_LIMIT)
@@ -472,7 +472,9 @@ class Agent:
             nonlocal last
             last, result, proposed = self.encoded(where, state)
             following, attempt = self.corrected(where, proposed, last, result)
-            following = (attempted(last, result) or following) if attempt else following
+            if attempt:  # wrong: the next step starts clean, from the problem, the plan, the attempts and the encoding kept
+                following = attempted(last, result) or following
+                self.histories.pop(where, None)
             if following not in ENDS and self.time_up():  # the answer of the step in progress was the last
                 self.folder.event("decision", f"{TIME_LIMIT:g} minutes are up: stop")
                 return "STOP"
@@ -649,16 +651,17 @@ class Agent:
         return {"in_words": bool(words), "words": words, "encoding_path": f"encodings/encoding_{run['encoding']}.lp" if words else ""}
 
     def traces(self, where: str, state: str) -> dict:
-        """The fields of blame.md (DEBUG: how the constraints at fault come to be violated) and explosion.md (GROUND: where the
-        grounding grows), from the last run. The history does not keep them: only the values of a violation, and the chain
+        """The fields of blame.md (DEBUG: how the constraints at fault come to be violated), explosion.md (GROUND: where the
+        grounding grows) and shrink.md (GROUND: how to write the heavy rules again), from the last run. The history does not keep them: only the values of a violation, and the chain
         on one line, are in the subject."""
         run = self.last_run(where) or {}
         found = [c for part in ("unsat", "rejection") for c in (run.get(part) or {}).get("found", []) if c.get("blame")] if state == "DEBUG" else []
         grown = run.get("explosion", {}) if state == "GROUND" else {}
+        shrink = "\n".join(f"- {runner.plain(text)}" for text in run.get("shrink", [])) if state == "GROUND" else ""
         lines = "\n".join(f"{runner.plain(c['rule'])[:200]}\n" + "\n".join(f"  {line}" for line in c["blame"]) for c in found)
         if len(lines) > BLAME_CHARS:
             lines = lines[:BLAME_CHARS].rpartition("\n")[0] + "\n... (cut)"
-        return {"blame": bool(found), "blame_lines": lines,
+        return {"blame": bool(found), "blame_lines": lines, "shrink": bool(shrink), "shrink_lines": shrink,
                 "explosion": bool(grown.get("chain")), "instance": grown.get("instance", ""), "seconds": str(runner.GROUND_COUNT),
                 "explosion_lines": runner.plain(explosion_text(grown.get("chain") or []))}
 
@@ -725,7 +728,7 @@ class Agent:
         if not run or run["status"] != "wrong":
             return {"last_wrong": False, "went_back": False}
         k, back = run["encoding"], self.restored(where)
-        return {"last_wrong": True, "path": f"encodings/encoding_{k}.lp", "run_path": f"runs/encoding_{k}.json", "report": runner.report(run),
+        return {"last_wrong": True, "path": f"encodings/encoding_{k}.lp", "run_path": f"runs/encoding_{k}.json", "report": runner.report(run), "wrong_code": self.folder.encoding(k).strip(),
                 "went_back": bool(back), "worse": str(back[0]) if back else "", "kept": str(k)}
 
     def searched(self, where: str) -> list[str]:
@@ -747,7 +750,7 @@ class Agent:
 
     def step(self, where: str, state: str, subject: str, answer: type[Answer]) -> tuple[Answer | None, str, str]:
         """One conversation on the encoding (where), from a step. WRITE, FIX, DEBUG and GROUND share one history since
-        the plan. The answer (None when there is none), the step it ended
+        the plan, or since the last failed attempt (coding). The answer (None when there is none), the step it ended
         in, the path of the saved conversation."""
         self.state(where, state)
         before = self.histories.get(where)

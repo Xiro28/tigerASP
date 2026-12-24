@@ -231,19 +231,25 @@ def test_a_wrong_encoding_is_an_attempt_and_it_is_fixed(folder):
 def test_after_wrong_results_debug_and_after_a_clingo_error_fix_with_their_procedures(folder):
     assert Agent(folder, FakeLLM(codes=[WRONG, BROKEN, RIGHT])).solve() == 3
     assert [folder.encoding_info(k)["state"] for k in (1, 2, 3)] == ["WRITE", "DEBUG", "FIX"]
-    debug = saved(folder, 2)  # the history of WRITE, then the DEBUG step
-    assert [m["role"] for m in debug[:4]] == ["system", "user", "assistant", "user"]
-    assert sum(m["role"] == "system" for m in debug) == 1
-    written, answered, task = (debug[1 + i]["content"] for i in range(3))
-    answered = json.loads(answered)
-    assert "Your plan (saved in" in written and ANALYSIS in written and "The files of the problem folder" not in written
-    assert "This is the step" not in written and answered["tool"] == "answer" and answered["code"] == WRONG  # WRITE: its task and its code
-    assert not results(debug[:4]) and "status: SAT" not in written  # not the tool calls of WRITE
-    assert "The files of the problem folder" in task and "Finding why an encoding is wrong, step by step" in task
-    assert "Your plan (saved in" not in task and "runs but gives wrong results" in task
-    fix = saved(folder, 3)  # the same history: WRITE and DEBUG, then FIX
-    assert [json.loads(m["content"]).get("code") for m in fix if m["role"] == "assistant" and '"answer"' in m["content"]][:2] == [WRONG, BROKEN]
-    assert "Fixing a clingo error, step by step" in json.dumps(fix) and "Fix the error, changing only what it needs" in json.dumps(fix)
+    debug = saved(folder, 2)  # the attempt failed: DEBUG starts clean, not from the conversation of WRITE
+    task = debug[1]["content"]
+    assert [m["role"] for m in debug[:2]] == ["system", "user"] and sum(m["role"] == "system" for m in debug) == 1
+    assert "The files of the problem folder" in task and "Your plan (saved in" in task and ANALYSIS in task
+    assert "Finding why an encoding is wrong, step by step" in task and "runs but gives wrong results" in task
+    assert "F1: encoding 1, a try -> wrong" in task and "Its code:\n" + WRONG in task  # what was tried, and the code to change
+    fix = saved(folder, 3)  # a clingo error is not an attempt: FIX goes on with the history of DEBUG
+    written, answered = fix[1]["content"], json.loads(fix[2]["content"])
+    assert "Your plan (saved in" in written and "The files of the problem folder" not in written and "This is the step" not in written
+    assert answered["tool"] == "answer" and answered["code"] == BROKEN and not results(fix[:4])  # its answer, not its tool calls
+    assert "Fixing a clingo error, step by step" in fix[3]["content"] and "Fix the error, changing only what it needs" in fix[3]["content"]
+
+
+def test_every_failed_attempt_starts_a_clean_history(folder):
+    agent = Agent(folder, FakeLLM(codes=[WRONG, WRONG + "\n% again", RIGHT]))
+    assert agent.solve() == 3
+    third = saved(folder, 3)
+    assert [m["role"] for m in third[:2]] == ["system", "user"] and "F1: " in third[1]["content"] and "F2: " in third[1]["content"]
+    assert not any(json.loads(m["content"]).get("code") in (WRONG, WRONG + "\n% again") for m in third if m["role"] == "assistant" and '"answer"' in m["content"])
 
 
 class DoneEarlyLLM(FakeLLM):
@@ -495,7 +501,8 @@ def test_the_comparisons_of_prolog_are_corrected_in_the_encoding(folder):
     assert "X != Y" in folder.encoding(k) and folder.run(k)["status"] == "correct"
 
 
-def test_debug_reads_the_wrong_encoding_in_words(folder):
+def test_debug_reads_the_wrong_encoding_in_words(folder, monkeypatch):
+    monkeypatch.setattr(loop, "CNL", True)
     agent = Agent(folder, FakeLLM())
     words = "For every X: reach(X) is true when start(X) is true."
     folder.add_encoding(WRONG, {"phase": "direct", "strategy": "the start only", "state": "WRITE", "templates": []})
@@ -521,6 +528,8 @@ def test_without_cnl_debug_reads_no_words_and_the_reminder_is_the_plain_one(fold
     agent = Agent(folder, FakeLLM())
     folder.add_encoding(WRONG, {"phase": "direct", "strategy": "the start only", "state": "WRITE", "templates": []})
     runner.run_encoding(folder, 1)
+    assert loop.CNL is False  # the default
+    monkeypatch.setattr(loop, "CNL", True)
     with_words = agent.decide("direct", "DEBUG")
     monkeypatch.setattr(loop, "CNL", False)
     without = agent.decide("direct", "DEBUG")
@@ -529,7 +538,8 @@ def test_without_cnl_debug_reads_no_words_and_the_reminder_is_the_plain_one(fold
     assert agent.system("DEBUG") == Agent(folder, FakeLLM()).system("DEBUG")
 
 
-def test_debug_reads_the_description_of_a_template_applied(folder):
+def test_debug_reads_the_description_of_a_template_applied(folder, monkeypatch):
+    monkeypatch.setattr(loop, "CNL", True)
     agent = Agent(folder, FakeLLM())
     folder.add_encoding(REACH + "\n:- reach(c).", {"phase": "direct", "strategy": "a template", "state": "WRITE", "templates": []})
     assert runner.run_encoding(folder, 1)["status"] == "wrong"
@@ -931,6 +941,18 @@ def test_a_grounding_too_long_goes_to_ground_told_the_rules_that_ground_most(fol
     assert "They grow from: big (" in kept and "Where the grounding grows" not in kept
 
 
+def test_ground_reads_how_to_write_the_heavy_rules_again_and_the_history_does_not_keep_it(folder, monkeypatch):
+    monkeypatch.setattr(runner, "EXAMPLE_GROUND", 1)
+    monkeypatch.setattr(runner, "GROUND_COUNT", 1)
+    heavy = RIGHT + "\nn(1..400).\npair(X,Y) :- n(X), n(Y).\nfar(X) :- pair(X,Y), pair(Y,Z), pair(Z,W), X < Y.\n:- far(X), X > 400.\n#show reach/1."
+    agent = Agent(folder, FakeLLM(codes=[heavy, RIGHT]))
+    assert agent.solve() == 2 and len(folder.run(1)["shrink"]) == 1
+    told = next(m["content"] for m in saved(folder, 2) if m["role"] == "user" and "Make its grounding smaller" in m["content"])
+    assert "How to write again what grounds too much" in told and "in place of  far(X)" in told and "pair(Z,_)" in told and "{shrink" not in told
+    assert "How to write again" not in "\n".join(m["content"] for m in agent.histories["direct"])
+    assert all("How to write again" not in agent.decide("direct", s) for s in ("WRITE", "FIX", "DEBUG"))
+
+
 def test_a_grounding_too_long_goes_to_ground_and_a_wrong_instance_goes_to_debug_first(folder):
     agent = Agent(folder, FakeLLM())
     k = folder.add_encoding(RIGHT, {"phase": "direct"})
@@ -1044,11 +1066,11 @@ def test_the_name_of_a_file_given_as_the_code_runs_the_file(folder):
 
 
 def test_the_history_of_the_code_steps_keeps_their_runs_of_clingo(folder):
-    llm = FakeLLM(codes=[WRONG, RIGHT])
+    llm = FakeLLM(codes=[BROKEN, RIGHT])
     assert Agent(folder, llm).solve() == 2
     history = [m["content"] for m in saved(folder, 2) if m["role"] == "user"]
     runs = next(h for h in history if "Your runs of clingo in this step" in h)
-    assert "1. on i1: SAT" in runs and "1 rules of its own" in runs  # WRITE: no encoding before it
+    assert "1. on i1: ERROR" in runs  # WRITE: no encoding before it
     assert loop.program_text(RIGHT, WRONG, "encodings/encoding_1.lp") == (
         "encodings/encoding_1.lp as it is; and 1 rules of its own: reach(Y) :- reach(X); edge(X,Y).")
     assert loop.program_text("reach(a).", RIGHT, "e.lp") == "none of the rules of e.lp; and 1 rules of its own: reach(a)."

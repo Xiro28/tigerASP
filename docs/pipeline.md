@@ -325,9 +325,11 @@ Until 2026-12-09 the procedures were skills: files with a one-line description, 
 | PLAN | the model moves to it from ANALYZE (or `TOOL_CALLS` commands of ANALYZE) | the same | none: the plan's sections | no |
 | WRITE | after the plan; or from the plan, when the last encoding did not run or had no code | the shared history | write and templates | no |
 | FIX | clingo or dumbo-asp error; new rules of a portion that cannot take its place | the shared history | fix; templates for a template call; both for an error inside a template's rules | no (`ERROR_FIXES` in a row) |
-| DEBUG | wrong results | the shared history | debug | yes |
-| GROUND | an instance whose grounding or solving takes too long, and none wrong in time (§6) | the shared history | ground | yes |
+| DEBUG | wrong results | a clean one: a failed attempt closes the history | debug | yes |
+| GROUND | an instance whose grounding or solving takes too long, and none wrong in time (§6) | a clean one: a failed attempt closes the history | ground | yes |
 | DONE | right; tests pass | none | none | – |
+
+**A failed attempt starts a clean history** (since 2026-12-24). After a wrong run the next step does not go on with the conversation: it starts from the system prompt and one message with the files, the problem, the plan, the list of the attempts with their outcomes, and the code and the report of the encoding kept (the best so far). Until then WRITE, DEBUG and GROUND shared one history since the plan. A clingo error is not an attempt: FIX goes on with the history it came from.
 
 ANALYZE ends its task with this message:
 
@@ -658,6 +660,23 @@ rules; your answer is still the whole encoding.
 
 The history keeps one line of it, in the subject: `They grow from: pos (4,304,833 ground rules) <- path (242,046 ground rules) <- link (...) <- free (...)`. Nothing is said when fewer than 100,000 ground rules were counted, or none of the predicates makes 40% of them: clingo was held inside one rule, and the counts do not tell which. On 21 stopped groundings of the test benchmark, 14 have a chain.
 
+**How to write the heavy rules again** (since 2026-12-24). When every wrong instance was stopped by the time limits, GROUND also reads how to shrink the rules that ground most (at least 50,000 ground rules and 10% of those counted, or in the chain above), worked out from their form in the AST:
+
+- a rule of 4 variables or more is split: a variable the head does not have goes, with the literals that read it, into a rule of its own that keeps only what the rest needs; one that a single atom reads becomes `_`. The split is written out and has the same answer sets. When none of the heavy rules can be split, the rules that read them are tried, since clingo may be held inside one that no count names;
+- a total that reads its own totals, with no choice in it, is added one part after the other with no aggregate;
+- a recursion that carries its start through every step keeps a number instead, or starts from one element;
+- a number counted by a template along chosen links: the call goes, since the code of a template never changes;
+- a choice that is itself the heaviest predicate gets fewer values, or something smaller is chosen.
+
+```
+    in place of  ball_in(T2, S2+1, C, T) :- step(T), move(T, F, T2), size(T2, S2, T-1), size(F, S, T-1), ball_in(F, S, C, T-1).
+        part1(F,T,C) :- size(F,S,(T-1)); ball_in(F,S,C,(T-1)).
+        part2(T,T2,C) :- move(T,F,T2); part1(F,T,C).
+        ball_in(T2,(S2+1),C,T) :- step(T); size(T2,S2,(T-1)); part2(T,T2,C).
+```
+
+Measured on wrong encodings of the test benchmark, all their rules split: ball_sort from 2,293,211 to 288,840 ground rules and from 1,607,942 to 127,113; crazy_frog and centered_door gain nothing from it. The recursive total of centered_door did not end in 40 s on its largest instance, and the running sum takes 0.04 s. The history does not keep this text.
+
 Why no full decomposition: until 2026-12-18 a hard problem was split into subtasks, each implemented and tested as a template before a final encoding wrote the rest (a vote on the difficulty of the plan, or `DIRECT_ATTEMPTS` wrong direct encodings, decided it). In the benchmarks with `DECOMPOSE_FROM=5` (v4j, v4k) no problem was decomposed, and the full decomposition rewrote the whole problem even when only one part of the encoding was at fault.
 
 **The library.** It holds 161 templates of dumbo-asp, read from the catalogue of the installed version (0.26.1; until 2026-12-23 a copy of 30), applied as `"@dumbo/<name>"`, each with its topic, its description and the meaning of each predicate. Left out: those that do no part of a problem (utilities, debugging), those the runs cannot execute (external theories, clingo's incremental mode, preferred answer sets) and six written from runs on the benchmark's own problems. The sentences of a description that begin with "Typical uses" are cut, since they name puzzles, some of them in the benchmark. A supplementary template with the name of a dumbo-asp one is not proposed (11 of them). It also holds, since 2026-12-13, 21 supplementary templates (`core/library/supplementary.yaml`, applied as `"@lib/<name>"`): common modelling patterns of ASP, each written in the generate-define-test style of its source and naming it (the Potassco guide, *Answer Set Solving in Practice*, Lifschitz's *Answer Set Programming*, the primer of Eiter, Ianni and Krennwallner, Gebser and Schaub in AI Magazine). They are assignments (exactly one value, distinct values, a bijection, a subset with bounded size, an order respecting precedences), graph patterns (colouring, Hamiltonian cycle and path, independent set, vertex cover, clique, matching, distances from a start), grid adjacency (4 and 8 neighbours), actions and change (one action per step, a STRIPS state transition with inertia and a goal at the horizon) and resources (knapsack, bin packing, minimum set cover, no overlap on one resource). Each has tests written by hand from its description (`core/library/supplementary_tests.yaml`: facts and all the answer sets, the optimal ones when it optimizes), which a subtask applying it alone runs like dumbo-asp's. A supplementary template is defined in the program that applies it (`__template__("@lib/<name>") ... __end__.` before the call), as the templates of the subtasks are. `LIBRARY_SUPPLEMENTARY=off` leaves them out (dumbo-asp's only), for the comparisons. Why: dumbo-asp's library covers closures, paths, sets and a few puzzles, but none of the generate-and-test patterns that most encodings start from; the supplementary ones come from textbooks and guides, not from the benchmark problems, so that the library stays general (a template used by one benchmark problem only would be suspect).
@@ -903,7 +922,7 @@ Why: the run v3l (qwen3.8:27b, 2026-12-09) was stopped for its cost (ball_sort 2
 | `TOOL_CALLS` | 12 | tool calls in one step (only a new plan starts the count again) before only the answer can be written |
 | `TEMPLATE_SIMILAR` | 0.6 | the least cosine between a sentence of the problem or of the plan and a template proposed for it |
 | `LIBRARY_SUPPLEMENTARY` | on | the supplementary templates (`@lib/`) in the library; `off`: dumbo-asp's only |
-| `CNL` | on | DEBUG reads the wrong encoding in words, and the clingo reminder says each form of rule with the same sentences (`clingo.md`); `off`: no words, and the reminder as it was before them (`clingo_plain.md`), to measure whether they help |
+| `CNL` | off | `on`: DEBUG reads the wrong encoding in words, and the clingo reminder says each form of rule with the same sentences (`clingo.md`); `off`: no words, and the reminder as it was before them (`clingo_plain.md`), to measure whether they help |
 | `MAX_TOKENS` | 0 | tokens of one LLM answer, reasoning included (0: no limit, only `LLM_TIMEOUT`) |
 | `RESULT_CHARS` / `CAT_CHARS` | 6000 / 20000 | a tool result is cut at this length / `cat` gives a file whole up to this |
 | `TOOL_GROUND` / `TOOL_SOLVE` | 60 / 120 | seconds of grounding / of solving of the tool `clingo` |

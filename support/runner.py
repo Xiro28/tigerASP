@@ -18,6 +18,7 @@ from clingo import ast
 from core.asp import EXAMPLE_GROUND, GROUND_COUNT, SOLVE_EXAMPLE, analyze, directive_error, ground_counts, run_limited
 from core.blame import Blame, outside
 from core.explosion import explosion, without_bounds
+from core.shrink import heavy_keys, shrunk
 from core.folder import Folder
 from core.library import hidden_error, hidden_patterns
 from core.templater import OWN, expand, located, own_part
@@ -59,6 +60,8 @@ def run_encoding(folder: Folder, k: int) -> dict:
         if stopped := [n for n, i in instances.items() if any("the grounding takes more than" in e for e in i["errors"])]:
             least = min(stopped, key=lambda n: len(folder.instances()[n]))
             result["explosion"] = {"instance": least, "chain": explosion(program, folder.instances()[least], GROUND_COUNT)}
+        if only_slow(instances):
+            result["shrink"] = shrunk(own, program, heavy_keys(instances, result.get("explosion", {}).get("chain", [])))
     if result["status"] == "error":  # said on the encoding's lines, with the templates it comes from
         result["error"], result["templates"] = located(result["error"], folder.encoding(k))
     folder.save_run(k, result, "" if error else program)

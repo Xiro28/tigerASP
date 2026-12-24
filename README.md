@@ -20,7 +20,7 @@ ANALYZE ─► PLAN (the problem in plain words) ─► WRITE ─► run on the 
   "strategy": ..., "code": ...}`). The schema of each turn has only the steps that can follow.
 - **Steps.** ANALYZE reads the folder; PLAN explains the problem in plain words in `notes/direct.md` (neither
   is told of ASP or code) and names the library's templates that solve its parts, shown to it as parts already solved, in
-  words; WRITE applies them and finds others with `search_templates`; WRITE, FIX, DEBUG and GROUND write code and share one compact history until a new plan.
+  words; WRITE applies them and finds others with `search_templates`; WRITE, FIX, DEBUG and GROUND write code and share one compact history until an attempt fails: the next step then starts clean.
   The task of a step holds its procedure.
 - **Runs.** The framework runs every encoding on the seen instances and checks the answers: the expected atoms must
   be the only answer set on the output (optimal, when the encoding optimizes), an expected UNSAT must be UNSAT, and an
@@ -57,6 +57,7 @@ without the loop), `v3` (one agent in one loop), `v4` (the first state machine),
 | `support/runner.py` | runs an encoding on the instances, checks the answers, counts the ground rules by origin and by rule of the encoding (AST, with lines); when it is UNSAT but must have answer sets, the constraints without which it has one, and what each lacks (the atoms it needs never derived, what their rules read) |
 | `core/blame.py` | how a constraint comes to be violated, from its atoms back to the choices, in a few lines, without the LLM: DEBUG reads it |
 | `core/explosion.py` | where a grounding that was stopped grows, from the heaviest predicate back to what its rule reads, without the LLM: GROUND reads it |
+| `core/shrink.py` | how to write again the rules that ground too much, from their form (AST), without the LLM: GROUND reads it |
 | `support/progress.py` | the progress events of a run (the page) |
 | `core/templater.py` | expansion of `__apply_template__` calls of the library, one by one, with the origin of every predicate |
 | `core/causes.py` | why some code gives nothing or does not run, from its AST and the atoms of its grounding, without the LLM: lowercase names written for variables, conditions no atom matches, predicates without rules or never true, unsafe variables |
@@ -69,7 +70,7 @@ without the loop), `v3` (one agent in one loop), `v4` (the first state machine),
 | `core/validate.py`, `core/asp.py` | clingo checks and runs with limits |
 | `core/llm.py` | LLM calls (Ollama or OpenAI-compatible, structured output) |
 | `core/template_search.py`, `core/library/` | the library of templates (dumbo-asp's, `@dumbo/`; the supplementary ones from ASP textbooks, `@lib/`: modules, and composite patterns made of them), what each does in plain words for PLAN (`plain.yaml`), its search by embeddings and by words, the hidden templates (`HIDE_TEMPLATES`, `.hide_templates`) |
-| `core/prompts/` | the prompts: `agent/`, `clingo.md` (`clingo_plain.md` with `CNL=off`) |
+| `core/prompts/` | the prompts: `agent/`, `clingo.md` (with `CNL=on`; `clingo_plain.md` without, the default) |
 
 ## The problem folder
 
