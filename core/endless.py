@@ -11,7 +11,7 @@ from math import inf
 
 from clingo import ast
 
-from core.causes import ORDERS, C, T, body_of, head_atoms, line, short
+from core.causes import ORDERS, C, T, body_of, head_atoms, line, number_of, quoted
 
 UP, DOWN = 1, -1
 SAID = 3  # variables said
@@ -29,6 +29,7 @@ class _Rule:
         literals = [lit for lit in body_of(statement) if lit.ast_type == T.Literal and lit.sign == ast.Sign.NoSign]
         self.atoms = [(sig, list(arguments(term))) for lit in literals if lit.atom.ast_type == T.SymbolicAtom
                       for sig, term in head_atoms(lit)]
+        self.equal = []  # (variable, another one, how much more than it): Y = X + 1
         self.limits = {UP: [], DOWN: []}  # (variable, what it is at most or at least: (variable, how much more) of a term)
         for lit in literals:
             if lit.atom.ast_type == T.Comparison:
@@ -42,6 +43,8 @@ class _Rule:
         if (own := alone(term)) is None:
             return
         name, more = own
+        if operator == C.Equal:
+            self.equal += [(name, v, d - more) for v, d in numbers(other)]
         for way in (UP, DOWN):
             if operator == C.Equal or (operator in ORDERS and (operator in SMALLER) == (way == UP)):
                 end = (other.right if way == UP else other.left) if other.ast_type == T.Interval else other
@@ -113,39 +116,29 @@ def limited(rule: _Rule, reach: dict, known: dict) -> bool:
     """Whether a recursive rule can be used only so many times in a row: one of its numbers moves at each use, and has a limit
     (N in cnt(B,T,N) :- dst(B,T), cnt(B,T-1,N-1): T moves too, and dst limits it)."""
     ranks = {way: rule.ranks(known, way) for way in (UP, DOWN)}
-    return any(ranks[way].get(name, 0) < inf for name, _, _, way in moves(rule, reach))
+    return any(ranks[way].get(name, 0) < inf for name, _, _, way, _ in moves(rule, reach))
 
 
 def moves(rule: _Rule, reach: dict):
-    """The variables whose number the head has larger (UP) or smaller (DOWN) than an atom of the same recursion in the
-    body, both with the variable: (variable, head, that atom, way)."""
+    """The variables whose number the head has larger (UP) or smaller (DOWN) than an atom of the same recursion in the body:
+    (variable of the head, head, that atom, way, variable of that atom)."""
     for head, args in rule.heads:
+        recursive = [(sig, others) for sig, others in rule.atoms if head in reach.get(sig, ()) and sig in reach.get(head, ())]
         for place, term in args:
             for name, more in numbers(term):
-                for sig, others in rule.atoms:
-                    if head in reach.get(sig, ()) and sig in reach.get(head, ()):
+                for source, extra in [(name, 0)] + [(v, d) for n, v, d in rule.equal if n == name]:
+                    for sig, others in recursive:
                         for at, other in others:
-                            if (sig != head or at == place) and (own := alone(other)) and own[0] == name and own[1] != more:
-                                yield name, head, sig, UP if more > own[1] else DOWN
+                            if (sig != head or at == place) and (own := alone(other)) and own[0] == source and own[1] != more + extra:
+                                yield name, head, sig, UP if more + extra > own[1] else DOWN, source
 
 
 def growing(rule: _Rule, reach: dict, known: dict) -> tuple | None:
     """The variable of a recursive rule that nothing limits: (its name, head, the atom it comes from, way); None without one."""
-    found = {way: rule.ranks(known, way) for way in (UP, DOWN)}
     if limited(rule, reach, known):
         return None
-    for name, head, sig, way in moves(rule, reach):
-        if found[way].get(name) == inf:
-            return name, head, sig, way
-    for way in (UP, DOWN):  # H in ht(I,H) :- ht(I,N), H = N + 1
-        for name, others in rule.limits[way]:
-            for head, args in rule.heads:
-                if found[way].get(name) == inf and any(v == name for _, term in args for v, _ in numbers(term)):
-                    for sig, terms in rule.atoms:
-                        if head in reach.get(sig, ()) and sig in reach.get(head, ()) and any(
-                                (own := alone(t)) and any(v == own[0] and way * (d - own[1]) > 0 for v, d in others) for _, t in terms):
-                            return name, head, sig, way
-    return None
+    found = {way: rule.ranks(known, way) for way in (UP, DOWN)}
+    return next((move[:4] for move in moves(rule, reach) if found[move[3]].get(move[0]) == inf), None)
 
 
 def reachable(rules: list[_Rule]) -> dict:
@@ -183,19 +176,11 @@ def numbers(term) -> list[tuple[str, int]]:
     if term.ast_type != T.BinaryOperation or term.operator_type not in (ast.BinaryOperator.Plus, ast.BinaryOperator.Minus):
         return []
     minus = term.operator_type == ast.BinaryOperator.Minus
-    if (value := number(term.right)) is not None:
+    if (value := number_of(term.right)) is not None:
         return [(v, d + (-value if minus else value)) for v, d in numbers(term.left)]
-    if (value := number(term.left)) is not None and not minus:
+    if (value := number_of(term.left)) is not None and not minus:
         return [(v, d + value) for v, d in numbers(term.right)]
     return []
-
-
-def number(term) -> int | None:
-    """The integer a term is, None when it is another term."""
-    try:
-        return int(str(term))
-    except ValueError:
-        return None
 
 
 def said(name: str, places: list, rules: list[_Rule], reach: dict, known: dict) -> str:
@@ -207,7 +192,7 @@ def said(name: str, places: list, rules: list[_Rule], reach: dict, known: dict) 
     domain = domain_of(name, rules, known)
     through = sorted({f"{s[0]}/{s[1]}" for r, h, *_ in places for s, args in r.atoms if args and (h not in reach.get(s, ()) or s not in reach.get(h, ()))})
     ends = f"the grounding does not end when {', '.join(through)} can bring back to the same values, as in a cycle" if through else "the grounding never ends"
-    return (f"{where}: nothing limits {name}, so {ends}. In {short(rule.statement)} {head[0]}/{head[1]} is made from {source}, with "
+    return (f"{where}: nothing limits {name}, so {ends}. In {quoted(rule.statement)}, {head[0]}/{head[1]} is made from {source}, with "
             f"a {'larger' if way == UP else 'smaller'} number each time, and what is after not does not stop it. A smaller horizon or a "
             f"smaller instance does not help: add to the body {f'{domain[0]}, as in line {domain[1]}' if domain else f'a positive atom with all the values {name} can take, or a comparison that stops it'}"
             + (", in each of these rules" if len(lines) > 1 else ""))

@@ -45,6 +45,23 @@ why: line 3, X: only in comparisons (X >= 1; X <= N), which gives no value: put 
 
 The causes are: a lowercase name written for a variable (one or two letters, not a `#const`, not in the facts, not a value the program gives); a condition that no atom matches, with an atom of the predicate as an example; a predicate without rules or facts, with the one it may have been meant to be, or the missing facts when the tool runs without an instance; the predicates with rules that are never true; and, for an unsafe variable, where it is and what binds it. Lines are those of the encoding, in clingo's own messages too (before, the tool gave those of the program with its templates expanded). Why: on minizinc_derby (d65a324) the step index was written `i`, so `pos(i)` was never true and the objective always 0; the model read "atom does not occur in any rule head", blamed clingo's arithmetic, then the time, and lost the problem. With uppercase names alone the same encoding is optimal on c1 and c2 in 8 s.
 
+**Why a grounding is stopped** (since 2026-12-24). When the grounding of an instance goes over its limit, the error names a cause read from the AST instead of "the program grounds too many atoms", and the whole sentence follows under the instance, or in the `why:` lines of the tool. First what nothing limits:
+
+```
+why: lines 32, 36, 40: nothing limits T, so the grounding never ends. In in(I,B,T) :- in(I,B,(T-1)); not moved(I,T), in/3 is made from itself, with a larger number each time, and what is after not does not stop it. A smaller horizon or a smaller instance does not help: add to the body step(T), as in line 22, in each of these rules
+```
+
+Each argument gets a rank (how far it can go from the numbers of the facts, up and down); one whose rank keeps growing in a recursion has no limit. A rule where another number also moves, and has a limit, stops by itself and is not named. When every number has a limit, three forms that make too many atoms are looked for, only where a choice (also one of a template) decides the atoms: a total kept in an atom (`cost(W) :- W = #sum{ L,A,B : in_tree(A,B), wire(A,B,L) }`), a number counted along chosen links (`pos(Y,P+1) :- next(X,Y), pos(X,P)`), the closure of chosen links from every element (`comp(X,Y) :- comp(X,Z), adj(Z,Y)`). Each comes with another way to write it. On the encodings of the test benches of 23-24 December, 20 of 23 stopped groundings have a cause.
+
+**What runs but seldom says what was meant** (since 2026-12-24). Also from the AST, in the `why:` lines of the tool and in the report of a wrong run:
+
+- numbers no choice can have: `1 { ... } 0`, `{ ... } 0`;
+- when the program is UNSAT, one choice for all the cases: `{ pick(A,B) : pair(A,B) } 1` takes one pair in all, not one for each;
+- when an answer set is empty, the choices that may take nothing;
+- a tuple of `#sum`, `#minimize` or `:~` that counts two cases once, only when it happens in the answer set found, with the two cases: `with S=5: I=1 and I=2`.
+
+When no constraint alone makes the program UNSAT, each choice is also tried without its numbers, and those that give it an answer set are named; the pairs of constraints are tried only when there is none.
+
 **The form of the output** (since 2026-12-24). The framework reads from `problem.md` the atoms the problem asks for (the lines of its output section, or after "Output format:", that start with an atom such as `assign(R,C,V)`) and compares them with the predicates the encoding shows. When one is missing, every instance with an answer set is wrong, and the error comes first:
 
 ```

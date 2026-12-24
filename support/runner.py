@@ -56,7 +56,7 @@ def run_encoding(folder: Folder, k: int) -> dict:
 def on_instance(program: str, facts: str, expected, origins: dict[str, str], rules: dict | None = None, own: str = "",
                 form: list[str] | None = None) -> dict:
     """The run on one instance: its outcome and its measurements, with the heaviest own rules, and what in the encoding's
-    own rules (own) is never true or unsafe (core/causes.py). form: what is wrong in the form of its output
+    own rules (own) is never true, doubtful or unsafe (core/causes.py, core/doubtful.py). form: what is wrong in the form of its output
     (core/validate.py output_errors), an error where it has answer sets."""
     optimize = "#minimize" in program or "#maximize" in program or ":~" in program
     result = run_limited(program + "\n" + facts, models=0 if optimize else 3, timeout=SOLVE_EXAMPLE, ground_limit=EXAMPLE_GROUND,
@@ -69,7 +69,7 @@ def on_instance(program: str, facts: str, expected, origins: dict[str, str], rul
     found["by_origin"] = by_origin(counts, origins, facts)
     found["heaviest"] = heaviest_rules(counts, rules or {})
     if result["status"] == "UNKNOWN" and any("grounding over" in m for m in result["messages"]):
-        reason = "; ".join(found.pop("causes")) or "the program grounds too many atoms"
+        reason = found["causes"][0].split(". ")[0][:250] if found["causes"] else "the program grounds too many atoms"
         return found | {"errors": [f"the grounding takes more than {EXAMPLE_GROUND} s: {reason}"], "match": False}
     report = {"match": None}
     errors = example_errors(program + "\n" + facts, expected, output_of(expected), result, report, optimize)
@@ -93,11 +93,18 @@ def first_unsat(instances: dict[str, dict], facts: dict[str, str]) -> str | None
 def unsat_causes(program: str, facts: str, origins: dict[str, str], rules: dict) -> dict:
     """Why the program is UNSAT on an instance that must have an answer set: every constraint removed one at a time;
     found, those without which it has one, each with its text and line (in the encoding) or its template; when no
-    constraint alone does it, every two removed together: pairs, the two without which it has one; of, the constraints."""
+    constraint alone does it, the choices whose numbers of atoms (1 { ... } 1), taken away, give it one: choices; when none
+    does, every two constraints removed together: pairs, the two without which it has one; of, the constraints."""
     statements, constraints = constraints_of(program)
 
     def sat_without(*out: int) -> bool:
-        rest = "\n".join(str(s) for j, s in enumerate(statements) if j not in out)
+        return sat([s for j, s in enumerate(statements) if j not in out])
+
+    def sat_with(i: int, other) -> bool:
+        return sat(statements[:i] + [other] + statements[i + 1:])
+
+    def sat(kept: list) -> bool:
+        rest = "\n".join(map(str, kept))
         return run_limited(rest + "\n" + facts, models=1, timeout=UNSAT_SECONDS, ground_limit=UNSAT_SECONDS)["status"] == "SAT"
 
     def said(i: int) -> dict:
@@ -107,8 +114,16 @@ def unsat_causes(program: str, facts: str, origins: dict[str, str], rules: dict)
     for i in constraints:
         if sat_without(i):
             found.append(said(i) | (missing(statements, i, facts) if len(found) < UNSAT_TRACED else {}))
-    pairs = [] if found else [[said(i), said(j)] for n, i in enumerate(constraints) for j in constraints[n + 1:] if sat_without(i, j)]
-    return {"found": found, "pairs": pairs, "of": len(constraints)}
+    choices = [] if found else [said(i) for i in range(len(statements)) if (free := without_bounds(statements[i])) and sat_with(i, free)]
+    pairs = [] if found or choices else [[said(i), said(j)] for n, i in enumerate(constraints) for j in constraints[n + 1:] if sat_without(i, j)]
+    return {"found": found, "choices": choices, "pairs": pairs, "of": len(constraints)}
+
+
+def without_bounds(statement):
+    """A choice rule without the numbers of atoms it has to take; None for a rule that has none."""
+    if statement.ast_type != ast.ASTType.Rule or statement.head.ast_type != ast.ASTType.Aggregate or not (statement.head.left_guard or statement.head.right_guard):
+        return None
+    return statement.update(head=statement.head.update(left_guard=None, right_guard=None))
 
 
 def constraints_of(program: str) -> tuple[list, list[int]]:
@@ -265,6 +280,9 @@ def unsat_text(unsat: dict) -> str:
         traces = [trace_text(c) for c in unsat["found"] if c.get("violated") is not None]
         return f"{head}: without one of these it has an answer set: " + "; ".join(one(c) for c in unsat["found"]) + \
             ("".join("\n" + t for t in traces) if traces else "")
+    if unsat.get("choices"):
+        return (f"{head}: without any one of them it is still UNSAT. It has an answer set when one of these choices may take any number of atoms, so its "
+                "numbers ask for too many or too few: " + "; ".join(one(c) for c in unsat["choices"]))
     if unsat.get("pairs"):
         return (f"{head}: without any one of them it is still UNSAT. Removed two at a time, it has an answer set without "
                 "these two together: " + "; ".join(f"{one(a)} and {one(b)}" for a, b in unsat["pairs"]))

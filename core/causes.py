@@ -262,6 +262,14 @@ def why_unsafe(name: str, statement, others: list[str]) -> str:
     return f"only {' and '.join(where)} ({'; '.join(short(lit) for lit in holding[:3])}), which gives no value: {cure}"
 
 
+def number_of(term) -> int | None:
+    """The integer a term is, None when it is another term."""
+    try:
+        return int(str(term))
+    except ValueError:
+        return None
+
+
 def line(statement) -> int:
     """The line a statement starts at."""
     return statement.location.begin.line
@@ -271,6 +279,13 @@ def short(node) -> str:
     """A node on one line, cut."""
     text = " ".join(str(node).split())
     return text if len(text) <= RULE else text[:RULE] + "..."
+
+
+def quoted(statement) -> str:
+    """A rule on one line without its period, a choice with its numbers as they are written: 1 { ... } 1."""
+    text = short(statement).removesuffix(".")
+    text = re.sub(r"^(\w+) >= (\{.*?\})(?= :-|$)", r"\2 \1", text)
+    return re.sub(r"(\}) <= (\w+)(?= :-|$)", r"\1 \2", re.sub(r"^(\w+) <= \{", r"\1 {", text))
 
 
 def listed(signatures) -> str:

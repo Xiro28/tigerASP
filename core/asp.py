@@ -14,7 +14,6 @@ import clingo
 from clingo import ast
 
 from core import causes
-from core.endless import endless
 
 # What LLMs write in place of clingo's operators: typographic characters, and =< (Prolog) for <=
 _ASCII = {"≠": "!=", "≤": "<=", "≥": ">=", "−": "-", "‑": "-", "–": "-", "—": "-", "‘": "'", "’": "'", "“": '"', "”": '"', "\u00a0": " ",
@@ -94,7 +93,7 @@ def run(code: str, models: int = 1, timeout: float = 10.0, grounded=None, projec
     """Ground and solve: status (SAT, UNSAT, UNKNOWN on a timeout, ERROR) and the shown atoms of each model (optimal
     ones when optimizing). The timeout stops the solving only (run_limited stops a grounding). grounded() is called
     after grounding; project: answer sets differing only in hidden atoms count once; options: more clingo options; own: the encoding's
-    own rules on their lines and the instance's facts, to say what in them is never true or unsafe (causes)."""
+    own rules on their lines and the instance's facts, to say what in them is never true, doubtful or unsafe (causes)."""
     result = {"status": "ERROR", "answers": [], "costs": [], "messages": [], "causes": [], "error": non_ascii_error(code)}
     if result["error"]:
         return result
@@ -121,8 +120,8 @@ def own_start(code: str, own: tuple[str, str]) -> int:
 def run_limited(code: str, models: int = 1, timeout: float = 10.0, ground_limit: float = GROUND, project: bool = False,
                 options: tuple = (), own: tuple[str, str] | None = None) -> dict:
     """run() in a child process, killed when the grounding takes more than ground_limit seconds (status UNKNOWN):
-    a grounding that blows up on a large instance would otherwise go on for hours, filling the memory. Its causes then are the
-    variables of the own rules that nothing limits (core/endless.py)."""
+    a grounding that blows up on a large instance would otherwise go on for hours, filling the memory. Its causes then are what
+    nothing limits in the own rules, else what makes too many atoms (stopped_causes)."""
     context = multiprocessing.get_context("spawn")  # not fork: the caller has threads
     receive, send = context.Pipe(duplex=False)
     child = context.Process(target=_run_child, args=(code, models, timeout, send, project, options, own), daemon=True)
@@ -131,13 +130,20 @@ def run_limited(code: str, models: int = 1, timeout: float = 10.0, ground_limit:
         first = _receive(receive, child, ground_limit)
         if first is None:
             return {"status": "UNKNOWN", "answers": [], "costs": [], "messages": [f"grounding over {ground_limit:.0f} s"], "error": "",
-                    "causes": endless(own[0]) if own else [], "times": {"ground": ground_limit}}
+                    "causes": stopped_causes(code, own[0]) if own else [], "times": {"ground": ground_limit}}
         if first != "grounded":  # it ended before grounding (an error), or the child died
             return first
         return _receive(receive, child, timeout + 60) or {"status": "UNKNOWN", "answers": [], "costs": [], "messages": ["no answer"], "error": ""}
     finally:
         child.kill()
         child.join()
+
+
+def stopped_causes(code: str, own: str) -> list[str]:
+    """Why a grounding was stopped: what nothing limits (core/endless.py), else what makes too many atoms (core/heavy.py)."""
+    from core.endless import endless  # here: they import this file
+    from core.heavy import heavy
+    return endless(own) or heavy(own, code)
 
 
 GROUND_COUNT = 10  # seconds of grounding watched to count the ground rules of a program whose grounding is too long
@@ -203,15 +209,26 @@ def _solve(code: str, models: int, timeout: float, result: dict, grounded, proje
     grounded()
     if own:
         result["causes"] = causes.never_true(own[0], ctl.symbolic_atoms, own[1], analyze(code[:code.index(own[0])] if own[0] in code else "").heads)
+    from core.doubtful import doubtful, equal_once, tuples  # here: it imports this file
+    cases, last = tuples(own[0]) if own else [], []  # last: all the atoms of the last model, when a tuple is to be looked at
+
+    def on_model(model: clingo.Model) -> None:
+        _add_model(result, model)
+        if cases:
+            last[:] = map(str, model.symbols(atoms=True))
+
     start = time.time()
-    with ctl.solve(on_model=lambda model: _add_model(result, model), async_=True) as handle:
+    with ctl.solve(on_model=on_model, async_=True) as handle:
         if not handle.wait(timeout):
             handle.cancel()
         outcome = handle.get()
     result["times"]["solve"] = round(time.time() - start, 3)
     result["stats"] = stats_text(ctl.statistics)
     result["rules"] = ground_rules(ctl.statistics)
-    return "SAT" if outcome.satisfiable else "UNSAT" if outcome.unsatisfiable else "UNKNOWN"
+    status = "SAT" if outcome.satisfiable else "UNSAT" if outcome.unsatisfiable else "UNKNOWN"
+    if own:
+        result["causes"] += doubtful(own[0], status, result["answers"]) + equal_once(cases, last)
+    return status
 
 
 def stats_text(stats: dict) -> str:
