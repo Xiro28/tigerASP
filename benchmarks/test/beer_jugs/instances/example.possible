@@ -1,0 +1,13 @@
+action(1,fill_a).
+action(2,a_to_b).
+action(3,fill_a).
+action(4,a_to_b).
+action(5,drop_b).
+action(6,a_to_b).
+action(7,fill_b).
+action(8,b_to_a).
+action(9,drop_a).
+action(10,b_to_a).
+action(11,fill_b).
+action(12,b_to_a).
+action(13,fill_b).

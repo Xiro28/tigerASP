@@ -1,5 +1,5 @@
 Fixing a clingo error, step by step:
-1. Find the rule: the error gives its line in your encoding, or the template it is in. Read the whole rule.
+1. Find the rule: it is under the error, or the error names the template it is in. Read the whole rule.
 2. Match the message with a case below and rewrite the rule as shown. Change only that rule.
 3. Run the fixed code with the tool clingo on an instance before you answer: one error can hide the next one.
 

@@ -13,6 +13,8 @@ from dataclasses import dataclass, field
 import clingo
 from clingo import ast
 
+from core import causes
+
 # What LLMs write in place of clingo's operators: typographic characters, and =< (Prolog) for <=
 _ASCII = {"≠": "!=", "≤": "<=", "≥": ">=", "−": "-", "‑": "-", "–": "-", "—": "-", "‘": "'", "’": "'", "“": '"', "”": '"', "\u00a0": " ",
           "=<": "<="}
@@ -22,13 +24,16 @@ _HINTS = {"unexpected EOF": "the code ends inside a rule: every rule must end wi
           "unexpected :": "inside { } an atom must come before the colon; to count, write #count{ X : ... }"}
 
 
-DIRECTIVE = re.compile(r"#\s*(include|script)\b")  # what would read or run something outside the code: never allowed
+DIRECTIVE = re.compile(r"#\s*(include|script|program)\b")  # what would read or run something outside the code, or split it into parts: never allowed
 
 
 def directive_error(code: str) -> str:
-    """Why code cannot run when it holds #include or #script, outside its comments ("" when it holds neither): the code
-    is ASP alone, and an instance's facts come from the framework, so nothing outside the folder is ever read."""
+    """Why code cannot run when it holds #include, #script or #program, outside its comments ("" when it holds none): the
+    code is ASP alone, and an instance's facts come from the framework, so nothing outside the folder is ever read; it is
+    one program, as only the part base is run, and the facts, written after the code, would be in its last part."""
     found = next((m.group(1) for line in code.splitlines() if (m := DIRECTIVE.search(line.split("%", 1)[0]))), "")
+    if found == "program":
+        return "#program is not allowed: the code is one program, all of it run at once; write its rules without parts"
     return (f"#{found} is not allowed: the code is ASP rules alone (the framework adds the facts of the instance); "
             "write the rules here instead") if found else ""
 
@@ -43,6 +48,12 @@ def to_ascii(code: str) -> str:
     for wrong, right in _ASCII.items():
         code = code.replace(wrong, right)
     return code
+
+
+def without_prolog(code: str) -> str:
+    """Code with != and <= where it has \\= and =<, their forms in Prolog: clingo never accepts these, so they can mean
+    nothing else."""
+    return code.replace("\\=", "!=").replace("=<", "<=")
 
 
 def non_ascii_error(code: str) -> str:
@@ -73,49 +84,66 @@ def names(signatures) -> set[str]:
 
 
 def shorten(answers: list[list[str]], atoms: int) -> str:
-    """Answer sets one per line, each cut to its first atoms ("..." when longer)."""
-    return "\n".join(" ".join(a[:atoms]) + (" ..." if len(a) > atoms else "") for a in answers)
+    """Answer sets one per line, each cut to its first atoms ("..." when longer); one without atoms says it is empty."""
+    return "\n".join((" ".join(a[:atoms]) or "(empty: this answer set shows no atom)") + (" ..." if len(a) > atoms else "") for a in answers)
 
 
-def run(code: str, models: int = 1, timeout: float = 10.0, grounded=None, project: bool = False, options: tuple = ()) -> dict:
+def run(code: str, models: int = 1, timeout: float = 10.0, grounded=None, project: bool = False, options: tuple = (),
+        own: tuple[str, str] | None = None) -> dict:
     """Ground and solve: status (SAT, UNSAT, UNKNOWN on a timeout, ERROR) and the shown atoms of each model (optimal
     ones when optimizing). The timeout stops the solving only (run_limited stops a grounding). grounded() is called
-    after grounding; project: answer sets differing only in hidden atoms count once; options: more clingo options."""
-    result = {"status": "ERROR", "answers": [], "costs": [], "messages": [], "error": non_ascii_error(code)}
+    after grounding; project: answer sets differing only in hidden atoms count once; options: more clingo options; own: the encoding's
+    own rules on their lines and the instance's facts, to say what in them is never true, doubtful or unsafe (causes)."""
+    result = {"status": "ERROR", "answers": [], "costs": [], "messages": [], "causes": [], "error": non_ascii_error(code)}
     if result["error"]:
         return result
     try:
-        result["status"] = _solve(code, models, timeout, result, grounded or (lambda: None), project, options)
+        result["status"] = _solve(code, models, timeout, result, grounded or (lambda: None), project, options, own)
     except RuntimeError as e:
         result["error"] = "\n".join(result["messages"]) or str(e)
+        result["causes"] = causes.unsafe(own[0], own_start(code, own), result["messages"]) if own else []
     return result
 
 
 # The limits of clingo on an instance, the same for the tool clingo, the runs of the encodings and the scoring of the bench
 EXAMPLE_GROUND = 60  # seconds of grounding of a program on an example (an instance) before it is stopped
 SOLVE_EXAMPLE = 120  # seconds of solving of a program on an example before it is stopped
+THREADS = 4  # threads of the solving, in every run (grounding has one)
 GROUND = 120  # seconds of grounding of any other run before it is stopped
 
 
+def own_start(code: str, own: tuple[str, str]) -> int:
+    """The line of a program where the encoding's own rules start: after the templates, before the facts."""
+    return code[:code.index(own[0])].count("\n") + 1 if own[0] in code else 1
+
+
 def run_limited(code: str, models: int = 1, timeout: float = 10.0, ground_limit: float = GROUND, project: bool = False,
-                options: tuple = ()) -> dict:
+                options: tuple = (), own: tuple[str, str] | None = None) -> dict:
     """run() in a child process, killed when the grounding takes more than ground_limit seconds (status UNKNOWN):
-    a grounding that blows up on a large instance would otherwise go on for hours, filling the memory."""
+    a grounding that blows up on a large instance would otherwise go on for hours, filling the memory. Its causes then are what
+    nothing limits in the own rules, else what makes too many atoms (stopped_causes)."""
     context = multiprocessing.get_context("spawn")  # not fork: the caller has threads
     receive, send = context.Pipe(duplex=False)
-    child = context.Process(target=_run_child, args=(code, models, timeout, send, project, options), daemon=True)
+    child = context.Process(target=_run_child, args=(code, models, timeout, send, project, options, own), daemon=True)
     child.start()
     try:
         first = _receive(receive, child, ground_limit)
         if first is None:
             return {"status": "UNKNOWN", "answers": [], "costs": [], "messages": [f"grounding over {ground_limit:.0f} s"], "error": "",
-                    "times": {"ground": ground_limit}}
+                    "causes": stopped_causes(code, own[0]) if own else [], "times": {"ground": ground_limit}}
         if first != "grounded":  # it ended before grounding (an error), or the child died
             return first
         return _receive(receive, child, timeout + 60) or {"status": "UNKNOWN", "answers": [], "costs": [], "messages": ["no answer"], "error": ""}
     finally:
         child.kill()
         child.join()
+
+
+def stopped_causes(code: str, own: str) -> list[str]:
+    """Why a grounding was stopped: what nothing limits (core/endless.py), else what makes too many atoms (core/heavy.py)."""
+    from core.endless import endless  # here: they import this file
+    from core.heavy import heavy
+    return endless(own) or heavy(own, code)
 
 
 GROUND_COUNT = 10  # seconds of grounding watched to count the ground rules of a program whose grounding is too long
@@ -162,30 +190,45 @@ def _receive(receive, child, seconds: float):
     return None
 
 
-def _run_child(code: str, models: int, timeout: float, send, project: bool = False, options: tuple = ()) -> None:
+def _run_child(code: str, models: int, timeout: float, send, project: bool = False, options: tuple = (),
+               own: tuple[str, str] | None = None) -> None:
     """The child process of run_limited: it says when the grounding is over, then sends the result."""
-    send.send(run(code, models, timeout, lambda: send.send("grounded"), project, options))
+    send.send(run(code, models, timeout, lambda: send.send("grounded"), project, options, own))
 
 
-def _solve(code: str, models: int, timeout: float, result: dict, grounded, project: bool = False, extra: tuple = ()) -> str:
+def _solve(code: str, models: int, timeout: float, result: dict, grounded, project: bool = False, extra: tuple = (),
+           own: tuple[str, str] | None = None) -> str:
     """Ground and solve, adding the models, clingo's messages and the seconds of grounding and solving (times) to
     result; the status."""
-    options = [str(models), "--opt-mode=optN"] + (["--project=show"] if project else []) + list(extra)
+    options = [str(models), "--opt-mode=optN", f"--parallel-mode={THREADS}"] + (["--project=show"] if project else []) + list(extra)
     ctl = clingo.Control(options, logger=lambda _, message: result["messages"].append(message.strip()))
     start = time.time()
     ctl.add("base", [], code)
     ctl.ground([("base", [])])
     result["times"] = {"ground": round(time.time() - start, 3)}
     grounded()
+    if own:
+        result["causes"] = causes.never_true(own[0], ctl.symbolic_atoms, own[1], analyze(code[:code.index(own[0])] if own[0] in code else "").heads)
+    from core.doubtful import doubtful, equal_once, tuples  # here: it imports this file
+    cases, last = tuples(own[0]) if own else [], []  # last: all the atoms of the last model, when a tuple is to be looked at
+
+    def on_model(model: clingo.Model) -> None:
+        _add_model(result, model)
+        if cases:
+            last[:] = map(str, model.symbols(atoms=True))
+
     start = time.time()
-    with ctl.solve(on_model=lambda model: _add_model(result, model), async_=True) as handle:
+    with ctl.solve(on_model=on_model, async_=True) as handle:
         if not handle.wait(timeout):
             handle.cancel()
         outcome = handle.get()
     result["times"]["solve"] = round(time.time() - start, 3)
     result["stats"] = stats_text(ctl.statistics)
     result["rules"] = ground_rules(ctl.statistics)
-    return "SAT" if outcome.satisfiable else "UNSAT" if outcome.unsatisfiable else "UNKNOWN"
+    status = "SAT" if outcome.satisfiable else "UNSAT" if outcome.unsatisfiable else "UNKNOWN"
+    if own:
+        result["causes"] += doubtful(own[0], status, result["answers"]) + equal_once(cases, last, own[0])
+    return status
 
 
 def stats_text(stats: dict) -> str:

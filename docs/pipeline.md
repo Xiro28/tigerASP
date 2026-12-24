@@ -2,7 +2,7 @@
 
 This document follows one command of the agent from the problem text to a scored encoding, step by step. For each step it shows what the LLM receives, the exact form of its answer, and what the code derives, saves and checks. The excerpts come from real runs of `qwen3.8:27b` on 6 December 2026, unless dated otherwise.
 
-Version 1 was a fixed pipeline of modules: decomposer, writers, composer. In version 2 one agent does every step, and the modules it keeps are the decomposer with its checker and the test generator. Version 3 (9 December 2026) keeps the steps of version 2 and writes them as one loop: every message of the model is a JSON call with the step it wants next (§3, "The loop and next_step"). Version 4 (11 December 2026) runs the same steps on a state machine whose moves are written as tables (§3, "The state machine of the code"), and makes the flow simpler: after the plan of the whole problem a vote estimates its difficulty, and a hard problem is decomposed at once (§3, "The difficulty of the plan"); there is no vote on continuing the direct encoding (the code decomposes after `DIRECT_ATTEMPTS` wrong direct encodings, §5); and the round ends with the best encoding, the one right on the most instances (§5). Since 18 December 2026 there is no decomposition of the whole problem and no vote: one plan, the encoding written directly, and DECOMPOSE only on the portion of an encoding whose grounding takes too long, the rest left as it is (§6).
+Version 1 was a fixed pipeline of modules: decomposer, writers, composer. In version 2 one agent does every step, and the modules it keeps are the decomposer with its checker and the test generator. Version 3 (9 December 2026) keeps the steps of version 2 and writes them as one loop: every message of the model is a JSON call with the step it wants next (§3, "The loop and next_step"). Version 4 (11 December 2026) runs the same steps on a state machine whose moves are written as tables (§3, "The state machine of the code"), and makes the flow simpler: after the plan of the whole problem a vote estimated its difficulty, and a hard problem was decomposed at once (until 2026-12-18) (§3, "The difficulty of the plan"); there is no vote on continuing the direct encoding (the code decomposes after `DIRECT_ATTEMPTS` wrong direct encodings, §5); and the round ends with the best encoding, the one right on the most instances (§5). Since 18 December 2026 there is no decomposition of the whole problem and no vote: one plan, the encoding written directly, and DECOMPOSE only on the portion of an encoding whose grounding takes too long, the rest left as it is (§6).
 
 ---
 
@@ -12,7 +12,7 @@ Version 1 was a fixed pipeline of modules: decomposer, writers, composer. In ver
 - **Deterministic tools.** The model gives only contents: a path, a file's text, keywords, code. The code runs the commands, so there is no command line to get wrong.
 - **Failures are counted, errors are not.** A clingo error (syntax, unsafe variable, a grounding that never ends) is fixed at once and is not an attempt. An encoding that runs and gives wrong results is an attempt, and every later task is told the list of attempts.
 - **Decisions are structured.** Every message is a JSON object constrained by a schema, never parsed from prose; the moves after a run are the code's, from the run.
-- **Decompose only what explodes.** The encoding is written whole. When its grounding takes too long, the code takes out the rules that make most of the ground rules, with what they read and what the rest needs of them; the agent rewrites that portion alone, and the rest stays.
+- **Nothing is decomposed.** The encoding is written and corrected whole. When its grounding takes too long, the code finds the rules that make most of the ground rules, with what they read and what the rest needs of them, and GROUND is told them.
 
 ---
 
@@ -23,10 +23,10 @@ The folder holds the inputs, which the agent can never write, and the artifacts,
 | artifact | form |
 |---|---|
 | problem text, instances, expected outputs | the input; an expected output is `UNSAT` or the atoms of the solution; in a benchmark folder the contest's checker judges instead |
-| encodings | numbered from 1, each with its step, phase (`direct`), state (§3), strategy, conversation, templates applied, and the portion it rewrites (DECOMPOSE) |
+| encodings | numbered from 1, each with its step, phase (`direct`), state (§3), strategy, conversation, templates applied |
 | runs | per encoding and instance: outcome, errors, seconds of grounding and of solving, ground rules, ground rules by origin |
 | failures | `[{"id": "F1", "phase": "direct", "encoding": 1, "text": "encoding 1, <strategy> -> <what went wrong>"}]` |
-| portions | per portion decomposed: the encoding it comes from, the instances, the heaviest rules, its lines and code, what it reads and defines (§6) |
+| portions | the rules of an encoding that ground most: the encoding it comes from, the instances, the heaviest rules, its lines and code, what it reads and defines (§6) |
 | votes, subtasks, templates | only in folders of versions before 2026-12-18: the votes, the decomposition of the whole problem and the templates of its subtasks |
 | conversations, history | every conversation in order, and every command and action; the agent does not see them |
 
@@ -36,11 +36,63 @@ The agent can write files of its own, such as notes or test facts, with the `ech
 
 ## 3. The conversation of a step
 
+**Why clingo gives nothing, or does not run** (since 2026-12-23). clingo says that an atom does not occur in any rule head or that a variable is unsafe, not why, and says nothing of a predicate that has rules and is never true. The framework finds the cause from the parsed rules (AST) and the atoms of the grounding, without the LLM, and adds it as `why:` lines to the result of the tool `clingo` and to the error FIX reads; the report of a wrong run has the same sentences under the instance, each said once:
+
+```
+why: i is a constant, not a variable: a name that starts with a lowercase letter is one fixed value, and here nothing has it, so these never hold as meant: pos(i). A variable starts with an uppercase letter: write I, in the whole rule:
+    next(i) :- pos(i), size(N).
+why: X: only in comparisons (X >= 1; X <= N), which gives no value: put X = 1..N in place of its two bounds:
+    num(X) :- size(N), X >= 1, X <= N.
+```
+
+The causes are: a lowercase name written for a variable (one or two letters, not a `#const`, not in the facts, not a value the program gives); a condition that no atom matches, with an atom of the predicate as an example; a predicate without rules or facts, with the one it may have been meant to be, or the missing facts when the tool runs without an instance; the predicates with rules that are never true; and, for an unsafe variable, where it is and what binds it. The model does not see the numbers of the lines, so every message it reads shows the rule itself, as the encoding writes it (since 2026-12-24): the causes, clingo's errors, also a syntax error (from the line that ends the rule before to the one that ends it), the heaviest rules, the constraints of an UNSAT. Why: on minizinc_derby (d65a324) the step index was written `i`, so `pos(i)` was never true and the objective always 0; the model read "atom does not occur in any rule head", blamed clingo's arithmetic, then the time, and lost the problem. With uppercase names alone the same encoding is optimal on c1 and c2 in 8 s.
+
+**Why a grounding is stopped** (since 2026-12-24). When the grounding of an instance goes over its limit, the error names a cause read from the AST instead of "the program grounds too many atoms", and the whole sentence follows under the instance, or in the `why:` lines of the tool. First what nothing limits:
+
+```
+why: nothing limits T, so the grounding never ends:
+    in(I,B,T) :- in(I,B,T-1), not moved(I,T).
+    ht(I,H,T) :- ht(I,H,T-1), not moved(I,T).
+in/3 is made from itself, with a larger number each time, and what is after not does not stop it. A smaller horizon or a smaller instance does not help: add to the body of each step(T), that your other rules use
+```
+
+Each argument gets a rank (how far it can go from the numbers of the facts, up and down); one whose rank keeps growing in a recursion has no limit. A rule where another number also moves, and has a limit, stops by itself and is not named. When every number has a limit, three forms that make too many atoms are looked for, only where a choice (also one of a template) decides the atoms: a total kept in an atom (`cost(W) :- W = #sum{ L,A,B : in_tree(A,B), wire(A,B,L) }`), a number counted along chosen links (`pos(Y,P+1) :- next(X,Y), pos(X,P)`), the closure of chosen links from every element (`comp(X,Y) :- comp(X,Z), adj(Z,Y)`). Each comes with another way to write it. On the encodings of the test benches of 23-24 December, 20 of 23 stopped groundings have a cause.
+
+**What runs but seldom says what was meant** (since 2026-12-24). Also from the AST, in the `why:` lines of the tool and in the report of a wrong run:
+
+- numbers no choice can have: `1 { ... } 0`, `{ ... } 0`;
+- when the program is UNSAT, one choice for all the cases: `{ pick(A,B) : pair(A,B) } 1` takes one pair in all, not one for each;
+- when an answer set is empty, the choices that may take nothing;
+- a tuple of `#sum`, `#minimize` or `:~` that counts two cases once, only when it happens in the answer set found, with the two cases: `with S=5: I=1 and I=2`.
+
+When no constraint alone makes the program UNSAT, each choice is also tried without its numbers, and those that give it an answer set are named; the pairs of constraints are tried only when there is none.
+
+**The form of the output** (since 2026-12-24). The framework reads from `problem.md` the atoms the problem asks for (the lines of its output section, or after "Output format:", that start with an atom such as `assign(R,C,V)`) and compares them with the predicates the encoding shows. When one is missing, every instance with an answer set is wrong, and the error comes first:
+
+```
+the output does not have the form problem.md asks for: it asks for assign(R,C,V), that is assign/3, and the encoding shows assign/2: another number of arguments is another predicate, and (R,C) counts as one argument. Show it in that form: #show assign(R,C,V) : ..., with the conditions that give its arguments
+```
+
+A text without such lines is not checked. Why: on sudoku (d65a324) the rules were right, but the output was `assign((R,C),V)`, the form of the templates; without an expected output an instance only needs an answer set, so the agent counted 3 of 3 and the benchmark 1 of 4. With that line alone corrected it is 4 of 4. On 243 results of the benchmarks of 2026-12-21 to 24 the check flags 3, all lost for this reason, and none of the 197 with a full score.
+
+**Solving threads** (since 2026-12-23). clingo solves with 4 threads (`--parallel-mode=4`, `THREADS` in `core/asp.py`) in the tool, the runs of the encodings and the scoring of the bench; grounding has one. Earlier scores, with one thread, are not fully comparable.
+
+**The encoding in words** (since 2026-12-23). In DEBUG the message of the step also holds every rule of the wrong encoding, each followed by a sentence that says what it means:
+
+```
+{ open(M) : machine(M) } 3.
+    Choose at most 3 of the atoms open(M) where M is any value such that machine(M) is true.
+:- job(J), not done(J).
+    It is wrong when there is J such that job(J) is true and done(J) is not true.
+```
+
+The sentences are a controlled natural language: the code builds them from the parsed rule, always the same sentence for the same form, without the LLM, so they say what the program says and not what its author meant. The model is asked to compare them with the plan, whose conditions are already written as "it is wrong when ...". The application of a template says which of your predicates take the place of its own, then gives its description, as the library has it. They are part of the instructions of the step, so the shared history does not keep them; GROUND does not get them, as its problem is time. Longer than `CAT_CHARS`, they are cut. The clingo reminder has three parts: what each form of rule says (an example with its sentence, the same the translation gives), how to write it, how to program with it. Why: clingo says whether a program runs, not whether it says what was meant. The idea comes from an earlier branch that also had the rules and the plan in JSON and a check of each block of rules: on the validation problems it scored 90 of 95, as the version without them, in 788 minutes instead of 311, so only the words are kept.
+
 **Messages.** The system prompt describes the tools and how to apply templates. The clingo reminder is in the messages of WRITE, DEBUG and GROUND (from 2026-12-16 to 2026-12-19 in WRITE only; before, in every system prompt, votes included: 5,350 of its 10,000 characters); with the shared history it leaves with the instructions of the step once the step ends (until 2026-12-20 FIX also got the rules an error breaks, §5). Why DEBUG and GROUND too: a wrong result is not a clingo error, so it brings no rule, and the step that looks for its cause did not see the reminder. On 2026-12-19 (v4l, hashi) DEBUG fixed lowercase variables and shortened the degree sum to `#sum{ N : bridge(R,C,R2,C2,N) ; N : bridge(R2,C2,R,C,N) }`: two single bridges are one tuple `(1)` and count once, every instance was UNSAT, and four more DEBUG encodings went by (one fixed a known solution and the degree constraint alone, still UNSAT) before a `#count` of the 1- and 2-bridges worked around it; the rule "equal tuples count once" is in the reminder. Claude Code on the same problem read the reminder at the start and wrote `#sum{ N,R1,C1,R2,C2 : ... }` at once. The reminder says that `,` and `;` both separate the literals of a body (the expanded templates are written with `;`): on 2026-12-09 (v3k, ball_sort) gemma4:31b read the template of S3, whose tests passed, and concluded it was "fundamentally broken because it uses semicolons (`;`) instead of commas". The user message is:
 
 ```
 The files of the problem folder (your memory), as they are now:
-instances/: the instances, <name>.lp (facts), and <name>.expected, what an instance must give (UNSAT when it has no answer set), when it is known
+instances/: the instances, <name>.lp (facts), and <name>.expected, what an instance must give (UNSAT when it has no answer set), when it is known; <name>.possible, one valid output of an instance that has many, not always the best
   instances/example.lp (69 bytes)
   instances/i2_size5.lp (114 bytes)
   instances/u1_size2.expected (5 bytes)
@@ -52,7 +104,7 @@ This step writes the encoding of the problem of problem.md.
 This is the step ANALYZE: do not write the code yet. ...
 ```
 
-**The loop and next_step.** Every message of the model, a tool call or the answer, holds `next_step`: one of `ANALYZE`, `PLAN`, `WRITE`, `FIX`, `DEBUG`, `GROUND`, `DECOMPOSE`, `DONE`, the step that follows it. This is gemma4:31b on laia-3, 2026-12-09, at the first turn of ANALYZE:
+**The loop and next_step.** Every message of the model, a tool call or the answer, holds `next_step`: one of `ANALYZE`, `PLAN`, `WRITE`, `FIX`, `DEBUG`, `GROUND`, `DONE`, the step that follows it. This is gemma4:31b on laia-3, 2026-12-09, at the first turn of ANALYZE:
 
 ```
 {"tool": "cat", "next_step": "ANALYZE", "path": "problem.md"}
@@ -68,10 +120,9 @@ The model proposes the step and the code corrects it:
   | `PLAN` | commands (`search_parts` too), or the answer with the plan | `PLAN` |
   | `WRITE`, `FIX` (no failed attempt yet) | commands, or the answer with the code | `WRITE`, `FIX`, `DONE` |
   | `WRITE`, `FIX` (after a failed attempt), `DEBUG`, `GROUND` | commands, or the answer with the code | `WRITE`, `FIX`, `DEBUG`, `GROUND`, `DONE` |
-  | `DECOMPOSE` | commands, or the answer with the new rules of the portion | `DECOMPOSE`, `DONE` |
 
   The model stays in `ANALYZE` as long as it names it and moves to `PLAN` when it says so; after `TOOL_CALLS` (12) commands the code moves it. After the plan it never goes back to `ANALYZE` (the code ignores such a move too). In `ANALYZE` the model only reads (`cat`, `grep`, `echo`) and reasons in plain words, without code. Why: in the runs of 2026-12-09 without cache (v3h, ball_sort), both models, then with a `think` tool, worked out the whole encoding in ANALYZE, cut at 8192 tokens (gemma4:31b once in 4 minutes, qwen3.8:27b twice), before any plan. `DONE` on a tool call does not move: only a right run is done. `DEBUG` and `GROUND` are offered only once the code has a failed attempt (or the step is one of them): before, there is nothing wrong to debug. Why: on 2026-12-09 (v3g, ball_sort) gemma4:31b moved WRITE → DEBUG → WRITE → DEBUG for minutes without writing an encoding. `DECOMPOSE` is never the model's move: the code chooses it after a run (§6).
-- **The answer** ends the conversation. Its code is saved and run, and the run decides the step that follows, whatever `next_step` says: a code that does not run goes to `FIX` (an answer without code to `WRITE`, with another seed); a right one to `DONE`; a wrong one is an attempt, and goes to `DEBUG`, to `GROUND` when an instance's solving takes too long, or to `DECOMPOSE` when its grounding does (§6). After `MAX_ATTEMPTS` (10) failed attempts, or one wrong run of the command `code`, it moves to `STOP`. After `TIME_LIMIT` (60) minutes of the command it moves to `STOP` too, once the step in progress has answered and its code has run (below, "Time limit").
+- **The answer** ends the conversation. Its code is saved and run, and the run decides the step that follows, whatever `next_step` says: a code that does not run goes to `FIX` (an answer without code to `WRITE`, with another seed); a right one to `DONE`; a wrong one is an attempt, and goes to `DEBUG`, or to `GROUND` when an instance's grounding or solving takes too long (§6). After `MAX_ATTEMPTS` (10) failed attempts, or one wrong run of the command `code`, it moves to `STOP`. After `TIME_LIMIT` (60) minutes of the command it moves to `STOP` too, once the step in progress has answered and its code has run (below, "Time limit").
 
 **The state machine of the code.** The moves above are two tables, and a small state machine runs them: each state has an action and the states it may go to, and a move to any other state is an error, not a silent change. The model's moves inside a conversation:
 
@@ -81,9 +132,8 @@ The model proposes the step and the code corrects it:
 | `PLAN` | `PLAN` |
 | `CODE` (`WRITE`, `FIX`, no failed attempt yet) | `WRITE`, `FIX`, `DONE` |
 | `CODE AFTER A FAILURE` | `WRITE`, `FIX`, `DEBUG`, `GROUND`, `DONE` |
-| `DECOMPOSE` | `DECOMPOSE`, `DONE` |
 
-The code's moves after a run: from `PLAN` to a state of the code; from `WRITE`, `FIX`, `DEBUG`, `GROUND` or `DECOMPOSE` to one of them again, or to an end: `DONE` (right) or `STOP` (the attempts are over). Why: in version 3 these moves were nested loops with flags and three votes (write directly, continue fixing, best plan), and a run could be read only by following the loops. Until 2026-12-18 `DECOMPOSE` was an end of the direct encoding (the decomposition of the whole problem followed), and a subtask and the final encoding ran on the same machine.
+The code's moves after a run: from `PLAN` to a state of the code; from `WRITE`, `FIX`, `DEBUG` or `GROUND` to one of them again, or to an end: `DONE` (right) or `STOP` (the attempts are over). Why: in version 3 these moves were nested loops with flags and three votes (write directly, continue fixing, best plan), and a run could be read only by following the loops. Until 2026-12-18 `DECOMPOSE` was an end of the direct encoding (the decomposition of the whole problem followed), and a subtask and the final encoding ran on the same machine.
 
 Each step is an event; a move made by the model reads `direct: PLAN (the model moved)`.
 
@@ -118,7 +168,7 @@ Why: on 2026-12-09 gemma4:31b, implementing a subtask of ball_sort, ran clingo w
 You reached the limit of tool calls: answer now, with "tool": "answer". Its "code" is the whole encoding: your best one so far, not a program that tests a part of it.
 ```
 
-(DECOMPOSE: "only the new rules of the portion ..."; ANALYZE and PLAN keep "answer now, with what you have".) Why, since 2026-12-22: on campus_fence (3037f4c) every step reached the limit, and 6 of its 9 DEBUG answers were the test program the model had in hand ("Debugging: removing white constraints to test if they cause UNSAT"), each one an attempt.
+(ANALYZE and PLAN keep "answer now, with what you have".) Why, since 2026-12-22: on campus_fence (3037f4c) every step reached the limit, and 6 of its 9 DEBUG answers were the test program the model had in hand ("Debugging: removing white constraints to test if they cause UNSAT"), each one an attempt.
 
 **Time limit.** A command on a problem has `TIME_LIMIT` (60) minutes (0: no limit), counted from its start. Once they are up, the next turn offers no tool: `ANALYZE` moves to `PLAN`, and every step answers at once with the message:
 
@@ -204,13 +254,15 @@ Before the JSON schema, in the run of 2026-12-06 with reasoning on every turn, m
 | tool | input | result |
 |---|---|---|
 | `cat` | a path | the whole file; past 20,000 characters, its first lines and how long it is |
-| `grep` | a regular expression, an optional path | `path:line: text` for each match |
+| `grep` | a regular expression, an optional path | `path: text` for each match, the text alone when the path names one file; no line numbers (since 2026-12-23: with them, half of the characters of a result were not the file's) |
 | `echo` | a path, the whole text | written, or the reason it is refused |
 | `clingo` | code or a file (also when the name of the file is written as the code, since 2026-12-23), an optional instance | status, seconds, ground rules, clingo's messages, up to 3 answer sets (the optimal ones when the code optimizes) |
 | `search_parts` | keywords (PLAN only) | the 8 library templates closest to the keywords: name and sentence, nothing of ASP |
 | `search_templates` | keywords (code steps) | the 8 library templates closest to the keywords (6 by embedding, 2 by words), named as they are applied (`@dumbo/...` or `@lib/...`), and how to adapt their arguments |
 
-**Only the folder.** The tools read and write only the folder, and never its hidden files (the checker's pointer, the hidden templates): `cat` and `grep` say "there is no file" for them, also when the path names one. Code with `#include` or `#script` (outside its comments) does not run, in the clingo tool or as an encoding: "#include is not allowed: the code is ASP rules alone (the framework adds the facts of the instance); write the rules here instead". Since 2026-12-20; before, `grep` with an explicit path read a hidden file and an `#include` could read any file. In the saved runs no tool call reached outside the folder.
+**The folder `notes/` is written and never read** (since 2026-12-23). In `ANALYZE` the model writes there what it wants, under any name. Its files (and a `notes.md` outside it) are never in the list of the files, in `cat` or in `grep`, in any step: up to the plan the text of the notes is in the conversation (`PLAN` goes on from the messages of `ANALYZE`), and the code steps have the plan (`notes/direct.md`) in their first message. They stay in the folder, for who reads the run. Why: in 149 problems of 2026-12-22 and 2026-12-23 `WRITE` read the notes again 94 times, though the plan already has what counts of them (about 65% of their words), and they often hold step-by-step algorithms (Kruskal, backtracking) rather than what an ASP program says.
+
+**Only the folder.** The tools read and write only the folder, and never its hidden files (the checker's pointer, the hidden templates): `cat` and `grep` say "there is no file" for them, also when the path names one. Code with `#include` or `#script` (outside its comments) does not run, in the clingo tool or as an encoding: "#include is not allowed: the code is ASP rules alone (the framework adds the facts of the instance); write the rules here instead". Since 2026-12-20; before, `grep` with an explicit path read a hidden file and an `#include` could read any file. In the saved runs no tool call reached outside the folder. Code with `#program` does not run either (since 2026-12-23): "#program is not allowed: the code is one program, all of it run at once; write its rules without parts". Only the part `base` is run, and the facts of the instance, written after the code, ended in its last part: on crazy_frog (9bbf894) a program in two parts ran without its facts, `SAT` with no atoms, and the model sent it seven times in 16 minutes. The clingo reminder, which listed `#program` among the directives, now forbids it.
 
 **Whole files.** `cat` gives a file whole, up to 20,000 characters (about 6,000 tokens). Only a large instance is longer: the largest of the benchmarks has 196,530 characters, the median 354. `cat` then gives its first lines, cut at a line, and says how long the file is:
 
@@ -232,7 +284,6 @@ Before running, `clingo` expands every `__apply_template__` call of the library 
 | fix | FIX | each clingo message (unsafe variables, an aggregate added to, a disjunction in a body, `;` in an aggregate) with the wrong line and its rewrite |
 | debug | DEBUG | from the smallest wrong instance to the rule at fault |
 | ground | GROUND | from the run's heaviest rules to a smaller grounding |
-| decompose | DECOMPOSE | from the portion's rules, what it reads and defines, and the condition of the problem each constraint states, to smaller parts with helpers of their own, tried in the rest of the encoding on the instance that had no answer set |
 
 For example, the procedure of FIX:
 
@@ -266,7 +317,6 @@ Until 2026-12-09 the procedures were skills: files with a one-line description, 
 | FIX | clingo or dumbo-asp error; new rules of a portion that cannot take its place | the shared history | fix; templates for a template call; both for an error inside a template's rules | no (`ERROR_FIXES` in a row) |
 | DEBUG | wrong results | the shared history | debug | yes |
 | GROUND | an instance whose grounding or solving takes too long, and none wrong in time (§6) | the shared history | ground | yes |
-| DECOMPOSE | UNSAT on an instance that must have an answer set after 3 DEBUG attempts in a row, and a portion of the encoding's own constraints (§6) | new, on the portion | decompose | yes |
 | DONE | right; tests pass | none | none | – |
 
 ANALYZE ends its task with this message:
@@ -338,13 +388,12 @@ FIX, DEBUG and GROUND start a new conversation. Their task holds three things:
 | FIX | "Fix the error, changing only what it needs" |
 | DEBUG | "Find the rule at fault and fix it: the code must be right on every case" |
 | GROUND | "Make its grounding smaller and its solving faster, and fix what is wrong: it must be right, and in time, on every case" |
-| DECOMPOSE | "Rewrite only the rules of the portion above, so that they say what the problem says and the instance has its answer set" |
 
-`notes/` stays the agent's own folder, which `echo` can write. The plan is one of its notes, and a later step may update it.
+`notes/` stays the agent's own folder, which `echo` can write and no tool reads (since 2026-12-23). The plan is saved there.
 
 **The code chooses the first state from the folder.**
 - ANALYZE and PLAN when there is no plan;
-- else DEBUG, GROUND or DECOMPOSE when the last encoding ran with wrong results (as after a run);
+- else DEBUG or GROUND when the last encoding ran with wrong results (as after a run);
 - else WRITE.
 
 Inside a step, a clingo error leads to FIX, and an answer without code to WRITE again.
@@ -366,7 +415,7 @@ Each transition is an event `{"kind": "state", "text": "direct: PLAN (the model 
    "code": {"type": "string"}}, "required": ["tool", "next_step", "strategy", "code"]}]}
 ```
 
-The answer has the fields of the step: `plan` for PLAN, `strategy` and `code` for a step that writes code (in DECOMPOSE the code is only the new rules of the portion). The system prompt says the format and the steps, and lists the tools as text:
+The answer has the fields of the step: `plan` for PLAN, `strategy` and `code` for a step that writes code. The system prompt says the format and the steps, and lists the tools as text:
 
 ```
 Each message of yours is one JSON object: the call of one tool, with its arguments, for example
@@ -381,7 +430,7 @@ Steps: every message says in "next_step" the step that follows it: the step you 
 ...
 ```
 
-The code reads the object, runs the tool and sends the result in a user message, `Result of cat:` followed by the text. These are the first turns of gemma4:31b on ball_sort (2026-12-09, `THINK=low`), each a few seconds:
+The code reads the object, runs the tool and sends the result in a user message, as it is (until 2026-12-23 it opened with `Result of cat:`). These are the first turns of gemma4:31b on ball_sort (2026-12-09, `THINK=low`), each a few seconds:
 
 ```
 turn 1: answered (cat)    2,606 tokens   9.5 s
@@ -458,7 +507,7 @@ Why: in the runs of 2026-12-07 and 2026-12-08, the answer that should hold the c
 
 **What the code does with the answer:**
 
-1. It saves the code as the next encoding, with its strategy and the templates it applies.
+1. It saves the code as the next encoding, with its strategy and the templates it applies. `\=` and `=<`, comparisons of Prolog, become `!=` and `<=`, here and in the code the tool `clingo` runs (since 2026-12-23): clingo never accepts them, so no right program changes. Why: on centered_door the first encoding of two runs did not run because of `W \= V`, though the clingo reminder forbids it.
 2. It expands the templates and runs the encoding on every instance of the folder: 60 s of grounding and 120 s of solving. A program that optimizes enumerates its optimal answer sets; any other enumerates up to 3.
 3. It compares each answer with the expected output: `UNSAT`, the expected atoms projected on the output predicates, or the contest's checker on the first answer set. Expected atoms are the answer of the instance, not one of several: the program must give them and nothing else on the output predicates, as an expected `UNSAT` means no answer set. The run asks clingo for two answer sets projected on the output (optimal ones when it optimizes), and an encoding with another one is wrong, with the atoms it has more and less ("the expected output is the answer of this instance, but the program has more than one answer set on the output: ...: a condition of the problem is missing or too weak"). An instance with many answers comes with a judge instead of atoms: the contest's checker, or for minizinc_derby (many optimal orders) the check of the entertainment. The rule depends on what an expected output means, not on the problem or on how it is scored (since 2026-12-20; before, an encoding with the expected output among other answer sets was right on the seen instances).
 4. It counts the ground rules by origin (§7), ties the counts of the encoding's own rules to those rules (below), and saves the run.
@@ -553,15 +602,15 @@ A clingo error is not a step back: FIX fixes the last encoding, and only an enco
 
 ---
 
-## 6. Portions: the rules that ground most (GROUND), the constraints of an UNSAT that DEBUG does not fix (DECOMPOSE)
+## 6. The rules that ground most (GROUND)
 
-Since 2026-12-18 there is no decomposition of the whole problem. The encoding is always written directly. A portion is a part of it taken out by the framework, with its interface; since 2026-12-22 there are two kinds.
+The encoding is always written and corrected whole: nothing is decomposed. When a grounding takes too long, the framework finds the rules that ground most and tells them to GROUND.
 
-**When.** After a run, DEBUG comes first when an instance that grounds in time is wrong, even if another instance's grounding or solving takes too long; else GROUND, when the grounding or the solving takes too long. DECOMPOSE takes the place of DEBUG when the run is UNSAT on an instance that must have an answer set, the last `UNSAT_DEBUGS` (3) encodings were written by DEBUG and their runs were UNSAT there too, and a portion can be taken out (below). DECOMPOSE is an attempt, like DEBUG and GROUND; its encoding breaks the count, so 3 more DEBUG attempts come before another DECOMPOSE. `DECOMPOSE=off` keeps such a run in DEBUG.
+**When.** After a run, DEBUG comes first when an instance that grounds in time is wrong, even if another instance's grounding or solving takes too long; else GROUND, when the grounding or the solving takes too long. An UNSAT where an answer set must be stays in DEBUG, however many attempts it takes.
 
-Why: from 2026-12-18 to 2026-12-21 DECOMPOSE started on a grounding that takes too long, to rewrite the heaviest rules alone. Grounding is a poor criterion for decomposing: a smaller part does not make the grounding shorter, and the rules that explode are found by the count, not by splitting. Decomposing is useful when it lets the model look at something smaller to find a bug. The obstacle is that, for a part on its own, the model would have to invent examples and "run" ASP in its reasoning. The UNSAT portion has neither problem: the instance where it must have an answer set is the example, and clingo tells which constraints forbid it. Evidence: v6g (validation 90/95) took no portion; in the test run of 3037f4c ball_sort went to DECOMPOSE on encoding 1, which was UNSAT on c1 and on the example (a wrong encoding, not only a heavy one), because a grounding timeout on c9 came first.
+**No DECOMPOSE** (removed on 2026-12-23). From 2026-12-22, an UNSAT that 3 DEBUG attempts in a row did not fix went to DECOMPOSE: the constraints without which the instance had an answer set, and the rules defining what they read, were rewritten alone and put back. From 2026-12-18 to 2026-12-21 it rewrote the rules that ground most. It was a step with a prompt, a history and an answer of its own; what it told the model, the constraints at fault, is in the report of the run that DEBUG reads (§7).
 
-**The grounding portion, told to GROUND.** It comes from the run (§7, "Ground rules by rule of the encoding"): on the instances whose grounding was stopped, the ground rules counted in 10 s by key (the predicate of a head, `:-p` for a constraint on `p`) are summed, and the heaviest keys are taken, at most 3, until they make 80% of them. The portion is every rule of the encoding with one of those keys, and every rule that reads a heavy predicate: so the predicate whose atoms explode is inside it, and its interface is what the rest reads of it. From the rest of the encoding the code derives what the portion reads (the predicates its rules use and do not define) and what it defines for the rest (its predicates that the rest reads, shows, or that an instance's expected output names). A run whose heaviest keys are not rules of the encoding (a template's, the facts) has no portion. Neither has a run that counts fewer than `HEAVY` (100,000) ground rules: the count reads 10 s of `clingo --text`, where a recursive component still grounding prints nothing and choice rules come out as `#p_...`/`#delayed`, not counted, so the keys it names are not what explodes. On centered_door (a2563c0, encoding 2, instance c5) they were `eedge` 10,000, `xedge` 2,998, `enode` 2,000, while `in_subtree/2` (1,500² pairs) never printed; DECOMPOSE asked to rewrite rules that do not weigh, and the model looped 6 turns in a row on "rewrite the portion to ground far less". In the runs since v4, 27 of about 40 portions counted 3,000-31,000 ground rules, the right ones 240,000 or more. Such a run goes to GROUND without a portion. A toy example:
+**The portion.** It comes from the run (§7, "Ground rules by rule of the encoding"): on the instances whose grounding was stopped, the ground rules counted in 10 s by key (the predicate of a head, `:-p` for a constraint on `p`) are summed, and the heaviest keys are taken, at most 3, until they make 80% of them. The portion is every rule of the encoding with one of those keys, and every rule that reads a heavy predicate: so the predicate whose atoms explode is inside it, and its interface is what the rest reads of it. From the rest of the encoding the code derives what the portion reads (the predicates its rules use and do not define) and what it defines for the rest (its predicates that the rest reads, shows, or that an instance's expected output names). A run whose heaviest keys are not rules of the encoding (a template's, the facts) has no portion. Neither has a run that counts fewer than `HEAVY` (100,000) ground rules: the count reads 10 s of `clingo --text`, where a recursive component still grounding prints nothing and choice rules come out as `#p_...`/`#delayed`, not counted, so the keys it names are not what explodes. On centered_door (a2563c0, encoding 2, instance c5) they were `eedge` 10,000, `xedge` 2,998, `enode` 2,000, while `in_subtree/2` (1,500² pairs) never printed; DECOMPOSE asked to rewrite rules that do not weigh, and the model looped 6 turns in a row on "rewrite the portion to ground far less". In the runs since v4, 27 of about 40 portions counted 3,000-31,000 ground rules, the right ones 240,000 or more. Such a run goes to GROUND without a portion. A toy example:
 
 ```
 num(1..300).
@@ -587,48 +636,7 @@ These rules read num/1 and define sum/2, which the rest of the encoding reads, s
 rules; your answer is still the whole encoding.
 ```
 
-**The UNSAT portion, rewritten by DECOMPOSE.** It comes from the run's UNSAT analysis (§7, "Why a program is UNSAT"): the constraints of the encoding without which it has an answer set on the instance (alone, or two together when none alone does it), and every rule of the encoding that defines a predicate they read, with the same interface as above. A run that names only constraints of templates, or none, has no portion and stays in DEBUG. On a toy program:
-
-```
-num(1..3).
-odd(X) :- num(X), X \ 2 = 1.         <- defines odd, read by the constraint
-pick(X) :- num(X).                    <- defines pick, read by the constraint
-:- pick(X), odd(X).                   <- without it, an answer set
-
-portion P1: lines 2, 3, 4; reads num/1; defines pick/1
-```
-
-A portion is saved as `{"id": "P1", "kind": "unsat", "encoding": 4, "instances": ["c1"], "heaviest": [], "spans": [[2, 2], [3, 3], [4, 4]], "code": ..., "inputs": ["num/1"], "outputs": ["pick/1"]}` (a grounding portion has `"kind": "grounding"` and its heaviest keys), and the event says `portion P1 (unsat) of encoding 4 (lines 2-4): reads num/1; defines pick/1`.
-
-**The step.** DECOMPOSE is a conversation of its own, not the shared history: the files, the portion, the plan, and what the step asks:
-
-```
-Your encoding encodings/encoding_4.lp has no answer set on c1, which must have one, after 3 attempts of DEBUG in a row
-(runs/encoding_4.json). The framework took out of it the constraints without which it has one, and the rules that define what
-they read: portion P1, lines 2-4 (saved in portions/P1.json):
-...
-The portion reads num/1 (given by the instance or by the rest of the encoding) and defines pick/1, which the rest
-of the encoding reads, shows or must give. The rest of the encoding stays as it is: you rewrite this portion alone.
-The run of the encoding:
-...
-Rewrite only the rules of the portion above, so that they say what the problem says and the instance has its answer set.
-Rewriting a portion, step by step:
-1. Read the portion: what it reads, what it defines, and what each of its rules means. ...
-2. For each constraint of the portion, say which condition of problem.md it states, and compare the two: a constraint
-   stronger than its condition, or a rule that derives less than the problem allows, forbids the right solutions.
-3. Split the portion into smaller parts, each a few rules with a predicate of its own, each stating one condition of
-   the problem.
-4. Give the new helper predicates names that the rest of the encoding does not use.
-5. Try it with clingo: the rest of the encoding (cat it) with your new rules in the place of the portion, on the
-   instance where it had no answer set (it must have one now), with #show of your helpers to see each part, and then
-   on every instance.
-```
-
-The answer is `{"tool": "answer", "next_step": "DECOMPOSE", "strategy": ..., "code": <only the new rules>}`; the model may name `DECOMPOSE` or `DONE`, never another step.
-
-**Back into the encoding.** The new rules take the place of the old ones, at the line of the first, between two comments (`% portion P1, rewritten: reads num/1; defines pick/1` and `% end of portion P1`), and the whole encoding is a new encoding (its `portion` says which), run on every instance. New rules that cannot take that place are an error of the encoding (fixed by FIX, not an attempt): they do not parse, they leave out a predicate the rest needs ("the new rules do not define pick/1, which the rest of the encoding needs: define them, with the same meaning"), or a helper of theirs is a predicate of the rest ("give the helpers of the portion names of their own").
-
-Why no full decomposition: until 2026-12-18 a hard problem was split into subtasks, each implemented and tested as a template before a final encoding wrote the rest (a vote on the difficulty of the plan, or `DIRECT_ATTEMPTS` wrong direct encodings, decided it). In the benchmarks with `DECOMPOSE_FROM=5` (v4j, v4k) no problem was decomposed, and the full decomposition rewrote the whole problem even when only one part of the encoding was at fault. A portion leaves the rest where it is.
+Why no full decomposition: until 2026-12-18 a hard problem was split into subtasks, each implemented and tested as a template before a final encoding wrote the rest (a vote on the difficulty of the plan, or `DIRECT_ATTEMPTS` wrong direct encodings, decided it). In the benchmarks with `DECOMPOSE_FROM=5` (v4j, v4k) no problem was decomposed, and the full decomposition rewrote the whole problem even when only one part of the encoding was at fault.
 
 **The library.** It holds 161 templates of dumbo-asp, read from the catalogue of the installed version (0.26.1; until 2026-12-23 a copy of 30), applied as `"@dumbo/<name>"`, each with its topic, its description and the meaning of each predicate. Left out: those that do no part of a problem (utilities, debugging), those the runs cannot execute (external theories, clingo's incremental mode, preferred answer sets) and six written from runs on the benchmark's own problems. The sentences of a description that begin with "Typical uses" are cut, since they name puzzles, some of them in the benchmark. A supplementary template with the name of a dumbo-asp one is not proposed (11 of them). It also holds, since 2026-12-13, 21 supplementary templates (`core/library/supplementary.yaml`, applied as `"@lib/<name>"`): common modelling patterns of ASP, each written in the generate-define-test style of its source and naming it (the Potassco guide, *Answer Set Solving in Practice*, Lifschitz's *Answer Set Programming*, the primer of Eiter, Ianni and Krennwallner, Gebser and Schaub in AI Magazine). They are assignments (exactly one value, distinct values, a bijection, a subset with bounded size, an order respecting precedences), graph patterns (colouring, Hamiltonian cycle and path, independent set, vertex cover, clique, matching, distances from a start), grid adjacency (4 and 8 neighbours), actions and change (one action per step, a STRIPS state transition with inertia and a goal at the horizon) and resources (knapsack, bin packing, minimum set cover, no overlap on one resource). Each has tests written by hand from its description (`core/library/supplementary_tests.yaml`: facts and all the answer sets, the optimal ones when it optimizes), which a subtask applying it alone runs like dumbo-asp's. A supplementary template is defined in the program that applies it (`__template__("@lib/<name>") ... __end__.` before the call), as the templates of the subtasks are. `LIBRARY_SUPPLEMENTARY=off` leaves them out (dumbo-asp's only), for the comparisons. Why: dumbo-asp's library covers closures, paths, sets and a few puzzles, but none of the generate-and-test patterns that most encodings start from; the supplementary ones come from textbooks and guides, not from the benchmark problems, so that the library stays general (a template used by one benchmark problem only would be suspect).
 
@@ -689,7 +697,40 @@ top (lines 20, 42, 44, 46: top(0,B,X) :- content(0,B,P,X); cnt(0,B,C); P = C.): 
 
 A choice rule with a bound is printed by clingo as `#delayed(n) <=> ...`, with no head predicate, so its ground rules are not counted under any key.
 
-**Why a program is UNSAT.** When the program is UNSAT on an instance that must have an answer set, the run takes the smallest such instance and removes the program's constraints one at a time (rules with an empty head, from the AST of the program with its templates expanded; all of them since 2026-12-22, at most 30 before; each run with 10 s of grounding and 10 s of solving). The report says without which constraints the program has an answer set: an own constraint with its line in the encoding, a template's constraint with the template's name. If no constraint alone does it, every two are removed together (since 2026-12-22), and the report names the pairs without which it has one; if none does, the report says so: the cause is in the rules or the choices. These constraints, and the rules defining what they read, are the portion DECOMPOSE rewrites (§6). On sudoku, encoding 6 counted over every block at once, because `B` occurs only inside the `#count`:
+**Why the expected output is rejected** (since 2026-12-23, the idea from Alviano's tiger). When the program has answer sets on an instance, but the expected output is not one of them, the run takes the smallest such instance, fixes the output to the expected one and leaves out the optimization. It then says which case it is:
+
+- constraints without which the expected output is an answer set, each with the values that violate it;
+- when no one alone is enough, the constraints that reject it on their own;
+- when it is not an answer set even without constraints, the atoms of it that the other rules never derive, with what the rules defining them read; or, when all are derived, the atoms that come with them.
+
+Each run has 10 s of grounding and 10 s of solving; what clingo does not decide is not said. Only the instances of the folder are used, with the expected output the agent already reads there: never the reference encoding or the hidden instances. Where a checker judges, or no answer is given (the problems scored on a reference encoding), nothing is said: it works on 3 of the 18 test problems (centered_door, hot_pots, reversible_ledger) and 8 of the 18 of validation. On hot_pots (ce9e7e7, encoding 1), the directions were written as strings:
+
+```
+On c1, why the expected output is not an answer set: no constraint is the cause: even without constraints, the other rules
+(choices and definitions) do not give it. Of its 10 atoms they never derive 10 atoms: move(1,l,4), move(10,u,2), ....
+- it needs move(1,l,4), which is never derived in any answer set. move derives 40 atoms: move(1,'d',2), move(1,'d',5), move(1,'l',4), ....
+```
+
+**The answer set the checker does not accept** (since 2026-12-24). With the checker's words the report gives the atoms of the output of that answer set (at most 40, in the order of their numbers), or says that it is empty; the `clingo` tool writes `(empty: this answer set shows no atom)` where it left a blank line. Why: on ball_sort (00da114) `{ n(N) : num(N) } 1` also allowed no N, so no moves. The checker rejected that answer set, the model read only its complaint on the final state, and it looked for the mistake elsewhere until the 60 minutes were up.
+
+```
+an answer set is not a solution: it is empty, it has no atom of the output. The checker says: Wrong final state: bottle 1 is
+neither empty nor filled with the same color.
+```
+
+**Whether the encoding admits a known valid output** (since 2026-12-23). The statements of the LPCP contests show the answer of their example, and the folder now has it. When it is the only answer, or the optimum, it is `example.expected`, compared like the others (4 test problems, 8 of validation; for minizinc_derby by the score of the order, not by its atoms). When the checker accepts many answers it is `example.possible`: one of them, not always the best (11 test problems, 8 of validation). It never decides whether an instance is right. When a run is wrong, the output is fixed to it, the optimization is left out, and the report says one of two things:
+
+- it is an answer set: the rules do not forbid too much there. When the run is only too slow, what lacks is time, as for crazy_frog;
+- it is not: what rejects it, found as for an expected output, with the warning that this is no mistake when the encoding leaves it out on purpose. When the only errors are time limits this is not looked for or said: a correct ball_sort encoding rejects it to break symmetries.
+
+```
+On example, the known valid output (example.possible) is an answer set of the encoding, its optimization aside: its rules do
+not forbid too much there.
+```
+
+Every answer was converted from the contest's text and verified, by the checker where there is one. No answer is given for sudoku, latin_diagonal and graeco_latin, which are not from the LPCP, nor for remote_lights and street_builder, whose example is also a hidden instance: it would give away one that is scored.
+
+**Why a program is UNSAT.** When the program is UNSAT on an instance that must have an answer set, the run takes the smallest such instance and removes the program's constraints one at a time (rules with an empty head, from the AST of the program with its templates expanded; all of them since 2026-12-22, at most 30 before; each run with 10 s of grounding and 10 s of solving). The report says without which constraints the program has an answer set: an own constraint with its line in the encoding, a template's constraint with the template's name. If no constraint alone does it, every two are removed together (since 2026-12-22), and the report names the pairs without which it has one; if none does, the report says so: the cause is in the rules or the choices. On sudoku, encoding 6 counted over every block at once, because `B` occurs only inside the `#count`:
 
 ```
 On example, its constraints removed one at a time (3 of 3): without one of these it has an answer set: line 39:
@@ -770,7 +811,7 @@ A command on one folder uses the first worker.
 
 For each problem the benchmark makes a folder with the problem text, the example, and the 2 seen instances: the smallest and the largest by size, preferring those with an official solution. It then runs `solve`. Every other instance stays hidden from the agent and is used only for the score.
 
-The encoding the round ends with is scored on **every** instance, with 60 s of grounding and 120 s of solving, the same limits as the runs of the agent and the tool `clingo` (since 2026-12-23; before, the tool had 30 and 30, the runs 30 and 120, the scoring 60 and 180, so an encoding that solves in 120 to 180 s was right in the scores from before). It is the right encoding, or the best one kept (§5), taken as it ran, with its templates expanded as they were then:
+The encoding the round ends with is scored on **every** instance, with 60 s of grounding and 120 s of solving, the same limits as the runs of the agent and the tool `clingo` (since 2026-12-23; before, the tool had 30 and 30, the runs 30 and 120, the scoring 60 and 180, so scores from before may be higher on slow encodings). It is the right encoding, or the best one kept (§5), taken as it ran, with its templates expanded as they were then:
 
 | criterion | an instance is correct when |
 |---|---|
@@ -782,7 +823,7 @@ The encoding the round ends with is scored on **every** instance, with 60 s of g
 Results are given for all instances and for the hidden ones.
 
 **Statistics.** Every call that reaches the LLM server adds a record to the usage of the run. The record carries:
-- the piece of code it was for (`direct`) and the step (`ANALYZE`, `PLAN`, `WRITE`, `FIX`, `DEBUG`, `GROUND`, `DECOMPOSE`);
+- the piece of code it was for (`direct`) and the step (`ANALYZE`, `PLAN`, `WRITE`, `FIX`, `DEBUG`, `GROUND`);
 - the tokens read (`prompt_eval_count`: the whole conversation, sent again at every call) and generated (`eval_count`, reasoning included);
 - the seconds, whether it reasoned, and whether it was cut (by `MAX_TOKENS` when set, or by the server), empty, timed out or not readable by the server.
 
@@ -795,9 +836,9 @@ The agent also times its tools and the runs of its code on the instances under t
 ```
 
 `summary.md` ends with a section "Statistics", summed from them and from the folder of each run:
-- the portions taken out, the encodings DECOMPOSE wrote, and how many of them are no longer UNSAT where an answer set must be (from 2026-12-18 to 2026-12-21: how many ground in time; until 2026-12-18: the difficulty voted, the runs decomposed and the subtasks);
+- the portions told to GROUND;
 - the answers cut (by `MAX_TOKENS` when set, or by the server), the empty ones, the timeouts, the tool calls the server could not read;
-- one row per run: encodings, failed attempts, portions, encodings by DECOMPOSE (no longer UNSAT), tokens read and generated, the mean and the largest prompt, the largest as a share of the context window (`NUM_CTX`, or the model's maximum as Ollama's `/api/show` gives it: 262,144 for qwen3.8:27b), the calls over half of it;
+- one row per run: encodings, failed attempts, portions, tokens read and generated, the mean and the largest prompt, the largest as a share of the context window (`NUM_CTX`, or the model's maximum as Ollama's `/api/show` gives it: 262,144 for qwen3.8:27b), the calls over half of it;
 - per step: LLM calls, tokens, the largest prompt, and the seconds (LLM, tools, runs);
 - the tool calls by tool.
 
@@ -825,9 +866,9 @@ Why: the run v3l (qwen3.8:27b, 2026-12-09) was stopped for its cost (ball_sort 2
 | `HIDE_TEMPLATES` | (none) | templates the agent neither sees (search, PLAN) nor applies (a run or a clingo call that applies one does not run): names or glob patterns, comma-separated; a folder adds its own in `.hide_templates`, which the bench writes from `hide_templates` in a problem's `meta.yaml`: sudoku, latin_diagonal and graeco_latin hide the five dumbo-asp templates that solve them whole (Sudoku, Latin Square, Diagonal Latin Square, Graeco-Latin squares, Diagonal Graeco-Latin squares), since 2026-12-20 |
 | `ERROR_FIXES` | 3 | clingo-error fixes in a row |
 | `TOOL_CALLS` | 12 | tool calls in one step (only a new plan starts the count again) before only the answer can be written |
-| `DECOMPOSE` | on | off: an UNSAT that 3 DEBUG attempts do not fix stays in DEBUG, not DECOMPOSE (a portion, §6) |
 | `TEMPLATE_SIMILAR` | 0.6 | the least cosine between a sentence of the problem or of the plan and a template proposed for it |
 | `LIBRARY_SUPPLEMENTARY` | on | the supplementary templates (`@lib/`) in the library; `off`: dumbo-asp's only |
+| `CNL` | on | DEBUG reads the wrong encoding in words, and the clingo reminder says each form of rule with the same sentences (`clingo.md`); `off`: no words, and the reminder as it was before them (`clingo_plain.md`), to measure whether they help |
 | `MAX_TOKENS` | 0 | tokens of one LLM answer, reasoning included (0: no limit, only `LLM_TIMEOUT`) |
 | `RESULT_CHARS` / `CAT_CHARS` | 6000 / 20000 | a tool result is cut at this length / `cat` gives a file whole up to this |
 | `TOOL_GROUND` / `TOOL_SOLVE` | 60 / 120 | seconds of grounding / of solving of the tool `clingo` |

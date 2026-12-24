@@ -94,6 +94,7 @@ def expanded_call(call: str) -> tuple[str, str]:
     return "\n".join(str(r) for r in rules if not str(r).startswith("__debug__(")), ""
 
 
+RULE_LINES = 8  # lines of a rule shown with an error; of a longer one, the line of the error
 BLOCK = re.compile(r"<block>:(\d+):\d+(?:-\d+)?(?::\d+)?:")  # where clingo puts an error: <block>:22:1-48: or <block>:32:1-34:43:
 
 
@@ -120,6 +121,35 @@ def located(error: str, code: str) -> tuple[str, list[str]]:
         return f"in the rules of template {name} (applied at line {at}):"
     said = BLOCK.sub(place, error)
     return said, list(dict.fromkeys(found))
+
+
+def on_code(error: str, code: str) -> str:
+    """An error said on the lines of the encoding (located), with the rules in place of the numbers of the lines, which the model
+    does not see: under the messages of a rule, the rule as it is written."""
+    said, shown = [], None
+    for text in error.splitlines():
+        m = re.match(r"line (\d+): ?|in the rules of template .+? \(applied at line (\d+)\):", text)
+        rule = rule_at(code, int(m.group(1) or m.group(2))) if m else shown
+        if shown and rule != shown:
+            said.append(shown)
+        shown = rule
+        said.append(text[m.end():] if m and m.group(1) else re.sub(r" \(applied at line \d+\)", "", text))
+    return re.sub(r"\bline \d+: ", "", "\n".join(said + ([shown] if shown else [])))
+
+
+def rule_at(code: str, number: int) -> str:
+    """The rule a line of some code is in, indented, also when it does not parse: from after the line that ends the rule before it
+    to the line that ends it; when it is long, the line alone."""
+    lines = [row.split("%", 1)[0].rstrip() for row in code.splitlines()]
+    if not 0 < number <= len(lines):
+        return ""
+    first = last = number - 1
+    while first and lines[first - 1] and not lines[first - 1].endswith("."):
+        first -= 1
+    while last + 1 < len(lines) and lines[last] and not lines[last].endswith("."):
+        last += 1
+    rows = lines[first:last + 1] if last - first < RULE_LINES else [lines[number - 1]]
+    return "\n".join(f"    {row}" for row in rows if row)
 
 
 def origin_of(call: str) -> str:

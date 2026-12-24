@@ -157,6 +157,8 @@ def prepare_folder(problem: dict, path: Path) -> Folder:
     for file in (f for f in seen if f.exists()):
         (path / "instances").mkdir(exist_ok=True)
         shutil.copy(file, path / "instances" / file.name)
+        if file.with_suffix(".possible").exists():  # one valid output of an instance that has many
+            shutil.copy(file.with_suffix(".possible"), path / "instances" / f"{file.stem}.possible")
         expected = expected_of(problem["folder"], file)
         if isinstance(expected, Judge):
             (path / ".checker").write_text(str(Path(problem["folder"]).resolve()), encoding="utf-8")
@@ -177,7 +179,7 @@ def final_program(folder: Folder) -> str:
 
 def agent_fields(folder: Folder) -> dict:
     """What the agent did in a run: the outcome of the encoding it ends with (Folder.kept) on the instances it saw, the encodings, the
-    attempts, the portions decomposed and the library templates the encoding applies."""
+    attempts, the portions (rules that ground most) told to GROUND and the library templates the encoding applies."""
     found, k = folder.encodings(), folder.kept()
     run = folder.run(k) if k else None
     return {"outcome": (run or {}).get("status", "none"), "encodings": len(found), "attempts": len(folder.failures()),
@@ -268,12 +270,17 @@ class Judge:
 
     def __call__(self, atoms: list[str]) -> str:
         """The verdict on the atoms of the output predicates (meta.yaml output), as the score shows them."""
-        meta = yaml.safe_load((Path(self.folder) / "meta.yaml").read_text())
-        output = {o.split("/")[0] for o in meta["output"]}
-        shown = [a for a in atoms if a.split("(")[0] in output]
-        if meta.get("score") == "derby":
-            return derby_verdict(Path(self.folder), self.instance, shown)
-        return verdict(Path(self.folder), self.instance, shown)
+        judge = derby_verdict if self.meta().get("score") == "derby" else verdict
+        return judge(Path(self.folder), self.instance, self.shown(atoms))
+
+    def meta(self) -> dict:
+        """The meta.yaml of the problem."""
+        return yaml.safe_load((Path(self.folder) / "meta.yaml").read_text())
+
+    def shown(self, atoms: list[str]) -> list[str]:
+        """The atoms of the output predicates."""
+        output = {o.split("/")[0] for o in self.meta()["output"]}
+        return [a for a in atoms if a.split("(")[0] in output]
 
     @staticmethod
     def judges(folder: Path, instance: str) -> bool:

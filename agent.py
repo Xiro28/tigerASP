@@ -9,10 +9,7 @@ the step the model wants next. The steps of the encoding, always written directl
     FIX        a clingo error: not an attempt (ERROR_FIXES in a row)
     DEBUG      wrong results on an instance that grounds in time: an attempt
     GROUND     the grounding or the solving takes too long: an attempt; a grounding too long is told the rules that
-               ground most, with what they read and define (core/decomposition.py), to change them first
-    DECOMPOSE  UNSAT where an answer set must be, after UNSAT_DEBUGS (3) DEBUG attempts in a row: the constraints
-               without which it has one and the rules defining what they read are taken out as a portion, rewritten
-               alone and put back, the rest of the encoding as it is (core/decomposition.py): an attempt
+               ground most, with what they read and define (core/portions.py), to change them first
     DONE       right
     STOP       out of attempts, or out of time (TIME_LIMIT): the best encoding is kept
 Tables: MOVES (what the model may name in a conversation) and AFTER_RUN (where the state machine of core/fsm.py goes
@@ -34,15 +31,15 @@ from clingo import ast
 from pydantic import BaseModel, Field, ValidationError
 
 
-from core import decomposition
+from core import cnl, portions
 from core.fsm import FSM, State
 from support import progress, runner
-from core.asp import EXAMPLE_GROUND, SOLVE_EXAMPLE, directive_error, run_limited, shorten, strip_think
-from core.folder import FRAMEWORK, INPUTS, Folder
+from core.asp import EXAMPLE_GROUND, SOLVE_EXAMPLE, directive_error, run_limited, shorten, strip_think, without_prolog
+from core.folder import FRAMEWORK, INPUTS, NOTES, Folder
 from core.library import hidden_error, hidden_patterns, is_hidden, load_libraries
-from core.llm import LLM, env, prompt
+from core.llm import LLM, PROMPTS, ROOT, env, prompt
 from core.template_search import DESCRIPTION as SEARCH, PARTS, PLAN_TOP, Search, catalogue, in_plain_words
-from core.templater import applied_templates, expand, located
+from core.templater import applied_templates, expand, located, on_code, own_part
 
 TOOL_CALLS = int(env("TOOL_CALLS", "12"))  # tool calls in one step; then only the answer
 RULES_SHOWN, RULE_SHOWN = 3, 160  # new rules of a clingo run shown in the history of the code steps, characters of each
@@ -54,7 +51,7 @@ RESULT_CHARS = int(env("RESULT_CHARS", "6000"))  # a tool result longer than thi
 CAT_CHARS = int(env("CAT_CHARS", "20000"))  # cat gives a file whole up to this
 TOOL_GROUND = int(env("TOOL_GROUND", str(EXAMPLE_GROUND)))  # seconds of grounding of a run of the tools
 TOOL_SOLVE = int(env("TOOL_SOLVE", str(SOLVE_EXAMPLE)))  # seconds of solving of a run of the tools
-DECOMPOSE = env("DECOMPOSE", "on") != "off"  # "off": an UNSAT that DEBUG does not fix stays in DEBUG, not DECOMPOSE
+
 # Every turn may reason (at THINK), as Claude Code's adaptive thinking, as much as the model wants (no limit of tokens);
 # ANALYZE and PLAN reason in plain words: their own system prompt, task and list of files, which name neither ASP nor code,
 # and only the tools that read and take notes (PLAN also the templates, as parts already solved, in plain words); ASP
@@ -62,16 +59,14 @@ DECOMPOSE = env("DECOMPOSE", "on") != "off"  # "off": an UNSAT that DEBUG does n
 REMINDED = ("WRITE", "DEBUG", "GROUND")  # the steps whose message has the whole clingo reminder
 MODELS, ATOMS = 3, 80  # answer sets shown by the tool clingo, atoms shown of each
 SUPPLEMENTARY = env("LIBRARY_SUPPLEMENTARY", "on") != "off"  # the supplementary templates (@lib/) too ("off": dumbo-asp's only)
+CNL = env("CNL", "on") != "off"  # DEBUG reads the wrong encoding in words, the clingo reminder says each form with the same sentences ("off": neither)
 WORK = ("ANALYZE", "PLAN", "WRITE", "FIX", "DEBUG", "GROUND")  # the steps a tool call can move to
 PLAIN = ("ANALYZE", "PLAN")  # the steps in plain words, before any code
-CODE = ("WRITE", "FIX", "DEBUG", "GROUND", "DECOMPOSE")  # the steps that write code
-SHARED = ("WRITE", "FIX", "DEBUG", "GROUND")  # the code steps that share one history (DECOMPOSE has its own)
+CODE = ("WRITE", "FIX", "DEBUG", "GROUND")  # the steps that write code; they share one history
 
-# The steps a message may name, from the step it is in; DEBUG and GROUND only after a failed attempt; DECOMPOSE is the
-# framework's (an UNSAT that DEBUG does not fix), and its conversation stays in it.
+# The steps a message may name, from the step it is in; DEBUG and GROUND only after a failed attempt.
 MOVES = {"ANALYZE": ("ANALYZE", "PLAN"),
          "PLAN": ("PLAN",),  # its answer ends it, and never back to ANALYZE
-         "DECOMPOSE": ("DECOMPOSE", "DONE"),
          "CODE": ("WRITE", "FIX", "DONE"),
          "CODE AFTER A FAILURE": ("WRITE", "FIX", "DEBUG", "GROUND", "DONE")}
 # Where the state machine (core/fsm.py) may go after a run.
@@ -80,18 +75,13 @@ ENDS = ("DONE", "STOP")  # right; out of attempts
 ACT = {"WRITE": "Write the code now, following your plan",  # what each step asks, before its procedure
        "FIX": "Fix the error, changing only what it needs",
        "DEBUG": "Find the rule at fault and fix it: the code must be right on every case",
-       "GROUND": "Make its grounding smaller and its solving faster, and fix what is wrong: it must be right, and in time, on every case",
-       "DECOMPOSE": "Rewrite only the rules of the portion above, so that they say what the problem says and the instance has its answer set"}
-ENCODING = {"it": "your encoding", "whole": "the whole encoding"}  # the answer of a step that writes an encoding
-PORTION = {"it": "the new rules", "whole": "only the new rules of the portion (the framework puts them in the place of "
-                                         "the old ones, the rest of the encoding as it is)"}  # the answer of DECOMPOSE
+       "GROUND": "Make its grounding smaller and its solving faster, and fix what is wrong: it must be right, and in time, on every case"}
 LAST = 'You reached the limit of tool calls: answer now, with "tool": "answer", with what you have.'
-LAST_CODE = ('You reached the limit of tool calls: answer now, with "tool": "answer". Its "code" is {whole}: your best '
+LAST_CODE = ('You reached the limit of tool calls: answer now, with "tool": "answer". Its "code" is the whole encoding: your best '
              'one so far, not a program that tests a part of it.')  # the last turn of a step that writes code
 TIME_UP = 'The time for this problem is up: answer now, with "tool": "answer", with what you have.'
-TIME_UP_CODE = ('The time for this problem is up: answer now, with "tool": "answer". Its "code" is {whole}: your best '
+TIME_UP_CODE = ('The time for this problem is up: answer now, with "tool": "answer". Its "code" is the whole encoding: your best '
                 'one so far, not a program that tests a part of it. It is your last answer.')  # the last turn of all
-PLAN_GIVEN = re.compile(r"^Your plan \(saved in (notes/\w+\.md)\)", re.MULTILINE)  # the start of the plan (your_plan.md)
 PROBLEM = "The problem (problem.md):\n"  # the start of the problem's text in the history of the code steps
 UNREAD = "Your message could not be read as one JSON object (it was cut): nothing ran. Write it again, shorter."
 NO_CODE = "your answer has no code"
@@ -104,27 +94,28 @@ APPLY = ("\n\nA template is applied, not read: __apply_template__ with its name 
 FILES = {  # what each kind of file of the folder holds, said in the list of the files at the start of a step
     "problem.md": "the problem",
     "instances": "the instances, <name>.lp (facts), and <name>.expected, what an instance must give (UNSAT when it has "
-                 "no answer set), when it is known",
+                 "no answer set), when it is known; <name>.possible, one valid output of an instance that has many, "
+                 "not always the best",
     "encodings": "the encodings written so far, encoding_K.lp, numbered; encoding_K.json: what each one tried",
     "runs": "how each encoding ran on the instances, encoding_K.json: per instance the outcome, what went wrong, the "
             "seconds of grounding and solving, the ground rules, the ground rules counted by origin (a template of "
             "the library, the encoding's own rules, the instance), and the rules of the encoding that make the most "
-            "ground rules, with their lines",
+            "ground rules",
     "failures.json": "the failed attempts (wrong results, or errors not fixed), and what they tried",
-    "portions": "the portions of the encodings taken out because their grounding took too long (P1.json: its lines, "
+    "portions": "the portions of the encodings taken out because their grounding took too long (P1.json: "
                 "its code, what it reads and defines, the rules that ground most)",
-    "notes": "your plan (direct.md), in sections: what the later steps on the code start from",
 }
 PLAIN_FILES = {  # the same for ANALYZE and PLAN, in plain words
     "problem.md": "the problem",
     "instances": "examples of the input, <name>.lp, and <name>.expected, what a solution of it must give (or that it has "
-                 "none), when it is known",
+                 "none), when it is known; <name>.possible, one valid solution of an input that has many, not always "
+                 "the best",
 }
 INSTANCE = "the name of an instance (e.g. c1 for instances/c1.lp), or empty for none"
 
 # ---------------------------------------------------------------- the tool calls
 
-Step = Literal["ANALYZE", "PLAN", "WRITE", "FIX", "DEBUG", "GROUND", "DECOMPOSE", "DONE"]
+Step = Literal["ANALYZE", "PLAN", "WRITE", "FIX", "DEBUG", "GROUND", "DONE"]
 
 
 class Call(BaseModel):
@@ -190,7 +181,9 @@ class Code(Answer):
 
 
 class Note(Echo):
-    """Write a file of notes in the folder (created or replaced). Never problem.md or instances/."""
+    """Write a file of notes in notes/ (created or replaced), whatever you want. The files of notes/ cannot be read
+    again: their text stays above."""
+    path: str = Field(description="its path, in notes/")
 
 
 class SearchParts(Call):
@@ -243,8 +236,8 @@ def restricted(schema: dict, paths: dict[str, list[str]]) -> dict:
 
 
 def read_in(messages: list[dict]) -> Counter:
-    """The files whose text is in a conversation: those it read with cat (its assistant messages), and the problem and
-    the plan, given in the first message of the code steps."""
+    """The files whose text is in a conversation: those it read with cat (its assistant messages), and the problem,
+    given in the first message of the code steps."""
     reads = Counter()
     for m in messages:
         if m.get("role") == "assistant":
@@ -256,7 +249,7 @@ def read_in(messages: list[dict]) -> Counter:
                 reads[call["path"].strip().removeprefix("./")] += 1
         elif m.get("role") == "user":
             text = m.get("content") or ""
-            reads.update((["problem.md"] if PROBLEM in text else []) + PLAN_GIVEN.findall(text)[:1])
+            reads.update(["problem.md"] if PROBLEM in text else [])
     return reads
 
 
@@ -389,15 +382,15 @@ def listed(classes: list[type[Call]]) -> str:
 
 @dataclass
 class Agent:
-    """The agent on one folder: its LLM, the clingo errors in a row, the history of its code steps, the portions taken
-    out of its encodings."""
+    """The agent on one folder: its LLM, the clingo errors in a row, the history of its code steps, the rules that
+    ground most of its encodings."""
 
     folder: Folder
     llm: LLM
     errors: dict = field(default_factory=dict)
     since: dict = field(default_factory=dict)  # the failures before the last plan (not shown)
     histories: dict = field(default_factory=dict)  # the history the code steps share since the plan
-    portions: dict = field(default_factory=dict)  # (encoding, kind) -> the portion taken out of it (None: none can be)
+    heavy: dict = field(default_factory=dict)  # encoding -> its rules that ground most (None: none known)
     plan_templates: dict = field(default_factory=dict)  # a plan (or the problem, for PLAN) -> its templates
     started: float = field(default_factory=time.time)  # the start of the command (TIME_LIMIT)
     heard: Callable[[], list[str]] = list  # the notes of the user, new since the last turn (the screen's box); it may raise, to stop
@@ -492,50 +485,39 @@ class Agent:
         return end, last
 
     def encoded(self, where: str, state: str) -> tuple[int | None, dict | None, str]:
-        """One step on an encoding: the conversation, then its code saved and run. DECOMPOSE answers the new rules of the
-        portion of the last encoding: they take the place of its old ones, and new rules that cannot (they do not define
-        what the rest needs, or define what it has) are an error of that encoding. The seed is
-        the same for every encoding: only a step asked again because its answer had no code changes it.
+        """One step on an encoding: the conversation, then its code saved and run. The seed is the
+        same for every encoding: only a step asked again because its answer had no code changes it.
         The encoding, its run and the step the model proposed."""
         with seeded(self.llm, self.without_code(where)):
             answer, state, path = self.step(where, state, self.subject(where, state), Code)
-        code, mismatch, portion = answer.code.strip() if answer else "", "", None
-        if state == "DECOMPOSE" and code:
-            last = self.last_run(where)["encoding"]
-            portion, whole = self.portion_of(last, "unsat"), self.folder.encoding(last)
-            mismatch = decomposition.mismatch(code, portion, whole)
-            mismatch = mismatch and f"portion {portion.id} (lines {spans_text(portion)} of encodings/encoding_{last}.lp): {mismatch}"
-            code = decomposition.assembled(whole, portion, code)
+        code = without_prolog(answer.code.strip()) if answer else ""
         info = {"step": "code" + ("_error" if state == "FIX" else ""), "phase": where, "state": state,
                 "strategy": answer.strategy if answer else "", "conversation": path, "templates": applied_templates(code)}
-        info |= {"portion": portion.id} if portion else {}
         k = self.folder.add_encoding(code or f"% {NO_CODE}", info)
         self.folder.event("encoding", f"encoding {k} ({state}): {info['strategy'] or '-'}", encoding=k, phase=where, state=state)
-        if code and not mismatch:
+        if code:
             with self.llm.tagged(where=where, state=state), self.llm.timed("run"):
                 result = runner.run_encoding(self.folder, k)
         else:
-            result = {"encoding": k, "status": "error", "error": mismatch or NO_CODE, "instances": {}, "by_origin": {}}
+            result = {"encoding": k, "status": "error", "error": NO_CODE, "instances": {}, "by_origin": {}}
             self.folder.save_run(k, result)
         self.keep_best(k, result)
         return k, result, answer.next_step if answer else state
 
-    def portion_of(self, k: int, kind: str = "grounding") -> decomposition.Portion | None:
-        """The portion of a kind taken out of encoding k (portions/P<n>.json): grounding, the rules that ground most when
-        its grounding took too long; unsat, the constraints that make it UNSAT where an answer set must be. None when its
-        run names no rule of its own."""
-        if (k, kind) not in self.portions:
+    def portion_of(self, k: int) -> portions.Portion | None:
+        """The rules of encoding k that ground most when its grounding took too long, with their interface
+        (portions/P<n>.json). None when its run names no rule of its own."""
+        if k not in self.heavy:
             run, n = self.folder.run(k), len(self.folder.portions()) + 1
             expected = [self.folder.expected(name) for name in self.folder.instances()]
-            take = decomposition.unsat_portion if kind == "unsat" else decomposition.portion_of
-            found = take(self.folder.encoding(k), run, expected, n) if run else None
+            found = portions.portion_of(self.folder.encoding(k), run, expected, n) if run else None
             if found:
-                self.folder.add_portion(decomposition.saved(found))
-                self.folder.event("portion", f"portion {found.id} ({kind}) of encoding {k} (lines {spans_text(found)}): reads "
+                self.folder.add_portion(portions.saved(found))
+                self.folder.event("portion", f"portion {found.id} (grounding) of encoding {k} (lines {spans_text(found)}): reads "
                                              f"{', '.join(found.inputs) or 'nothing'}; defines {', '.join(found.outputs) or 'nothing'}",
                                   encoding=k, portion=found.id)
-            self.portions[(k, kind)] = found
-        return self.portions[(k, kind)]
+            self.heavy[k] = found
+        return self.heavy[k]
 
     def keep_best(self, k: int, result: dict) -> None:
         """Keep k when it is right on as many instances as the encoding kept, or more; else the steps after it work on
@@ -549,8 +531,7 @@ class Agent:
 
     def corrected(self, where: str, proposed: str, k: int | None, result: dict | None) -> tuple[str, bool]:
         """The step after an answer, corrected by its run, and whether it is a failed attempt: right, DONE; a clingo
-        error, FIX (no code: WRITE), an attempt after ERROR_FIXES in a row; wrong, an attempt, DEBUG, GROUND or
-        DECOMPOSE."""
+        error, FIX (no code: WRITE), an attempt after ERROR_FIXES in a row; wrong, an attempt, DEBUG or GROUND."""
         if result is None:
             return proposed, False
         if result["status"] == "correct":
@@ -571,24 +552,8 @@ class Agent:
 
     def after(self, run: dict | None, where: str = "direct") -> str:
         """The step after a wrong run: DEBUG when an instance that grounds in time is wrong, else GROUND (too slow);
-        DECOMPOSE instead of DEBUG when it is UNSAT where an answer set must be after UNSAT_DEBUGS DEBUG attempts in a
-        row, and a portion of it can be taken out (DECOMPOSE on); WRITE when it is not wrong."""
-        state = state_of(run_procedures(run), "WRITE")
-        if (state == "DEBUG" and DECOMPOSE and self.unsat_debugs(where) >= decomposition.UNSAT_DEBUGS
-                and self.portion_of(run["encoding"], "unsat")):
-            return "DECOMPOSE"
-        return state
-
-    def unsat_debugs(self, where: str) -> int:
-        """The last encodings of a phase written by DEBUG in a row whose run is UNSAT where an answer set must be."""
-        count = 0
-        for k in reversed(self.written(where)):
-            run = self.folder.run(k) or {}
-            if self.folder.encoding_info(k).get("state") != "DEBUG" or not run.get("unsat"):
-                break
-            count += 1
-        return count
-
+        WRITE when it is not wrong."""
+        return state_of(run_procedures(run), "WRITE")
     def planned(self, where: str, subject: str) -> str:
         """ANALYZE, then the plan, in plain words in sections, written in notes/<where>.md; an answer without a plan
         does not count (1 + ERROR_FIXES tries, each with its seed, from the analysis). The code steps start from the plan
@@ -633,39 +598,28 @@ class Agent:
     # ------------------------------------------------------------ what the model does in a step
 
     def subject(self, where: str, state: str) -> str:
-        """What a step on an encoding is about: the error of the last one (FIX), the portion to rewrite (DECOMPOSE), else
+        """What a step on an encoding is about: the error of the last one (FIX), else
         the task of the encoding (GROUND: with the rules that ground most, when the grounding took too long)."""
         if state == "FIX" and (run := self.last_run(where)):
             k = run["encoding"]
             code = self.folder.encoding(k)
             earlier = self.same_error(where, run)
-            return prompt("agent", "subject_error", path=f"encodings/encoding_{k}.lp", clingo_error=run["error"],
+            return prompt("agent", "subject_error", path=f"encodings/encoding_{k}.lp", clingo_error=on_code(run["error"], code) + "".join(f"\nwhy: {c}" for c in run.get("causes", [])),
                           error_in_template=bool(run.get("templates")), names=", ".join(run.get("templates", [])),
                           error_repeated=bool(earlier), count=str(len(earlier)),
                           earlier=", ".join(f"encodings/encoding_{e}.lp" for e in earlier[-3:]),
                           lines="\n".join(error_lines(run["error"], code)) or "(the error names no line)")
-        if state == "DECOMPOSE" and (run := self.last_run(where)):
-            return self.portion_text(run)
         run = self.last_run(where)
-        heavy = self.portion_of(run["encoding"]) if state == "GROUND" and decomposition.timed_out(run) else None
+        heavy = self.portion_of(run["encoding"]) if state == "GROUND" and portions.timed_out(run) else None
         return self.code_text(state) + ("\n" + self.heavy_text(run, heavy) if heavy else "")
 
-    def portion_text(self, run: dict) -> str:
-        """The task of DECOMPOSE: the portion of the last encoding that makes it UNSAT, and its interface."""
-        k, portion = run["encoding"], self.portion_of(run["encoding"], "unsat")
-        return prompt("agent", "subject_portion", id=portion.id, path=f"encodings/encoding_{k}.lp", run_path=f"runs/encoding_{k}.json",
-                      lines=spans_text(portion), instance=portion.instances[0], attempts=str(decomposition.UNSAT_DEBUGS),
-                      rules=portion.code, inputs=", ".join(portion.inputs) or "nothing",
-                      outputs=", ".join(portion.outputs) or "nothing (only constraints)", file=f"portions/{portion.id}.json",
-                      report=runner.report(run))
-
-    def heavy_text(self, run: dict, portion: decomposition.Portion) -> str:
+    def heavy_text(self, run: dict, portion: portions.Portion) -> str:
         """For GROUND, when the grounding took too long: the rules of the last encoding that ground most, what they read
         and define."""
         heavy = "\n".join(f"- {'constraints on ' + h['key'][2:] if h['key'].startswith(':-') else h['key']}: {h['ground']} ground rules"
                           for h in portion.heaviest)
         return prompt("agent", "subject_heavy", path=f"encodings/encoding_{run['encoding']}.lp", instances=", ".join(portion.instances),
-                      lines=spans_text(portion), heaviest=heavy, rules=portion.code, inputs=", ".join(portion.inputs) or "nothing",
+                      heaviest=heavy, rules=portion.code, inputs=", ".join(portion.inputs) or "nothing",
                       outputs=", ".join(portion.outputs) or "nothing (only constraints)")
 
     def decide(self, where: str, state: str) -> str:
@@ -677,17 +631,23 @@ class Agent:
             parts = in_plain_words(self.proposed())
             return prompt("agent", "task_plan", notes=notes_of(where), parts_solved=bool(parts), parts=parts, parts_tool=listed([SearchParts]))
         names = self.procedures_of(where, state)
-        reminder = {"reminder": prompt("agent", "clingo_reminder") + "\n"} if state in REMINDED else {"reminder": ""}
-        return prompt("agent", "task_code", act=ACT[state], asp_tools=listed(ASP_TOOLS), procedure=procedure_text(names), **reminder,
-                      **(PORTION if state == "DECOMPOSE" else ENCODING))
+        guide = (PROMPTS / ("clingo.md" if CNL else "clingo_plain.md")).read_text(encoding="utf-8").strip()
+        reminder = {"reminder": prompt("agent", "clingo_reminder", clingo=guide) + "\n"} if state in REMINDED else {"reminder": ""}
+        return prompt("agent", "task_code", act=ACT[state], asp_tools=listed(ASP_TOOLS), procedure=procedure_text(names), **reminder, **self.in_words(where, state))
+
+    def in_words(self, where: str, state: str) -> dict:
+        """The fields of in_words.md: in DEBUG, each rule of the wrong encoding with what it says (core/cnl.py). It is in
+        what the step asks, not in its subject, so the history does not keep it."""
+        run = self.last_run(where) if CNL and state == "DEBUG" else None
+        words = cnl.in_words(self.folder.encoding(run["encoding"]), {t.call: t.description for t in self.library}) if run and run["status"] == "wrong" else ""
+        if len(words) > CAT_CHARS:
+            words = words[:CAT_CHARS].rpartition("\n")[0] + "\n... (cut)"
+        return {"in_words": bool(words), "words": words, "encoding_path": f"encodings/encoding_{run['encoding']}.lp" if words else ""}
 
     def procedures_of(self, where: str, state: str) -> list[str]:
-        """The procedures of a step: WRITE write and templates; DECOMPOSE
-        decompose; FIX, DEBUG, GROUND those of the last run."""
+        """The procedures of a step: WRITE write and templates; FIX, DEBUG, GROUND those of the last run."""
         if state == "WRITE":
             return ["write", "templates"]
-        if state == "DECOMPOSE":
-            return ["decompose"]
         run = self.last_run(where) or {}
         if state == "FIX":
             return error_procedures(run) if run.get("status") == "error" else ["fix"]
@@ -769,10 +729,10 @@ class Agent:
 
     def step(self, where: str, state: str, subject: str, answer: type[Answer]) -> tuple[Answer | None, str, str]:
         """One conversation on the encoding (where), from a step. WRITE, FIX, DEBUG and GROUND share one history since
-        the plan; DECOMPOSE starts its own, on the portion alone. The answer (None when there is none), the step it ended
+        the plan. The answer (None when there is none), the step it ended
         in, the path of the saved conversation."""
         self.state(where, state)
-        before = self.histories.get(where) if state in SHARED else None
+        before = self.histories.get(where)
         if before:  # a code step after another: the same history, then the files now, its subject and what it asks
             messages = before + [{"role": "user", "content": self.told(where, state, subject, plan=False) + self.decide(where, state)}]
         else:
@@ -780,7 +740,7 @@ class Agent:
         base = self.last_run(where)
         start, noted = len(before) if before else 1, len(self.notes)
         call, state = self.converse(where, state, messages, answer)
-        if state in SHARED:
+        if state in CODE:
             runs = self.clingo_runs(messages[start:], base["encoding"] if base else None)
             told = subject + notes_text(self.notes[noted:]) if before else self.told(where, "WRITE", subject, files=False)
             self.remember(where, before or messages[:1], told + runs, call, messages)
@@ -837,8 +797,7 @@ class Agent:
                     return None, state
             last = calls >= TOOL_CALLS or up
             if last:
-                whole = (PORTION if state == "DECOMPOSE" else ENCODING)["whole"]
-                text = (TIME_UP_CODE if up else LAST_CODE).format(whole=whole) if state in CODE else (TIME_UP if up else LAST)
+                text = (TIME_UP_CODE if up else LAST_CODE) if state in CODE else (TIME_UP if up else LAST)
                 messages.append({"role": "user", "content": text})
             paths = self.unread(read_in(messages))  # a file whose text is in the conversation is out of reach
             classes = tools(state) if state == "ANALYZE" else ([] if last else tools(state)) + [answer]  # ANALYZE: commands only
@@ -853,7 +812,7 @@ class Agent:
                 continue
             with llm.tagged(where=where, state=state):
                 result = self.execute(call, llm, reads)
-            messages.append({"role": "user", "content": f"Result of {call.tool}:\n{result}"})
+            messages.append({"role": "user", "content": result})
             moved = self.moved(where, state, call.next_step)
             if moved != state:  # PLAN counts its calls again; the other moves go on counting
                 state, calls = moved, 0 if moved == "PLAN" else calls
@@ -967,7 +926,7 @@ class Agent:
         args = call.model_dump(exclude={"tool", "next_step"})
         progress.step("tool", f"{call.tool}: {args.get('code') or args.get('keywords') or json.dumps(args)}", tool=call.tool, whole={"args": args})
         with llm.timed("tool", tool=call.tool):
-            result = self.tool(call.tool, args | ({"above": self.plan_above(reads)} if isinstance(call, Grep) else {}))
+            result = self.tool(call.tool, args)
         if isinstance(call, Cat) and reads is not None:
             path = call.path.strip().removeprefix("./")
             reads[path] += 1
@@ -982,17 +941,12 @@ class Agent:
         """The files of the folder the agent sees, now."""
         return [str(f.relative_to(self.folder.path)) for f in sorted(self.folder.path.rglob("*")) if f.is_file() and self.folder.visible(f)]
 
-    def plan_above(self, reads: Counter | None) -> tuple[str, ...]:
-        """The plan, when its text is in the conversation: out of reach of grep too, also in a search of all the files."""
-        return tuple(f for f in (notes_of("direct"),) if reads and reads[f])
-
     def unread(self, reads: Counter) -> dict[str, list[str]]:
-        """The paths a step may still give, by tool: cat the files it has not read; grep all of them but a plan already
-        above, their folders, or "" (all)."""
+        """The paths a step may still give, by tool: cat the files it has not read; grep all of them, their
+        folders, or "" (all)."""
         files = self.files()
-        searched = [f for f in files if f not in self.plan_above(reads)]
-        folders = sorted({str(Path(f).parent) for f in searched if Path(f).parent != Path(".")})
-        return {"cat": [f for f in files if not reads[f]], "grep": [""] + folders + searched}
+        folders = sorted({str(Path(f).parent) for f in files if Path(f).parent != Path(".")})
+        return {"cat": [f for f in files if not reads[f]], "grep": [""] + folders + files}
 
     def checklist(self, reads: Counter) -> str:
         """The files of the folder now, each [x] when the step has read it with cat (its text is above), else [ ]."""
@@ -1024,26 +978,28 @@ class Agent:
         return (f"{shown}\n... (cut: the file has {len(text.splitlines())} lines and {len(text)} characters, these are the "
                 f"first {len(shown.splitlines())}; read the rest with grep)")
 
-    def tool_grep(self, pattern: str, path: str = "", above: tuple[str, ...] = ()) -> str:
-        """The matching lines; above: the files left out, whose text is in the conversation."""
+    def tool_grep(self, pattern: str, path: str = "") -> str:
+        """The matching lines, each after the name of its file unless the path names one file."""
         found, regex = [], re.compile(pattern)
         root = self.folder.inside(path or ".")
         if root != self.folder.path and not self.folder.visible(root):  # a hidden file named, as .checker
             return f"there is no file {path} (see the files of the folder)"
         files = [root] if root.is_file() else sorted(f for f in root.rglob("*") if f.is_file() and self.folder.visible(f))
         for f in files:
-            if str(f.relative_to(self.folder.path)) in above:
-                continue
-            found += [f"{f.relative_to(self.folder.path)}:{n}: {line}" for n, line in enumerate(self.shown(f).splitlines(), 1) if regex.search(line)]
+            name = "" if f == root else f"{f.relative_to(self.folder.path)}: "
+            found += [name + line for line in self.shown(f).splitlines() if regex.search(line)]
         return "\n".join(found) or "no match"
 
     def tool_echo(self, path: str, text: str) -> str:
         relative = self.folder.inside(path).relative_to(self.folder.path)
         if relative.parts[0] in INPUTS:
             return f"{path} is an input of the problem: it cannot be written"
+        if relative.parts[0] in NOTES:
+            self.folder.write(str(relative), text)
+            return f"written {relative} ({len(text)} characters); it cannot be read again"
         if not self.folder.visible(self.folder.inside(path)) or relative.parts[0] in FRAMEWORK:
             return (f"{path} is written by the framework, it cannot be written: your answer gives the code, and the framework "
-                    "saves it; write your own files elsewhere (e.g. notes/)")
+                    "saves it; write your own files elsewhere (e.g. facts/)")
         self.folder.write(str(relative), text)
         return f"written {relative} ({len(text)} characters)"
 
@@ -1054,15 +1010,18 @@ class Agent:
     def tool_clingo(self, code: str = "", path: str = "", instance: str = "") -> str:
         if self.is_file(code):  # the name of a file written as the code (the schema asks for both fields)
             code, path = "", code.strip()
-        code = code or (self.tool_cat(path) if path else "")
+        if not code and path and not self.folder.visible(self.folder.inside(path)):  # as a file of notes/
+            return self.tool_cat(path)  # there is no file
+        code = without_prolog(code or (self.tool_cat(path) if path else ""))
         if not code.strip():
             return "give the code, or the path of a file with it"
         result = self.clingo_run(code, instance)
         if isinstance(result, str):
             return result
         lines = [f"status: {result['status']}", f"seconds: {json.dumps(result.get('times', {}))}, ground rules: {result.get('rules', 0)}"]
-        lines += [f"error: {located(result['error'], code)[0]}"] if result["error"] else []
-        lines += [f"clingo says: {m}" for m in result["messages"][:10]]
+        lines += [f"error: {on_code(located(result['error'], code)[0], code).removeprefix('error: ')}"] if result["error"] else []
+        lines += [f"why: {c}" for c in result.get("causes", [])]
+        lines += [f"clingo says: {on_code(located(m, code)[0], code)}" for m in result["messages"][:10]] if not result["error"] else []  # an error has them all
         lines += [f"answer sets (at most {MODELS}, the optimal ones when it optimizes):\n{shorten(result['answers'][-MODELS:], ATOMS)}"] if result["answers"] else []
         return "\n".join(lines)
 
@@ -1082,7 +1041,8 @@ class Agent:
                 return f"there is no instance {instance} (the instances: {', '.join(instances)})"
             facts = instances[name]
         optimize = "#minimize" in program or "#maximize" in program or ":~" in program
-        return run_limited(program + "\n" + facts, models=0 if optimize else MODELS, timeout=TOOL_SOLVE, ground_limit=TOOL_GROUND)
+        return run_limited(program + "\n" + facts, models=0 if optimize else MODELS, timeout=TOOL_SOLVE, ground_limit=TOOL_GROUND,
+                           own=(own_part(code), facts))
 
     def tool_search_parts(self, keywords: str) -> str:
         return self.search_plain(keywords)
@@ -1152,7 +1112,7 @@ def run_procedures(run: dict | None) -> list[str]:
     return (["debug"] if len(slow) < len(failed) else []) + (["ground"] if slow else [])
 
 
-def spans_text(portion: decomposition.Portion) -> str:
+def spans_text(portion: portions.Portion) -> str:
     """The lines of a portion: 3-5, 9."""
     return ", ".join(f"{a}-{b}" if b > a else str(a) for a, b in portion.spans)
 

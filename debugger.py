@@ -3,8 +3,8 @@ only shows: commands are given from the console (tiger chat).
 
     tiger debugger [--host 0.0.0.0] [--port 8502]   login with WEB_TOKEN (.env), else a random one printed at start
 
-What the page asks: collections (single runs, benchmarks), folders, live, graph (problem -> encodings, and the portions
-decomposed because their grounding took too long, with everything saved and the heat of each encoding; the votes, the
+What the page asks: collections (single runs, benchmarks), folders, live, graph (problem -> encodings, and the portions:
+the rules that ground too much, with everything saved and the heat of each encoding; the votes, the
 decomposition and the subtasks of the folders of older versions), history, file, how (docs/come_funziona.md and the
 prompts)."""
 
@@ -147,7 +147,7 @@ def folder_of(given: dict) -> Folder:
 
 
 def graph(given: dict) -> dict:
-    """A folder as a graph: what the agent did in order (the encodings, the portions decomposed); for a folder of an
+    """A folder as a graph: what the agent did in order (the encodings, the rules that ground most); for a folder of an
     older version also its votes, its decomposition, the subtasks beside it and the templates each final encoding
     applies."""
     folder = folder_of(given)

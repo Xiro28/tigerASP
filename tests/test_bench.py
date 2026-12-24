@@ -29,10 +29,22 @@ def test_the_folder_of_a_run_holds_the_problem_and_the_seen_instances_only(tmp_p
     folder = bench.prepare_folder(problem, tmp_path / "run")
     assert sorted(f.name for f in folder.path.iterdir()) == ["instances", "problem.md"]
     names = sorted(f.name for f in (folder.path / "instances").iterdir())
-    assert names == sorted(["example.lp"] + [f"{n}.lp" for n in problem["seen"]] + [f"{n}.expected" for n in problem["seen"]])
+    assert names == sorted(["example.lp", "example.expected"] + [f"{n}.lp" for n in problem["seen"]] + [f"{n}.expected" for n in problem["seen"]])
     assert folder.expected(problem["seen"][0]) == problem["expected"][problem["seen"][0]]
     checked = bench.prepare_folder(load_problems()["strawberry_vanilla"], tmp_path / "checked")
     assert (checked.path / ".checker").exists() and str(checked.expected("example")).startswith("any answer set")
+    assert checked.expected("example")(checked.possible("example").replace(".", " ").split()) == ""
+
+
+def test_the_answer_of_an_example_gives_away_no_hidden_instance():
+    import re
+
+    atoms = lambda file: sorted(re.findall(r"\w+\([^()]*\)", file.read_text()))
+    for name, problem in load_problems().items():
+        folder = problem["folder"] / "instances"
+        if (folder / "example.expected").exists() or (folder / "example.possible").exists():
+            same = [n for n in problem["instances"] if n not in problem["seen"] and atoms(folder / f"{n}.lp") == atoms(folder / "example.lp")]
+            assert not same, name
 
 
 def test_the_workers_share_the_items_and_each_has_its_server():
@@ -103,3 +115,23 @@ def test_expected_atoms_are_the_only_answer_set_and_many_answers_come_with_a_jud
     assert isinstance(judge, bench.Judge) and not (derby.path / "instances" / f"{seen}.expected").exists()
     official = (Path(judge.folder) / "instances" / f"{seen}.expected").read_text().replace(".", " ").split()
     assert judge(official) == "" and "not one position per instance" in judge([])
+
+
+def test_the_answer_set_the_checker_does_not_accept_is_shown():
+    from core.asp import shorten
+    from core.validate import example_errors
+
+    judge = bench_judge("ball_sort", "example")
+    known = (Path(judge.folder) / "instances" / "example.possible").read_text().replace(".", " ").split()
+    told = lambda *answers: example_errors("", judge, [], {"status": "SAT", "answers": list(answers), "costs": []}, {}, False)
+    assert told(known) == []
+    empty = told(["step(1)"], known)  # the last one is right: the one that is not is said
+    assert len(empty) == 1 and "it is empty, it has no atom of the output. The checker says: Wrong final state" in empty[0]
+    cut = told(["step(1)"] + [a for a in known if not a.startswith("move(11,")])
+    assert cut[1].startswith("that answer set: move(1,1,6) move(2,2,6)") and cut[1].endswith("move(10,2,5)")
+    assert shorten([[], ["a", "b"]], 1) == "(empty: this answer set shows no atom)\na ..."
+
+
+def bench_judge(problem: str, instance: str):
+    from bench import Judge
+    return Judge(str(load_problems()[problem]["folder"]), instance)

@@ -1,13 +1,15 @@
 """The folder of a problem: the only state of the agent.
 
     problem.md                  the problem
-    instances/<name>.lp         the instances; <name>.expected: what one must give (UNSAT: none), if known
+    instances/<name>.lp         the instances; <name>.expected: what one must give (UNSAT: none), if known;
+                                <name>.possible: one valid output among many, if known
     .checker                    (bench) the folder whose checker judges the instances
     encodings/encoding_K.lp     the encodings, from 1; encoding_K.json: step, phase, state, strategy, conversation
     runs/encoding_K.json        how encoding K ran (support/runner.py)
     kept.json                   the best encoding so far: the one the round ends with
     failures.json               the failed attempts: [{"id": "F1", "encoding", "phase", "text"}]
-    portions/P<n>.json          a portion of an encoding whose grounding took too long (core/decomposition.py)
+    portions/P<n>.json          the rules of an encoding that ground most, when its grounding took too long (core/portions.py)
+    notes/                      the notes of the agent, which it writes and never reads again
     notes/direct.md             the plan of the encoding
     conversations/NNN_step.json every conversation with the LLM
     history.jsonl               the commands and actions (the page and the console show them)
@@ -24,6 +26,7 @@ from pathlib import Path
 from support import progress
 
 INTERNAL = {"history.jsonl", "live.jsonl", "running.json", "terminal.log", "conversations"}  # not shown to the agent
+NOTES = {"notes", "notes.md"}  # the notes and the plan: the agent writes there and never reads them again
 INPUTS = {"problem.md", "instances"}  # the inputs: the agent never writes them
 FRAMEWORK = {"encodings", "runs", "portions", "failures.json", "subtasks", "templates", "votes", "analysis.json"}  # written only
 # by the framework (the last four: of older versions)
@@ -56,6 +59,11 @@ class Folder:
             if Judge.judges(benchmark, name):
                 return Judge(str(benchmark), name)
         file = self.path / "instances" / f"{name}.expected"
+        return file.read_text(encoding="utf-8") if file.exists() else ""
+
+    def possible(self, name: str) -> str:
+        """One valid output of an instance that has many, not always the best ("" when none is known)."""
+        file = self.path / "instances" / f"{name}.possible"
         return file.read_text(encoding="utf-8") if file.exists() else ""
 
     # ------------------------------------------------------------ encodings and runs
@@ -129,7 +137,7 @@ class Folder:
         return f"Attempts done: {len(found)}. List of failures{' since your last plan' if since else ''}:\n" + "\n".join(lines)
 
     def portions(self) -> list[dict]:
-        """The portions taken out of the encodings, in order."""
+        """The rules that ground most of the encodings too slow to ground, in order."""
         files = sorted((self.path / "portions").glob("P*.json"), key=lambda f: int(f.stem[1:]))
         return [json.loads(f.read_text(encoding="utf-8")) for f in files]
 
@@ -171,9 +179,10 @@ class Folder:
         return "\n".join(lines) or "(empty)"
 
     def visible(self, file: Path) -> bool:
-        """Whether the agent sees a file: not hidden (.name), not internal."""
+        """Whether the agent sees a file: not hidden (.name), not internal, nor its notes (their text is in the
+        conversation up to the plan, and the code steps have the plan in their first message)."""
         parts = file.relative_to(self.path).parts
-        return not any(p.startswith(".") for p in parts) and parts[0] not in INTERNAL
+        return not any(p.startswith(".") for p in parts) and parts[0] not in INTERNAL | NOTES
 
     # ------------------------------------------------------------ files
 

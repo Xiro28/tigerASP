@@ -1,1 +1,1 @@
-max_digits(3).
+max_digits(2).

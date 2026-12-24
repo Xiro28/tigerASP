@@ -1,0 +1,8 @@
+main(1,right).
+main(2,jump).
+main(3,beep).
+main(4,right).
+main(5,right).
+main(6,left).
+main(7,right).
+main(8,nop).

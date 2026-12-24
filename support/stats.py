@@ -1,12 +1,12 @@
 """The statistics of a benchmark run: from the LLM usage, tokens read and generated, the largest prompt against the
 context window, the seconds of each step, cut and empty answers; from the folder, the encodings, the failed attempts and
-the portions taken out (grounding too long, or UNSAT that DEBUG did not fix)."""
+the portions (the rules that ground most, told to GROUND)."""
 
 from pathlib import Path
 
 import httpx
 
-STEPS = ("ANALYZE", "PLAN", "WRITE", "FIX", "DEBUG", "GROUND", "DECOMPOSE")  # the order of the table
+STEPS = ("ANALYZE", "PLAN", "WRITE", "FIX", "DEBUG", "GROUND")  # the order of the table
 _windows: dict[tuple, int] = {}  # (server, model) -> its context window
 
 
@@ -72,13 +72,8 @@ def counted(names) -> dict:
 
 
 def done(folder) -> dict:
-    """What the agent did: its encodings, its failed attempts, the portions taken out and the encodings DECOMPOSE wrote
-    (and how many of them are no longer UNSAT where an answer set must be)."""
-    infos = [folder.encoding_info(k) | {"k": k} for k in folder.encodings()]
-    decomposed = [i["k"] for i in infos if i.get("state") == "DECOMPOSE"]
-    fixed = [k for k in decomposed if (run := folder.run(k)) and run.get("status") != "error" and not run.get("unsat")]
-    return {"encodings": len(infos), "attempts": len(folder.failures()), "portions": len(folder.portions()),
-            "decompose_encodings": len(decomposed), "decompose_fixed": len(fixed)}
+    """What the agent did: its encodings, its failed attempts, the portions told to GROUND."""
+    return {"encodings": len(folder.encodings()), "attempts": len(folder.failures()), "portions": len(folder.portions())}
 
 
 def history(path: Path) -> list[str]:
@@ -99,9 +94,7 @@ def tables(records: list[dict]) -> list[str]:
 
 def decisions(rows: list[dict]) -> list[str]:
     s = [r["stats"] for r in rows]
-    return [f"- runs: {len(s)}; portions taken out: {sum(x.get('portions', 0) for x in s)}, in "
-            f"{sum(x.get('decompose_encodings', 0) for x in s)} encodings written by DECOMPOSE, "
-            f"{sum(x.get('decompose_fixed', 0) for x in s)} of them no longer UNSAT",
+    return [f"- runs: {len(s)}; portions (rules that ground most, told to GROUND): {sum(x.get('portions', 0) for x in s)}",
             f"- LLM answers cut (MAX_TOKENS when set, or the server): {sum(x['cut'] for x in s)}, empty: {sum(x['empty'] for x in s)}, timeouts: "
             f"{sum(x['timeouts'] for x in s)}, tool calls the server could not read: {sum(x['rejected'] for x in s)}",
             "- read: the tokens of the prompts (each call sends the whole conversation again); generated: reasoning included; "
@@ -109,14 +102,14 @@ def decisions(rows: list[dict]) -> list[str]:
 
 
 def per_run(rows: list[dict]) -> list[str]:
-    lines = ["| problem | run | encodings | attempts | portions | by DECOMPOSE (no longer UNSAT) | LLM calls | with reasoning | read | "
+    lines = ["| problem | run | encodings | attempts | portions | LLM calls | with reasoning | read | "
              "generated | mean prompt | largest prompt | of the window | calls over half | cut | empty |",
-             "|---" * 16 + "|"]
+             "|---" * 15 + "|"]
     for r in rows:
         s = r["stats"]
         share = f"{s['max_window']:.0%}" if s["max_window"] is not None else "?"
         lines.append(f"| {r['problem']} | {r['run']} | {s.get('encodings', '-')} | {s.get('attempts', '-')} | {s.get('portions', 0)} | "
-                     f"{s.get('decompose_encodings', 0)} ({s.get('decompose_fixed', 0)}) | {r['llm_calls']} | "
+                     f"{r['llm_calls']} | "
                      f"{s['reasoning_calls']} | {s['read']} | {s['generated']} | {s['mean_read']} | {s['max_read']} | {share} | "
                      f"{s['over_half']} | {s['cut']} | {s['empty']} |")
     return lines
