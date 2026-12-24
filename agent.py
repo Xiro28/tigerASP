@@ -40,7 +40,7 @@ from core.folder import FRAMEWORK, INPUTS, NOTES, Folder
 from core.library import hidden_error, hidden_patterns, is_hidden, load_libraries
 from core.llm import LLM, PROMPTS, ROOT, env, prompt
 from core.template_search import DESCRIPTION as SEARCH, PARTS, PLAN_TOP, Search, catalogue, in_plain_words
-from core.templater import applied_templates, expand, located, own_part
+from core.templater import applied_templates, expand, located, on_code, own_part
 
 TOOL_CALLS = int(env("TOOL_CALLS", "12"))  # tool calls in one step; then only the answer
 RULES_SHOWN, RULE_SHOWN = 3, 160  # new rules of a clingo run shown in the history of the code steps, characters of each
@@ -102,9 +102,9 @@ FILES = {  # what each kind of file of the folder holds, said in the list of the
     "runs": "how each encoding ran on the instances, encoding_K.json: per instance the outcome, what went wrong, the "
             "seconds of grounding and solving, the ground rules, the ground rules counted by origin (a template of "
             "the library, the encoding's own rules, the instance), and the rules of the encoding that make the most "
-            "ground rules, with their lines",
+            "ground rules",
     "failures.json": "the failed attempts (wrong results, or errors not fixed), and what they tried",
-    "portions": "the portions of the encodings taken out because their grounding took too long (P1.json: its lines, "
+    "portions": "the portions of the encodings taken out because their grounding took too long (P1.json: "
                 "its code, what it reads and defines, the rules that ground most)",
 }
 PLAIN_FILES = {  # the same for ANALYZE and PLAN, in plain words
@@ -604,7 +604,7 @@ class Agent:
             k = run["encoding"]
             code = self.folder.encoding(k)
             earlier = self.same_error(where, run)
-            return prompt("agent", "subject_error", path=f"encodings/encoding_{k}.lp", clingo_error=run["error"] + "".join(f"\nwhy: {c}" for c in run.get("causes", [])),
+            return prompt("agent", "subject_error", path=f"encodings/encoding_{k}.lp", clingo_error=on_code(run["error"], code) + "".join(f"\nwhy: {c}" for c in run.get("causes", [])),
                           error_in_template=bool(run.get("templates")), names=", ".join(run.get("templates", [])),
                           error_repeated=bool(earlier), count=str(len(earlier)),
                           earlier=", ".join(f"encodings/encoding_{e}.lp" for e in earlier[-3:]),
@@ -619,7 +619,7 @@ class Agent:
         heavy = "\n".join(f"- {'constraints on ' + h['key'][2:] if h['key'].startswith(':-') else h['key']}: {h['ground']} ground rules"
                           for h in portion.heaviest)
         return prompt("agent", "subject_heavy", path=f"encodings/encoding_{run['encoding']}.lp", instances=", ".join(portion.instances),
-                      lines=spans_text(portion), heaviest=heavy, rules=portion.code, inputs=", ".join(portion.inputs) or "nothing",
+                      heaviest=heavy, rules=portion.code, inputs=", ".join(portion.inputs) or "nothing",
                       outputs=", ".join(portion.outputs) or "nothing (only constraints)")
 
     def decide(self, where: str, state: str) -> str:
@@ -1016,9 +1016,9 @@ class Agent:
         if isinstance(result, str):
             return result
         lines = [f"status: {result['status']}", f"seconds: {json.dumps(result.get('times', {}))}, ground rules: {result.get('rules', 0)}"]
-        lines += [f"error: {located(result['error'], code)[0]}"] if result["error"] else []
+        lines += [f"error: {on_code(located(result['error'], code)[0], code).removeprefix('error: ')}"] if result["error"] else []
         lines += [f"why: {c}" for c in result.get("causes", [])]
-        lines += [f"clingo says: {located(m, code)[0]}" for m in result["messages"][:10]] if not result["error"] else []  # an error has them all
+        lines += [f"clingo says: {on_code(located(m, code)[0], code)}" for m in result["messages"][:10]] if not result["error"] else []  # an error has them all
         lines += [f"answer sets (at most {MODELS}, the optimal ones when it optimizes):\n{shorten(result['answers'][-MODELS:], ATOMS)}"] if result["answers"] else []
         return "\n".join(lines)
 

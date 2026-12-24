@@ -9,7 +9,7 @@ from support.runner import unsat_causes, unsat_text
 
 def test_bounds_no_choice_can_have_are_said():
     said, = doubtful("p(1..3).\n1 { q(X) : p(X) } 0.", "UNSAT", [])
-    assert said.startswith("line 2: a choice of at least 1 and at most 0 atoms cannot be made")
+    assert said.startswith("a choice of at least 1 and at most 0 atoms cannot be made")
 
 
 def test_a_choice_of_no_atom_is_said():
@@ -43,7 +43,7 @@ def lost(rule: str) -> list[str]:
 ])
 def test_cases_that_count_once_are_said_with_an_example(rule, cases):
     said, = lost(rule)
-    assert cases in said and said.startswith("line 1: ")
+    assert cases in said and rule.replace(" ", "").rstrip(".") in said.replace(" ", "")
 
 
 @pytest.mark.parametrize("rule", [
@@ -60,7 +60,7 @@ def test_tuples_that_lose_nothing_are_not_said(rule):
 
 def test_it_is_in_the_causes_of_a_run():
     code = "1 { q(X) : p(X) } 0."
-    assert run(code + "\np(1..3).", own=(code, "p(1..3)."))["causes"][-1].startswith("line 1: a choice of at least 1")
+    assert run(code + "\np(1..3).", own=(code, "p(1..3)."))["causes"][-1].startswith("a choice of at least 1")
 
 
 def test_a_choice_whose_numbers_make_it_unsat_is_found():
@@ -71,5 +71,5 @@ def test_a_choice_whose_numbers_make_it_unsat_is_found():
 
 
 def test_a_choice_is_shown_as_it_is_written():
-    assert ": 1 { q(X): p(X) } 0 :- r. " in doubtful("1 { q(X) : p(X) } 0 :- r.", "SAT", [["a"]])[0]
-    assert "{ q(X,Y): p(X), p(Y) } 1. " in doubtful("{ q(X,Y) : p(X), p(Y) } 1.", "UNSAT", [])[0]
+    assert ":\n    1 { q(X) : p(X) } 0 :- r.\n" in doubtful("1 { q(X) : p(X) } 0 :- r.", "SAT", [["a"]])[0]
+    assert ":\n    { q(X,Y) : p(X), p(Y) } 1.\n" in doubtful("{ q(X,Y) : p(X), p(Y) } 1.", "UNSAT", [])[0]

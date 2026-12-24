@@ -1,7 +1,7 @@
 """Why some code gives nothing, or does not run: what clingo only hints at, said from the parsed rules (AST) and the atoms of
 the grounding, without the LLM. Three causes: a condition no atom can match (a lowercase name written for a variable, a
 predicate without rules or facts, another number of arguments), a predicate with rules that is never true, an unsafe
-variable. Lines are those of the encoding."""
+variable. The rules are shown as the encoding writes them: the model that reads this does not see the numbers of its lines."""
 
 import re
 from dataclasses import dataclass, field
@@ -16,7 +16,9 @@ ORDERS = {C.LessThan: C.GreaterThan, C.GreaterThan: C.LessThan, C.LessEqual: C.G
 SCAN = 100_000  # atoms of a predicate looked at for one that matches; with more, nothing is said
 VARIABLE = re.compile(r"[a-z]{1,2}\d*$")  # a lowercase name as short as the variables are (i, j, b2, bj); a longer one may be a value this instance lacks
 SAID = 4  # causes said of each kind
-RULE = 160  # characters of a rule shown
+RULE = 160  # characters of a condition shown
+WRITTEN = 400  # characters of a rule of the encoding shown
+RULES = 4  # rules shown of a cause
 UNSAFE = re.compile(r"<block>:(\d+):(\d+)-[\d:]+: error: unsafe variables in:.*?(?=\n<block>:\d+:\d+-[\d:]+: (?!note)|\Z)", re.S)
 
 
@@ -139,19 +141,19 @@ def never_true(own: str, atoms, facts: str, templates: set[str]) -> list[str]:
                 shapes.setdefault(str(term), (sig, s))
     lower = {c: places for c, places in lower.items() if not re.search(rf"(?<![\w']){re.escape(c)}(?![\w'(])", facts)
              and not is_value(c, code)}
-    said = [lowercase_text(lower)] if lower else []
+    said = [lowercase_text(lower, own)] if lower else []
     if nothing and not facts.strip():
         said.append(f"no facts of an instance were given: {listed(nothing)} {'has' if len(nothing) == 1 else 'have'} no rule in this code, so nothing that needs "
                     "them is true. Give the name of an instance to run on its facts")
     else:
-        said += [f"{listed([sig])} (line {line(where[0])}) has no rule and no fact here, so it is never true" + (alike(sig, true) or ": a wrong name, unless this instance just has none")
+        said += [cause(f"{listed([sig])} has no rule and no fact here, so it is never true" + (alike(sig, true) or ": a wrong name, unless this instance just has none"), where, own)
                  for sig, where in list(nothing.items())[:SAID]]
-    said += [f"{term} (line {line(s)}) matches no atom: the atoms of {listed([sig])} are like {found[sig].symbol}" + (" (names in quotes ' are not the names without them)" if "'" in term else "") for term, (sig, s) in list(shapes.items())[:SAID]]
+    said += [cause(f"{term} matches no atom: the atoms of {listed([sig])} are like {found[sig].symbol}" + (" (names in quotes ' are not the names without them)" if "'" in term else ""), [s], own) for term, (sig, s) in list(shapes.items())[:SAID]]
     empty = [sig for sig in rules if sig not in true and not sig[0].startswith("__")]
     if empty and not (nothing and not facts.strip()):
         roots = [] if said else [(sig, s) for sig in empty for s in rules[sig] if all(a in true for a, _ in reads(body_of(s)).atoms)]
-        said.append(f"never true here, though {'it has' if len(empty) == 1 else 'they have'} rules: {listed(empty[:8])}" + (" and others" if len(empty) > 8 else "")
-                    + "".join(f"; for {listed([sig])}, each condition of line {line(s)} has atoms, but never all together: {short(s)}" for sig, s in roots[:2]))
+        said.append(cause(f"never true here, though {'it has' if len(empty) == 1 else 'they have'} rules: {listed(empty[:8])}" + (" and others" if len(empty) > 8 else "")
+                    + ("; each condition of these rules has atoms, but never all together" if roots else ""), [s for _, s in roots[:2]], own))
     return said
 
 
@@ -189,20 +191,18 @@ def anywhere(name: str, atoms, sig) -> bool:
     return any(k >= SCAN or word.search(str(a.symbol)) for k, a in enumerate(atoms.by_signature(*sig)))
 
 
-def lowercase_text(lower: dict[str, list]) -> str:
+def lowercase_text(lower: dict[str, list], own: str) -> str:
     """The lowercase names that match nothing: what they are, and how to write a variable."""
-    names, places = list(lower), {}
-    for c in names:
-        for where, s in lower[c]:
-            places.setdefault(where, []).append(line(s))
-    shown = "; ".join(f"{where} (line{'s' if len(set(at)) > 1 else ''} {', '.join(map(str, sorted(set(at))[:4]))})" for where, at in list(places.items())[:SAID])
+    names = list(lower)
+    shown = "; ".join(list(dict.fromkeys(where for c in names for where, _ in lower[c]))[:SAID])
+    held = sorted((s for c in names for _, s in lower[c]), key=line)
     from core.asp import variables
     taken = sorted({c.upper() for c in names for _, s in lower[c] if c.upper() in variables([s])})
-    return (f"{', '.join(names)} {'is a constant' if len(names) == 1 else 'are constants'}, not {'a variable' if len(names) == 1 else 'variables'}: "
+    return cause(f"{', '.join(names)} {'is a constant' if len(names) == 1 else 'are constants'}, not {'a variable' if len(names) == 1 else 'variables'}: "
             f"a name that starts with a lowercase letter is one fixed value, and here nothing has it, so these never hold as meant: {shown}. "
             f"A variable starts with an uppercase letter: write {', '.join(c[0].upper() + c[1:] for c in names)}"
             + (f" (but {', '.join(taken)} {'is' if len(taken) == 1 else 'are'} already used in some of these rules for something else: take another name there)" if taken else "")
-            + ", in the whole rule")
+            + ", in the whole rule", held, own)
 
 
 def alike(sig: tuple[str, int], true: set) -> str:
@@ -227,7 +227,7 @@ def unsafe(own: str, first: int, messages: list[str]) -> list[str]:
         for name in names:
             if reason := why_unsafe(name, statement, names):
                 reasons.setdefault(reason, []).append(name)
-        said += [f"line {line(statement)}, {', '.join(same)}: {reason}" for reason, same in reasons.items()]
+        said += [cause(f"{', '.join(same)}: {reason}", [statement], own) for reason, same in reasons.items()]
     return list(dict.fromkeys(said))[:2 * SAID]
 
 
@@ -281,11 +281,20 @@ def short(node) -> str:
     return text if len(text) <= RULE else text[:RULE] + "..."
 
 
-def quoted(statement) -> str:
-    """A rule on one line without its period, a choice with its numbers as they are written: 1 { ... } 1."""
-    text = short(statement).removesuffix(".")
-    text = re.sub(r"^(\w+) >= (\{.*?\})(?= :-|$)", r"\2 \1", text)
-    return re.sub(r"(\}) <= (\w+)(?= :-|$)", r"\1 \2", re.sub(r"^(\w+) <= \{", r"\1 {", text))
+def written(statement, own: str) -> str:
+    """A rule as the encoding writes it, on one line."""
+    from core.cnl import element, source
+    text = source(own.splitlines(), statement.location.begin, statement.location.end)
+    if statement.ast_type == T.Minimize and not text.startswith(":~"):  # the parser gives one for each element
+        text = element(statement)
+    return text if len(text) <= WRITTEN else text[:WRITTEN] + "..."
+
+
+def cause(what: str, rules: list, own: str, then: str = "") -> str:
+    """A cause: what is wrong, the rules it is in, one on each line, and what follows."""
+    shown = list(dict.fromkeys(written(s, own) for s in rules))
+    return "\n".join([what + (":" if shown else "")] + [f"    {text}" for text in shown[:RULES]]
+                     + ([f"    (and {len(shown) - RULES} more)"] if len(shown) > RULES else []) + ([then] if then else []))
 
 
 def listed(signatures) -> str:

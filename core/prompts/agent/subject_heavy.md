@@ -1,5 +1,5 @@
-The grounding of {path} takes too long on {instances}. The rules that make most of its ground rules, and those that
-read what they define, are lines {lines}:
+The grounding of {path} takes too long on {instances}. These rules make most of its ground rules, or read what
+those define:
 {rules}
 Their ground rules, counted on those instances:
 {heaviest}

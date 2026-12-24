@@ -69,7 +69,7 @@ def on_instance(program: str, facts: str, expected, origins: dict[str, str], rul
     found["by_origin"] = by_origin(counts, origins, facts)
     found["heaviest"] = heaviest_rules(counts, rules or {})
     if result["status"] == "UNKNOWN" and any("grounding over" in m for m in result["messages"]):
-        reason = found["causes"][0].split(". ")[0][:250] if found["causes"] else "the program grounds too many atoms"
+        reason = found["causes"][0].split("\n")[0].rstrip(":") if found["causes"] else "the program grounds too many atoms"
         return found | {"errors": [f"the grounding takes more than {EXAMPLE_GROUND} s: {reason}"], "match": False}
     report = {"match": None}
     errors = example_errors(program + "\n" + facts, expected, output_of(expected), result, report, optimize)
@@ -273,8 +273,7 @@ def unsat_text(unsat: dict) -> str:
     def one(c: dict) -> str:
         if c.get("template_line"):
             return f"in the template {c['template']}, line {c['template_line']} of templates/{c['template']}.lp: {c['template_rule'][:200]}"
-        where = f"line {c['line']}" if c.get("line") else f"in the template {c['template']}" if c.get("template") else "the encoding"
-        return f"{where}: {c['rule'][:200]}"
+        return (f"in the template {c['template']}: " if c.get("template") and not c.get("line") else "") + c["rule"][:200]
     head = f"On {unsat['instance']}, its {unsat['of']} constraints removed one at a time"
     if unsat["found"]:
         traces = [trace_text(c) for c in unsat["found"] if c.get("violated") is not None]
@@ -449,9 +448,8 @@ def heaviest_text(heaviest: list[dict]) -> str:
     """The heaviest rules of an instance, as the agent reads them."""
     def one(h: dict) -> str:
         what = f"constraints on {h['key'][2:]}" if h["key"].startswith(":-") else h["key"]
-        lines = ", ".join(str(line) for line in h["lines"][:4])
-        return f"{what} (line{'s' if len(h['lines']) > 1 else ''} {lines}: {h['rules'][0][:90]}): {h['ground']}"
-    return "; ".join(one(h) for h in heaviest)
+        return f"{what}, {h['ground']} ground rules:" + "".join(f"\n        {rule[:200]}" for rule in h["rules"][:4])
+    return "\n      ".join([""] + [one(h) for h in heaviest])
 
 
 def right(result: dict | None) -> int:
@@ -473,10 +471,13 @@ def first_error(instances: dict[str, dict]) -> str:
     return next((i["error"] for i in instances.values() if i.get("error")), "")
 
 
+NUMBERED = r"\bline \d+: | \(applied at line \d+\)"  # the numbers of lines in an error: the model does not see them
+
+
 def summary(result: dict) -> str:
     """One line on a run: its outcome, the instances right, the first problem."""
     if result["status"] == "error":
-        return f"error: {' '.join(result['error'].split())[:300]}"
+        return f"error: {' '.join(re.sub(NUMBERED, '', result['error']).split())[:300]}"
     right = sum(not i["errors"] for i in result["instances"].values())
     first = next((f"{n}: {i['errors'][0]}" for n, i in result["instances"].items() if i["errors"]), "")
     return f"{result['status']}, {right}/{len(result['instances'])} instances right" + (f"; {' '.join(first.split())[:300]}" if first else "")
@@ -485,7 +486,7 @@ def summary(result: dict) -> str:
 def report(result: dict) -> str:
     """A run as the agent reads it: per instance the outcome, its errors, seconds and ground rules by origin."""
     if result["status"] == "error":
-        return f"The encoding does not run: {result['error']}" + "".join(f"\nwhy: {c}" for c in result.get("causes", []))
+        return f"The encoding does not run: {re.sub(NUMBERED, '', result['error'])}" + "".join(f"\nwhy: {c}" for c in result.get("causes", []))
     lines = [f"Outcome: {summary(result)}"] + ([unsat_text(result["unsat"])] if result.get("unsat") else []) \
         + ([rejection_text(result["rejection"])] if result.get("rejection", {}).get("kind") else []) \
         + ([admission_text(result["admission"])] if result.get("admission", {}).get("kind") else [])
@@ -498,6 +499,6 @@ def report(result: dict) -> str:
             lines.append(f"    the encoding's rules with most ground rules: {heaviest_text(i['heaviest'])}")
         lines += [f"    {' '.join(e.split())[:600]}" for e in i["errors"]]
         if i["errors"]:  # what is never true matters when the results are wrong
-            lines += [f"    {c}" for c in i.get("causes", []) if c not in told]
+            lines += ["    " + c.replace("\n", "\n    ") for c in i.get("causes", []) if c not in told]
             told |= set(i.get("causes", []))
     return "\n".join(lines)

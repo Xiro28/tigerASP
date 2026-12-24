@@ -10,7 +10,7 @@ HEAD = "step(1..9).\n1 { move(T,X) : item(X) } 1 :- step(T).\nitem(1..3).\n"
 
 def test_an_inertia_without_its_steps_is_said_with_the_domain_used_elsewhere():
     said, = endless(HEAD + "on(X,0) :- item(X).\non(X,T) :- on(X,T-1), not move(T,X).\nseen(T) :- on(X,T).")
-    assert said.startswith("line 5: nothing limits T, so the grounding never ends") and "add to the body step(T), as in line 2" in said
+    assert said.startswith("nothing limits T, so the grounding never ends:\n    on(X,T) :- on(X,T-1), not move(T,X).\n") and said.endswith("add to the body step(T), that your other rules use")
 
 
 @pytest.mark.parametrize("rules, name", [
@@ -43,4 +43,4 @@ def test_a_number_with_a_limit_is_not_said(rules):
 def test_it_is_in_the_causes_of_a_grounding_that_is_stopped():
     code = "p(1).\np(X+1) :- p(X)."
     result = run_limited(code, ground_limit=2, own=(code, ""))
-    assert result["status"] == "UNKNOWN" and result["causes"][0].startswith("line 2: nothing limits X")
+    assert result["status"] == "UNKNOWN" and result["causes"][0].startswith("nothing limits X")

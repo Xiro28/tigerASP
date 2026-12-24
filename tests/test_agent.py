@@ -7,6 +7,7 @@ import time
 
 import pytest
 
+from core.templater import on_code
 import agent as loop
 from agent import ASP_TOOLS, READ_TOOLS, Agent, Code, schema_of
 from core import portions as portioning
@@ -460,12 +461,12 @@ def test_the_clingo_reminder_is_in_write_debug_and_ground_only(folder):
 def test_the_clingo_tool_and_the_report_say_why(folder):
     agent, code = Agent(folder, FakeLLM()), "\nreach(X) :- start(X).\nreach(y) :- reach(x), edge(x,y), x < y+1.\n#show reach/1."
     said = agent.tool_clingo(code=code, instance="i1")
-    assert "why: x, y are constants, not variables" in said and "clingo says: line 3:" in said and "<block>" not in said, said
-    assert "why: line 1, X: only in comparisons" in (error := agent.tool_clingo(code="far(X) :- X > 1.", instance="i1")) and "clingo says" not in error
+    assert "why: x, y are constants, not variables" in said and "clingo says: info:" in said and "line 3" not in said and "<block>" not in said, said
+    assert "why: X: only in comparisons" in (error := agent.tool_clingo(code="far(X) :- X > 1.", instance="i1")) and "clingo says" not in error
     folder.add_encoding(code, {"phase": "direct", "strategy": "x", "state": "WRITE", "templates": []})
     assert runner.report(runner.run_encoding(folder, 1)).count("x, y are constants, not variables") == 1  # once, not for each instance
     folder.add_encoding("far(X) :- X > 1.", {"phase": "direct", "strategy": "x", "state": "WRITE", "templates": []})
-    assert "why: line 1, X: only in comparisons" in runner.report(runner.run_encoding(folder, 2)) and "why: line 1, X" in agent.subject("direct", "FIX")
+    assert "why: X: only in comparisons" in runner.report(runner.run_encoding(folder, 2)) and "why: X:" in agent.subject("direct", "FIX")
 
 
 def test_an_output_in_another_form_is_a_wrong_run(folder):
@@ -707,7 +708,7 @@ def test_an_unsat_run_names_the_constraint_without_which_it_has_answer_sets(fold
     result = runner.run_encoding(folder, k)
     assert result["unsat"]["instance"] == "i1" and result["unsat"]["of"] == 2
     assert [(c["line"], c["rule"]) for c in result["unsat"]["found"]] == [(3, "#false :- reach(c).")]
-    assert "line 3: #false :- reach(c)." in runner.report(result)
+    assert "without one of these it has an answer set: #false :- reach(c)." in runner.report(result)
 
 
 def rejected(program: str, expected: str) -> tuple[dict, str]:
@@ -895,7 +896,7 @@ def test_a_grounding_too_long_goes_to_ground_told_the_rules_that_ground_most(fol
     assert portion["code"] == "big(X,Y,Z) :- n(X), n(Y), n(Z).\nfar(X) :- big(X,_,_), reach(a)."
     assert folder.encoding_info(2)["state"] == "GROUND" and "portion" not in folder.encoding_info(2)  # the whole encoding
     told = next(m["content"] for m in saved(folder, 2) if m["role"] == "user" and "Make its grounding smaller" in m["content"])
-    assert "The grounding of encodings/encoding_1.lp takes too long on i1" in told and "are lines 4, 5:" in told
+    assert "The grounding of encodings/encoding_1.lp takes too long on i1" in told and "These rules make most of its ground rules" in told and "line" not in told.split("Their ground rules")[0]
     assert "define far/1" in told and "your answer is still the whole encoding" in told
 
 
@@ -926,7 +927,7 @@ def test_when_no_constraint_alone_makes_it_unsat_two_are_removed_together():
     program = "a.\nb :- a.\n:- a.\n:- b."  # each of the two constraints alone forbids every answer set
     unsat = runner.unsat_causes(program, "", {}, runner.own_rules(program))
     assert unsat["found"] == [] and [(x["line"], y["line"]) for x, y in unsat["pairs"]] == [(3, 4)]
-    assert "without these two together: line 3: #false :- a. and line 4: #false :- b." in runner.unsat_text({"instance": "c1"} | unsat)
+    assert "without these two together: #false :- a. and #false :- b." in runner.unsat_text({"instance": "c1"} | unsat)
 
 
 # ---------------------------------------------------------------- the plan, empty answers, files read, the best encoding
@@ -1040,3 +1041,10 @@ def test_after_a_worse_change_the_next_step_works_on_the_best_encoding(folder):
     assert "Your last encoding, encodings/encoding_1.lp, runs but gives wrong results" in debug
     assert any("encoding 2 is right on fewer instances than encoding 1" in e["text"] for e in events(folder, "decision"))
     assert folder.kept() == 3
+
+
+def test_an_error_shows_its_rule_in_place_of_the_number_of_the_line():
+    code = "a(1).\nb(X) :- a(X),  % a comment\n   Y = 1 + #count{ Z : a(Z) }.\nc(1)."
+    assert on_code("line 3: error: syntax error, unexpected #count", code) == \
+        "error: syntax error, unexpected #count\n    b(X) :- a(X),\n       Y = 1 + #count{ Z : a(Z) }."
+    assert on_code("line 1: error: one\nline 1: note: two\nline 4: error: three", code) == "error: one\nnote: two\n    a(1).\nerror: three\n    c(1)."

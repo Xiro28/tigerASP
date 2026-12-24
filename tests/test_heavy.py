@@ -8,13 +8,13 @@ PICK = "{ in(A,B) : link(A,B,_) }.\n"
 
 
 @pytest.mark.parametrize("rule, starts", [
-    ("cost(W) :- W = #sum{ L,A,B : in(A,B), link(A,B,L) }.", "line 2: W is a total of in/2, which a choice decides"),
-    ("at(Y,P+1) :- in(X,Y), at(X,P), P < 90.", "line 2: P counts along in/2, which a choice decides"),
-    ("joined(X,Y) :- joined(X,Z), in(Z,Y).", "line 2: joined/2 follows in/2, which a choice decides, from every X"),
+    ("cost(W) :- W = #sum{ L,A,B : in(A,B), link(A,B,L) }.", "W is a total of in/2, which a choice decides"),
+    ("at(Y,P+1) :- in(X,Y), at(X,P), P < 90.", "P counts along in/2, which a choice decides"),
+    ("joined(X,Y) :- joined(X,Z), in(Z,Y).", "joined/2 follows in/2, which a choice decides, from every X"),
 ])
 def test_what_makes_too_many_atoms_is_said(rule, starts):
     said, = heavy(PICK + rule, PICK + rule)
-    assert said.startswith(starts)
+    assert said.startswith(starts) and f":\n    {rule}\n" in said
 
 
 @pytest.mark.parametrize("rule", [

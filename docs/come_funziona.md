@@ -6,17 +6,17 @@ tigerASP prende il testo di un problema e produce un encoding ASP per clingo. Lo
 
 **Dal 23 dicembre: il perché dei messaggi di clingo.** Clingo dice che un atomo non compare in nessuna testa, o che una variabile non è sicura, ma non il motivo; e di un predicato con regole che non è mai vero non dice niente. Ora il codice lo ricava dalla struttura delle regole (AST) e dagli atomi del grounding, senza LLM (`core/causes.py`), e lo scrive in righe `why:` nel tool `clingo`, nell'errore di FIX e nel resoconto dei run sbagliati:
 
-- un nome minuscolo al posto di una variabile: "i is a constant, not a variable ... write I", con le righe, e avverte se quella maiuscola è già usata nella regola;
+- un nome minuscolo al posto di una variabile: "i is a constant, not a variable ... write I", con le regole, e avverte se quella maiuscola è già usata nella regola;
 - una condizione che nessun atomo soddisfa, con un atomo vero come esempio;
 - un predicato senza regole né fatti, con quello che forse si intendeva (altro numero di argomenti, nome simile), o i fatti che mancano perché il tool è stato chiamato senza istanza;
 - i predicati che hanno regole ma non sono mai veri;
 - per ogni variabile non sicura, dove compare e cosa la lega; se ha due limiti, l'intervallo già scritto (`X = 1..N`).
 
-Le righe sono quelle dell'encoding, anche nei messaggi di clingo del tool, che prima citavano il programma con i template espansi. Motivo: su minizinc_derby (d65a324) l'indice dei passi era scritto `i`; `pos(i)` non era mai vero e l'obiettivo era sempre 0. Il modello ha letto "atom does not occur in any rule head", ha pensato a un limite dell'aritmetica di clingo e poi alla lentezza, e ha perso il problema. Con le sole maiuscole lo stesso encoding trova l'ottimo di c1 e c2 in 8 secondi.
+Il modello non vede i numeri di riga: dal 24 dicembre ogni messaggio che legge mostra la regola, come è scritta nell'encoding, anche per gli errori di sintassi di clingo, le regole più pesanti e i vincoli di un UNSAT. Motivo: su minizinc_derby (d65a324) l'indice dei passi era scritto `i`; `pos(i)` non era mai vero e l'obiettivo era sempre 0. Il modello ha letto "atom does not occur in any rule head", ha pensato a un limite dell'aritmetica di clingo e poi alla lentezza, e ha perso il problema. Con le sole maiuscole lo stesso encoding trova l'ottimo di c1 e c2 in 8 secondi.
 
 **Dal 24 dicembre: il perché di un grounding troppo lungo.** Quando il grounding supera il limite, il run e il tool `clingo` non dicono più solo "too many atoms": il codice cerca la causa nella struttura delle regole (AST), senza LLM.
 
-- **Non finisce mai** (`core/endless.py`): una regola ricorsiva fa crescere un numero che niente limita, come `in(I,B,T) :- in(I,B,T-1), not moved(I,T)`. Il messaggio dà le righe, la variabile e cosa aggiungere (`step(T)`, preso dalle altre regole), e avverte che un orizzonte più piccolo non serve.
+- **Non finisce mai** (`core/endless.py`): una regola ricorsiva fa crescere un numero che niente limita, come `in(I,B,T) :- in(I,B,T-1), not moved(I,T)`. Il messaggio mostra le regole, la variabile e cosa aggiungere (`step(T)`, preso dalle altre regole), e avverte che un orizzonte più piccolo non serve.
 - **Finirebbe, ma genera troppo** (`core/heavy.py`), solo dove c'è di mezzo una scelta: un totale tenuto in un atomo (`cost(W) :- W = #sum{...}`), un numero contato lungo gli archi scelti (`pos(Y,P+1) :- next(X,Y), pos(X,P)`), la raggiungibilità da ogni elemento (`comp(X,Y)`). Per ognuno dice come scriverlo altrimenti.
 
 Motivo: su ball_sort (30579f9) a tre encoding mancava solo `step(T)`; il modello ha ridotto l'orizzonte a 10 e a 5, inutilmente, e ha fatto 0 su 10. Sugli encoding dei bench di test del 23-24 dicembre, 20 grounding fermati su 23 hanno ora una causa.

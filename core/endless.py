@@ -1,7 +1,6 @@
 """Why a grounding never ends, said from the parsed rules (AST), without the LLM: a rule that makes atoms with a larger (or
 smaller) number from atoms of its own recursion, with nothing that limits the number, as in(I,B,T) :- in(I,B,T-1), not
-moved(I,T). It is asked only of a program whose grounding was stopped. Lines are those of the encoding.
-
+moved(I,T). It is asked only of a program whose grounding was stopped. 
 Each argument of a predicate has a rank: how far it can be from the numbers of the facts, going up and going down. A variable
 takes the lowest rank of what limits it (an atom of the body, a comparison), an argument the highest one of its rules. An
 argument whose rank keeps growing has no limit."""
@@ -11,11 +10,10 @@ from math import inf
 
 from clingo import ast
 
-from core.causes import ORDERS, C, T, body_of, head_atoms, line, number_of, quoted
+from core.causes import ORDERS, C, T, body_of, cause, head_atoms, number_of
 
 UP, DOWN = 1, -1
 SAID = 3  # variables said
-LINES = 6  # rules said of a variable
 SMALLER = (C.LessThan, C.LessEqual)
 
 
@@ -74,7 +72,7 @@ def endless(own: str) -> list[str]:
     for rule in rules:
         if found := growing(rule, reach, known):
             grows.setdefault(found[0], []).append((rule, *found[1:]))
-    return [said(name, places, rules, reach, known) for name, places in list(grows.items())[:SAID]]
+    return [said(name, places, rules, reach, known, own) for name, places in list(grows.items())[:SAID]]
 
 
 def ranks_of(rules: list[_Rule], reach: dict) -> dict:
@@ -183,28 +181,24 @@ def numbers(term) -> list[tuple[str, int]]:
     return []
 
 
-def said(name: str, places: list, rules: list[_Rule], reach: dict, known: dict) -> str:
+def said(name: str, places: list, rules: list[_Rule], reach: dict, known: dict, own: str) -> str:
     """What is said of a variable without a limit: the rules it grows in, what happens, and what would limit it."""
-    rule, head, sig, way = places[0]
-    lines = sorted({line(r.statement) for r, *_ in places})
-    where = f"line{'s' if len(lines) > 1 else ''} {', '.join(map(str, lines[:LINES]))}"
+    _, head, sig, way = places[0]
     source = "itself" if sig == head else f"{sig[0]}/{sig[1]}, which comes from {head[0]}/{head[1]}"
     domain = domain_of(name, rules, known)
     through = sorted({f"{s[0]}/{s[1]}" for r, h, *_ in places for s, args in r.atoms if args and (h not in reach.get(s, ()) or s not in reach.get(h, ()))})
     ends = f"the grounding does not end when {', '.join(through)} can bring back to the same values, as in a cycle" if through else "the grounding never ends"
-    return (f"{where}: nothing limits {name}, so {ends}. In {quoted(rule.statement)}, {head[0]}/{head[1]} is made from {source}, with "
-            f"a {'larger' if way == UP else 'smaller'} number each time, and what is after not does not stop it. A smaller horizon or a "
-            f"smaller instance does not help: add to the body {f'{domain[0]}, as in line {domain[1]}' if domain else f'a positive atom with all the values {name} can take, or a comparison that stops it'}"
-            + (", in each of these rules" if len(lines) > 1 else ""))
+    return cause(f"nothing limits {name}, so {ends}", [r.statement for r, *_ in places], own,
+                 f"{head[0]}/{head[1]} is made from {source}, with a {'larger' if way == UP else 'smaller'} number each time, and what is after not does not "
+                 "stop it. A smaller horizon or a smaller instance does not help: add to the body"
+                 f"{' of each' if len(places) > 1 else ''} {f'{domain}, that your other rules use' if domain else f'a positive atom with all the values {name} can take, or a comparison that stops it'}")
 
 
-def domain_of(name: str, rules: list[_Rule], known: dict) -> tuple[str, int] | None:
-    """The atom that gives the values of a variable in the other rules, with the line of one: step(T), when one is used and
-    has a limit."""
-    found, at = Counter(), {}
+def domain_of(name: str, rules: list[_Rule], known: dict) -> str:
+    """The atom that gives the values of a variable in the other rules, step(T), when one is used and has a limit; "" without one."""
+    found = Counter()
     for rule in rules:
         for sig, args in rule.atoms:
             if len(args) == 1 and sig[1] == 1 and str(args[0][1]) == name and all(known.get((sig, (0,), way), 0) < inf for way in (UP, DOWN)):
                 found[f"{sig[0]}({name})"] += 1
-                at.setdefault(f"{sig[0]}({name})", line(rule.statement))
-    return (found.most_common(1)[0][0], at[found.most_common(1)[0][0]]) if found else None
+    return found.most_common(1)[0][0] if found else ""

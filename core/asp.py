@@ -227,7 +227,7 @@ def _solve(code: str, models: int, timeout: float, result: dict, grounded, proje
     result["rules"] = ground_rules(ctl.statistics)
     status = "SAT" if outcome.satisfiable else "UNSAT" if outcome.unsatisfiable else "UNKNOWN"
     if own:
-        result["causes"] += doubtful(own[0], status, result["answers"]) + equal_once(cases, last)
+        result["causes"] += doubtful(own[0], status, result["answers"]) + equal_once(cases, last, own[0])
     return status
 
 
