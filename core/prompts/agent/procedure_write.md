@@ -1,7 +1,7 @@
 Writing an encoding, step by step:
 Write a first version early and run it with clingo; settle by running it what you cannot settle by reasoning (a bound,
 the length of a sequence).
-1. Input: list the predicates the instance gives, the meaning of each argument and its values (read an instance).
+1. Input: list the predicates the instance gives, the meaning of each argument and its values (look at an instance).
    Use them as they are; never assume a fact the instance does not give.
 2. Output: list the predicates the solution must show, with their arguments, as the problem names them.
 3. Choices: what the solution decides. Each one is a choice rule over the values the input allows:
@@ -13,7 +13,8 @@ the length of a sequence).
    as it was); what is reachable, by recursion on atoms without counters.
 5. Conditions: one constraint for each rule of the problem, with its exact scope, never stronger or weaker. Write
    each one as "it is wrong when ...": :- body.
-6. Optimum: when the problem asks for the least or the most, one #minimize or #maximize over the atoms that count.
+6. Optimum: only when the problem asks for the least or the most, one #minimize or #maximize over the atoms that count.
+   Otherwise none: any answer set that meets the conditions is a solution, and proving the best one costs much more time.
 7. Show: #show only the output predicates.
 8. Check: run it with clingo on the smallest instance and compare with what it must give; then run it
    on the largest and read its seconds and ground rules.

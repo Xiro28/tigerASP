@@ -156,13 +156,17 @@ From 01d3baf to 8251933 (2026-12-21) the answer of PLAN was a spec of the code, 
 The code writes the plan in `notes/direct.md`. The code steps start from the plan alone: WRITE starts from the system prompt and one message with the files, the text of the problem (`The problem (problem.md):`, since 2026-12-22; problem.md then counts as read, and `cat` does not reach it, nor, since the same night, the plan in `notes/direct.md`; the checklist of the files marks both `[x]`; since 2026-12-23 `grep` does not reach the plan either, by its path or in a search of the whole folder: on ball_sort, 5292484, WRITE read it again with the pattern `.`), the plan as text, the task of the step and what WRITE asks. From 2026-12-21 to 2026-12-22 (8251933-00141d9) WRITE went on from the conversation of ANALYZE up to its last result; removed because the analysis stayed in every code step: on campus_fence (validation, 57477e6) the notes written in ANALYZE were 26,000 characters with the design in them, and the 10 attempts of DEBUG all kept that design (0/5 in 597 minutes; v6g, from the plan alone: 5/5 in 36). The later code steps on the same piece (WRITE, FIX, DEBUG, GROUND) share one compact history (since 2026-12-16): that start, then for each finished step its subject (the first with the problem and the plan; after a run, the clingo error or the report of the wrong instances), its runs of clingo (since 2026-12-22) and the answer it gave (its code). The instructions of a finished step and its other tool calls are left out. Each run of clingo is one line: the instance, the outcome (status and ground rules, or the error), and what the program held against the encoding the step started from, by the AST of both (its statements compared as text), said by what the statements are, not by their lines (a model does not count lines): the rules of a predicate, the constraints on some predicates, with how many when not all: `9. on c2: SAT, 26,367 ground rules; the program: encodings/encoding_5.lp without: the rules of side, fence; the constraints on {admin, side}; #show fence/4.; and 2 rules of its own: #show hseg/2.; #show vseg/2.` ("only:" when it keeps less than it leaves out; at most 3 new rules shown, 160 characters each). Why: on campus_fence (3037f4c, validation) DEBUG ran 9 steps, each one rebuilding the encoding part by part with clingo (36, 43, 54, 59, 88 lines...) to find which part made it UNSAT; the results of a finished step were dropped, so the next one started the same search again, and read problem.md and the instances again (3 of its 12 calls). v6g had the same history but needed one DEBUG step. The step under way adds the files as they are now, its subject and what it asks. A new plan starts a new history. A `code` command on a folder that already has a plan (another process wrote it) starts from the system prompt and the plan, as before. The first step has the plan:
 
 ```
-Your plan (saved in notes/direct.md): follow it.
+Your plan (saved in notes/direct.md): follow what it says of the problem; the templates it names are proposals.
 ## Predicates
 - edge(Node, Node): input. an edge
 ...
 ```
 
 Why: until 2026-12-21 WRITE started from the system prompt and the plan alone, and read again what ANALYZE had read. In the validation of 2026-12-20 (v6g), 140 of the 235 `cat` calls read a file the conversation had read before: 53 in ANALYZE, 66 in WRITE, 21 in DEBUG.
+
+**The short instances in the first message** (since 2026-12-25). Between the problem and the plan the same message holds the files of `instances/` of at most `INSTANCE_CHARS` (4000) characters, whole, each under its path (`The instances, each file whole:`). They count as read: `cat` reaches only the longer ones. Why: in four test benches of 2026-12-24 (v6ooff, v6p, v6q, v6r) 27-29% of the tool calls of the code steps read an instance ANALYZE had already read, and 59 of the 106 conversations on the code reached `TOOL_CALLS`; in 27 of those the encoding answered had never been run.
+
+**A template is a proposal** (since 2026-12-25). PLAN says, under each part it names, on how many things it works in the largest example, and in words what it must obtain when they are very many. The code steps are told that the templates of the plan are proposals, and to write a part themselves when the template makes the largest instance too slow. Why: in those benches the encodings of strawberry_vanilla with a template scored 2/5, 2/5 and 3/5 (3.2-4.6 million ground rules on c3) and the one without 5/5 (1.3 million); those of crazy_frog 4/10 and 4/10 with it, 8/10 without. They are few runs: a sign, not a measure.
 
 **The difficulty of the plan** (until 2026-12-18). After the plan of the whole problem, a vote estimated how hard its encoding was to get right in one piece (`{"difficulty": 1..5}`, `VOTES` asks), and from `DECOMPOSE_FROM` (4) the problem was decomposed at once. With `DECOMPOSE_FROM=5` in the benchmarks of v4j and v4k no problem reached it (hot_pots, hashi, fortress [3, 3, 3]; slant [4, 3, 4]): the vote cost three calls per run and decided nothing. It is gone with the decomposition of the whole problem.
 
@@ -242,6 +246,18 @@ You reasoned as follows, and then wrote no message:
 
 Write now the message that follows from this reasoning, as one JSON object, without reasoning again.
 ```
+
+A reasoning stopped by `THINK_LIMIT` is not finished, and since 2026-12-25 its message says so (`reasoning_stopped.md`):
+
+```
+Your reasoning was stopped here because it was long, not because it was finished:
+<the reasoning>
+
+Do not reason again: write now, as one JSON object, the message that takes the work furthest from here. When this reasoning
+is enough for a first version of the code, even a partial one, write it and run it: what clingo says settles the rest.
+```
+
+Why: in v6r the model answered 18 of the 45 stops by reading a file.
 
 The answer keeps that reasoning as its own, the extra message is not kept, and the turn counts as one (event `turn 3: an empty answer, asked again from its reasoning, without reasoning again (21345 characters of reasoning; not counted)`). Until 2026-12-22 the reasoning of a call stopped by the timeout was lost: the turn was asked again with nothing of it, without reasoning. On ball_sort (c4e3e00) 3 turns of 10 minutes, 30 of its 66, went this way. Now what was streamed until the timeout is that reasoning (with the answer it had begun, if any). Until 2026-12-21 an empty message was an unreadable one ("Your message could not be read as one JSON object (it was cut): nothing ran. Write it again, shorter."), and the model reasoned it all again; in v6g it happened 3 times.
 
@@ -763,6 +779,10 @@ an answer set is not a solution: it is empty, it has no atom of the output. The 
 neither empty nor filled with the same color.
 ```
 
+**The statistics only when an instance is slow** (since 2026-12-25). The seconds, the ground rules by origin and the heaviest rules are in the report the model reads only when the grounding or the solving of an instance takes too long; else each instance has its status and its errors. The page, the console and `runs/encoding_K.json` always have them. Why: they were about 3,600 characters of every DEBUG message, with the sentence "show the part that grounds too much", also for a grounding of 0.03 s.
+
+**A fix keeps the conditions of the problem** (since 2026-12-25). The procedure of DEBUG says that the report names where the error shows, not always where it is, and that after a fix each condition of the plan still has its rule. Why: on hashi (v6r) two rules were named, the model removed the right one, and the last encodings had lost a condition of the problem (2/10). The procedure of WRITE says to optimize only when the problem asks for the least or the most: on ball_sort (v6q), where any solution is accepted, the encoding scored 3/10 with a `#minimize` of its own, and without it clingo finds an answer on 7 of the 10 instances in 75 s.
+
 **Whether the encoding admits a known valid output** (since 2026-12-23). The statements of the LPCP contests show the answer of their example, and the folder now has it. When it is the only answer, or the optimum, it is `example.expected`, compared like the others (4 test problems, 8 of validation; for minizinc_derby by the score of the order, not by its atoms). When the checker accepts many answers it is `example.possible`: one of them, not always the best (11 test problems, 8 of validation). It never decides whether an instance is right. When a run is wrong, the output is fixed to it, the optimization is left out, and the report says one of two things:
 
 - it is an answer set: the rules do not forbid too much there. When the run is only too slow, what lacks is time, as for crazy_frog;
@@ -930,6 +950,7 @@ Why: the run v3l (qwen3.8:27b, 2026-12-09) was stopped for its cost (ball_sort 2
 | `MAX_TOKENS` | 0 | tokens of one LLM answer, reasoning included (0: no limit, only `LLM_TIMEOUT`) |
 | `THINK_LIMIT` | 8192 | tokens of reasoning of a turn of `WRITE`, `DEBUG` and `GROUND`, then the answer is asked from it (0: no limit) |
 | `RESULT_CHARS` / `CAT_CHARS` | 6000 / 20000 | a tool result is cut at this length / `cat` gives a file whole up to this |
+| `INSTANCE_CHARS` | 4000 | a file of `instances/` up to this length is in the first message of the code steps |
 | `TOOL_GROUND` / `TOOL_SOLVE` | 60 / 120 | seconds of grounding / of solving of the tool `clingo` |
 | `THINK` / `TEMPERATURE` / `TOP_P` / `TOP_K` / `SEED` | `true` / 0.6 / 0.95 / 20 / 0 | reasoning of every turn of the agent; sampling |
 | `NUM_CTX` | 131072 | context size of Ollama, in tokens (qwen3.8:27b: up to 262144, in 17 GB of VRAM) |

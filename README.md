@@ -193,7 +193,7 @@ tiger debugger               # http://0.0.0.0:8502, token WEB_TOKEN
 | LLM | `PROVIDER`, `MODEL_NAME`, `PROVIDER_BASE_URL` (not set: the local Ollama, when it answers), `PROVIDER_API_KEY`, `TEMPERATURE` (0.6), `TOP_P` (0.95), `TOP_K` (20), `SEED`, `THINK` (the reasoning of every turn of the agent; high), `NUM_CTX` (131072), `LLM_TIMEOUT`, `MAX_TOKENS` (tokens of an answer, reasoning included; 0, the default: no limit, only `LLM_TIMEOUT`), `THINK_LIMIT` (tokens of reasoning of a turn of WRITE, DEBUG and GROUND, then it answers; 8192, 0 no limit) |
 | agent | `TOOL_CALLS` (tool turns per step, 12), `MAX_ATTEMPTS` (failed attempts, then STOP, 10), `TIME_LIMIT` (minutes on a problem: the step in progress answers at once, then STOP; 60, 0 none), `HIDE_TEMPLATES` (templates the agent neither sees nor applies; none) |
 | template search | `EMBED_MODEL` (default `qwen3-embedding:8b`), `EMBED_URL` (default: the LLM's server), `TEMPLATE_SIMILAR` (0.6: the least cosine of a template proposed) |
-| more | `ERROR_FIXES`, `TOOL_GROUND`, `TOOL_SOLVE`, `RESULT_CHARS`, `CAT_CHARS`, `LLM_STREAM`: the console's `help` lists them all, with default and meaning |
+| more | `ERROR_FIXES`, `TOOL_GROUND`, `TOOL_SOLVE`, `RESULT_CHARS`, `CAT_CHARS`, `INSTANCE_CHARS`, `LLM_STREAM`: the console's `help` lists them all, with default and meaning |
 | page | `WEB_TOKEN` |
 
 ## Tests

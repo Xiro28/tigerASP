@@ -50,6 +50,7 @@ TIME_LIMIT = float(env("TIME_LIMIT", "60"))  # minutes of a command on a problem
 ERROR_FIXES = int(env("ERROR_FIXES", "3"))  # clingo-error fixes in a row; then it is an attempt
 RESULT_CHARS = int(env("RESULT_CHARS", "6000"))  # a tool result longer than this is cut (not cat's)
 CAT_CHARS = int(env("CAT_CHARS", "20000"))  # cat gives a file whole up to this
+INSTANCE_CHARS = int(env("INSTANCE_CHARS", "4000"))  # a file of instances/ up to this is in the first message of the code steps
 BLAME_CHARS = 4000  # characters of blame.md's lines, in DEBUG
 THINK_LIMIT = int(env("THINK_LIMIT", "8192"))  # tokens of reasoning of a turn of WRITE, DEBUG and GROUND, then it answers from it; 0: no limit
 TOOL_GROUND = int(env("TOOL_GROUND", str(EXAMPLE_GROUND)))  # seconds of grounding of a run of the tools
@@ -88,6 +89,7 @@ TIME_UP = 'The time for this problem is up: answer now, with "tool": "answer", w
 TIME_UP_CODE = ('The time for this problem is up: answer now, with "tool": "answer". Its "code" is the whole encoding: your best '
                 'one so far, not a program that tests a part of it. It is your last answer.')  # the last turn of all
 PROBLEM = "The problem (problem.md):\n"  # the start of the problem's text in the history of the code steps
+INSTANCES = "The instances, each file whole:\n"  # the start of the texts of the instances in the same history
 UNREAD = "Your message could not be read as one JSON object (it was cut): nothing ran. Write it again, shorter."
 NO_CODE = "your answer has no code"
 ADAPT = ("\n\nA template whose predicates have other arguments than yours (a pair (D,X) where you have D,X, a size where "
@@ -99,8 +101,7 @@ APPLY = ("\n\nA template is applied, not read: __apply_template__ with its name 
 FILES = {  # what each kind of file of the folder holds, said in the list of the files at the start of a step
     "problem.md": "the problem",
     "instances": "the instances, <name>.lp (facts), and <name>.expected, what an instance must give (UNSAT when it has "
-                 "no answer set), when it is known; <name>.possible, one valid output of an instance that has many, "
-                 "not always the best",
+                 "no answer set), when it is known; <name>.possible, one valid output of an instance that has many",
     "encodings": "the encodings written so far, encoding_K.lp, numbered; encoding_K.json: what each one tried",
     "runs": "how each encoding ran on the instances, encoding_K.json: per instance the outcome, what went wrong, the "
             "seconds of grounding and solving, the ground rules, the ground rules counted by origin (a template of "
@@ -113,8 +114,7 @@ FILES = {  # what each kind of file of the folder holds, said in the list of the
 PLAIN_FILES = {  # the same for ANALYZE and PLAN, in plain words
     "problem.md": "the problem",
     "instances": "examples of the input, <name>.lp, and <name>.expected, what a solution of it must give (or that it has "
-                 "none), when it is known; <name>.possible, one valid solution of an input that has many, not always "
-                 "the best",
+                 "none), when it is known; <name>.possible, one valid solution of an input that has many",
 }
 INSTANCE = "the name of an instance (e.g. c1 for instances/c1.lp), or empty for none"
 
@@ -241,8 +241,8 @@ def restricted(schema: dict, paths: dict[str, list[str]]) -> dict:
 
 
 def read_in(messages: list[dict]) -> Counter:
-    """The files whose text is in a conversation: those it read with cat (its assistant messages), and the problem,
-    given in the first message of the code steps."""
+    """The files whose text is in a conversation: those it read with cat (its assistant messages), and the problem and
+    the short instances, given in the first message of the code steps."""
     reads = Counter()
     for m in messages:
         if m.get("role") == "assistant":
@@ -255,6 +255,7 @@ def read_in(messages: list[dict]) -> Counter:
         elif m.get("role") == "user":
             text = m.get("content") or ""
             reads.update(["problem.md"] if PROBLEM in text else [])
+            reads.update(re.findall(r"^(instances/\S+):$", text.partition(INSTANCES)[2], re.MULTILINE))
     return reads
 
 
@@ -731,7 +732,8 @@ class Agent:
         if not run or run["status"] != "wrong":
             return {"last_wrong": False, "went_back": False}
         k, back = run["encoding"], self.restored(where)
-        return {"last_wrong": True, "path": f"encodings/encoding_{k}.lp", "run_path": f"runs/encoding_{k}.json", "report": runner.report(run), "wrong_code": self.folder.encoding(k).strip(),
+        slow = "ground" in run_procedures(run)  # the statistics only when an instance takes too long
+        return {"last_wrong": True, "path": f"encodings/encoding_{k}.lp", "run_path": f"runs/encoding_{k}.json", "report": runner.report(run, statistics=slow), "run_statistics": slow, "wrong_code": self.folder.encoding(k).strip(),
                 "went_back": bool(back), "worse": str(back[0]) if back else "", "kept": str(k)}
 
     def searched(self, where: str) -> list[str]:
@@ -852,16 +854,23 @@ class Agent:
         return [{"role": "system", "content": self.system(state)}, {"role": "user", "content": text}]
 
     def told(self, where: str, state: str, subject: str, plan: bool = True, files: bool = True) -> str:
-        """The start of a step's message: the files of the folder now, the subject, and the plan (not in ANALYZE and
-        PLAN), with the interfaces of the templates it names and of those close to its sentences."""
+        """The start of a step's message: the files of the folder now, the subject, and the problem, the short instances
+        and the plan (not in ANALYZE and PLAN), with the interfaces of the templates it names and of those close to its
+        sentences."""
         written = self.plan(where) if plan and state not in ("ANALYZE", "PLAN") else ""
         found = self.found(written)
         file = self.folder.path / "problem.md"
         problem = file.read_text(encoding="utf-8").strip() if written and file.is_file() else ""
         return ((f"The files of the problem folder (your memory), as they are now:\n{self.folder.listing(PLAIN_FILES if state in PLAIN else FILES)}\n\n" if files else "") +
-                (f"{PROBLEM}{problem}\n\n" if problem else "") +
+                (f"{PROBLEM}{problem}\n\n{self.short_instances()}" if problem else "") +
                 (prompt("agent", "your_plan", notes=notes_of(where), written_plan=written, found_templates=bool(found),
                         interfaces=catalogue(found)) + "\n" if written else "") + f"{subject}\n" + (notes_text(self.notes) if plan else ""))
+
+    def short_instances(self) -> str:
+        """The files of instances/ up to INSTANCE_CHARS characters, each under its path; "" when there is none."""
+        files = [(f, (self.folder.path / f).read_text(encoding="utf-8").strip()) for f in self.files() if f.startswith("instances/")]
+        short = [f"{f}:\n{text}" for f, text in files if len(text) <= INSTANCE_CHARS]
+        return INSTANCES + "\n\n".join(short) + "\n\n" if short else ""
 
     def found(self, plan: str) -> list:
         """The templates whose interfaces go under a plan: those it names, then those close to its sentences, up to
@@ -931,7 +940,8 @@ class Agent:
             reasoning = (message.get("thinking") or message.get("reasoning_content") or "").strip()
             self.folder.event("error", f"turn {label}: an empty answer, asked again from its reasoning, without reasoning again "
                                        f"({len(reasoning)} characters of reasoning{f', stopped at {THINK_LIMIT} tokens' if getattr(llm, 'cut', False) else ''}; not counted)")
-            told = [{"role": "user", "content": prompt("agent", "empty_answer", reasoning=reasoning)}] if reasoning else []
+            asked = "reasoning_stopped" if state in LIMITED and getattr(llm, "cut", False) else "empty_answer"
+            told = [{"role": "user", "content": prompt("agent", asked, reasoning=reasoning)}] if reasoning else []
             message = native_call(llm.chat(messages + told, think="false", schema=schema), state)
             message |= {"thinking": reasoning} if reasoning else {}  # kept as the reasoning of the answer
         messages.append(message)

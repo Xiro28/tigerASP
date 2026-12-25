@@ -64,6 +64,15 @@ Motivo: su ball_sort (30579f9) a tre encoding mancava solo `step(T)`; il modello
 
 **Dal 24 dicembre: in WRITE, DEBUG e GROUND si ragiona al massimo 8192 token per turno** (`THINK_LIMIT`, 0 = nessun limite). Si conta solo il ragionamento, mai la risposta. Al limite il framework chiude lo stream e chiede subito la risposta a partire da quel ragionamento, senza ragionare di nuovo, come per le risposte vuote. Vale con Ollama in streaming. Motivo: nel run di test v6p 46 dei 283 turni di questi passi hanno generato più di 8192 token (risposta compresa), e su water_sort GROUND è durato 47 minuti con 7 risposte vuote.
 
+**Dal 25 dicembre: sei correzioni ai prompt**, dopo aver riletto le conversazioni dei bench di test del 24 dicembre.
+
+- **I template sono proposte.** Nel piano, sotto ogni pezzo già risolto, il modello dice su quante cose lavora nell'esempio più grande. Nei passi sul codice, se con un template l'istanza più grande è troppo lenta, scrive quella parte da sé. Motivo: su strawberry_vanilla gli encoding con un template hanno fatto 2, 2 e 3 su 5, quello senza 5 su 5. Sono pochi run: un indizio, non una misura.
+- **Una correzione non toglie condizioni.** La procedura di DEBUG dice che il report mostra dove si vede l'errore, non sempre dov'è, e che dopo la correzione ogni condizione del piano deve avere ancora la sua regola.
+- **Le statistiche del grounding solo quando servono.** Il report di un encoding sbagliato ha secondi e regole ground solo se un'istanza è troppo lenta. Prima c'erano sempre, circa 3.600 caratteri, anche con un grounding di 0,03 s.
+- **Le istanze corte sono già nel primo messaggio** dei passi sul codice (file fino a `INSTANCE_CHARS`, 4000 caratteri). Motivo: il 27-29% delle chiamate ai tool rileggeva istanze già lette in ANALYZE, e 59 conversazioni su 106 arrivavano al limite di 12 chiamate.
+- **Ottimizzare solo se il problema lo chiede.** Lo dice la procedura di WRITE, e la descrizione dei file `.possible` non dice più "non sempre la migliore". Motivo: su ball_sort, dove va bene qualsiasi soluzione, un `#minimize` aggiunto dal modello ha fatto 3 su 10.
+- **Un ragionamento interrotto è detto tale** (`reasoning_stopped.md`). Prima il messaggio diceva al modello che aveva ragionato senza rispondere, come se avesse finito; ora gli chiede di scrivere e provare una prima versione.
+
 **Dal 24 dicembre: la risposta bocciata si vede.** Quando il checker non accetta un answer set, il run mostra anche i suoi atomi di output (al massimo 40, nell'ordine dei numeri), o dice che è vuoto. Nel tool clingo un answer set vuoto è `(empty: this answer set shows no atom)`, prima una riga bianca. Motivo: su ball_sort (00da114) `{ n(N) : num(N) } 1` ammetteva anche nessun N, quindi nessuna mossa; il checker bocciava quella risposta, il modello leggeva solo "bottle 1 is neither empty nor filled with the same color" e ha cercato l'errore altrove fino al limite dei 60 minuti. Con `1 { ... } 1` le risposte su example e c1 sono valide.
 
 **Dal 24 dicembre: il formato dell'output è controllato.** Il codice legge da `problem.md` gli atomi richiesti (nella sezione sull'output, o dopo "Output format:": `assign(R,C,V)`) e li confronta con quelli che l'encoding mostra. Se mancano, il run è sbagliato e dice cosa chiede il problema, cosa mostra l'encoding e la riga `#show` da scrivere. Se il testo non ha righe così, non controlla niente. Motivo: su sudoku (d65a324) le regole erano giuste ma l'output era `assign((R,C),V)`, la forma dei template; senza risposta attesa bastava che ci fosse un answer set, quindi l'agente si è dato 3 su 3 e il bench 1 su 4. Con la sola riga di output corretta fa 4 su 4. Nei bench del 21-24 dicembre il controllo avrebbe segnalato 3 risultati su 243, tutti e tre sbagliati proprio per questo.
@@ -461,6 +470,8 @@ Ogni ruolo ha una cartella in `core/prompts/`. `{nome}` dentro un testo viene so
 | | `agent/subject_error.md`, con `agent/error_repeated.md` e `agent/error_in_template.md` | il soggetto di FIX: l'errore di clingo; quando si ripete nella stessa regola; quando è in un template |
 | | `agent/subject_heavy.md` | in fondo al soggetto di GROUND, quando il grounding va in timeout: le regole più pesanti (righe, codice, regole ground, cosa leggono e definiscono, da dove crescono) |
 | | `agent/your_plan.md`, con `agent/found_templates.md` | il piano nella history; sotto, la voce di catalogo dei template della libreria che nomina |
+| | `agent/run_statistics.md` | nel soggetto, quando un'istanza è troppo lenta: come leggere le statistiche della run |
+| | `agent/empty_answer.md`, `agent/reasoning_stopped.md` | dopo un turno senza risposta: il suo ragionamento, finito o interrotto da `THINK_LIMIT` |
 | | `agent/in_words.md` | in DEBUG, le regole dell'encoding sbagliato con la loro frase |
 | | `agent/blame.md` | in DEBUG, come si arriva a violare i vincoli di un UNSAT |
 | | `agent/explosion.md` | in GROUND, da dove cresce il grounding |

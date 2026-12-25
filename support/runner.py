@@ -502,8 +502,9 @@ def summary(result: dict) -> str:
     return f"{result['status']}, {right}/{len(result['instances'])} instances right" + (f"; {' '.join(first.split())[:300]}" if first else "")
 
 
-def report(result: dict) -> str:
-    """A run as the agent reads it: per instance the outcome, its errors, seconds and ground rules by origin."""
+def report(result: dict, statistics: bool = True) -> str:
+    """A run as the agent reads it: per instance the outcome, its errors and, with statistics, its seconds and ground
+    rules by origin."""
     if result["status"] == "error":
         return f"The encoding does not run: {re.sub(NUMBERED, '', result['error'])}" + "".join(f"\nwhy: {c}" for c in result.get("causes", []))
     lines = [f"Outcome: {summary(result)}"] + ([unsat_text(result["unsat"])] if result.get("unsat") else []) \
@@ -512,9 +513,9 @@ def report(result: dict) -> str:
     told = set()  # causes already said of an instance before
     for name, i in result["instances"].items():
         origins = ", ".join(f"{o} {n}" for o, n in list(i.get("by_origin", {}).items())[:8])
-        lines.append(f"- {name}: {i['status']}, grounding {i['ground_s']} s, solving {i['solve_s']} s, {i['rules']} ground rules"
-                     + (f" (counted by origin: {origins})" if origins else ""))
-        if i.get("heaviest"):
+        lines.append(f"- {name}: {i['status']}" + (f", grounding {i['ground_s']} s, solving {i['solve_s']} s, {i['rules']} ground rules"
+                     + (f" (counted by origin: {origins})" if origins else "") if statistics else ""))
+        if statistics and i.get("heaviest"):
             lines.append(f"    the encoding's rules with most ground rules: {heaviest_text(i['heaviest'])}")
         lines += [f"    {' '.join(e.split())[:600]}" for e in i["errors"]]
         if i["errors"]:  # what is never true matters when the results are wrong
