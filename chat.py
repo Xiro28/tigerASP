@@ -636,13 +636,13 @@ def kill(process: subprocess.Popen, wait: float = 0) -> None:
 COLORS = {"red": curses.COLOR_RED, "green": curses.COLOR_GREEN, "yellow": curses.COLOR_YELLOW, "blue": curses.COLOR_BLUE,
           "magenta": curses.COLOR_MAGENTA, "cyan": curses.COLOR_CYAN}
 # The state machine of a piece of code, drawn above the log: a wide drawing, and a narrow one for a narrow pane.
-FSM_DRAWINGS = (("ANALYZE ─▶ PLAN ─┬─▶ ┌ WRITE  FIX  DEBUG  GROUND ┐ ─┬─▶ DONE",
+FSM_DRAWINGS = (("ANALYZE ─▶ PLAN ─┬─▶ ┌ WRITE ◀──────▶ DIAGNOSE  ┐ ─┬─▶ DONE",
                  "                 │   └───── ↺ dopo ogni run ─────┘  ├─▶ STOP",
                  "                 └──────────────────────────────────┴─▶ DECOMPOSE"),
-                ("ANALYZE▶PLAN┬▶[WRITE FIX DEBUG GROUND]┬▶DONE",
+                ("ANALYZE▶PLAN┬▶[WRITE ◀──▶ DIAGNOSE ]┬▶DONE",
                  "            │  ↺ dopo ogni run        ├▶STOP",
                  "            └─────────────────────────┴▶DECOMPOSE"))
-FSM_STATES = ("ANALYZE", "PLAN", "WRITE", "FIX", "DEBUG", "GROUND", "DONE", "STOP", "DECOMPOSE")
+FSM_STATES = ("ANALYZE", "PLAN", "WRITE", "DIAGNOSE", "DONE", "STOP", "DECOMPOSE")
 ALT_UP, ALT_DOWN = (566, 567), (525, 526)  # xterm's codes of Alt-↑ and Alt-↓
 
 

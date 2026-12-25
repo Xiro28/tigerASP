@@ -1,2 +1,2 @@
-The clingo reminder, for the code you write now:
+The clingo reminder:
 {clingo}

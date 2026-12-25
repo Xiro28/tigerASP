@@ -1,1 +1,1 @@
-3. When a template makes most of the ground rules, write what it does yourself, only as much as this problem needs.
+   - when a template makes most of the ground rules, rules of your own that do only what this problem needs.

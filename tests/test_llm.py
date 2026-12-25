@@ -17,11 +17,11 @@ def test_a_call_the_server_cannot_read_as_xml_is_rejected():
 
 def test_every_call_is_in_the_usage_with_its_tag_and_its_tokens():
     class Counting(LLM):
-        def _send(self, url, body, most=0):
+        def _send(self, url, body, most=0, until=None):
             return {"message": {"role": "assistant", "content": "" if self.calls else "ok"}, "done_reason": "length" if self.calls else "stop",
                     "prompt_eval_count": 700, "eval_count": 30}
 
-        def _stream(self, url, body, most=0):
+        def _stream(self, url, body, most=0, until=None):
             return self._send(url, body)
     llm = Counting(max_tokens=30)
     with llm.tagged(where="direct", state="WRITE"):
@@ -120,6 +120,9 @@ def test_the_reasoning_stops_at_its_limit_and_the_answer_does_not(monkeypatch):
     assert llm.chat([])["thinking"] == "012345678" and not llm.cut  # no limit
     pieces = [{"thinking": "a"}, {"thinking": "b"}] + [{"content": "x"}] * 9
     assert llm.chat([], most=3)["content"] == "x" * 9 and not llm.cut  # the answer is not counted
+    pieces = [{"thinking": "a"}, {"thinking": ".\n"}, {"thinking": "b :- a.\n"}, {"thinking": "c"}]
+    read.clear()
+    assert llm.chat([], until=lambda reasoning: ":-" in reasoning)["thinking"] == "a.\nb :- a.\n" and len(read) == 3 and llm.cut  # until, at a line's end
 
 
 def test_the_reasoning_of_a_step_stays_up_to_a_limit():

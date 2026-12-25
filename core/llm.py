@@ -9,6 +9,7 @@ import logging
 import os
 import re
 import time
+from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -166,7 +167,7 @@ class LLM:
     stream: str = "1"  # "0" (LLM_STREAM=0, --no-stream): Ollama answers in one piece, without progress events while it comes
     tokens: int = 0
     calls: int = 0
-    cut: bool = False  # the last answer was cut: by MAX_TOKENS or by the server, reasoning included, or its reasoning by THINK_LIMIT
+    cut: bool = False  # the last answer was cut: by MAX_TOKENS or by the server, reasoning included, or its reasoning by most or until (chat)
     tag: dict = field(default_factory=dict)  # what the calls are for now ({"where": "direct", "state": "WRITE"}), in their usage
     usage: list = field(default_factory=list)  # a record per call and per timed work (note), shared by the copies
     counted: dict = field(default_factory=dict)  # the tokens of the last answer, read and generated (_message)
@@ -176,16 +177,18 @@ class LLM:
         """Settings from the environment (ENV: field -> variable, default, meaning)."""
         return cls(**{name: type(getattr(cls, name))(env(var, default)) for name, (var, default, _) in ENV.items()})
 
-    def chat(self, messages: list[dict], think: str | None = None, schema: dict | None = None, most: int = 0) -> dict:
+    def chat(self, messages: list[dict], think: str | None = None, schema: dict | None = None, most: int = 0,
+             until: Callable[[str], object] | None = None) -> dict:
         """One turn: the assistant message; without content on a timeout, with the reasoning streamed until then. think overrides THINK; schema: the JSON schema the
-        answer follows; most: the tokens of reasoning after which it is stopped, without content (0: no limit; only streamed from Ollama)."""
+        answer follows; most: the tokens of reasoning after which it is stopped, without content (0: no limit); until: the same, once it is true of the reasoning so far, asked at every new
+        line (both only streamed from Ollama)."""
         think = self.think if think is None else think
         messages = with_reasoning_within(messages, REASONING_SHARE * (self.num_ctx or 131072))
         self.cut = False
         start = time.time()
         self.counted = {"timeout": True}
         try:
-            data = self._send(self._url("/api/chat", "/chat/completions"), self._body(messages, think) | self._format(schema), most)
+            data = self._send(self._url("/api/chat", "/chat/completions"), self._body(messages, think) | self._format(schema), most, until)
         except RejectedToolCall as e:
             self.note("llm", time.time() - start, reasoning=think not in ("", "false"), rejected=True)
             return self._rejected(e)
@@ -193,8 +196,8 @@ class LLM:
             message = data["timed_out"]
         elif data and "stopped" in data:
             message, self.cut = data["stopped"], True
-            self.tokens += most
-            self.counted = {"generated": most, "cut": True, "empty": True}  # the server does not say what it read
+            self.tokens += data["tokens"]
+            self.counted = {"generated": data["tokens"], "cut": True, "empty": True}  # the server does not say what it read
         else:
             message = self._message(data) if data else {"role": "assistant", "content": ""}
         self.note("llm", time.time() - start, reasoning=think not in ("", "false"), **self.counted)
@@ -235,12 +238,12 @@ class LLM:
         body |= {"max_tokens": self.max_tokens} if self.max_tokens else {}
         return body | ({"reasoning_effort": think} if think in ("low", "medium", "high") else {})
 
-    def _send(self, url: str, body: dict, most: int = 0) -> dict | None:
+    def _send(self, url: str, body: dict, most: int = 0, until: Callable[[str], object] | None = None) -> dict | None:
         """The JSON answer of the server, streamed from Ollama; None on a timeout. A server failure is retried after each
         wait of SERVER_RETRIES, then raised."""
         for wait in (*SERVER_RETRIES, None):
             try:
-                return self._stream(url, body, most) if self.provider == "ollama" and self.stream != "0" else self._post(url, body)
+                return self._stream(url, body, most, until) if self.provider == "ollama" and self.stream != "0" else self._post(url, body)
             except RejectedToolCall:
                 raise  # not a fault of the server: sent again, the same call comes back broken
             except (httpx.TransportError, httpx.HTTPStatusError, RuntimeError) as e:
@@ -253,10 +256,10 @@ class LLM:
                 progress.step("llm", f"the LLM server failed ({str(e)[:120]}){f', it said: {said[:300]}' if said else ''}: asked again in {wait} s", status="waiting")
                 time.sleep(wait)
 
-    def _stream(self, url: str, body: dict, most: int = 0) -> dict | None:
+    def _stream(self, url: str, body: dict, most: int = 0, until: Callable[[str], object] | None = None) -> dict | None:
         """The streamed answer of Ollama, put together as one; a progress event every STREAM_EVERY seconds. After the
         timeout, {"timed_out": message}: no content, and as reasoning all that was streamed (None when nothing was).
-        After most tokens of reasoning with no answer begun, {"stopped": message}, the same: closing the stream stops the server."""
+        After most tokens of reasoning with no answer begun, or once until is true of it, {"stopped": message, "tokens": those of the reasoning}, the same: closing the stream stops the server."""
         start, parts = time.time(), {"content": [], "thinking": [], "tool_calls": []}
         told, tokens, last = start, 0, {}
         try:
@@ -276,10 +279,13 @@ class LLM:
                     last = chunk if chunk.get("done") else last
                     if time.time() - told >= STREAM_EVERY:
                         told = streaming(parts, tokens, start)
-                    if most and len(parts["thinking"]) >= most and not parts["content"] and not parts["tool_calls"]:
+                    thinking = not parts["content"] and not parts["tool_calls"]
+                    line = "\n" in ((chunk.get("message") or {}).get("thinking") or "")
+                    if thinking and (most and len(parts["thinking"]) >= most or until and line and until("".join(parts["thinking"]))):
                         streaming(parts, tokens, start)
                         self.calls += 1
-                        return {"stopped": {"role": "assistant", "content": "", "thinking": "".join(parts["thinking"])}}
+                        return {"stopped": {"role": "assistant", "content": "", "thinking": "".join(parts["thinking"])},
+                                "tokens": len(parts["thinking"])}
                     if time.time() - start > self.timeout:
                         raise httpx.ReadTimeout("over the timeout in all")
             streaming(parts, tokens, start)  # the text that came after the last event

@@ -5,11 +5,12 @@ the step the model wants next. The steps of the encoding, always written directl
     ANALYZE    read the folder, commands only; then PLAN
     PLAN       the plan (notes/direct.md): the problem explained in plain words, naming the templates that solve its
                parts (shown as "parts already solved", without ASP); never back to ANALYZE
-    WRITE      write the code
-    FIX        a clingo error: not an attempt (ERROR_FIXES in a row)
-    DEBUG      wrong results on an instance that grounds in time: an attempt
-    GROUND     the grounding or the solving takes too long: an attempt; a grounding too long is told the rules that
-               ground most, with what they read and define (core/portions.py), to change them first
+    WRITE      the only step that writes the code: the whole encoding; after a clingo error (not an attempt, ERROR_FIXES in a
+               row), the same again; after DIAGNOSE, only the rules that take the place of those it names (core/change.py).
+               A whole program right on an instance, or too slow, ends it: it is run on all the instances
+    DIAGNOSE   after a failed attempt: find why, no code; with wrong results on an instance that grounds in time, told how they
+               come (debug), else, with a grounding or a solving that takes too long, the rules that ground most, with what
+               they read and define (core/portions.py) (ground)
     DONE       right
     STOP       out of attempts, or out of time (TIME_LIMIT): the best encoding is kept
 Tables: MOVES (what the model may name in a conversation) and AFTER_RUN (where the state machine of core/fsm.py goes
@@ -37,6 +38,8 @@ from support import progress, runner
 from core.asp import EXAMPLE_GROUND, HINTS, SOLVE_EXAMPLE, Running, directive_error, shorten, strip_think, without_prolog
 from core.explosion import explosion_line, explosion_text
 from core.folder import FRAMEWORK, INPUTS, NOTES, Folder
+from core.change import named, replaced, statements, text_of
+from core.drafts import drafted, squeezed
 from core.library import TEMPLATES, hidden_error, hidden_patterns, is_hidden, load_libraries
 from core.llm import LLM, PROMPTS, ROOT, env, prompt
 from core.template_search import DESCRIPTION as SEARCH, PARTS, PLAN_TOP, Search, catalogue, in_plain_words
@@ -46,61 +49,60 @@ from core.validate import output_asked, output_errors
 TOOL_CALLS = int(env("TOOL_CALLS", "24"))  # tool calls in one step; then only the answer
 RULES_SHOWN, RULE_SHOWN = 3, 160  # new rules of a clingo run shown in the history of the code steps, characters of each
 MAX_ATTEMPTS = int(env("MAX_ATTEMPTS", "10"))  # failed attempts of the encoding (wrong, too slow, too large), then STOP
+TRIES = int(env("TRIES", "8"))  # whole programs run with clingo in a step, in a row, wrong or too slow and no better than the best: then the best one is the answer of the step; 0: no limit
+LOOK_RUNS = int(env("LOOK_RUNS", "6"))  # runs of clingo in DIAGNOSE; then it answers
 TIME_LIMIT = float(env("TIME_LIMIT", "60"))  # minutes of a command on a problem: then the step in progress answers at
 # once (the last turn, as at TOOL_CALLS), its encoding runs, and STOP (the best encoding is kept); 0: no limit
 ERROR_FIXES = int(env("ERROR_FIXES", "3"))  # clingo-error fixes in a row; then it is an attempt
 RESULT_CHARS = int(env("RESULT_CHARS", "6000"))  # a tool result longer than this is cut (not cat's)
 CAT_CHARS = int(env("CAT_CHARS", "20000"))  # cat gives a file whole up to this
-BLAME_CHARS = 4000  # characters of blame.md's lines, in DEBUG
-THINK_LIMIT = int(env("THINK_LIMIT", "8192"))  # tokens of reasoning of a turn of WRITE, DEBUG and GROUND, then it answers from it; 0: no limit
+BLAME_CHARS = 4000  # characters of blame.md's lines, in DIAGNOSE
+THINK_LIMIT = int(env("THINK_LIMIT", "8192"))  # tokens of reasoning of a turn of WRITE and DIAGNOSE, then it answers from it; 0: no limit
 TOOL_GROUND = int(env("TOOL_GROUND", str(EXAMPLE_GROUND)))  # seconds of grounding of a run of the tools
 TOOL_SOLVE = int(env("TOOL_SOLVE", str(SOLVE_EXAMPLE)))  # seconds of solving of a run of the tools
 
 # Every turn may reason (at THINK), as Claude Code's adaptive thinking, as much as the model wants, but
-# in WRITE, DEBUG and GROUND, where the reasoning stops at THINK_LIMIT tokens and the answer is asked from it;
+# in WRITE and DIAGNOSE, where the reasoning stops at THINK_LIMIT tokens and the answer is asked from it, and in every
+# step that writes code, where it stops at the first new rule it drafts (core/drafts.py) and the code is run with clingo;
 # ANALYZE and PLAN reason in plain words: their own system prompt, task and list of files, which name neither ASP nor code,
 # and only the tools that read and take notes (PLAN also the templates, as parts already solved, in plain words); ASP
 # (tools, templates, code) comes with the code steps. (Until 2026-12-20 this was ADAPTIVE=on; off, the turns did not reason and the agent had a think tool.)
-LIMITED = ("WRITE", "DEBUG", "GROUND")  # the steps whose turns reason up to THINK_LIMIT
-REMINDED = ("WRITE", "DEBUG", "GROUND")  # the steps whose message has the whole clingo reminder
+LIMITED = ("WRITE", "DIAGNOSE")  # the steps whose turns reason up to THINK_LIMIT
+REMINDED = ("WRITE", "DIAGNOSE")  # the steps whose message has the whole clingo reminder
 MODELS, ATOMS = 3, 80  # answer sets shown by the tool clingo, atoms shown of each
 SUPPLEMENTARY = env("LIBRARY_SUPPLEMENTARY", "on") != "off"  # the supplementary templates (@lib/) too ("off": dumbo-asp's only)
-CNL = env("CNL", "off") == "on"  # DEBUG reads the wrong encoding in words, the clingo reminder says each form with the same sentences ("off", the default: neither)
+CNL = env("CNL", "off") == "on"  # DIAGNOSE reads the wrong encoding in words, the clingo reminder says each form with the same sentences ("off", the default: neither)
 CLINGO_LOOK = float(env("CLINGO_LOOK", "20"))  # seconds of a run of the tool clingo after which the model has the word while it goes on (tools wait and stop); 0: it waits for the end
 CLINGO_WAIT = 30  # seconds of one wait
 TRIALS = env("TRIALS", "on") != "off"  # the runs of the tool clingo are checked as answers, and the best program run is saved when the answer of its step does worse ("off": neither)
 PLANNING = env("PLANNING", "on") != "off"  # ANALYZE and PLAN before the code ("off", an ablation: WRITE starts from the problem alone)
-WORK = ("ANALYZE", "PLAN", "WRITE", "FIX", "DEBUG", "GROUND")  # the steps a tool call can move to
+WORK = ("ANALYZE", "PLAN", "WRITE", "DIAGNOSE")  # the steps a tool call can move to
 PLAIN = ("ANALYZE", "PLAN")  # the steps in plain words, before any code
-CODE = ("WRITE", "FIX", "DEBUG", "GROUND")  # the steps that write code; they share one history until an attempt fails
+CODE = ("WRITE",)  # the step that writes code; it goes on with one history until an attempt fails
+LOOK = ("DIAGNOSE",)  # the step that looks into a failed attempt and says what to change, without writing the code
 
-# The steps a message may name, from the step it is in; DEBUG and GROUND only after a failed attempt.
+# The steps a message may name, from the step it is in: after the plan, only its own (the run chooses the next one).
 MOVES = {"ANALYZE": ("ANALYZE", "PLAN"),
          "PLAN": ("PLAN",),  # its answer ends it, and never back to ANALYZE
-         "CODE": ("WRITE", "FIX", "DONE"),
-         "CODE AFTER A FAILURE": ("WRITE", "FIX", "DEBUG", "GROUND", "DONE")}
+         "WRITE": ("WRITE", "DONE"), "DIAGNOSE": ("DIAGNOSE",)}
 # Where the state machine (core/fsm.py) may go after a run.
-AFTER_RUN = CODE + ("DONE", "STOP")
+AFTER_RUN = CODE + LOOK + ("DONE", "STOP")
 ENDS = ("DONE", "STOP")  # right; out of attempts
 ACT = {"WRITE": "Write the code now" + (", following your plan" if PLANNING else ""),  # what each step asks, before its procedure
-       "FIX": "Fix the error, changing only what it needs",
-       "DEBUG": "Find the rule at fault and fix it: the code must be right on every case",
-       "GROUND": "Make its grounding smaller and its solving faster, and fix what is wrong: it must be right, and in time, on every case"}
+       "error": "Fix the error, changing only what it needs",
+       "change": "Write the rules that take the place of those to change",
+       "debug": "Find the rule at fault",
+       "ground": "Find how to make its grounding smaller and its solving faster, on every case"}
 LAST = 'You reached the limit of tool calls: answer now, with "tool": "answer", with what you have.'
-LAST_CODE = ('You reached the limit of tool calls: answer now, with "tool": "answer". Its "code" is the whole encoding: your best '
-             'one so far, not a program that tests a part of it.')  # the last turn of a step that writes code
+BEST = ' Its "code" is {}: your best so far, not a program that tests a part of it.'  # added in the last turn of WRITE
 TIME_UP = 'The time for this problem is up: answer now, with "tool": "answer", with what you have.'
-TIME_UP_CODE = ('The time for this problem is up: answer now, with "tool": "answer". Its "code" is the whole encoding: your best '
-                'one so far, not a program that tests a part of it. It is your last answer.')  # the last turn of all
 REPORT_NAMES = ("the report names the constraints without which it has one, and what each\n   lacks; read those first. ")  # in the procedure of DEBUG
 PROBLEM = "The problem (problem.md):\n"  # the start of the problem's text in the history of the code steps
 UNREAD = "Your message could not be read as one JSON object (it was cut): nothing ran. Write it again, shorter."
 NO_CODE = "your answer has no code"
 GOES_ON, ENDED = "clingo is still running", "The run of clingo"  # the start of what is said of a run that goes on, and once it ended
-ADAPT = ("\n\nA template whose predicates have other arguments than yours (a pair (D,X) where you have D,X, a size where "
-         "you have another number) still applies: rename its predicates to predicates of your own and write rules around "
-         "the application that convert, before it (rel((D,X),(D,Y)) :- contact(D,X,Y).) and after it (linked(D,X,Y) :- "
-         "tc((D,X),(D,Y)).). Try it with clingo before you write the code it already has.")
+ADAPT = ("\n\nA template whose predicates have other arguments than yours still applies: write rules around the call that convert "
+         "them, before it and after it.")
 APPLY = ("\n\nA template is applied, not read: __apply_template__ with its name as above and the renaming of its "
          "predicates onto yours does what it says; its code is not needed (cat and grep do not read it).")
 FILES = {  # what each kind of file of the folder holds, said in the list of the files at the start of a step
@@ -113,8 +115,7 @@ FILES = {  # what each kind of file of the folder holds, said in the list of the
             "the library, the encoding's own rules, the instance), and the rules of the encoding that make the most "
             "ground rules",
     "failures.json": "the failed attempts (wrong results, or errors not fixed), and what they tried",
-    "portions": "the portions of the encodings taken out because their grounding took too long (P1.json: "
-                "its code, what it reads and defines, the rules that ground most)",
+    "portions": "the rules that ground most of the encodings too slow to ground (P1.json: their code, what they read and define)",
 }
 PLAIN_FILES = {  # the same for ANALYZE and PLAN, in plain words
     "problem.md": "the problem",
@@ -125,7 +126,7 @@ INSTANCE = "the name of an instance (e.g. c1 for instances/c1.lp), or empty for 
 
 # ---------------------------------------------------------------- the tool calls
 
-Step = Literal["ANALYZE", "PLAN", "WRITE", "FIX", "DEBUG", "GROUND", "DONE"]
+Step = Literal["ANALYZE", "PLAN", "WRITE", "DIAGNOSE", "DONE"]
 
 
 class Call(BaseModel):
@@ -202,7 +203,15 @@ class Planned(Answer):
 class Code(Answer):
     """Your answer, which ends the step: the code."""
     strategy: str = Field(description="what the code does, in one line")
-    code: str = Field(description="the whole code, as clingo reads it (without ``` marks)")
+    code: str = Field(description="the code the task asks for, as clingo reads it (without ``` marks)")
+
+
+class Found(Answer):
+    """Your answer, which ends the step: what is wrong, and what to change."""
+    cause: str = Field(description="what is wrong and why, in words, with what your runs of clingo showed")
+    rules: list[str] = Field(description="the rules of the encoding to change, each copied whole as it is in it; all its rules when its "
+                                         "structure must change; none when a rule is only missing")
+    change: str = Field(description="what the rules in their place must say, in words, not in code")
 
 
 class Note(Echo):
@@ -419,6 +428,9 @@ class Agent:
     heavy: dict = field(default_factory=dict)  # encoding -> its rules that ground most (None: none known)
     plan_templates: dict = field(default_factory=dict)  # a plan (or the problem, for PLAN) -> its templates
     trials: dict = field(default_factory=dict)  # a program run with the tool clingo -> the instances it was run on: whether right
+    useless: list = field(default_factory=list)  # the programs run in the step since the best one, wrong or too slow and no better (TRIES)
+    change: dict = field(default_factory=dict)  # what the last DIAGNOSE found, for WRITE: {"encoding", "rules" (core/change.py), "cause", "change"}
+    ready: str = ""  # the whole program that ends the step WRITE: right on an instance, or too slow
     running: tuple | None = None  # the run of the tool clingo that goes on while the model has the word: (Running, code, instance)
     started: float = field(default_factory=time.time)  # the start of the command (TIME_LIMIT)
     heard: Callable[[], list[str]] = list  # the notes of the user, new since the last turn (the screen's box); it may raise, to stop
@@ -496,32 +508,59 @@ class Agent:
 
         def step(state: str) -> str:
             nonlocal last
-            last, result, proposed = self.encoded(where, state)
+            if state in LOOK:
+                if not (found := self.looked(where, state)):
+                    return "STOP" if self.time_up() else "WRITE"
+                last, result, proposed = *found, "DONE"
+            else:
+                last, result, proposed = self.encoded(where, state)
             following, attempt = self.corrected(where, proposed, last, result)
             if attempt:  # wrong: the next step starts clean, from the problem, the plan, the attempts and the encoding kept
                 following = attempted(last, result) or following
                 self.histories.pop(where, None)
+                self.change = {}
             if following not in ENDS and self.time_up():  # the answer of the step in progress was the last
                 self.folder.event("decision", f"{TIME_LIMIT:g} minutes are up: stop")
                 return "STOP"
             return following
 
-        fsm = FSM().add_states([State(s, partial(step, s), AFTER_RUN) for s in CODE] + [State(e) for e in ENDS])
+        fsm = FSM().add_states([State(s, partial(step, s), AFTER_RUN) for s in CODE + LOOK] + [State(e) for e in ENDS])
         if plan:
-            fsm.add_state(State("PLAN", plan, CODE))
+            fsm.add_state(State("PLAN", plan, CODE + LOOK))
         end = fsm.run("PLAN" if plan else self.start_state(where))
         if end != "STOP":
             self.state(where, end)
         return end, last
 
+    def looked(self, where: str, state: str) -> tuple[int, dict] | None:
+        """DIAGNOSE on the encoding the steps work on: what it found is what WRITE changes next (change). A program it ran with
+        clingo that does better than the encoding kept is saved and run instead: the encoding, and its run."""
+        k = self.last_run(where)["encoding"]
+        code = self.folder.encoding(k)
+        answer, _, path = self.step(where, state, self.subject(where, state), Found)
+        rules, _ = named(answer.rules if answer else [], code)
+        if not rules and (not answer or any(r.strip() for r in answer.rules)):  # nothing it named is there: any rule may change
+            rules = {s for s, _, _ in statements(code)}
+        self.change = {"encoding": k, "rules": rules, "cause": answer.cause if answer else "", "change": answer.change if answer else ""}
+        self.folder.event("step", f"diagnosis of encoding {k}: {self.change['cause'] or 'no answer'} To change: {len(rules)} of its "
+                                  f"{len(statements(code))} rules. {self.change['change']}", encoding=k, conversation=path)
+        return self.saved_trial(where, {"step": "code", "phase": where, "state": state, "conversation": path}, 0)
+
+    def composed(self, code: str) -> str:
+        """The rules WRITE writes, in place of those to change of the encoding (change); a code that is whole as it is."""
+        if not self.change or not code.strip() or code.strip() in self.trials:
+            return code
+        return replaced(self.folder.encoding(self.change["encoding"]), self.change["rules"], code)
+
     def encoded(self, where: str, state: str) -> tuple[int | None, dict | None, str]:
         """One step on an encoding: the conversation, then its code saved and run. The seed is the
         same for every encoding: only a step asked again because its answer had no code changes it.
         The encoding, its run and the step the model proposed."""
+        kind = self.writing(where)
         with seeded(self.llm, self.without_code(where)):
             answer, state, path = self.step(where, state, self.subject(where, state), Code)
-        code = without_prolog(answer.code.strip()) if answer else ""
-        info = {"step": "code" + ("_error" if state == "FIX" else ""), "phase": where, "state": state,
+        code = self.composed(without_prolog(answer.code.strip())) if answer else ""
+        info = {"step": "code" + ("_error" if kind == "error" else ""), "phase": where, "state": state,
                 "strategy": answer.strategy if answer else "", "conversation": path, "templates": applied_templates(code)}
         k = self.folder.add_encoding(code or f"% {NO_CODE}", info)
         self.folder.event("encoding", f"encoding {k} ({state}): {info['strategy'] or '-'}", encoding=k, phase=where, state=state)
@@ -536,19 +575,26 @@ class Agent:
         return k, result, answer.next_step if answer else state
 
     def better_trial(self, where: str, info: dict, k: int, result: dict) -> tuple[int, dict]:
-        """The program run with the tool clingo that was right on most instances, saved and run as the next encoding when
-        that is more than the answer k of the step and the encoding kept; the encoding the step ends with, and its run."""
+        """The program run with the tool clingo that did better than the answer k of the step (saved_trial), else k; the encoding the
+        step ends with, and its run."""
+        if result["status"] == "correct":
+            return k, result
+        return self.saved_trial(where, info, runner.right(result), (k, result)) or (k, result)
+
+    def saved_trial(self, where: str, info: dict, least: int, answer: tuple[int, dict] | None = None) -> tuple[int, dict] | None:
+        """The program run with the tool clingo that was right on most instances, saved and run as the next encoding when that is more
+        than least and than the encoding kept, with its run. The answer of the step it takes the place of is a failed attempt."""
         code = max(self.trials, key=lambda c: sum(self.trials[c].values()), default="")
         count = sum(self.trials.get(code, {}).values())
-        if result["status"] == "correct" or count <= max(0, runner.right(result), runner.right(self.folder.run(self.folder.kept()))):
-            return k, result
+        if count <= max(0, least, runner.right(self.folder.run(self.folder.kept()))):
+            return None
         del self.trials[code]  # run as an encoding now: not saved again
-        if result["status"] == "wrong":
-            self.failed(k, result, where)
+        if answer and answer[1]["status"] == "wrong":
+            self.failed(*answer, where)
         better = self.folder.add_encoding(code, info | {"trial": True, "strategy": "a program you ran with clingo before your answer",
                                                         "templates": applied_templates(code)})
         self.folder.event("encoding", f"encoding {better}: a program run with clingo in the step, right on {count} instances, more than "
-                                      f"encoding {k}, its answer", encoding=better, phase=where, state=info["state"])
+                                      + (f"encoding {answer[0]}, its answer" if answer else "the encoding kept"), encoding=better, phase=where, state=info["state"])
         with self.llm.tagged(where=where, state=info["state"]), self.llm.timed("run"):
             result = runner.run_encoding(self.folder, better)
         self.keep_best(better, result)
@@ -581,7 +627,7 @@ class Agent:
 
     def corrected(self, where: str, proposed: str, k: int | None, result: dict | None) -> tuple[str, bool]:
         """The step after an answer, corrected by its run, and whether it is a failed attempt: right, DONE; a clingo
-        error, FIX (no code: WRITE), an attempt after ERROR_FIXES in a row; wrong, an attempt, DEBUG or GROUND."""
+        error or no code, WRITE again, an attempt after ERROR_FIXES in a row; wrong, an attempt, DIAGNOSE."""
         if result is None:
             return proposed, False
         if result["status"] == "correct":
@@ -592,7 +638,7 @@ class Agent:
             no_code = result["error"] == NO_CODE
             self.folder.event("error", f"encoding {k} " + ("has no code: written again" if no_code else "does not run: fixed") +
                               " (not an attempt)", encoding=k)
-            return ("WRITE" if no_code else "FIX"), False
+            return "WRITE", False
         self.errors[where] = 0
         return self.after(self.last_run(where), where), True
 
@@ -601,9 +647,8 @@ class Agent:
         return self.after(self.last_run(where), where)
 
     def after(self, run: dict | None, where: str = "direct") -> str:
-        """The step after a wrong run: DEBUG when an instance that grounds in time is wrong, else GROUND (too slow);
-        WRITE when it is not wrong."""
-        return state_of(run_procedures(run), "WRITE")
+        """The step after a run: DIAGNOSE when it is wrong, else WRITE."""
+        return "DIAGNOSE" if run_procedures(run) else "WRITE"
     def planned(self, where: str, subject: str) -> str:
         """ANALYZE, then the plan, in plain words in sections, written in notes/<where>.md; an answer without a plan
         does not count (1 + ERROR_FIXES tries, each with its seed, from the analysis). The code steps start from the plan
@@ -648,9 +693,15 @@ class Agent:
     # ------------------------------------------------------------ what the model does in a step
 
     def subject(self, where: str, state: str) -> str:
-        """What a step on an encoding is about: the error of the last one (FIX), else
-        the task of the encoding (GROUND: with the rules that ground most, when the grounding took too long)."""
-        if state == "FIX" and (run := self.last_run(where)):
+        """What a step on an encoding is about: in WRITE the error of the last one, or the rules to change (writing), else
+        the task of the encoding (in DIAGNOSE with the rules that ground most, when the grounding took too long)."""
+        kind = self.writing(where) if state == "WRITE" else ""
+        if kind == "change":
+            code, keys = self.folder.encoding(self.change["encoding"]), self.change["rules"]
+            return prompt("agent", "subject_change", path=f"encodings/encoding_{self.change['encoding']}.lp", attempts=self.attempts(where), cause=self.change["cause"],
+                          to_say=self.change["change"], old_rules=text_of(code, keys) or "(none: a rule is missing)", rest=replaced(code, keys, "").strip() or "(nothing)")
+        if kind == "error":
+            run = self.last_run(where)
             k = run["encoding"]
             code = self.folder.encoding(k)
             earlier = self.same_error(where, run)
@@ -660,11 +711,11 @@ class Agent:
                           earlier=", ".join(f"encodings/encoding_{e}.lp" for e in earlier[-3:]),
                           lines="\n".join(error_lines(run["error"], code)) or "(the error names no line)")
         run = self.last_run(where)
-        heavy = self.portion_of(run["encoding"]) if state == "GROUND" and portions.timed_out(run) else None
+        heavy = self.portion_of(run["encoding"]) if state in LOOK and self.diagnosis(where) == "ground" and portions.timed_out(run) else None
         return self.code_text(state) + ("\n" + self.heavy_text(run, heavy) if heavy else "")
 
     def heavy_text(self, run: dict, portion: portions.Portion) -> str:
-        """For GROUND, when the grounding took too long: the rules of the last encoding that ground most, what they read
+        """For DIAGNOSE, when the grounding took too long: the rules of the last encoding that ground most, what they read
         and define."""
         heavy = "\n".join(f"- {'constraints on ' + h['key'][2:] if h['key'].startswith(':-') else h['key']}: {h['ground']} ground rules"
                           for h in portion.heaviest)
@@ -672,6 +723,22 @@ class Agent:
         return prompt("agent", "subject_heavy", path=f"encodings/encoding_{run['encoding']}.lp", instances=", ".join(portion.instances),
                       heaviest=heavy, grows=f"They grow from: {runner.plain(explosion_line(chain))}\n" if chain else "", rules=portion.code, inputs=", ".join(portion.inputs) or "nothing",
                       outputs=", ".join(portion.outputs) or "nothing (only constraints)")
+
+    def writing(self, where: str) -> str:
+        """What WRITE writes now: the fix of a clingo error ("error"), the rules DIAGNOSE said to change ("change"), else the
+        whole encoding ("")."""
+        run = self.last_run(where)
+        if run and run["status"] == "error" and run.get("error") != NO_CODE:
+            return "error"
+        return "change" if self.change else ""
+
+    def code_field(self) -> str:
+        """What the code of the answer of WRITE is."""
+        return "only the rules that change, not the rest: the framework puts them together" if self.change else "the whole encoding, as clingo reads it"
+
+    def diagnosis(self, where: str) -> str:
+        """What DIAGNOSE looks into: "debug" when an instance that grounds in time is wrong, else "ground" (too slow)."""
+        return (run_procedures(self.last_run(where)) or ["debug"])[0]
 
     def decide(self, where: str, state: str) -> str:
         """What the model is asked in a step: ANALYZE and PLAN their own task; the other steps what they ask and their
@@ -682,29 +749,32 @@ class Agent:
             parts = in_plain_words(self.proposed())
             return prompt("agent", "task_plan", notes=notes_of(where), plan_parts=TEMPLATES, and_parts=" and of the parts below" if TEMPLATES else "",
                           parts_solved=bool(parts), parts=parts, parts_tool=listed([SearchParts]))
-        names = self.procedures_of(where, state)
+        names, kind = self.procedures_of(where, state), self.writing(where) if state == "WRITE" else ""
         guide = (PROMPTS / ("clingo.md" if CNL else "clingo_plain.md")).read_text(encoding="utf-8").strip()
-        reminder = {"reminder": prompt("agent", "clingo_reminder", clingo=guide) + "\n"} if state in REMINDED else {"reminder": ""}
-        return prompt("agent", "task_code", act=ACT[state], asp_tools=listed(ASP_TOOLS), apply_templates=TEMPLATES, procedure=procedure_text(names), **reminder, **self.in_words(where, state),
-                      **self.traces(where, state))
+        reminder = {"reminder": prompt("agent", "clingo_reminder", clingo=guide) + "\n"} if state in REMINDED and kind != "error" else {"reminder": ""}
+        if state in LOOK:
+            return prompt("agent", "task_look", act=ACT[self.diagnosis(where)], look_runs=str(LOOK_RUNS), asp_tools=listed(ASP_TOOLS), procedure=procedure_text(names), **reminder, **self.in_words(where, state),
+                          **self.traces(where, state))
+        return prompt("agent", "task_code", code_field=self.code_field(),
+                      act=ACT[kind or state], asp_tools=listed(ASP_TOOLS), apply_templates=TEMPLATES, procedure=procedure_text(names), **reminder)
 
     def in_words(self, where: str, state: str) -> dict:
-        """The fields of in_words.md: in DEBUG, each rule of the wrong encoding with what it says (core/cnl.py). It is in
+        """The fields of in_words.md: in a diagnosis "debug", each rule of the wrong encoding with what it says (core/cnl.py). It is in
         what the step asks, not in its subject, so the history does not keep it."""
-        run = self.last_run(where) if CNL and state == "DEBUG" else None
+        run = self.last_run(where) if CNL and state in LOOK and self.diagnosis(where) == "debug" else None
         words = cnl.in_words(self.folder.encoding(run["encoding"]), {t.call: t.description for t in self.library}) if run and run["status"] == "wrong" else ""
         if len(words) > CAT_CHARS:
             words = words[:CAT_CHARS].rpartition("\n")[0] + "\n... (cut)"
         return {"in_words": bool(words), "words": words, "encoding_path": f"encodings/encoding_{run['encoding']}.lp" if words else ""}
 
     def traces(self, where: str, state: str) -> dict:
-        """The fields of blame.md (DEBUG: how the constraints at fault come to be violated), explosion.md (GROUND: where the
-        grounding grows) and shrink.md (GROUND: how to write the heavy rules again), from the last run. The history does not keep them: only the values of a violation, and the chain
+        """The fields of blame.md (debug: how the constraints at fault come to be violated), explosion.md (ground: where the
+        grounding grows) and shrink.md (ground: how to write the heavy rules again), from the last run. The history does not keep them: only the values of a violation, and the chain
         on one line, are in the subject."""
-        run = self.last_run(where) or {}
-        found = [c for part in ("unsat", "rejection") for c in (run.get(part) or {}).get("found", []) if c.get("blame")] if state == "DEBUG" else []
-        grown = run.get("explosion", {}) if state == "GROUND" else {}
-        shrink = "\n".join(f"- {runner.plain(text)}" for text in run.get("shrink", [])) if state == "GROUND" else ""
+        run, kind = self.last_run(where) or {}, self.diagnosis(where) if state in LOOK else ""
+        found = [c for part in ("unsat", "rejection") for c in (run.get(part) or {}).get("found", []) if c.get("blame")] if kind == "debug" else []
+        grown = run.get("explosion", {}) if kind == "ground" else {}
+        shrink = "\n".join(f"- {runner.plain(text)}" for text in run.get("shrink", [])) if kind == "ground" else ""
         lines = "\n".join(f"{runner.plain(c['rule'])[:200]}\n" + "\n".join(f"  {line}" for line in c["blame"]) for c in found)
         if len(lines) > BLAME_CHARS:
             lines = lines[:BLAME_CHARS].rpartition("\n")[0] + "\n... (cut)"
@@ -713,14 +783,12 @@ class Agent:
                 "explosion_lines": runner.plain(explosion_text(grown.get("chain") or []))}
 
     def procedures_of(self, where: str, state: str) -> list[str]:
-        """The procedures of a step: WRITE write and templates; FIX, DEBUG, GROUND those of the last run."""
-        if state == "WRITE":
-            return ["write"] + ["templates"] * TEMPLATES
+        """The procedures of a step: WRITE write and templates, or those of the error, or change (writing); DIAGNOSE those of the last run."""
         run = self.last_run(where) or {}
-        if state == "FIX":
-            return error_procedures(run) if run.get("status") == "error" else ["fix"]
-        found = run_procedures(run)
-        return found or (["ground"] if state == "GROUND" else ["debug"])
+        if state == "WRITE":
+            kind = self.writing(where)
+            return error_procedures(run) if kind == "error" else ["change"] if kind else ["write"] + ["templates"] * TEMPLATES
+        return run_procedures(run) or ["debug"]
 
     def code_text(self, state: str) -> str:
         """The task of the direct encoding: the attempts, the last wrong encoding, and the searches not to repeat; in
@@ -728,7 +796,7 @@ class Agent:
         if state in PLAIN:
             return prompt("agent", "subject_analyze")
         keywords = self.searched("direct")
-        return prompt("agent", "subject_encoding", attempts=self.attempts("direct"), searched_before=bool(keywords),
+        return prompt("agent", "subject_encoding", this_step="This step looks into the last encoding, which is wrong or too slow." if state in LOOK else "This step writes the encoding of the problem of problem.md.", attempts=self.attempts("direct"), searched_before=bool(keywords),
                       keywords="; ".join(keywords), **self.last_fields("direct"))
 
     def same_error(self, where: str, run: dict) -> list[int]:
@@ -763,7 +831,7 @@ class Agent:
     def restored(self, where: str) -> tuple[int, int] | None:
         """(the last encoding of a phase, the one kept) when the last, a failed attempt, is right on fewer instances
         than the one kept: the next step works on the one kept, not on a worse change. Not while a clingo error of the
-        last is being fixed (FIX)."""
+        last is being fixed."""
         mine, kept = self.written(where), self.folder.kept()
         if not mine or kept not in mine or kept == mine[-1] or self.errors.get(where, 0):
             return None
@@ -797,10 +865,10 @@ class Agent:
     # ------------------------------------------------------------ the conversation of a step
 
     def step(self, where: str, state: str, subject: str, answer: type[Answer]) -> tuple[Answer | None, str, str]:
-        """One conversation on the encoding (where), from a step. WRITE, FIX, DEBUG and GROUND share one history since
-        the plan, or since the last failed attempt (coding). The answer (None when there is none), the step it ended
+        """One conversation on the encoding (where), from a step. WRITE goes on with its history since the plan, or
+        since the last failed attempt (coding); DIAGNOSE starts clean. The answer (None when there is none), the step it ended
         in, the path of the saved conversation."""
-        self.state(where, state)
+        self.state(where, state, {"debug": "wrong results", "ground": "too slow"}[self.diagnosis(where)] if state in LOOK else "")
         before = self.histories.get(where)
         if before:  # a code step after another: the same history, then the files now, its subject and what it asks
             messages = before + [{"role": "user", "content": self.told(where, state, subject, plan=False) + self.decide(where, state)}]
@@ -808,6 +876,7 @@ class Agent:
             messages = self.opening(where, state, subject)
         base = self.last_run(where)
         start, noted = len(before) if before else 1, len(self.notes)
+        self.useless, self.ready = [], ""
         try:
             call, state = self.converse(where, state, messages, answer)
         finally:
@@ -857,6 +926,7 @@ class Agent:
         """The turns of the LLM until it answers or stops at until; at most TOOL_CALLS tool calls per step, none once
         TIME_LIMIT is up (ANALYZE goes to PLAN, the others answer at once). A tool call
         naming another allowed step moves the conversation there. The answer (or None) and the step it ended in."""
+        runs = 0  # of clingo
         calls, reads, llm = 0, read_in(messages), self.llm  # reads: the files whose text is above, and how many times read
         while True:
             if notes := self.heard():
@@ -869,9 +939,9 @@ class Agent:
                 messages.append({"role": "user", "content": self.decide(where, state)})
                 if state == until:
                     return None, state
-            last = calls >= TOOL_CALLS or up
+            last = calls >= TOOL_CALLS or up or state in LOOK and runs >= LOOK_RUNS
             if last:
-                text = (TIME_UP_CODE if up else LAST_CODE) if state in CODE else (TIME_UP if up else LAST)
+                text = (TIME_UP if up else LAST) + (BEST.format(self.code_field()) if state in CODE else "")
                 messages.append({"role": "user", "content": text})
             paths = self.unread(read_in(messages))  # a file whose text is in the conversation is out of reach
             classes = tools(state) if state == "ANALYZE" else ([] if last else tools(state)) + [answer]  # ANALYZE: commands only
@@ -879,8 +949,14 @@ class Agent:
             classes = (RUN_TOOLS if self.running and not last else []) + classes
             with llm.tagged(where=where, state=state):  # the usage of the turn (support/stats.py)
                 call = self.turn(llm, messages, classes, "last (answer only)" if last else str(calls + 1), self.steps(where, state), state, paths)
+            if isinstance(call, Found) and not last and (unknown := named(call.rules, self.folder.encoding(self.last_run(where)["encoding"]))[1]):
+                calls += 1
+                messages.append({"role": "user", "content": "These rules are not in the encoding as you wrote them: copy each one whole, as it is in it, and "
+                                                            "answer again.\n" + "\n".join(unknown)})
+                continue
             if isinstance(call, Answer) or (call is None and last):
                 return call, state
+            runs += isinstance(call, Clingo)
             calls += not isinstance(call, Wait)  # a run has its own limits
             if call is None:
                 messages.append({"role": "user", "content": UNREAD})
@@ -888,6 +964,11 @@ class Agent:
             with llm.tagged(where=where, state=state):
                 result = self.execute(call, llm, reads)
             messages.append({"role": "user", "content": result})
+            if state in CODE and self.ready:  # the run on all the instances says what comes next
+                self.folder.event("decision", "a whole program is right on an instance, or too slow: it is run on all of them")
+                return answer(tool="answer", strategy=self.change.get("change") or "the first whole program", code=self.ready, next_step=state), state
+            if state in CODE and TRIES and len(self.useless) >= TRIES:
+                return self.best_tried(answer, state), state
             moved = self.moved(where, state, call.next_step)
             if moved != state:  # PLAN counts its calls again; the other moves go on counting
                 state, calls = moved, 0 if moved == "PLAN" else calls
@@ -895,6 +976,14 @@ class Agent:
                 messages.append({"role": "user", "content": self.decide(where, state)})
                 if state == until:
                     return None, state
+
+    def best_tried(self, answer: type[Answer], state: str) -> Answer:
+        """The answer of a step whose last TRIES programs did no better: the best program run with clingo, the latest of
+        those as good. Run as an encoding, it is wrong: the next step starts clean, from the best encoding."""
+        saved = {self.folder.encoding(k).strip() for k in self.folder.encodings()}
+        code = max([c for c in reversed(self.trials) if c not in saved] or [self.useless[-1]], key=lambda c: sum(self.trials[c].values()))
+        self.folder.event("decision", f"{TRIES} programs in a row did no better: the best one is the answer of the step")
+        return answer(tool="answer", strategy="the best program you ran with clingo in a step whose last ones did no better", code=code, next_step=state)
 
     def opening(self, where: str, state: str, subject: str) -> list[dict]:
         """The history a step starts from: the system prompt and one message with the files, the subject, the plan and
@@ -958,9 +1047,7 @@ class Agent:
 
     def steps(self, where: str, state: str) -> tuple[str, ...]:
         """The steps a message may name in a step (MOVES)."""
-        if state in MOVES:
-            return MOVES[state]
-        return MOVES["CODE AFTER A FAILURE" if state in ("DEBUG", "GROUND") or self.folder.failures(where) else "CODE"]
+        return MOVES[state]
 
     def moved(self, where: str, state: str, proposed: str) -> str:
         """The step a tool call moves to: the one proposed, when allowed and a step of work (never DONE)."""
@@ -970,19 +1057,31 @@ class Agent:
              state: str, paths: dict | None = None) -> Call | None:
         """One message of the LLM under the schema, with reasoning at THINK (up to THINK_LIMIT tokens in the steps
         LIMITED): its call (None when unreadable). paths: the paths cat and grep may still give. An empty message (all
-        reasoning, no answer, or stopped by THINK_LIMIT or LLM_TIMEOUT) is not kept: the same turn is asked again at once, with that reasoning in a message and
-        without reasoning again, and the answer keeps it as its reasoning; it counts as one turn. state: the step it is
+        reasoning, no answer, or stopped by THINK_LIMIT, LLM_TIMEOUT or a rule it drafts) is not kept: the same turn is asked again at once, with that reasoning in a message and
+        without reasoning again, and the answer keeps it as its reasoning; it counts as one turn. A reasoning that drafts a rule
+        is asked for a run of clingo, and nothing else. state: the step it is
         in, the next step of a native tool call that names none."""
         progress.step("llm", f"turn {label}: waiting for the LLM", status="waiting", turn=label)
         progress.bind()  # the events of the streamed answer (core/llm.py) are of this run
         start, tokens, used = time.time(), getattr(llm, "tokens", 0), len(llm.usage)
         schema = restricted(schema_of(classes, steps), paths or {})
-        message = native_call(llm.chat(messages, think=level_of(llm), schema=schema, most=THINK_LIMIT if state in LIMITED else 0), state)
+        # what it drafted in a reasoning before is not new: it is stopped once for a rule, not at every turn that says it again
+        shown = squeezed("\n".join(f"{m.get('content') or ''}\n{m.get('thinking') or ''}" for m in messages))
+        until = (lambda reasoning: drafted(reasoning, shown)) if Clingo in classes else None
+        message = native_call(llm.chat(messages, think=level_of(llm), schema=schema, most=THINK_LIMIT if state in LIMITED else 0, until=until), state)
         if not (message.get("content") or "").strip():  # it reasoned and answered nothing: the answer from that reasoning
             reasoning = (message.get("thinking") or message.get("reasoning_content") or "").strip()
-            self.folder.event("error", f"turn {label}: an empty answer, asked again from its reasoning, without reasoning again "
-                                       f"({len(reasoning)} characters of reasoning{f', stopped at {THINK_LIMIT} tokens' if getattr(llm, 'cut', False) else ''}; not counted)")
-            asked = "reasoning_stopped" if state in LIMITED and getattr(llm, "cut", False) else "empty_answer"
+            cut = getattr(llm, "cut", False)
+            rule = until(reasoning + "\n") if cut and until else ""
+            if rule:
+                self.folder.event("step", f"turn {label}: the reasoning began to write code, stopped after {len(reasoning)} characters: "
+                                          f"clingo is asked instead ({rule[:RULE_SHOWN]})")
+                asked, classes = "reasoning_drafts", [Clingo]
+                schema = restricted(schema_of(classes, steps), paths or {})
+            else:
+                self.folder.event("error", f"turn {label}: an empty answer, asked again from its reasoning, without reasoning again "
+                                           f"({len(reasoning)} characters of reasoning{f', stopped at {THINK_LIMIT} tokens' if cut else ''}; not counted)")
+                asked = "reasoning_stopped" if state in LIMITED and cut else "empty_answer"
             told = [{"role": "user", "content": prompt("agent", asked, reasoning=reasoning)}] if reasoning else []
             message = native_call(llm.chat(messages + told, think="false", schema=schema), state)
             message |= {"thinking": reasoning} if reasoning else {}  # kept as the reasoning of the answer
@@ -1093,6 +1192,8 @@ class Agent:
         code = without_prolog(code or (self.tool_cat(path) if path else ""))
         if not code.strip():
             return "give the code, or the path of a file with it"
+        if instance.strip() and not path.strip():
+            code = self.composed(code)
         before = self.end_running()
         result = self.clingo_run(code, instance)
         if isinstance(result, str):
@@ -1116,9 +1217,11 @@ class Agent:
         """Stop the run of clingo that goes on, if any; what is said of it."""
         if not self.running:
             return ""
-        run, _, instance = self.running
+        run, code, instance = self.running
         self.running = None
         where = run.where()
+        if run.wait(0) is None:  # stopped, not at its end
+            self.tried(code, instance, False)
         run.stop()
         self.folder.event("step", f"clingo stopped{f' on {instance}' if instance else ''}: {where}")
         return f"{ENDED}{f' on {instance}' if instance else ''} was stopped.\nstatus: STOPPED ({where})\n\n"
@@ -1143,20 +1246,38 @@ class Agent:
         what the model reads of it: nothing when the program does not show the output (a piece of it), or nothing is known of
         what the instance must give."""
         name = instance.strip().removesuffix(".lp")
+        if result["status"] == "UNKNOWN" and self.tried(code, instance, False):  # a whole program, too slow
+            self.ready = code.strip()
         if not TRIALS or not name or result["status"] not in ("SAT", "UNSAT") or output_errors(program := expand(code)[0], output_asked(self.folder.problem())):
             return []
         expected = self.folder.expected(name)
         errors, _ = runner.answer_errors(program, self.folder.instances()[name], expected, result)
-        found = self.trials.setdefault(code.strip(), {})
-        found[name] = not errors
+        found = self.tried(code, instance, not errors)
         if not expected:
             return []
         if errors:
             return ["checked as an answer, it is wrong: " + "\n".join(" ".join(e.split())[:600] for e in errors)]
+        self.ready = code.strip()
         right = [n for n, ok in found.items() if ok]
         every = len(right) == len(self.folder.instances())
         return [f"checked as an answer, it is right; this program is right on {', '.join(right)}" +
-                (", all the instances: answer with it" if every else " (it is kept, in case your answer does worse)")]
+                (", all the instances: answer now" if every else " (it is kept, in case your answer does worse)")]
+
+    def tried(self, code: str, instance: str, right: bool) -> dict:
+        """Remember a whole program run on an instance (trials), and count it when it is wrong or too slow and no better than
+        the best so far (useless); the instances it was run on. A piece, which does not show the output, is not remembered."""
+        name = instance.strip().removesuffix(".lp")
+        if not TRIALS or not name or output_errors(expand(code)[0], output_asked(self.folder.problem())):
+            return {}
+        kept = self.folder.kept()
+        best = max([sum(t.values()) for t in self.trials.values()] + [0, runner.right(self.folder.run(kept)) if kept else 0])
+        found = self.trials.pop(code := code.strip(), {}) | {name: right}
+        self.trials[code] = found  # the last one run is the last
+        if sum(found.values()) > best:
+            self.useless = []
+        elif not right and code not in self.useless:
+            self.useless.append(code)
+        return found
 
     def clingo_run(self, code: str, instance: str) -> Running | str:
         """clingo started on code, its templates expanded, with an instance's facts; a text when it cannot run (also when it
@@ -1224,15 +1345,6 @@ def notes_text(notes: list[str]) -> str:
 def notes_of(where: str) -> str:
     """The file of the plan of a piece of code."""
     return f"notes/{where}.md"
-
-
-def state_of(procedures: list[str], otherwise: str) -> str:
-    """DEBUG when an instance that grounds in time is wrong, GROUND when the grounding or the solving takes too long,
-    else otherwise."""
-    for name in ("debug", "ground"):
-        if name in procedures:
-            return name.upper()
-    return otherwise
 
 
 def run_procedures(run: dict | None) -> list[str]:

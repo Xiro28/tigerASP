@@ -9,5 +9,5 @@ Finding why an encoding is wrong, step by step:
    false? Run clingo with #show of the predicates of that body to see them.
 4. Too many answer sets: a condition of the problem is missing, or a choice is not bounded (1 { ... } 1).
 5. What the report names is where the error shows, not always where it is: a right rule fails when what it reads is wrong.
-   A fix never drops or weakens a condition of the problem: after it, each condition of your plan still has its rule.
-6. Change one thing, run that instance again, then all of them.
+   A change never drops or weakens a condition of the problem: after it, each condition of your plan still has its rule.
+6. Try one change at a time on that instance: the one that makes it right shows the cause.

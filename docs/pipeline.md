@@ -114,6 +114,23 @@ This step writes the encoding of the problem of problem.md.
 This is the step ANALYZE: do not write the code yet. ...
 ```
 
+**WRITE writes, the run decides, DIAGNOSE looks** (since 2026-12-25, `core/change.py`). What follows about FIX, DEBUG and GROUND as steps describes the versions before.
+
+| Step | Reads | Answers |
+|---|---|---|
+| `WRITE`, first | the problem, the plan | `strategy`, `code`: the whole encoding |
+| `DIAGNOSE` | the encoding kept, its report and the traces of §6 | `cause`: what is wrong and why; `rules`: the rules to change, copied whole (all of them, or none when one is missing); `change`: what the new ones must say, in words |
+| `WRITE`, after it | that answer, the rules to change, the rest of the encoding | `code`: only the rules that take their place |
+| `WRITE`, after a clingo error | the error, in the same history (until then the step FIX) | as the `WRITE` before it |
+
+**The end of WRITE.** A run of the tool clingo on an instance ends the step when the whole program (it shows the output) is right on it, or too slow: the program is run on all the instances, and that run gives `DONE` or `DIAGNOSE`. A wrong program, a piece and a clingo error stay in `WRITE`. An instance whose answer is not known does not end it: the model answers.
+
+**DIAGNOSE** takes the place of DEBUG and GROUND: with wrong results on an instance that ends in time it has the procedure and the traces of DEBUG, else those of GROUND. It has `LOOK_RUNS` (6) runs of clingo, then it answers. `rules` are compared with the statements of the encoding as clingo parses them, however they are spaced; one that is not there is asked again. A program it runs that is right on more instances than the encoding kept becomes the next encoding.
+
+**The change.** The framework puts the new rules where the first old one was and leaves the rest to the letter, for the answer and for every run of the tool clingo that names an instance. A new rule the rest already has is not written twice. `DIAGNOSE` and the `WRITE` after it start from a clean history. The model no longer moves between the code steps.
+
+Why: on crazy_frog `WRITE` spent 11 of its 14 minutes looking for faster forms, without the measures GROUND has, and answered an encoding right on 0 of 3 instances when it had already run one right on 2. A prompt that asked to hand over the slow program was not followed.
+
 **The loop and next_step.** Every message of the model, a tool call or the answer, holds `next_step`: one of `ANALYZE`, `PLAN`, `WRITE`, `FIX`, `DEBUG`, `GROUND`, `DONE`, the step that follows it. This is gemma4:31b on laia-3, 2026-12-09, at the first turn of ANALYZE:
 
 ```
@@ -277,6 +294,20 @@ is enough for a first version of the code, even a partial one, write it and run 
 ```
 
 Why: in v6r the model answered 18 of the 45 stops by reading a file.
+
+**Code drafted in the reasoning** (since 2026-12-25). In the steps that write code the reasoning also stops at the first new rule it writes: the stream is read line by line, and a whole line that is a rule (a head with `:-` or `:~`, a choice, a directive, a template applied) and is not in the messages above ends it. A rule quoted from them, one inside a sentence and a sketch with "..." do not. The turn is asked again without reasoning, under a schema whose only tool is `clingo`:
+
+```
+Your reasoning was stopped here because it began to write code, where nothing checks it:
+<the reasoning>
+
+Do not write the rest in your head: run now with the tool clingo what you have so far, even a few rules, on an instance or on
+facts of your own. What it gives tells you how to go on.
+```
+
+A rule that stopped a reasoning once does not stop another. The last turn of a step, which can only answer, is not stopped; nor is a server that does not stream (only Ollama does). Why: in the code steps of v6s and v6t the first new rule comes after 2,000-2,700 characters (median), and 68-77% of all the reasoning comes after it.
+
+**The best of the programs tried** (since 2026-12-25). `TRIES` (8) counts, within a step, the whole programs (they show the output) run with the tool clingo on an instance that are wrong, too slow or stopped, and no better than the best so far. Pieces, clingo errors and a program run again are not counted; a better program starts the count again. At the limit the best of the programs tried and not yet saved is the answer of the step. When it is wrong it is a failed attempt as any other, and the next step starts with a clean history from the best encoding.
 
 The answer keeps that reasoning as its own, the extra message is not kept, and the turn counts as one (event `turn 3: an empty answer, asked again from its reasoning, without reasoning again (21345 characters of reasoning; not counted)`). Until 2026-12-22 the reasoning of a call stopped by the timeout was lost: the turn was asked again with nothing of it, without reasoning. On ball_sort (c4e3e00) 3 turns of 10 minutes, 30 of its 66, went this way. Now what was streamed until the timeout is that reasoning (with the answer it had begun, if any). Until 2026-12-21 an empty message was an unreadable one ("Your message could not be read as one JSON object (it was cut): nothing ran. Write it again, shorter."), and the model reasoned it all again; in v6g it happened 3 times.
 
@@ -972,7 +1003,9 @@ Why: the run v3l (qwen3.8:27b, 2026-12-09) was stopped for its cost (ball_sort 2
 | `PLANNING` | on | `off` (an ablation): no ANALYZE and PLAN; WRITE starts from the problem, and has no templates proposed for a plan |
 | `CNL` | off | `on`: DEBUG reads the wrong encoding in words, and the clingo reminder says each form of rule with the same sentences (`clingo.md`); `off`: no words, and the reminder as it was before them (`clingo_plain.md`), to measure whether they help |
 | `MAX_TOKENS` | 0 | tokens of one LLM answer, reasoning included (0: no limit, only `LLM_TIMEOUT`) |
-| `THINK_LIMIT` | 8192 | tokens of reasoning of a turn of `WRITE`, `DEBUG` and `GROUND`, then the answer is asked from it (0: no limit) |
+| `TRIES` | 8 | whole programs run with clingo in a step, in a row, wrong or too slow and no better than the best: then the best one is the answer of the step (0: no limit) |
+| `LOOK_RUNS` | 6 | runs of clingo in `DIAGNOSE`, then it answers |
+| `THINK_LIMIT` | 8192 | tokens of reasoning of a turn of `WRITE` and `DIAGNOSE`, then the answer is asked from it (0: no limit) |
 | `RESULT_CHARS` / `CAT_CHARS` | 6000 / 20000 | a tool result is cut at this length / `cat` gives a file whole up to this |
 | `TOOL_GROUND` / `TOOL_SOLVE` | 60 / 120 | seconds of grounding / of solving of the tool `clingo` |
 | `THINK` / `TEMPERATURE` / `TOP_P` / `TOP_K` / `SEED` | `true` / 0.6 / 0.95 / 20 / 0 | reasoning of every turn of the agent; sampling |

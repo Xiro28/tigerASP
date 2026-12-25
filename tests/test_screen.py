@@ -40,7 +40,7 @@ def shown(folder, llm, use) -> screen.Screen:
 def test_the_screen_shows_the_round_and_its_panels(folder):  # noqa: F811
     async def use(app, pilot):
         assert app.outcome["status"] == "correct" and app.correct() and app.passing == "1/1 instances right"
-        assert [s.state for s in app.query(Section)] == ["ANALYZE", "PLAN", "WRITE", "FIX", "DEBUG"]
+        assert [s.state for s in app.query(Section)] == ["ANALYZE", "PLAN", "WRITE", "WRITE", "DIAGNOSE", "WRITE"]
         calls = [i.title.plain for i in app.query(".call")]
         assert calls[0] == "● cat(problem.md)" and "● plan(12 lines)" in calls and calls[-1].startswith("● encoding 3(")
         await pilot.press("e")
@@ -58,16 +58,16 @@ def test_the_screen_shows_the_round_and_its_panels(folder):  # noqa: F811
     console = Console(width=120, record=True, file=open("/dev/null", "w"))
     app.record(console)
     text = console.export_text()
-    assert "▾ DEBUG" in text and "encoding 2(a try)" in text and "correct, 1/1 instances right" in text and "Failed attempts" in text
+    assert "▾ DIAGNOSE" in text and "encoding 2(a try)" in text and "correct, 1/1 instances right" in text and "Failed attempts" in text
 
 
 class Noting(FakeLLM):
     """The user writes a note, or stops, while the first turn is asked."""
 
-    def chat(self, messages, think=None, schema=None, most=0):
+    def chat(self, messages, think=None, schema=None, most=0, until=None):
         if not self.calls:
             self.first()
-        return super().chat(messages, think, schema, most)
+        return super().chat(messages, think, schema, most, until)
 
 
 def test_a_note_reaches_the_model_at_its_next_turn(folder):  # noqa: F811

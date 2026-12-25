@@ -9,9 +9,8 @@ page: [docs/come_funziona.md](docs/come_funziona.md)).
 ```
 ANALYZE ─► PLAN (the problem in plain words) ─► WRITE ─► run on the instances
    correct: DONE
-   clingo error: FIX at once (ERROR_FIXES=3 in a row), not an attempt
-   wrong: attempt F<n> ─► DEBUG (wrong results on an instance that grounds in time: first)
-                       ─► GROUND (grounding or solving too long; told the rules that ground most)
+   clingo error: WRITE again (ERROR_FIXES=3 in a row), not an attempt
+   wrong or too slow: attempt F<n> ─► DIAGNOSE (the cause, the rules to change) ─► WRITE (only those rules)
    after MAX_ATTEMPTS=10: STOP, with the best encoding (most seen instances right)
 ```
 
@@ -20,7 +19,7 @@ ANALYZE ─► PLAN (the problem in plain words) ─► WRITE ─► run on the 
   "strategy": ..., "code": ...}`). The schema of each turn has only the steps that can follow.
 - **Steps.** ANALYZE reads the folder; PLAN explains the problem in plain words in `notes/direct.md` (neither
   is told of ASP or code) and names the library's templates that solve its parts, shown to it as parts already solved, in
-  words; WRITE applies them and finds others with `search_templates`; WRITE, FIX, DEBUG and GROUND write code and share one compact history until an attempt fails: the next step then starts clean.
+  words; WRITE applies them and finds others with `search_templates`; only WRITE writes code. It ends when a whole program is right on an instance or too slow, and the program is run on all. After a failed attempt DIAGNOSE, from a clean history, says which rules to change and what they must say; WRITE writes only those, and the framework puts them in the encoding.
   The task of a step holds its procedure.
 - **Runs.** The framework runs every encoding on the seen instances and checks the answers: the expected atoms must
   be the only answer set on the output (optimal, when the encoding optimizes), an expected UNSAT must be UNSAT, and an
@@ -193,7 +192,7 @@ tiger debugger               # http://0.0.0.0:8502, token WEB_TOKEN
 | what | variables |
 |---|---|
 | LLM | `PROVIDER`, `MODEL_NAME`, `PROVIDER_BASE_URL` (not set: the local Ollama, when it answers), `PROVIDER_API_KEY`, `TEMPERATURE` (0.6), `TOP_P` (0.95), `TOP_K` (20), `SEED`, `THINK` (the reasoning of every turn of the agent; high), `NUM_CTX` (131072), `LLM_TIMEOUT`, `MAX_TOKENS` (tokens of an answer, reasoning included; 0, the default: no limit, only `LLM_TIMEOUT`), `THINK_LIMIT` (tokens of reasoning of a turn of WRITE, DEBUG and GROUND, then it answers; 8192, 0 no limit) |
-| agent | `TOOL_CALLS` (tool turns per step, 24), `MAX_ATTEMPTS` (failed attempts, then STOP, 10), `TIME_LIMIT` (minutes on a problem: the step in progress answers at once, then STOP; 60, 0 none), `HIDE_TEMPLATES` (templates the agent neither sees nor applies; none) |
+| agent | `TOOL_CALLS` (tool turns per step, 24), `LOOK_RUNS` (runs of clingo in DIAGNOSE, 6), `TRIES` (programs run with clingo in a step that do no better, then the best one is its answer, 8), `MAX_ATTEMPTS` (failed attempts, then STOP, 10), `TIME_LIMIT` (minutes on a problem: the step in progress answers at once, then STOP; 60, 0 none), `HIDE_TEMPLATES` (templates the agent neither sees nor applies; none) |
 | template search | `EMBED_MODEL` (default `qwen3-embedding:8b`), `EMBED_URL` (default: the LLM's server), `TEMPLATE_SIMILAR` (0.6: the least cosine of a template proposed) |
 | more | `ERROR_FIXES`, `TOOL_GROUND`, `TOOL_SOLVE`, `RESULT_CHARS`, `CAT_CHARS`, `LLM_STREAM`: the console's `help` lists them all, with default and meaning |
 | page | `WEB_TOKEN` |

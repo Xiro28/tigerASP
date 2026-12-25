@@ -64,6 +64,27 @@ Motivo: su ball_sort (30579f9) a tre encoding mancava solo `step(T)`; il modello
 
 **Dal 24 dicembre: in WRITE, DEBUG e GROUND si ragiona al massimo 8192 token per turno** (`THINK_LIMIT`, 0 = nessun limite). Si conta solo il ragionamento, mai la risposta. Al limite il framework chiude lo stream e chiede subito la risposta a partire da quel ragionamento, senza ragionare di nuovo, come per le risposte vuote. Vale con Ollama in streaming. Motivo: nel run di test v6p 46 dei 283 turni di questi passi hanno generato più di 8192 token (risposta compresa), e su water_sort GROUND è durato 47 minuti con 7 risposte vuote.
 
+**Dal 25 dicembre: WRITE scrive, la run decide, DIAGNOSE analizza** (`core/change.py`).
+
+```
+WRITE -> run su tutte le istanze -> giusto: DONE
+  ^                               -> sbagliato o troppo lento: DIAGNOSE
+  +---- causa, regole da cambiare, cosa devono dire ----+
+```
+
+- **WRITE** è l'unico passo che scrive il codice. Finisce da solo appena una prova con clingo mostra che un programma intero è giusto su un'istanza, o troppo lento: il framework lo prova su tutte. Un programma sbagliato, un pezzo o un errore di sintassi restano in WRITE. Se nessuna istanza ha una risposta nota, è il modello a consegnare.
+- **DIAGNOSE** sostituisce DEBUG e GROUND. La run decide cosa riceve: con risultati sbagliati su un'istanza che finisce in tempo le diagnosi di DEBUG, altrimenti quelle di GROUND. Non scrive codice e ha 6 prove con clingo (`LOOK_RUNS`). Risponde con `cause` (cosa non va e perché), `rules` (le regole da cambiare, copiate intere: anche tutte, o nessuna se ne manca una) e `change` (cosa devono dire quelle nuove, a parole). Una regola che non c'è nell'encoding si richiede.
+- **WRITE, dopo**, riparte pulito con questa analisi e scrive solo le regole nuove. Il framework le mette al posto delle vecchie e lascia il resto identico, sia nelle prove su un'istanza sia nella risposta.
+- **FIX non c'è più**: dopo un errore di clingo tocca di nuovo a WRITE, con l'errore e la sua procedura.
+- Se in DIAGNOSE un programma provato è giusto su più istanze dell'encoding tenuto, diventa il prossimo encoding.
+- **Prompt riletti tutti**: tolti i passi che non esistono più, i consigli ripetuti e quelli che spingevano WRITE a ottimizzare.
+
+Motivo: su crazy_frog WRITE ha passato 11 dei suoi 14 minuti a cercare forme più veloci senza le diagnosi di GROUND, e ha consegnato un encoding giusto su 0 istanze su 3 quando ne aveva già provato uno giusto su 2. Chiederglielo nel prompt non è bastato. Le parti più sotto che parlano di FIX, DEBUG e GROUND come passi descrivono le versioni precedenti.
+
+**Dal 25 dicembre: appena il modello scrive codice nel ragionamento, si ferma e lo prova con clingo** (`core/drafts.py`). Vale in WRITE e DIAGNOSE. Il framework legge il ragionamento mentre arriva, una riga alla volta. Alla prima riga che è una regola nuova chiude lo stream e richiede il turno senza ragionare: l'unica risposta possibile è una chiamata al tool clingo. Non contano le regole già presenti nei messaggi, quelle dentro una frase e gli schizzi con "...". Una regola già fermata una volta non lo fa scattare di nuovo. Nell'ultimo turno di un passo, dove si può solo rispondere, non scatta. Funziona con Ollama in streaming. Motivo: nei passi sul codice dei bench v6s e v6t la prima regola nuova arriva dopo circa 2.000-2.700 caratteri (mediana), e quello che segue è il 68-77% di tutto il ragionamento.
+
+**Dal 25 dicembre: dopo 8 programmi che non migliorano si prende il migliore** (`TRIES`, 0 = nessun limite). In un passo si contano i programmi interi, cioè quelli che mostrano l'output, provati su un'istanza: sbagliati, troppo lenti o fermati, e non migliori del migliore finora. Pezzi di prova, errori di sintassi e lo stesso programma ripetuto non contano; un programma migliore azzera il conto. All'ottavo il framework usa come risposta del passo il migliore tra quelli provati e non ancora salvati. Se è sbagliato è un tentativo fallito come gli altri: il passo dopo riparte con la storia pulita dall'encoding migliore.
+
 **Dal 25 dicembre: sei correzioni ai prompt**, dopo aver riletto le conversazioni dei bench di test del 24 dicembre.
 
 - **I template sono proposte.** Nel piano, sotto ogni pezzo già risolto, il modello dice su quante cose lavora nell'esempio più grande. Nei passi sul codice, se con un template l'istanza più grande è troppo lenta, scrive quella parte da sé. Motivo: su strawberry_vanilla gli encoding con un template hanno fatto 2, 2 e 3 su 5, quello senza 5 su 5. Sono pochi run: un indizio, non una misura.
@@ -475,6 +496,7 @@ Ogni ruolo ha una cartella in `core/prompts/`. `{nome}` dentro un testo viene so
 | | `agent/subject_heavy.md` | in fondo al soggetto di GROUND, quando il grounding va in timeout: le regole più pesanti (righe, codice, regole ground, cosa leggono e definiscono, da dove crescono) |
 | | `agent/your_plan.md`, con `agent/found_templates.md` | il piano nella history; sotto, la voce di catalogo dei template della libreria che nomina |
 | | `agent/run_statistics.md` | nel soggetto, quando un'istanza è troppo lenta: come leggere le statistiche della run |
+| | `agent/reasoning_drafts.md` | dopo un ragionamento fermato perché scriveva codice: chiede di provarlo con clingo |
 | | `agent/empty_answer.md`, `agent/reasoning_stopped.md` | dopo un turno senza risposta: il suo ragionamento, finito o interrotto da `THINK_LIMIT` |
 | | `agent/in_words.md` | in DEBUG, le regole dell'encoding sbagliato con la loro frase |
 | | `agent/blame.md` | in DEBUG, come si arriva a violare i vincoli di un UNSAT |
