@@ -15,7 +15,7 @@ from collections import Counter
 
 from clingo import ast
 
-from core.asp import EXAMPLE_GROUND, GROUND_COUNT, SOLVE_EXAMPLE, analyze, directive_error, ground_counts, run_limited
+from core.asp import EXAMPLE_GROUND, GROUND_COUNT, HINTS, SOLVE_EXAMPLE, analyze, directive_error, ground_counts, run_limited
 from core.blame import Blame, outside
 from core.explosion import explosion, without_bounds
 from core.shrink import heavy_keys, shrunk
@@ -49,19 +49,20 @@ def run_encoding(folder: Folder, k: int) -> dict:
         result = {"encoding": k, "status": outcome(instances), "error": first_error(instances), "instances": instances,
                   "causes": next((i["causes"] for i in instances.values() if i["status"] == "ERROR"), []),
                   "by_origin": dict(sum((Counter(i["by_origin"]) for i in instances.values()), Counter()).most_common())}
-        if unsat := first_unsat(instances, folder.instances()):
-            progress.step("instance", f"encoding {k} is UNSAT on {unsat}: its constraints removed one at a time", instance=unsat, status="unsat")
-            result["unsat"] = {"instance": unsat} | unsat_causes(program, folder.instances()[unsat], origins, rules)
-        if rejected := first_rejected(instances, folder.instances()):
-            result["rejection"] = {"instance": rejected} | rejection(program, folder.instances()[rejected], folder.expected(rejected), origins, rules)
-        if result["status"] == "wrong" and (known := [n for n in instances if folder.possible(n)]):
-            result["admission"] = {"instance": known[0]} | admission(program, folder.instances()[known[0]], folder.possible(known[0]), origins, rules,
-                                                                     why=not only_slow(instances))
-        if stopped := [n for n, i in instances.items() if any("the grounding takes more than" in e for e in i["errors"])]:
-            least = min(stopped, key=lambda n: len(folder.instances()[n]))
-            result["explosion"] = {"instance": least, "chain": explosion(program, folder.instances()[least], GROUND_COUNT)}
-        if only_slow(instances):
-            result["shrink"] = shrunk(own, program, heavy_keys(instances, result.get("explosion", {}).get("chain", [])))
+        if HINTS:
+            if unsat := first_unsat(instances, folder.instances()):
+                progress.step("instance", f"encoding {k} is UNSAT on {unsat}: its constraints removed one at a time", instance=unsat, status="unsat")
+                result["unsat"] = {"instance": unsat} | unsat_causes(program, folder.instances()[unsat], origins, rules)
+            if rejected := first_rejected(instances, folder.instances()):
+                result["rejection"] = {"instance": rejected} | rejection(program, folder.instances()[rejected], folder.expected(rejected), origins, rules)
+            if result["status"] == "wrong" and (known := [n for n in instances if folder.possible(n)]):
+                result["admission"] = {"instance": known[0]} | admission(program, folder.instances()[known[0]], folder.possible(known[0]), origins, rules,
+                                                                         why=not only_slow(instances))
+            if stopped := [n for n, i in instances.items() if any("the grounding takes more than" in e for e in i["errors"])]:
+                least = min(stopped, key=lambda n: len(folder.instances()[n]))
+                result["explosion"] = {"instance": least, "chain": explosion(program, folder.instances()[least], GROUND_COUNT)}
+            if only_slow(instances):
+                result["shrink"] = shrunk(own, program, heavy_keys(instances, result.get("explosion", {}).get("chain", [])))
     if result["status"] == "error":  # said on the encoding's lines, with the templates it comes from
         result["error"], result["templates"] = located(result["error"], folder.encoding(k))
     folder.save_run(k, result, "" if error else program)
@@ -83,16 +84,22 @@ def on_instance(program: str, facts: str, expected, origins: dict[str, str], rul
         return found | {"status": "ERROR", "error": result["error"], "errors": [f"clingo error: {result['error']}"], "match": False, "by_origin": {}}
     counts = ground_counts(program + "\n" + facts, GROUND_COUNT)
     found["by_origin"] = by_origin(counts, origins, facts)
-    found["heaviest"] = heaviest_rules(counts, rules or {})
+    found["heaviest"] = heaviest_rules(counts, rules or {}) if HINTS else []
     if result["status"] == "UNKNOWN" and any("grounding over" in m for m in result["messages"]):
         reason = found["causes"][0].split("\n")[0].rstrip(":") if found["causes"] else "the program grounds too many atoms"
         return found | {"errors": [f"the grounding takes more than {EXAMPLE_GROUND} s: {reason}"], "match": False}
-    report = {"match": None}
-    errors = example_errors(program + "\n" + facts, expected, output_of(expected), result, report, optimize)
-    errors = (form or []) + errors if result["status"] == "SAT" else errors
+    errors, report = answer_errors(program, facts, expected, result, form)
     if errors and (result["status"] == "UNKNOWN" or (optimize and result["status"] == "SAT" and not result["answers"])):
         errors.append(f"the solving takes more than {SOLVE_EXAMPLE} s and is stopped")
     return found | {"errors": errors, "match": report["match"] if not errors else False} | ({"rejected": True} if report.get("rejected") else {})
+
+
+def answer_errors(program: str, facts: str, expected, result: dict, form: list[str] | None = None) -> tuple[list[str], dict]:
+    """What is wrong in the answers of a run on an instance, against what it must give (example_errors) and the form of the
+    output (form), and the report on the match: the same check for an encoding and for a run of the tool clingo."""
+    optimize, report = "#minimize" in program or "#maximize" in program or ":~" in program, {"match": None}
+    errors = example_errors(program + "\n" + facts, expected, output_of(expected), result, report, optimize)
+    return ((form or []) + errors if result["status"] == "SAT" else errors), report
 
 
 UNSAT_SECONDS = 10  # seconds of grounding and of solving of each of those runs

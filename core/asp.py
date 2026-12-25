@@ -14,6 +14,9 @@ import clingo
 from clingo import ast
 
 from core import causes
+from core.llm import env
+
+HINTS = env("AST_HINTS", "on") != "off"  # what the parsed code says of an error, a wrong answer or a heavy grounding ("off", an ablation: only what clingo and the check of the answers say)
 
 # What LLMs write in place of clingo's operators: typographic characters, and =< (Prolog) for <=
 _ASCII = {"≠": "!=", "≤": "<=", "≥": ">=", "−": "-", "‑": "-", "–": "-", "—": "-", "‘": "'", "’": "'", "“": '"', "”": '"', "\u00a0": " ",
@@ -123,15 +126,52 @@ def own_start(code: str, own: tuple[str, str]) -> int:
     return code[:code.index(own[0])].count("\n") + 1 if own[0] in code else 1
 
 
+class Running:
+    """run_limited(...) in the background: wait(seconds) its result (None while it goes on), where() it is, stop() it."""
+
+    def __init__(self, code: str, **limits):
+        self.result, self.child, self.start, self.grounded, self.stopped = None, None, time.time(), 0.0, False
+        self.thread = threading.Thread(target=self._run, args=(code, limits), daemon=True)
+        self.thread.start()
+
+    def _run(self, code: str, limits: dict) -> None:
+        try:
+            self.result = run_limited(code, watch=self, **limits)
+        except Exception as e:  # noqa: BLE001 - it is said as the result of the run
+            self.result = {"status": "ERROR", "answers": [], "costs": [], "messages": [], "error": f"clingo could not run: {e!r}"}
+
+    def wait(self, seconds: float) -> dict | None:
+        self.thread.join(seconds)
+        return None if self.thread.is_alive() else self.result
+
+    def where(self) -> str:
+        """Where the run is now."""
+        now = time.time()
+        if not self.grounded:
+            return f"it is still grounding, after {now - self.start:.0f} s"
+        return f"the grounding ended in {self.grounded - self.start:.1f} s, it has been solving for {now - self.grounded:.0f} s"
+
+    def stop(self) -> None:
+        """End the run now; its result says nothing."""
+        self.stopped = True
+        while self.thread.is_alive():
+            if self.child:
+                self.child.kill()
+            self.thread.join(0.1)
+
+
 def run_limited(code: str, models: int = 1, timeout: float = 10.0, ground_limit: float = GROUND, project: bool = False,
-                options: tuple = (), own: tuple[str, str] | None = None) -> dict:
+                options: tuple = (), own: tuple[str, str] | None = None, watch: Running | None = None) -> dict:
     """run() in a child process, killed when the grounding takes more than ground_limit seconds (status UNKNOWN):
     a grounding that blows up on a large instance would otherwise go on for hours, filling the memory. Its causes then are what
     nothing limits in the own rules, else what makes too many atoms (stopped_causes)."""
+    own = own if HINTS else None
     context = multiprocessing.get_context("spawn")  # not fork: the caller has threads
     receive, send = context.Pipe(duplex=False)
     child = context.Process(target=_run_child, args=(code, models, timeout, send, project, options, own), daemon=True)
     child.start()
+    if watch:
+        watch.child = child
     try:
         first = _receive(receive, child, ground_limit)
         if first is None:
@@ -139,6 +179,8 @@ def run_limited(code: str, models: int = 1, timeout: float = 10.0, ground_limit:
                     "causes": stopped_causes(code, own[0]) if own else [], "times": {"ground": ground_limit}}
         if first != "grounded":  # it ended before grounding (an error), or the child died
             return first
+        if watch:
+            watch.grounded = time.time()
         return _receive(receive, child, timeout + 60) or {"status": "UNKNOWN", "answers": [], "costs": [], "messages": ["no answer"], "error": ""}
     finally:
         child.kill()

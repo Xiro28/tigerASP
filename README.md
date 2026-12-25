@@ -51,6 +51,8 @@ without the loop), `v3` (one agent in one loop), `v4` (the first state machine),
 | `screen.py`, `support/blocks.py`, `support/panels.py`, `support/highlight.py` | the screen of `tiger solve` and `tiger code` at a terminal (Textual, from Alviano's tiger): the work as it happens, the panels, the box for the notes to the model; its blocks, its panels, the colours of ASP |
 | `chat.py` | the console in the terminal (curses), in two panes: commands on the left (`cd`/`ls` through the folders, the agent's commands on the folder you are in, `cmd` for the shell, `set`/`load`/`env` for the environment variables), on the right what the agent does |
 | `debugger.py`, `debugger.html` | the web page (it only shows): run graph, history, live view, "Come funziona" |
+| `baseline.py` | the model alone, one question and one answer: what the agent is measured against (`tiger bench -c baseline`) |
+| `benchmarks/tools/campaign.py` | many benchmarks on many GPUs from one queue, up to a deadline; it goes on from where it was stopped |
 | `agent.py` | the loop: the classes of the tool calls (with `next_step`), decide (the task of a step), the execution of a call (`cat`, `grep`, `echo`, `search_parts`, `clingo`, `search_templates`), the loop of a step, the tables of the moves and the state machine of the code, the correction by the runs, the best encoding kept, the hidden templates left out |
 | `core/portions.py` | the rules of an encoding that ground most, with what they read and what the rest needs of them: told to GROUND |
 | `core/folder.py` | the problem folder: its layout, encodings, runs, failures, portions, conversations, history |

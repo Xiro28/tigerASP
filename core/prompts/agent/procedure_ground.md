@@ -6,5 +6,4 @@ Shrinking the grounding, step by step:
    - join on a shared argument instead of crossing two domains;
    - define once, in a predicate of its own, a value that several rules compute (an aggregate per element);
    - never carry a growing number (a counter, a running total) as an argument: count the atoms in one aggregate.
-3. When a template makes most of the ground rules, write what it does yourself, only as much as this problem needs.
-4. Measure again with clingo on the largest instance (seconds, ground rules), and keep the change only when the ground rules fall.
+{heavy_template}4. Measure again with clingo on the largest instance (seconds, ground rules), and keep the change only when the ground rules fall.

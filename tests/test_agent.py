@@ -376,7 +376,8 @@ class SilentOnceLLM(FakeLLM):
         return super().agent(messages, fields)
 
 
-def test_an_answer_without_code_gets_the_same_task_again(folder):
+def test_an_answer_without_code_gets_the_same_task_again(folder, monkeypatch):
+    monkeypatch.setattr(loop, "TRIALS", False)  # else the right program it ran is taken in its place
     llm = SilentOnceLLM()
     assert Agent(folder, llm).solve() == 2
     assert folder.run(1)["error"] == "your answer has no code" and folder.run(2)["status"] == "correct"
@@ -588,7 +589,8 @@ def test_the_tools_read_and_write_only_the_folder_and_run_the_templates(folder):
     assert tool("clingo", {"path": "problem.md", "instance": "i1"}).startswith("status: ERROR")
 
 
-def test_nothing_outside_the_folder_is_read_by_grep_include_or_script(folder):
+def test_nothing_outside_the_folder_is_read_by_grep_include_or_script(folder, monkeypatch):
+    monkeypatch.setattr(loop, "TRIALS", False)  # the checker named below does not exist
     tool = Agent(folder, FakeLLM()).tool
     (folder.path / ".checker").write_text("/somewhere/else")
     assert tool("grep", {"pattern": "some", "path": ".checker"}).startswith("there is no file")
@@ -1138,3 +1140,140 @@ def test_an_error_shows_its_rule_in_place_of_the_number_of_the_line():
     assert on_code("line 3: error: syntax error, unexpected #count", code) == \
         "error: syntax error, unexpected #count\n    b(X) :- a(X),\n       Y = 1 + #count{ Z : a(Z) }."
     assert on_code("line 1: error: one\nline 1: note: two\nline 4: error: three", code) == "error: one\nnote: two\n    a(1).\nerror: three\n    c(1)."
+
+
+# ---------------------------------------------------------------- the runs of clingo as answers
+
+
+class Trying(FakeLLM):
+    """Runs a program with clingo in WRITE, then answers another."""
+
+    def __init__(self, tried, answered):
+        super().__init__([answered])
+        self.tried = tried
+
+    def agent(self, messages, fields):
+        if "This is the step" not in messages[-1]["content"] and not any(json.loads(m["content"]).get("tool") == "clingo" for m in messages if m["role"] == "assistant"):
+            return call("clingo", current(messages), code=self.tried, instance="i1")
+        return super().agent(messages, fields) if "This is the step" in messages[-1]["content"] else answer(strategy="a try", code=self.codes[0])
+
+
+def second_instance(folder):
+    (folder.path / "instances" / "i2.lp").write_text("start(a). edge(a,b). edge(b,a). edge(b,e).")
+    (folder.path / "instances" / "i2.expected").write_text("reach(a) reach(b)")  # no program below gives it
+
+
+def test_a_program_right_with_clingo_is_saved_when_the_answer_does_worse(folder, one_attempt):
+    second_instance(folder)
+    llm = Trying(RIGHT, WRONG)
+    k = Agent(folder, llm).solve()
+    assert k == 2 and folder.kept() == 2 and folder.encoding(2).strip() == RIGHT and folder.encoding_info(2)["trial"]
+    assert runner.right(folder.run(1)) == 0 and runner.right(folder.run(2)) == 1
+    assert any("checked as an answer, it is right; this program is right on i1 (it is kept" in m for m in llm.asked)
+
+
+@pytest.mark.parametrize("answered", [BROKEN, ""], ids=["broken", "empty"])
+def test_the_program_kept_takes_the_place_of_an_answer_that_does_not_run(folder, one_attempt, answered):
+    second_instance(folder)
+    Agent(folder, Trying(RIGHT, answered)).solve()
+    assert folder.kept() == 2 and folder.encoding(2).strip() == RIGHT
+
+
+def test_a_program_is_not_saved_when_the_answer_is_as_good(folder, one_attempt):
+    second_instance(folder)
+    Agent(folder, Trying(RIGHT, RIGHT + "\n% again")).solve()
+    assert folder.encodings() == [1]
+
+
+def test_the_check_of_a_run_of_clingo(folder, monkeypatch):
+    agent = Agent(folder, FakeLLM())
+    assert "it is right; this program is right on i1, all the instances: answer with it" in agent.tool_clingo(RIGHT, instance="i1.lp")
+    assert "checked as an answer, it is wrong: the expected output is not an answer set" in agent.tool_clingo(WRONG, instance="i1")
+    assert "checked" not in agent.tool_clingo(RIGHT + FACTS)  # no instance: an experiment
+    assert "checked" not in agent.tool_clingo(BROKEN, instance="i1") and len(agent.trials) == 2
+    monkeypatch.setattr(loop, "TRIALS", False)
+    assert "checked" not in agent.tool_clingo(RIGHT, instance="i1")
+
+
+def test_without_a_plan_the_code_starts_from_the_problem(folder, monkeypatch):
+    monkeypatch.setattr(loop, "PLANNING", False)
+    llm = FakeLLM()
+    assert Agent(folder, llm).solve() == 1 and folder.run(1)["status"] == "correct"
+    assert [e["text"] for e in events(folder, "state")] == ["direct: WRITE", "direct: DONE"]
+    assert "Given edge(X,Y) and start(S)" in llm.asked[0] and "Your plan" not in llm.asked[0]
+
+
+def test_the_hints_of_the_parsed_code_can_be_off(folder, monkeypatch):
+    folder.add_encoding(RIGHT + "\n:- reach(c).", {"phase": "direct"})
+    assert runner.run_encoding(folder, 1).get("unsat")
+    monkeypatch.setattr(runner, "HINTS", False)
+    run = runner.run_encoding(folder, 1)
+    assert run["status"] == "wrong" and not run.get("unsat") and not any(i.get("heaviest") for i in run["instances"].values())
+
+
+def test_the_model_alone_answers_once(folder):
+    import baseline
+
+    class Alone(FakeLLM):
+        def agent(self, messages, fields):
+            assert PROBLEM in messages[1]["content"] and FACTS in messages[1]["content"] and EXPECTED in messages[1]["content"]
+            return answer(strategy="reach", code=RIGHT)
+    llm = Alone()
+    assert baseline.solve(folder, llm) == 1 and llm.calls == 1 and folder.run(folder.kept())["status"] == "correct"
+
+
+# ---------------------------------------------------------------- a run of clingo that goes on while the model has the word
+
+SLOW = "{ in(P,H) : H = 1..11 } = 1 :- P = 1..12.\n:- in(P,H), in(Q,H), P < Q.\nreach(X) :- start(X)."  # pigeons: minutes of solving
+
+
+@pytest.fixture
+def looking(monkeypatch):
+    monkeypatch.setattr(loop, "CLINGO_LOOK", 1.5)
+    monkeypatch.setattr(loop, "CLINGO_WAIT", 1)
+
+
+def test_a_long_run_of_clingo_can_be_waited_for_and_stopped(folder, looking):
+    agent = Agent(folder, FakeLLM())
+    said = agent.tool_clingo(SLOW, instance="i1")
+    assert said.startswith("clingo is still running on i1: the grounding ended in") and "- wait:" in said and "- stop:" in said
+    child = agent.running[0].child
+    assert agent.tool_wait("pigeons").startswith("clingo is still running on i1")
+    assert "status: STOPPED (the grounding ended in" in agent.tool_stop("too hard") and agent.running is None and not child.is_alive()
+
+
+def test_the_result_of_a_run_that_ended_meanwhile_comes_with_the_next_tool(folder, looking, monkeypatch):
+    agent = Agent(folder, FakeLLM())
+    monkeypatch.setattr(loop, "TOOL_SOLVE", 3)
+    agent.tool_clingo(SLOW, instance="i1")
+    agent.running[0].wait(30)
+    said = agent.execute(loop.Cat(tool="cat", path="problem.md", next_step="WRITE"), agent.llm)
+    assert "Given edge" in said and "The run of clingo on i1 ended.\nstatus: UNKNOWN" in said and agent.running is None
+
+
+def test_another_run_or_the_end_of_the_step_stops_a_run(folder, looking):
+    class Impatient(FakeLLM):
+        def agent(self, messages, fields):
+            last = messages[-1]["content"]
+            if "This is the step" in last:
+                return super().agent(messages, fields)
+            if "clingo is still running" in last:
+                self.offered = [o["properties"]["tool"].get("const") for o in self.schemas[-1]["anyOf"]]
+                return call("wait", "WRITE", comment="it may end") if last.count("still running") and not getattr(self, "waited", 0) and not setattr(self, "waited", 1) else answer(strategy="a try", code=RIGHT)
+            self.first = [o["properties"]["tool"].get("const") for o in self.schemas[-1]["anyOf"]]
+            return call("clingo", "WRITE", code=SLOW, instance="i1")
+    llm = Impatient()
+    agent = Agent(folder, llm)
+    assert agent.solve() == 1 and folder.run(1)["status"] == "correct" and agent.running is None
+    assert {"wait", "stop"} <= set(llm.offered) and "wait" not in llm.first
+    assert any("clingo stopped on i1" in e["text"] for e in events(folder, "step"))
+    agent.tool_clingo(SLOW, instance="i1")
+    said = agent.tool_clingo(RIGHT, instance="i1")
+    assert said.startswith("The run of clingo on i1 was stopped.\nstatus: STOPPED") and "status: SAT" in said
+
+
+def test_the_history_says_the_outcome_of_a_run_that_was_watched(folder, looking):
+    agent = Agent(folder, FakeLLM())
+    messages = [call("clingo", "WRITE", code=SLOW, instance="i1"), {"role": "user", "content": agent.tool_clingo(SLOW, instance="i1")},
+                call("stop", "WRITE", comment="too hard"), {"role": "user", "content": agent.tool_stop("")}]
+    assert "1. on i1: STOPPED; the program: 3 rules of its own" in agent.clingo_runs(messages, None)

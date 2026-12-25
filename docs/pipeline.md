@@ -166,6 +166,25 @@ Why: until 2026-12-21 WRITE started from the system prompt and the plan alone, a
 
 **Reason in words, write code in clingo** (since 2026-12-25). The task of every code step says to decide in words what the next rules must say and to write them straight in a run of the tool `clingo`, and to try with a few rules what the model does not know for sure. The procedure of WRITE builds the encoding in pieces, each run before the next; until then it said "Write a first version early and run it with clingo". Why: in the WRITE steps of the test benches of 2026-12-24 (v6ooff, v6p, v6q, v6r) the model drafted 90-100 rules in its reasoning before its first run (median of the problems), about a third of them identical to others already drafted, and 50-69% of its reasoning came before that run.
 
+**The programs run with clingo count** (since 2026-12-25). A run of the tool `clingo` on an instance is checked as the run of an encoding is, and its result ends with the outcome:
+
+```
+checked as an answer, it is right; this program is right on example, c1 (it is kept, in case your answer does worse)
+checked as an answer, it is wrong: an answer set is not a solution, the checker says: ...
+```
+
+Nothing is said of a program that does not show the output the problem asks for (a piece of the encoding), of one run without an instance, or when what the instance must give is not known. A program right on all the instances is said to be the answer. The framework remembers on which instances each program was right. When the answer of the step is right on fewer of them than the best program run in it, and that program is better than the encoding kept, the program is saved as the next encoding and run on every instance, and the next step works on it; a wrong answer it takes the place of is still a failed attempt. Why: on ball_sort (v6t, 2026-12-25) the model had, after 7 runs of clingo, a program that gave an answer on the two small instances, and spent the rest of the hour making it faster on the largest. That answer was wrong (the moves were numbered with gaps: scored afterwards, 0/10), and `status: SAT` was all it was told; its only encoding, delivered when the time was up, had the same mistake: 0/10.
+
+**A run of clingo can be watched and stopped** (since 2026-12-25). A run of the tool `clingo` that has not ended after 20 s (`CLINGO_LOOK`) goes on in the background and the model has the word:
+
+```
+clingo is still running on c9: the grounding ended in 2.3 s, it has been solving for 18 s. It goes on while you think. ...
+- wait: Let the run of clingo go on: its result if it ends, else where it is after 30 seconds more. ...
+- stop: Stop the run of clingo now, when it takes too long to be useful. ...
+```
+
+`wait` and `stop` are in the schema only while a run goes on, each with a `comment`: what the model makes of the run. A `wait` does not count among the `TOOL_CALLS`. The model can also use another tool meanwhile: when the run has ended, its result comes with that tool's. Another run of clingo, or the answer, stops it. The limits of a run stay (60 s of grounding, 120 s of solving). The runs of an answer on every instance are not watched: the framework needs their outcome.
+
 **A template is a proposal** (since 2026-12-25). PLAN says, under each part it names, on how many things it works in the largest example, and in words what it must obtain when they are very many. The code steps are told that the templates of the plan are proposals, and to write a part themselves when the template makes the largest instance too slow. Why: in four test benches of 2026-12-24 (v6ooff, v6p, v6q, v6r) the encodings of strawberry_vanilla with a template scored 2/5, 2/5 and 3/5 (3.2-4.6 million ground rules on c3) and the one without 5/5 (1.3 million); those of crazy_frog 4/10 and 4/10 with it, 8/10 without. They are few runs: a sign, not a measure.
 
 **The difficulty of the plan** (until 2026-12-18). After the plan of the whole problem, a vote estimated how hard its encoding was to get right in one piece (`{"difficulty": 1..5}`, `VOTES` asks), and from `DECOMPOSE_FROM` (4) the problem was decomposed at once. With `DECOMPOSE_FROM=5` in the benchmarks of v4j and v4k no problem reached it (hot_pots, hashi, fortress [3, 3, 3]; slant [4, 3, 4]): the vote cost three calls per run and decided nothing. It is gone with the decomposition of the whole problem.
@@ -946,6 +965,11 @@ Why: the run v3l (qwen3.8:27b, 2026-12-09) was stopped for its cost (ball_sort 2
 | `TOOL_CALLS` | 24 | tool calls in one step (only a new plan starts the count again) before only the answer can be written |
 | `TEMPLATE_SIMILAR` | 0.6 | the least cosine between a sentence of the problem or of the plan and a template proposed for it |
 | `LIBRARY_SUPPLEMENTARY` | on | the supplementary templates (`@lib/`) in the library; `off`: dumbo-asp's only |
+| `TRIALS` | on | the runs of the tool `clingo` are checked as answers, and the best program run is saved when the answer of its step does worse; `off`: neither |
+| `CLINGO_LOOK` | 20 | seconds of a run of the tool `clingo` after which the model has the word while it goes on; 0: it waits for the end |
+| `TEMPLATES` | on | `off` (an ablation): no templates, neither proposed, nor searched, nor applied |
+| `AST_HINTS` | on | `off` (an ablation): nothing that the parsed code says: causes of an error, of a wrong answer, of a heavy grounding; what clingo says, the check of the answers and the seconds stay |
+| `PLANNING` | on | `off` (an ablation): no ANALYZE and PLAN; WRITE starts from the problem, and has no templates proposed for a plan |
 | `CNL` | off | `on`: DEBUG reads the wrong encoding in words, and the clingo reminder says each form of rule with the same sentences (`clingo.md`); `off`: no words, and the reminder as it was before them (`clingo_plain.md`), to measure whether they help |
 | `MAX_TOKENS` | 0 | tokens of one LLM answer, reasoning included (0: no limit, only `LLM_TIMEOUT`) |
 | `THINK_LIMIT` | 8192 | tokens of reasoning of a turn of `WRITE`, `DEBUG` and `GROUND`, then the answer is asked from it (0: no limit) |

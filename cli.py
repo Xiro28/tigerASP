@@ -102,7 +102,7 @@ def run(path: FolderArg, encoding_n: EncodingOpt = None, model: ModelOpt = None,
 
 @app.command()
 def bench(problems: Annotated[str, typer.Option("--problems", "-p", help="comma-separated problems, of the test or validazione set (default: all of the test set)")] = "",
-          configs: Annotated[str, typer.Option("--configs", "-c", help="comma-separated configurations (default: all)")] = "",
+          configs: Annotated[str, typer.Option("--configs", "-c", help="comma-separated configurations: agent, baseline (default: agent)")] = "",
           runs: Annotated[int, typer.Option("--runs", "-n", help="runs of each problem")] = 1,
           listed: Annotated[bool, typer.Option("--list", help="list problems and configurations and exit")] = False,
           label: Annotated[str, typer.Option(help="a name for this benchmark, added to its folder and to each run")] = "",

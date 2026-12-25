@@ -1,11 +1,11 @@
 """The benchmark: tigerASP v4 (the agent) on the benchmark problems (tiger bench).
 
-    tiger bench                                        all problems, all configurations, once
+    tiger bench                                        all problems of the test set, the agent, once
     tiger bench -p sudoku -c agent -n 3                some problems and configurations, 3 runs each
     tiger bench --workers workers.json                 the LLM servers and the strategy
     tiger bench --list                                 problems and configurations
 
-Configurations: agent (solve on the folder of the problem).
+Configurations: agent (solve on the folder of the problem, the default), baseline (the model alone, one answer: baseline.py).
 
 The agent sees problem.md, the example and SEEN (2) instances, the smallest and the largest, each with what it must
 give (.expected, or .checker for the contest's checker). Every instance is scored on the encoding the round ends with
@@ -32,6 +32,7 @@ from pathlib import Path
 
 import yaml
 
+import baseline
 from support import progress, stats
 from core.asp import EXAMPLE_GROUND, SOLVE_EXAMPLE, names, run_limited
 from core.folder import Folder
@@ -53,7 +54,7 @@ CRITERIA = {  # how the instances of a problem are scored: different properties,
     "checker": "the first answer set is accepted by the contest's checker (a valid solution; others are not checked)",
     "derby": "every answer set is an order whose entertainment is the optimal one of the official solution"}
 SEEN = 2  # instances of a problem the agent sees, with its example: the smallest and the largest; the others are hidden
-CONFIGS = ("agent",)
+CONFIGS = ("agent", "baseline")  # the agent (the default), the model alone (baseline.py)
 LOCK = threading.Lock()
 log = logging.getLogger("tigerasp")
 
@@ -69,10 +70,9 @@ class Choice:
 
 
 def chosen(choice: Choice, problems: dict) -> tuple[list[str], list[str]]:
-    """The problems and configurations asked on the command line (default: every problem of the test set, every
-    configuration)."""
+    """The problems and configurations asked on the command line (default: every problem of the test set, the agent)."""
     chosen_problems = choice.problems.split(",") if choice.problems else [n for n, p in problems.items() if p["folder"].parent.name == SETS[0]]
-    chosen_configs = choice.configs.split(",") if choice.configs else list(CONFIGS)
+    chosen_configs = choice.configs.split(",") if choice.configs else [CONFIGS[0]]
     if unknown := [n for n in chosen_problems + chosen_configs if n not in problems and n not in CONFIGS]:
         raise SystemExit(f"unknown problem or configuration: {unknown[0]} (see --list)")
     return chosen_problems, chosen_configs
@@ -120,7 +120,10 @@ def run_job(item: tuple[str, int, str], problems: dict, llm: LLM, choice: Choice
     start, folder = time.time(), prepare_folder(problems[name], out / name / f"run{k}" / config)
     progress.step("component", f"{name} run {k} (agent)", node="run", status="running")
     try:
-        execute(folder, "solve", llm)
+        if config == "baseline":
+            baseline.solve(folder, llm)
+        else:
+            execute(folder, "solve", llm)
         fields, scores = agent_fields(folder), score(final_program(folder), problems[name])
     except Exception as e:  # noqa: BLE001 - a crashed run is a result of the benchmark
         log.exception("run failed")

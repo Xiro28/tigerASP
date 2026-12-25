@@ -125,11 +125,14 @@ def load_libraries(supplementary: bool = True) -> list[Template]:
     return dumbo + ([t for t in load_supplementary() if t.name not in names] if supplementary else [])
 
 
+TEMPLATES = env("TEMPLATES", "on") != "off"  # the templates of the library ("off", an ablation: neither proposed, nor searched, nor applied)
 HIDE_FILE = ".hide_templates"  # the same for one problem folder, one per line (bench: hide_templates in its meta.yaml)
 
 
 def hidden_patterns(folder: Path | None = None) -> list[str]:
     """The hidden templates: HIDE_TEMPLATES, then the .hide_templates of the folder (lines starting with # are notes)."""
+    if not TEMPLATES:
+        return ["@*"]
     hidden = env("HIDE_TEMPLATES", "")  # templates the agent neither sees nor applies: names or glob patterns, comma-separated
     found = [p.strip() for p in hidden.split(",") if p.strip()]
     file = Path(folder) / HIDE_FILE if folder else None
