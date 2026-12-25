@@ -131,7 +131,7 @@ The model proposes the step and the code corrects it:
   | `WRITE`, `FIX` (no failed attempt yet) | commands, or the answer with the code | `WRITE`, `FIX`, `DONE` |
   | `WRITE`, `FIX` (after a failed attempt), `DEBUG`, `GROUND` | commands, or the answer with the code | `WRITE`, `FIX`, `DEBUG`, `GROUND`, `DONE` |
 
-  The model stays in `ANALYZE` as long as it names it and moves to `PLAN` when it says so; after `TOOL_CALLS` (12) commands the code moves it. After the plan it never goes back to `ANALYZE` (the code ignores such a move too). In `ANALYZE` the model only reads (`cat`, `grep`, `echo`) and reasons in plain words, without code. Why: in the runs of 2026-12-09 without cache (v3h, ball_sort), both models, then with a `think` tool, worked out the whole encoding in ANALYZE, cut at 8192 tokens (gemma4:31b once in 4 minutes, qwen3.8:27b twice), before any plan. `DONE` on a tool call does not move: only a right run is done. `DEBUG` and `GROUND` are offered only once the code has a failed attempt (or the step is one of them): before, there is nothing wrong to debug. Why: on 2026-12-09 (v3g, ball_sort) gemma4:31b moved WRITE → DEBUG → WRITE → DEBUG for minutes without writing an encoding. `DECOMPOSE` is never the model's move: the code chooses it after a run (§6).
+  The model stays in `ANALYZE` as long as it names it and moves to `PLAN` when it says so; after `TOOL_CALLS` (24) commands the code moves it. After the plan it never goes back to `ANALYZE` (the code ignores such a move too). In `ANALYZE` the model only reads (`cat`, `grep`, `echo`) and reasons in plain words, without code. Why: in the runs of 2026-12-09 without cache (v3h, ball_sort), both models, then with a `think` tool, worked out the whole encoding in ANALYZE, cut at 8192 tokens (gemma4:31b once in 4 minutes, qwen3.8:27b twice), before any plan. `DONE` on a tool call does not move: only a right run is done. `DEBUG` and `GROUND` are offered only once the code has a failed attempt (or the step is one of them): before, there is nothing wrong to debug. Why: on 2026-12-09 (v3g, ball_sort) gemma4:31b moved WRITE → DEBUG → WRITE → DEBUG for minutes without writing an encoding. `DECOMPOSE` is never the model's move: the code chooses it after a run (§6).
 - **The answer** ends the conversation. Its code is saved and run, and the run decides the step that follows, whatever `next_step` says: a code that does not run goes to `FIX` (an answer without code to `WRITE`, with another seed); a right one to `DONE`; a wrong one is an attempt, and goes to `DEBUG`, or to `GROUND` when an instance's grounding or solving takes too long (§6). After `MAX_ATTEMPTS` (10) failed attempts, or one wrong run of the command `code`, it moves to `STOP`. After `TIME_LIMIT` (60) minutes of the command it moves to `STOP` too, once the step in progress has answered and its code has run (below, "Time limit").
 
 **The state machine of the code.** The moves above are two tables, and a small state machine runs them: each state has an action and the states it may go to, and a move to any other state is an error, not a silent change. The model's moves inside a conversation:
@@ -164,9 +164,9 @@ Your plan (saved in notes/direct.md): follow what it says of the problem; the te
 
 Why: until 2026-12-21 WRITE started from the system prompt and the plan alone, and read again what ANALYZE had read. In the validation of 2026-12-20 (v6g), 140 of the 235 `cat` calls read a file the conversation had read before: 53 in ANALYZE, 66 in WRITE, 21 in DEBUG.
 
-**The short instances in the first message** (since 2026-12-25). Between the problem and the plan the same message holds the files of `instances/` of at most `INSTANCE_CHARS` (4000) characters, whole, each under its path (`The instances, each file whole:`). They count as read: `cat` reaches only the longer ones. Why: in four test benches of 2026-12-24 (v6ooff, v6p, v6q, v6r) 27-29% of the tool calls of the code steps read an instance ANALYZE had already read, and 59 of the 106 conversations on the code reached `TOOL_CALLS`; in 27 of those the encoding answered had never been run.
+**Reason in words, write code in clingo** (since 2026-12-25). The task of every code step says to decide in words what the next rules must say and to write them straight in a run of the tool `clingo`, and to try with a few rules what the model does not know for sure. The procedure of WRITE builds the encoding in pieces, each run before the next; until then it said "Write a first version early and run it with clingo". Why: in the WRITE steps of the test benches of 2026-12-24 (v6ooff, v6p, v6q, v6r) the model drafted 90-100 rules in its reasoning before its first run (median of the problems), about a third of them identical to others already drafted, and 50-69% of its reasoning came before that run.
 
-**A template is a proposal** (since 2026-12-25). PLAN says, under each part it names, on how many things it works in the largest example, and in words what it must obtain when they are very many. The code steps are told that the templates of the plan are proposals, and to write a part themselves when the template makes the largest instance too slow. Why: in those benches the encodings of strawberry_vanilla with a template scored 2/5, 2/5 and 3/5 (3.2-4.6 million ground rules on c3) and the one without 5/5 (1.3 million); those of crazy_frog 4/10 and 4/10 with it, 8/10 without. They are few runs: a sign, not a measure.
+**A template is a proposal** (since 2026-12-25). PLAN says, under each part it names, on how many things it works in the largest example, and in words what it must obtain when they are very many. The code steps are told that the templates of the plan are proposals, and to write a part themselves when the template makes the largest instance too slow. Why: in four test benches of 2026-12-24 (v6ooff, v6p, v6q, v6r) the encodings of strawberry_vanilla with a template scored 2/5, 2/5 and 3/5 (3.2-4.6 million ground rules on c3) and the one without 5/5 (1.3 million); those of crazy_frog 4/10 and 4/10 with it, 8/10 without. They are few runs: a sign, not a measure.
 
 **The difficulty of the plan** (until 2026-12-18). After the plan of the whole problem, a vote estimated how hard its encoding was to get right in one piece (`{"difficulty": 1..5}`, `VOTES` asks), and from `DECOMPOSE_FROM` (4) the problem was decomposed at once. With `DECOMPOSE_FROM=5` in the benchmarks of v4j and v4k no problem reached it (hot_pots, hashi, fortress [3, 3, 3]; slant [4, 3, 4]): the vote cost three calls per run and decided nothing. It is gone with the decomposition of the whole problem.
 
@@ -174,9 +174,9 @@ After the plan there is no way back to ANALYZE: the model goes on with the code.
 
 Why: on 2026-12-09 gemma4:31b, implementing a subtask of ball_sort, ran clingo with `"next_step": "ANALYZE"` right after the reset, wrote the same plan again and moved to WRITE. The reset gave the same history as before, the cache gave the same answer, and the count started again at every move: 2,200 rounds and 8,800 turns in 90 minutes, until the run was stopped. With the reset only on a new plan, gemma4:31b went back to ANALYZE and wrote a new plan for subtask S1 every few minutes, and never wrote its code. The plan was then a file the model wrote with `echo` during ANALYZE, and the choice between WRITE and DECOMPOSE its own `next_step`; now the plan is an answer of its own step.
 
-**The failures stay until the new plan.** The task of every step lists the failed attempts of its code (`Attempts done: 2. List of failures since your last plan:`), those after the last plan. A new plan drops the failures before it.
+**The failures stay until the new plan.** The task of every step lists the failed attempts of its code (`Failed attempts since your last plan:`), those after the last plan. A new plan drops the failures before it.
 
-**Tool turns.** Each message of the agent is one JSON object: the call of one tool, or its answer (below, "Tool calls as JSON"). The LLM calls tools until it writes the answer, for at most `TOOL_CALLS` (12) calls. Then one more turn is sent, with the message:
+**Tool turns.** Each message of the agent is one JSON object: the call of one tool, or its answer (below, "Tool calls as JSON"). The LLM calls tools until it writes the answer, for at most `TOOL_CALLS` (24; 12 until 2026-12-25, when 59 of 106 conversations on the code reached it) calls. Then one more turn is sent, with the message:
 
 ```
 You reached the limit of tool calls: answer now, with "tool": "answer". Its "code" is the whole encoding: your best one so far, not a program that tests a part of it.
@@ -607,7 +607,7 @@ answer set. Expected: reach(a) reach(b) reach(c) Got: edge(a,b) edge(b,c) edge(d
 Every later task starts with the attempts:
 
 ```
-Attempts done: 1. List of failures:
+Failed attempts:
 - F1: encoding 1, a try -> wrong, 0/1 instances right; ...
 ```
 
@@ -943,14 +943,13 @@ Why: the run v3l (qwen3.8:27b, 2026-12-09) was stopped for its cost (ball_sort 2
 | `MAX_ATTEMPTS` | 10 | failed attempts of the encoding (wrong, too slow, grounding too long), then STOP with the best one (5 until 2026-12-19: in v4l hashi, solved at the 5th attempt in one run, stopped at 5 in the next; on 2026-12-17 hashi with 10 attempts was right at the 5th) |
 | `HIDE_TEMPLATES` | (none) | templates the agent neither sees (search, PLAN) nor applies (a run or a clingo call that applies one does not run): names or glob patterns, comma-separated; a folder adds its own in `.hide_templates`, which the bench writes from `hide_templates` in a problem's `meta.yaml`: sudoku, latin_diagonal and graeco_latin hide the five dumbo-asp templates that solve them whole (Sudoku, Latin Square, Diagonal Latin Square, Graeco-Latin squares, Diagonal Graeco-Latin squares), since 2026-12-20 |
 | `ERROR_FIXES` | 3 | clingo-error fixes in a row |
-| `TOOL_CALLS` | 12 | tool calls in one step (only a new plan starts the count again) before only the answer can be written |
+| `TOOL_CALLS` | 24 | tool calls in one step (only a new plan starts the count again) before only the answer can be written |
 | `TEMPLATE_SIMILAR` | 0.6 | the least cosine between a sentence of the problem or of the plan and a template proposed for it |
 | `LIBRARY_SUPPLEMENTARY` | on | the supplementary templates (`@lib/`) in the library; `off`: dumbo-asp's only |
 | `CNL` | off | `on`: DEBUG reads the wrong encoding in words, and the clingo reminder says each form of rule with the same sentences (`clingo.md`); `off`: no words, and the reminder as it was before them (`clingo_plain.md`), to measure whether they help |
 | `MAX_TOKENS` | 0 | tokens of one LLM answer, reasoning included (0: no limit, only `LLM_TIMEOUT`) |
 | `THINK_LIMIT` | 8192 | tokens of reasoning of a turn of `WRITE`, `DEBUG` and `GROUND`, then the answer is asked from it (0: no limit) |
 | `RESULT_CHARS` / `CAT_CHARS` | 6000 / 20000 | a tool result is cut at this length / `cat` gives a file whole up to this |
-| `INSTANCE_CHARS` | 4000 | a file of `instances/` up to this length is in the first message of the code steps |
 | `TOOL_GROUND` / `TOOL_SOLVE` | 60 / 120 | seconds of grounding / of solving of the tool `clingo` |
 | `THINK` / `TEMPERATURE` / `TOP_P` / `TOP_K` / `SEED` | `true` / 0.6 / 0.95 / 20 / 0 | reasoning of every turn of the agent; sampling |
 | `NUM_CTX` | 131072 | context size of Ollama, in tokens (qwen3.8:27b: up to 262144, in 17 GB of VRAM) |

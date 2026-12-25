@@ -129,12 +129,12 @@ class Folder:
         return failure
 
     def attempts_text(self, phase: str, since: int = 0) -> str:
-        """The attempts and the failed strategies, as every new attempt is told: those after since."""
+        """The failed attempts and their strategies, as every new attempt is told: those after since ("" for none)."""
         found = self.failures(phase)
         if not found[since:]:
-            return f"Attempts done: {len(found)}."
+            return ""
         lines = [f"- {f['id']}: {f['text']}" for f in found[since:]]
-        return f"Attempts done: {len(found)}. List of failures{' since your last plan' if since else ''}:\n" + "\n".join(lines)
+        return f"Failed attempts{' since your last plan' if since else ''}:\n" + "\n".join(lines) + "\n"
 
     def portions(self) -> list[dict]:
         """The rules that ground most of the encodings too slow to ground, in order."""

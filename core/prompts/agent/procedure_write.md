@@ -1,7 +1,7 @@
 Writing an encoding, step by step:
-Write a first version early and run it with clingo; settle by running it what you cannot settle by reasoning (a bound,
-the length of a sequence).
-1. Input: list the predicates the instance gives, the meaning of each argument and its values (look at an instance).
+Build it in pieces, each run with clingo before the next: first the input and the choices (3), then what follows from them (4),
+then the conditions (5), a few at a time. When a piece gives what you did not mean, you know which one it is.
+1. Input: list the predicates the instance gives, the meaning of each argument and its values (read an instance).
    Use them as they are; never assume a fact the instance does not give.
 2. Output: list the predicates the solution must show, with their arguments, as the problem names them.
 3. Choices: what the solution decides. Each one is a choice rule over the values the input allows:

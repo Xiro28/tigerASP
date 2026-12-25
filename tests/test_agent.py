@@ -156,10 +156,10 @@ def test_every_message_is_a_tool_or_the_answer_with_its_next_step(folder):
     assert [o["properties"]["tool"]["const"] for o in analyze] == tools[:3]  # ANALYZE: only reads
     assert analyze[0]["properties"]["next_step"]["enum"] == ["ANALYZE", "PLAN"]
     assert plan[-1]["required"] == ["tool", "plan", "next_step"] and plan[0]["properties"]["next_step"]["enum"] == ["PLAN"]
-    assert [o["properties"]["tool"]["const"] for o in write] == tools[1:] + ["answer"]  # no cat: nothing is left to read
+    assert [o["properties"]["tool"]["const"] for o in write] == tools + ["answer"]
     # next_step last, every field required: the grammar of the server writes the required fields first
     assert all(o["required"][0] == "tool" and o["required"][-1] == "next_step" == list(o["properties"])[-1] for o in write)
-    assert write[2]["required"] == ["tool", "code", "path", "instance", "next_step"]
+    assert write[3]["required"] == ["tool", "code", "path", "instance", "next_step"]
     assert write[-1]["required"] == ["tool", "strategy", "code", "next_step"]
     assert write[0]["properties"]["next_step"]["enum"] == ["WRITE", "FIX", "DONE"]  # nothing wrong yet: no DEBUG, no GROUND
     system = saved(folder, 1)[0]["content"]
@@ -215,7 +215,7 @@ def test_the_failures_stay_until_the_new_plan(folder):
     assert "F1: encoding 1, try 1" in agent.attempts("direct") and "F2" in agent.attempts("direct")
     agent.since["direct"] = 1  # a new plan after F1
     assert "F1" not in agent.attempts("direct") and "F2: encoding 2, try 2" in agent.attempts("direct")
-    assert agent.attempts("direct").startswith("Attempts done: 2. List of failures since your last plan")
+    assert agent.attempts("direct").startswith("Failed attempts since your last plan:\n- F")
 
 
 def test_a_clingo_error_is_fixed_and_is_not_an_attempt(folder):
@@ -535,7 +535,7 @@ def test_without_cnl_debug_reads_no_words_and_the_reminder_is_the_plain_one(fold
     monkeypatch.setattr(loop, "CNL", False)
     without = agent.decide("direct", "DEBUG")
     assert "is true when" in with_words and "put in words" in with_words
-    assert "is true when" not in without and "in words" not in without and "- Names:" in without
+    assert "is true when" not in without and "What each rule of your encoding" not in without and "- Names:" in without
     assert agent.system("DEBUG") == Agent(folder, FakeLLM()).system("DEBUG")
 
 
@@ -1047,18 +1047,6 @@ def test_a_reasoning_stopped_by_the_limit_is_not_said_finished(folder):
     assert asked.startswith("Your reasoning was stopped here") and "You reasoned as follows" not in asked and "{" not in asked
 
 
-def test_the_short_instances_are_in_the_first_message_of_the_code(folder):
-    folder.write("instances/long.lp", "edge(a,b). " * loop.INSTANCE_CHARS)
-    agent = Agent(folder, FakeLLM())
-    folder.write("notes/direct.md", "the plan")
-    told = agent.told("direct", "WRITE", "S")
-    assert f"instances/i1.lp:\n{FACTS}" in told and "instances/long.lp:\n" not in told
-    assert told.index(loop.PROBLEM) < told.index(loop.INSTANCES) < told.index("Your plan (saved in")
-    assert agent.unread(loop.read_in([{"role": "user", "content": told}]))["cat"] == ["instances/long.lp"]
-    for state in loop.PLAIN:
-        assert loop.INSTANCES not in agent.told("direct", state, "S")
-
-
 def test_the_statistics_of_a_run_are_told_only_when_an_instance_is_slow(folder):
     folder.add_encoding(WRONG, {"phase": "direct"})
     run = runner.run_encoding(folder, 1)
@@ -1093,10 +1081,11 @@ def test_a_file_read_in_the_conversation_is_out_of_reach(folder):
     paths = [{o["properties"]["tool"]["const"]: o["properties"].get("path", {}).get("enum") for o in s["anyOf"]} for s in llm.schemas]
     assert "problem.md" in paths[0]["cat"] and "instances/i1.lp" in paths[0]["cat"]  # ANALYZE, before it reads
     assert "problem.md" not in paths[1]["cat"] and "instances/i1.lp" in paths[1]["cat"]  # PLAN: problem.md is above
-    assert "cat" not in paths[2]  # WRITE: the problem and the short instances are above, nothing is left to read
+    assert "problem.md" not in paths[2]["cat"] and "notes/direct.md" not in paths[2]["cat"]  # WRITE: both are above
+    assert "instances/i1.lp" in paths[2]["cat"]  # the instances are there for who needs them
     assert "notes/direct.md" not in paths[2]["grep"] and "problem.md" in paths[2]["grep"]  # grep: all but the plan
     given = [{"role": "user", "content": Agent(folder, FakeLLM()).told("direct", "WRITE", "S")}]
-    assert set(loop.read_in(given)) == {"problem.md"} | {f"instances/{f.name}" for f in (folder.path / "instances").iterdir()}
+    assert loop.read_in(given) == {"problem.md": 1} and FACTS not in given[0]["content"]
     assert {"", "instances", "problem.md", "instances/i1.lp"} <= set(paths[2]["grep"])  # grep reaches every other file
     assert loop.read_in([call("cat", "PLAN", path="./problem.md"), {"role": "user", "content": "x"}]) == {"problem.md": 1}
     opening = saved(folder, 1)[1]["content"]

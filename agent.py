@@ -42,7 +42,7 @@ from core.llm import LLM, PROMPTS, ROOT, env, prompt
 from core.template_search import DESCRIPTION as SEARCH, PARTS, PLAN_TOP, Search, catalogue, in_plain_words
 from core.templater import applied_templates, expand, located, on_code, own_part
 
-TOOL_CALLS = int(env("TOOL_CALLS", "12"))  # tool calls in one step; then only the answer
+TOOL_CALLS = int(env("TOOL_CALLS", "24"))  # tool calls in one step; then only the answer
 RULES_SHOWN, RULE_SHOWN = 3, 160  # new rules of a clingo run shown in the history of the code steps, characters of each
 MAX_ATTEMPTS = int(env("MAX_ATTEMPTS", "10"))  # failed attempts of the encoding (wrong, too slow, too large), then STOP
 TIME_LIMIT = float(env("TIME_LIMIT", "60"))  # minutes of a command on a problem: then the step in progress answers at
@@ -50,7 +50,6 @@ TIME_LIMIT = float(env("TIME_LIMIT", "60"))  # minutes of a command on a problem
 ERROR_FIXES = int(env("ERROR_FIXES", "3"))  # clingo-error fixes in a row; then it is an attempt
 RESULT_CHARS = int(env("RESULT_CHARS", "6000"))  # a tool result longer than this is cut (not cat's)
 CAT_CHARS = int(env("CAT_CHARS", "20000"))  # cat gives a file whole up to this
-INSTANCE_CHARS = int(env("INSTANCE_CHARS", "4000"))  # a file of instances/ up to this is in the first message of the code steps
 BLAME_CHARS = 4000  # characters of blame.md's lines, in DEBUG
 THINK_LIMIT = int(env("THINK_LIMIT", "8192"))  # tokens of reasoning of a turn of WRITE, DEBUG and GROUND, then it answers from it; 0: no limit
 TOOL_GROUND = int(env("TOOL_GROUND", str(EXAMPLE_GROUND)))  # seconds of grounding of a run of the tools
@@ -89,7 +88,6 @@ TIME_UP = 'The time for this problem is up: answer now, with "tool": "answer", w
 TIME_UP_CODE = ('The time for this problem is up: answer now, with "tool": "answer". Its "code" is the whole encoding: your best '
                 'one so far, not a program that tests a part of it. It is your last answer.')  # the last turn of all
 PROBLEM = "The problem (problem.md):\n"  # the start of the problem's text in the history of the code steps
-INSTANCES = "The instances, each file whole:\n"  # the start of the texts of the instances in the same history
 UNREAD = "Your message could not be read as one JSON object (it was cut): nothing ran. Write it again, shorter."
 NO_CODE = "your answer has no code"
 ADAPT = ("\n\nA template whose predicates have other arguments than yours (a pair (D,X) where you have D,X, a size where "
@@ -154,7 +152,8 @@ class Echo(Call):
 
 class Clingo(Call):
     """Run ASP code with clingo on an instance (templates applied with __apply_template__ are expanded by dumbo-asp
-    first): status, answer sets, errors, seconds, ground rules."""
+    first): status, answer sets, errors, seconds, ground rules. The code can also be a few rules with facts of its own, to
+    try an idea."""
     tool: Literal["clingo"]
     code: str = Field("", description="the ASP code")
     path: str = Field("", description="or a file of the folder with the code")
@@ -241,8 +240,8 @@ def restricted(schema: dict, paths: dict[str, list[str]]) -> dict:
 
 
 def read_in(messages: list[dict]) -> Counter:
-    """The files whose text is in a conversation: those it read with cat (its assistant messages), and the problem and
-    the short instances, given in the first message of the code steps."""
+    """The files whose text is in a conversation: those it read with cat (its assistant messages), and the problem,
+    given in the first message of the code steps."""
     reads = Counter()
     for m in messages:
         if m.get("role") == "assistant":
@@ -255,7 +254,6 @@ def read_in(messages: list[dict]) -> Counter:
         elif m.get("role") == "user":
             text = m.get("content") or ""
             reads.update(["problem.md"] if PROBLEM in text else [])
-            reads.update(re.findall(r"^(instances/\S+):$", text.partition(INSTANCES)[2], re.MULTILINE))
     return reads
 
 
@@ -854,23 +852,16 @@ class Agent:
         return [{"role": "system", "content": self.system(state)}, {"role": "user", "content": text}]
 
     def told(self, where: str, state: str, subject: str, plan: bool = True, files: bool = True) -> str:
-        """The start of a step's message: the files of the folder now, the subject, and the problem, the short instances
-        and the plan (not in ANALYZE and PLAN), with the interfaces of the templates it names and of those close to its
-        sentences."""
+        """The start of a step's message: the files of the folder now, the subject, and the problem and the plan
+        (not in ANALYZE and PLAN), with the interfaces of the templates it names and of those close to its sentences."""
         written = self.plan(where) if plan and state not in ("ANALYZE", "PLAN") else ""
         found = self.found(written)
         file = self.folder.path / "problem.md"
         problem = file.read_text(encoding="utf-8").strip() if written and file.is_file() else ""
         return ((f"The files of the problem folder (your memory), as they are now:\n{self.folder.listing(PLAIN_FILES if state in PLAIN else FILES)}\n\n" if files else "") +
-                (f"{PROBLEM}{problem}\n\n{self.short_instances()}" if problem else "") +
+                (f"{PROBLEM}{problem}\n\n" if problem else "") +
                 (prompt("agent", "your_plan", notes=notes_of(where), written_plan=written, found_templates=bool(found),
                         interfaces=catalogue(found)) + "\n" if written else "") + f"{subject}\n" + (notes_text(self.notes) if plan else ""))
-
-    def short_instances(self) -> str:
-        """The files of instances/ up to INSTANCE_CHARS characters, each under its path; "" when there is none."""
-        files = [(f, (self.folder.path / f).read_text(encoding="utf-8").strip()) for f in self.files() if f.startswith("instances/")]
-        short = [f"{f}:\n{text}" for f, text in files if len(text) <= INSTANCE_CHARS]
-        return INSTANCES + "\n\n".join(short) + "\n\n" if short else ""
 
     def found(self, plan: str) -> list:
         """The templates whose interfaces go under a plan: those it names, then those close to its sentences, up to
