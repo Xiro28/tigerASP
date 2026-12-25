@@ -205,7 +205,7 @@ PLAN_PART = {"type": "object", "required": ["name", "does", "defines", "template
                             "defines": {"type": "array", "items": {"type": "string"}, "description": (
                                 "the predicates its rules define (name/arity); none for a check that only rejects")},
                             "template": _string("the template that does its step (\"@dumbo/...\", from the list of "
-                                                "templates), or \"none\": rules of your own")}}
+                                                "templates or from find_templates), or \"none: why no template does it\": rules of your own")}}
 TERM = arguments.schema(arguments.Term)
 REQUIREMENT = arguments.schema(arguments.Requirement)
 EXPECTATIONS = """- The expectation comes from the text: never from what the draft gives, never from atoms worked out in your
@@ -956,6 +956,9 @@ class Workbench:
                              "only if `template` NAME shows that it does the step): "
                              + "; ".join(f"{t} ({' '.join(summary.split())[:90]})" for t, summary in found) + ".")
             lines.append(_step_skeleton(st))
+        lines.append(f"Above its rules, write the line `% step: {st['name']} -> "
+                     + (f"{name}`." if name else "TEMPLATE`, the one that does it; or `-> own template: why none of "
+                        "those found does it`."))
         first = not self.draft.strip()
         lines.append(f"{'Write the draft with it' if first else 'Add it to the draft (edit: below the earlier steps)'}"
                      f". tiger shows what the step's predicates derive on the smallest example; when they do what the "

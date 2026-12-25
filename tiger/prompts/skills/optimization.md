@@ -5,7 +5,8 @@ push: optimum
 # Optimization
 
 Templates first (dumbo-asp, optimization): `@dumbo/minimize selected`, `@dumbo/maximize selected`,
-`@dumbo/minimize the maximum`, `@dumbo/subset-minimal (arity 1)`. Write by hand what none does, as below.
+`@dumbo/minimize the maximum`, `@dumbo/subset-minimal (arity 1)`; those that minimize or maximize take the
+level as an input (`level/1`, default 0). Write by hand what none does, as below.
 
 - What the text requires stays a constraint (`:- ...`); what it prefers is a weak constraint or a #minimize. They
   choose among the answer sets; they never make one exist.
@@ -18,7 +19,10 @@ Templates first (dumbo-asp, optimization): `@dumbo/minimize selected`, `@dumbo/m
   and a line `__preferred__.`. tiger then keeps only the preferred answer sets, in every check and run (clingo's
   `--heuristic=Domain --enum-mode=domRec`). Not with weak constraints or incremental parts. A template's tests take
   `__preferred__.` too.
-- Priorities: a higher level is more important. `[1@2]` is minimized first, and costs at level 1 only break ties.
+- Priorities: the higher `@N` is the more important criterion: it is minimized first, and a lower level only breaks its ties.
+      % first the fewest cancelled lessons, then the fewest moved ones
+      :~ cancelled(L). [1@2,L]
+      :~ moved(L). [1@1,L]
   Use levels when the text ranks its goals ("first ..., then ..."); otherwise one level, the costs added.
 - An example's `optimum` is the optimal cost, one number per level, highest level first (`optimum: [3, 7]`). With
   it, `all`, `models` and `contains` speak of the optimal answer sets only; `rejects` may give an answer set that is

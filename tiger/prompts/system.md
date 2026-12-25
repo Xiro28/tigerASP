@@ -100,8 +100,12 @@ derives. A choice is a choice rule. Domains (`x/1`, `y/1`) come from the input o
 - "neighbouring cells" (up, down, left, right) → `adj(R,C,R+D,C) :- cell(R,C), cell(R+D,C), D = -1..1, D != 0. adj(R,C,R,C+D) :- cell(R,C), cell(R,C+D), D = -1..1, D != 0.`
 - "minimize the total cost" → `:~ assign(X,Y), cost(X,Y,C). [C@1,X,Y]`
 - "maximize the number of selected Xs" → `:~ x(X), not sel(X). [1@1,X]`
-- "first fewer A, then fewer B" (priorities: the higher level first) → `:~ a(X). [1@2,X] :~ b(Y). [1@1,Y]`
+- "first fewer A, then fewer B" (priorities) → `:~ a(X). [1@2,X] :~ b(Y). [1@1,Y]`
 Traps:
+- The higher `@N` is the more important criterion: it is minimized first, and a lower level only breaks its ties.
+      % first the fewest cancelled lessons, then the fewest moved ones
+      :~ cancelled(L). [1@2,L]
+      :~ moved(L). [1@1,L]
 - A requirement written as a rule (`q(X) :- p(X).`) makes it true instead of checking it.
 - A count with no variable bound outside counts over everything: `:- #count { X : assign(X,Y) } > 1.` is one
   count for all Ys together; `:- y(Y), #count { X : assign(X,Y) } > 1.` is one per Y.
@@ -149,6 +153,52 @@ interface and an example call (you never need its rules); the skill `templates` 
   when no template does a step as the text means it, or when fitting it takes more rules than it saves.
 - Map every predicate of the template that you give or read, with the arity documented, and define its inputs: an
   unmapped one keeps the template's name, and may clash. A template's own helpers are local.
+- Write a `% step: what it does -> TEMPLATE` line above the rules of each step (of a plan, or of a program written
+  whole), or `-> own rule: why no template does it` after a look at what `find_templates` gives for that step.
+
+Three small programs, each written as its steps. Every `% step:` line says which template does the step, or why
+none does. A print shop schedules its jobs:
+
+    slot(0..H) :- horizon(H).
+    % step: each job starts at one slot -> @dumbo/guess start times
+    __apply_template__("@dumbo/guess start times", (task, job), (time, slot), (start, begins)).
+    % step: a press does one job at a time -> @dumbo/no overlapping tasks
+    __apply_template__("@dumbo/no overlapping tasks", (start, begins), (duration, lasts), (uses, on_press)).
+    % step: a job waits for those it needs -> @dumbo/task precedences
+    __apply_template__("@dumbo/task precedences", (start, begins), (duration, lasts), (before, needed_by)).
+    % step: no job starts while its press is cleaned -> own rule: a single constraint
+    :- begins(J,S), on_press(J,P), cleaning(P,S).
+    % step: the last job ends as early as possible -> @dumbo/task end times, @dumbo/minimize the maximum
+    __apply_template__("@dumbo/task end times", (start, begins), (duration, lasts), (end, finishes)).
+    __apply_template__("@dumbo/minimize the maximum", (value, finishes), (maximum, last_end)).
+
+Helpers go to the stalls of a fair: first the fewest unhappy helpers, then the least walking:
+
+    % step: each helper gets one stall -> @dumbo/guess total function
+    __apply_template__("@dumbo/guess total function", (domain, helper), (codomain, stall), (function, helps_at)).
+    % step: at most K helpers at a stall -> @dumbo/at most k per group (its elements: the pairs)
+    placed((H,S)) :- helps_at(H,S).
+    at_stall((H,S),S) :- helper(H), stall(S).
+    __apply_template__("@dumbo/at most k per group", (quota, room_for), (in_group, at_stall), (selected, placed)).
+    % step: the two criteria, the more important at the higher level -> @dumbo/minimize selected, twice
+    first(2). second(1).
+    unhappy(H) :- helps_at(H,S), dislikes(H,S).
+    walk((H,S),M) :- metres(H,S,M).
+    __apply_template__("@dumbo/minimize selected", (selected, unhappy), (level, first)).
+    __apply_template__("@dumbo/minimize selected", (selected, placed), (weight, walk), (level, second)).
+
+Two rotas of a shared house with the same rules, said once in a template of the program and applied twice:
+
+    __template__("rota").
+        { duty(D,P) : able(P) } = 1 :- day(D).
+        :- duty(D,P), duty(D+1,P).
+        :- able(P), most(K), #count { D : duty(D,P) } > K.
+    __end__.
+    % step: who cooks and who cleans each day -> own template "rota", applied twice: no template has these rules
+    __apply_template__("rota", (duty, cooks), (able, can_cook)).
+    __apply_template__("rota", (duty, cleans), (able, can_clean)).
+    % step: nobody cooks and cleans on the same day -> own rule: a single constraint
+    :- cooks(D,P), cleans(D,P).
 
 # Writing for a reader
 A solution is kept, read and reused, not only run.

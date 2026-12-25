@@ -47,6 +47,11 @@ Commands (the shell runs these and commands that only read):
 
 ## Templates
 
+**Before the first draft**, list the steps of the program (3 to 6, each a guess, a check, something computed or an
+objective) and search the templates once for each step, in words of what it does (`tiger templates . --search
+WORDS`). Then write the draft with a line above each step's rules: `% step: what it does -> TEMPLATE`, or `-> own
+rule: why no template found does it`. Every step of `solution.lp` has its line.
+
 A template is a tested piece of ASP, applied with
 
     __apply_template__("NAME", (template_predicate, your_predicate), ...).
@@ -68,6 +73,50 @@ clingo does not.
 - Map every predicate of the template that you give or read, with the arity documented, and define its inputs.
 - Write the rules yourself when no template does a step as the text means it, or fitting one costs more rules
   than it saves. The skill `templates` says more.
+
+Three small programs, each written as its steps. Every `% step:` line says which template does the step, or why
+none does. A print shop schedules its jobs:
+
+    slot(0..H) :- horizon(H).
+    % step: each job starts at one slot -> @dumbo/guess start times
+    __apply_template__("@dumbo/guess start times", (task, job), (time, slot), (start, begins)).
+    % step: a press does one job at a time -> @dumbo/no overlapping tasks
+    __apply_template__("@dumbo/no overlapping tasks", (start, begins), (duration, lasts), (uses, on_press)).
+    % step: a job waits for those it needs -> @dumbo/task precedences
+    __apply_template__("@dumbo/task precedences", (start, begins), (duration, lasts), (before, needed_by)).
+    % step: no job starts while its press is cleaned -> own rule: a single constraint
+    :- begins(J,S), on_press(J,P), cleaning(P,S).
+    % step: the last job ends as early as possible -> @dumbo/task end times, @dumbo/minimize the maximum
+    __apply_template__("@dumbo/task end times", (start, begins), (duration, lasts), (end, finishes)).
+    __apply_template__("@dumbo/minimize the maximum", (value, finishes), (maximum, last_end)).
+
+Helpers go to the stalls of a fair: first the fewest unhappy helpers, then the least walking:
+
+    % step: each helper gets one stall -> @dumbo/guess total function
+    __apply_template__("@dumbo/guess total function", (domain, helper), (codomain, stall), (function, helps_at)).
+    % step: at most K helpers at a stall -> @dumbo/at most k per group (its elements: the pairs)
+    placed((H,S)) :- helps_at(H,S).
+    at_stall((H,S),S) :- helper(H), stall(S).
+    __apply_template__("@dumbo/at most k per group", (quota, room_for), (in_group, at_stall), (selected, placed)).
+    % step: the two criteria, the more important at the higher level -> @dumbo/minimize selected, twice
+    first(2). second(1).
+    unhappy(H) :- helps_at(H,S), dislikes(H,S).
+    walk((H,S),M) :- metres(H,S,M).
+    __apply_template__("@dumbo/minimize selected", (selected, unhappy), (level, first)).
+    __apply_template__("@dumbo/minimize selected", (selected, placed), (weight, walk), (level, second)).
+
+Two rotas of a shared house with the same rules, said once in a template of the program and applied twice:
+
+    __template__("rota").
+        { duty(D,P) : able(P) } = 1 :- day(D).
+        :- duty(D,P), duty(D+1,P).
+        :- able(P), most(K), #count { D : duty(D,P) } > K.
+    __end__.
+    % step: who cooks and who cleans each day -> own template "rota", applied twice: no template has these rules
+    __apply_template__("rota", (duty, cooks), (able, can_cook)).
+    __apply_template__("rota", (duty, cleans), (able, can_clean)).
+    % step: nobody cooks and cleans on the same day -> own rule: a single constraint
+    :- cooks(D,P), cleans(D,P).
 
 ## Skills
 
@@ -98,6 +147,10 @@ it. A definition ("is called", "holds when") is a rule: it derives. A choice is 
 - "minimize the total cost" → `:~ assign(X,Y), cost(X,Y,C). [C@1,X,Y]`
 
 Traps:
+- The higher `@N` is the more important criterion: it is minimized first, and a lower level only breaks its ties.
+      % first the fewest cancelled lessons, then the fewest moved ones
+      :~ cancelled(L). [1@2,L]
+      :~ moved(L). [1@1,L]
 - A requirement written as a rule (`q(X) :- p(X).`) makes it true instead of checking it.
 - `{ a ; b }` allows none and both: "exactly one" is `{ a ; b } = 1`; `1 { ... }` is "at least one".
 - A count with no variable bound outside counts over everything: `:- y(Y), #count { X : assign(X,Y) } > 1.` is one

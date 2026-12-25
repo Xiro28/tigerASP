@@ -131,6 +131,7 @@ def guide(node: Node, tools: str = "cli") -> str:
         text = text[:start] + MCP_TOOLS + text[end:]
         text = text.replace("Only `tiger run` and `tiger check` expand templates: plain\nclingo does not.",
                             "Only tiger's tools expand templates: plain clingo does not.")
+        text = text.replace("(`tiger templates . --search\nWORDS`)", "(`find_templates`)")
         text = text.replace("Files of your own (scratch encodings, small inputs) go in `scratch/`.",
                             "Try scratch encodings and small inputs with `run`.")
         text = text.replace("write a **scratch encoding** in `scratch/`", "write a **scratch encoding**")
