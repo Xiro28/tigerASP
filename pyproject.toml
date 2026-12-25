@@ -13,7 +13,7 @@ tiger = "tiger.entry:main"
 [tool.poetry.dependencies]
 python = ">=3.13,<4.0"  # dumbo-asp 0.5 needs 3.13
 clingo = "^5.8"
-dumbo-asp = "^0.26.1"  # full clingo syntax, cost tuples per application, prefix ids, catalogue, head_predicates, incremental parts, external theories, harmless python scripts (their solvers not installed: tiger hides those templates), __preferred__ tests (#heuristic, domRec), __clingo_option__ suggestions (negated flags too), planning with multi-valued fluents
+dumbo-asp = "^0.26.2"  # full clingo syntax, cost tuples per application, prefix ids, catalogue, head_predicates, incremental parts, external theories, harmless python scripts (their solvers not installed: tiger hides those templates), __preferred__ tests (#heuristic, domRec), __clingo_option__ suggestions (negated flags too), planning with multi-valued fluents, core templates loaded safely from threads (0.26.2)
 httpx = "^0.29"
 numpy = "^2.0"
 pydantic = "^2.0"
