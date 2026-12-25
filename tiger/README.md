@@ -293,7 +293,11 @@ tiger bench --prompts my-prompts/ --label ablation     # prompt files replacing 
 ```
 
 Results go to `results/tiger-bench/<time>-<label>/`: `summary.md` (holdout, examples, status, minutes to the first
-pass, turns, nodes, attempts, tool calls, tokens), `runs.jsonl`, and every tree.
+pass, turns, nodes, attempts, tool calls, templates, tokens), `runs.jsonl`, and every tree. `runs.jsonl` records the
+template use of each run (`tiger/template_use.py`): `templates` (the library's, the program's own and the subproblems'
+applied in the final programs, with how many times; `defined`; `reused`, the own ones applied twice or more in a
+program; `step_lines`, the `% step: ... -> TEMPLATE` lines) and `template_tools` (calls of `find_templates` and
+`template`; `errors`, the tool failed; `missing`, no template of that name, or a hidden one).
 
 ## Claude Code
 

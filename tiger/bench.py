@@ -44,7 +44,7 @@ from typing import Callable
 
 import yaml
 
-from tiger import asp, attempts, checks
+from tiger import asp, attempts, checks, template_use
 from tiger.node import ATTEMPT_FOLDER, ATTEMPTS, CONVERSATIONS, EXAMPLES, HOLDOUT, Node
 
 PROBLEMS = Path(__file__).resolve().parent.parent / "benchmarks" / "problems"
@@ -334,6 +334,8 @@ class Run:
     first_pass: float | None = None  # seconds from the start until a solution first passed every example
     kept: float | None = None  # with tiger's tools: the final solution failed an example, so the one scored is the
     # last that passed them all, written this many seconds from the start
+    templates: dict = field(default_factory=dict)  # what the final programs apply and define (template_use.in_programs)
+    template_tools: dict = field(default_factory=dict)  # find_templates, template: calls; errors; missing
 
     @property
     def holdout_correct(self) -> bool:
@@ -346,7 +348,7 @@ def tree_nodes(root: Node) -> list[Node]:
 
 def measure(run: Run, root: Node) -> None:
     """What the tree holds at the end: its status, scores, size, attempts and LLM calls."""
-    from tiger import tree
+    from tiger import state, tree
     from tiger.llm import CONVERSATION_SUFFIXES, load_conversation, tool_calls_in
     run.status = "accepted" if tree.accepted(root) else checks.status(root)  # accepted: fails only examples the
     # model kept against a solution that passes every example of the human
@@ -361,6 +363,8 @@ def measure(run: Run, root: Node) -> None:
             first = min(datetime.fromisoformat(str(a.info["time"])) for a in passing)
             run.first_pass = max(0.0, (first - datetime.fromisoformat(run.started)).total_seconds())
     nodes = tree_nodes(root)
+    run.templates = template_use.in_programs([n.solution for n in nodes if n.solution and
+                                              (n.parent is None or not state.unused(n))])
     run.nodes = len(nodes)
     run.depth = max(len(n.template_name.split("/")) - 1 for n in nodes)
     for n in nodes:
@@ -382,6 +386,7 @@ def measure(run: Run, root: Node) -> None:
                 run.llm_seconds += call.get("seconds") or 0
             for name in tool_calls_in(saved):  # its tool calls (write, run, done, ...)
                 run.tools[name] = run.tools.get(name, 0) + 1
+            template_use.in_conversation(run.template_tools, saved)
 
 
 @contextmanager
@@ -939,6 +944,9 @@ def read_kilo(run: Run, log: Path) -> None:
         elif event.get("type") == "tool_use":
             name = part.get("tool", "?")
             run.tools[name] = run.tools.get(name, 0) + 1
+            done = part.get("state") or {}
+            template_use.count_call(run.template_tools, name, str(done.get("output") or done.get("error") or ""),
+                                    done.get("status") == "error")
         elif event.get("type") == "error":
             run.error = str(event.get("error") or event)[:200]
     run.steps = run.llm_calls
@@ -1049,6 +1057,7 @@ def read_stream(run: Run, log: Path, say: Callable[[str], None]) -> None:
     usage of each message in the stream is partial); its error, if it ended with one. Lines that are not JSON are
     Claude Code's notices (an unrecognized model name, for one): an error only when there is no result."""
     notices, result, calls = [], None, set()
+    asked: dict[str, str] = {}  # the shell commands that search or read templates, by id: their results come later
     for line in log.read_text().splitlines():
         try:
             event = json.loads(line)
@@ -1068,8 +1077,20 @@ def read_stream(run: Run, log: Path, say: Callable[[str], None]) -> None:
                     name = block.get("name", "?")
                     run.tools[name] = run.tools.get(name, 0) + 1
                     say(tool_line(block))
+                    if tool := template_use.in_shell(str((block.get("input") or {}).get("command", ""))):
+                        asked[str(block.get("id"))] = tool
+        elif event.get("type") == "user":
+            content = event.get("message", {}).get("content")
+            for block in content if isinstance(content, list) else []:
+                if isinstance(block, dict) and (tool := asked.pop(str(block.get("tool_use_id")), None)):
+                    answer = block.get("content")
+                    answer = answer if isinstance(answer, str) else " ".join(
+                        str(c.get("text", "")) for c in answer or [] if isinstance(c, dict))
+                    template_use.count_call(run.template_tools, tool, answer.strip(), bool(block.get("is_error")))
         elif event.get("type") == "result":
             result = event
+    for tool in asked.values():  # no result: the session ended first
+        template_use.count_call(run.template_tools, tool, "")
     if result is None:
         run.error = run.error or ("; ".join(notices) or "Claude Code gave no result")[:200]
         return
@@ -1086,15 +1107,15 @@ def read_stream(run: Run, log: Path, say: Callable[[str], None]) -> None:
 def summary(runs: list[Run], settings: dict) -> str:
     lines = ["# tiger benchmark", "", " ".join(f"{k}: {v}." for k, v in settings.items() if v not in (None, "")), "",
              "| problem | agent | run | holdout | examples | status | stopped | first pass (min) | turns | nodes | depth | "
-             "attempts | actions | LLM calls | tokens out | minutes |",
-             "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+             "attempts | actions | templates: library / own (reused) | LLM calls | tokens out | minutes |",
+             "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for r in runs:
         mark = " ✓" if r.holdout_correct else ""
         actions = "; ".join(", ".join(f"{k} {v}" for k, v in sorted(d.items())) for d in (r.actions, r.tools) if d)
         lines.append(f"| {r.problem} | {r.agent} | {r.run} | {r.holdout_passed}/{r.holdout_total}{mark} | {r.examples} | {r.status} "
                      f"| {r.stopped}{' (' + r.error[:60] + ')' if r.error else ''} "
                      f"| {'-' if r.first_pass is None else f'{r.first_pass / 60:.1f}'} | {r.steps} | {r.nodes} | {r.depth} "
-                     f"| {r.attempts} | {actions} | {r.llm_calls} | {r.tokens} | {r.seconds / 60:.1f} |")
+                     f"| {r.attempts} | {actions} | {template_use.said(r.templates)} | {r.llm_calls} | {r.tokens} | {r.seconds / 60:.1f} |")
     for agent in dict.fromkeys(r.agent for r in runs):
         mine = [r for r in runs if r.agent == agent]
         scored = [r for r in mine if r.holdout_total]
@@ -1109,5 +1130,6 @@ def summary(runs: list[Run], settings: dict) -> str:
         lines += ["", f"{agent}: {first}holdout all correct in {correct} of {len(scored)} runs; holdout instances: "
                       f"{instances[0]} of {instances[1]}. Runs that decomposed: {decomposed} of {len(mine)}. Tokens "
                       f"generated: {sum(r.tokens for r in mine)}; read: {sum(r.prompt_tokens for r in mine)}; minutes: "
-                      f"{sum(r.seconds for r in mine) / 60:.1f}."]
+                      f"{sum(r.seconds for r in mine) / 60:.1f}. "
+                      + template_use.total([r.templates for r in mine], [r.template_tools for r in mine])]
     return "\n".join(lines) + "\n"
