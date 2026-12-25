@@ -144,7 +144,8 @@ def server(path: Path) -> MCPServer:
 
     @mcp.tool()
     def find_templates(query: str, ctx: Context) -> str:
-        """The templates that do a step described in your words (e.g. "connected cells of a grid"), best first."""
+        """The templates that do a step described in your words (e.g. "connected cells of a grid"), best first. One
+        step at a time, in words of what it computes or checks: call it once for each step of the program."""
         return log.add(ctx, "find_templates", {"query": query}, context.find_templates(node, query))
 
     @mcp.tool()

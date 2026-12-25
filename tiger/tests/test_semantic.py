@@ -59,3 +59,28 @@ def test_templates_are_matched_by_meaning_with_a_threshold_and_by_words_without(
     assert "@dumbo/graph coloring" in close and len(close) < 10  # the rest is less similar
     monkeypatch.setenv("TIGER_EMBED_MODEL", "off")  # by words: dumbo-asp's search
     assert context.matching(guess, "hamiltonian cycle", 3)[0][0] == "@dumbo/hamiltonian cycle"
+
+
+def test_plain_words_are_embedded_with_their_template_and_never_shown(embedding, guess):
+    from dumbo_asp.primitives.templates import Template
+    names = {e.name for e in Template.catalogue_entries()}
+    texts = {name: (summary, text) for name, summary, text in context._candidates(guess)}
+    for name, plain in context.PLAIN_WORDS.items():
+        assert f"@dumbo/{name}" in names  # a real template
+        summary, text = texts[f"@dumbo/{name}"]
+        assert plain in text and plain not in summary
+        assert plain not in context.template_doc(guess, f"@dumbo/{name}")
+
+
+@pytest.mark.parametrize("query, name", [
+    ("every region is a filled rectangle", "rectangular regions of grid cells"),
+    ("cells enclosed by barriers", "cells enclosed in grid"),
+    ("chosen edges form a forest", "undirected forest"),
+])
+def test_a_step_a_generated_template_does_finds_it_only_when_they_are_visible(guess, monkeypatch, query, name):
+    """In the round of 23 Dec find_templates seemed to rank these low: they were hidden, not candidates at all."""
+    from tiger import generated
+    monkeypatch.setenv(generated.ENV, "1")
+    assert f"@dumbo/{name}:" in context.find_templates(guess, query)
+    monkeypatch.delenv(generated.ENV)
+    assert f"@dumbo/{name}:" not in context.find_templates(guess, query)

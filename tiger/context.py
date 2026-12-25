@@ -283,13 +283,32 @@ def catalogue(node: Node) -> str:
     return text
 
 
+# A step in plain words, for templates whose documentation is abstract ("a total function"): embedded with it, for
+# find_templates and the plan's suggestions; never shown. Generic wording only: no problem's name, story or predicates.
+PLAIN_WORDS = {
+    "guess total function": "each item gets exactly one value; assign one of the options to every item; every x "
+                            "belongs to one y",
+    "exactly one per group": "choose exactly one candidate for each item",
+    "exactly k per group": "every group has precisely two, or a given number, of the chosen things",
+    "at most k per group": "no group has more than a given number of the chosen things; an upper limit on how many",
+    "inertia": "what no action changes stays as it was; a condition remains true or false until something changes it",
+    "inertia of multi-valued fluents": "where each thing is at each step; the position or content of a thing stays "
+                                       "the same until an action changes it",
+    "multi-valued action effects": "an action gives a thing a new position, place or value, replacing the old one",
+    "transitive closure": "all direct and indirect predecessors or successors; pairs linked through a chain",
+    "resource usage over time": "how much of a limited resource the tasks active at the same time use together; "
+                                "never more than the capacity",
+}
+
+
 def _candidates(node: Node, topics: tuple[str, ...] = ()) -> list[tuple[str, str, str]]:
     """The templates a search may find, as (name, summary, text embedded): dumbo-asp's catalogue (but the topics
     left out of the index and the hidden ones), the shared library, the solved subproblems of the tree. topics:
     only dumbo-asp's templates of these topics."""
     found = [(e.name, e.short_summary(200),
               f"{e.name.removeprefix('@dumbo/')} ({e.topic}): {e.description} "
-              + "; ".join(f"{p.name}: {p.description}" for p in e.interface))
+              + "; ".join(f"{p.name}: {p.description}" for p in e.interface)
+              + (f" In plain words: {plain}." if (plain := PLAIN_WORDS.get(e.name.removeprefix('@dumbo/'))) else ""))
              for e in Template.catalogue_entries() if e.topic not in INDEX_LEFT_OUT
              and not all(templates.is_hidden(node, n) for n in e.templates or (e.name,))
              and (not topics or e.topic in topics)]
