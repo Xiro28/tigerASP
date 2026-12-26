@@ -211,7 +211,15 @@ def localized(code: str) -> str:
         helpers, _ = _own_helpers(m.group(3))
         if not helpers:
             return m.group(0)
-        return m.group(1) + "\n" + renamed(m.group(3), {h: "__" + h[0] for h in helpers}) + m.group(4)
+        from tiger import testblocks
+        # renamed() reads the rules alone (statements() sets the test blocks aside): the blocks are kept after them,
+        # a helper named in one renamed there too (they were lost, and the step said it had no tests)
+        names = sorted({h[0] for h in helpers}, key=len, reverse=True)
+        word = re.compile(r'("(?:[^"\\]|\\.)*")|(?<![A-Za-z0-9_\'])(' + "|".join(map(re.escape, names))
+                          + r")(?![A-Za-z0-9_'])")  # a quoted string (a test's name) as it is
+        tests = "".join("    " + word.sub(lambda w: w.group(1) or "__" + w.group(2), t.group(0)) + "\n"
+                        for t in testblocks.BLOCK.finditer(m.group(3)))
+        return m.group(1) + "\n" + renamed(m.group(3), {h: "__" + h[0] for h in helpers}) + tests + m.group(4)
     return OWN_TEMPLATE.sub(local, code)
 
 

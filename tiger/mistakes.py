@@ -3,6 +3,8 @@ explained with the lines they point at, template calls that map a predicate to n
 grow without bound. The same for every agent: tiger's own (tiger/tools.py), the MCP server's and Claude Code's hook
 (tiger/claude_code.py)."""
 
+import re
+
 from tiger import checks, lint, templates
 from tiger.node import Node
 
@@ -30,6 +32,27 @@ def template_roles(node: Node, name: str) -> dict[str, tuple[str, int]]:
         return n, int(a or 0)
     return ({split(s)[0]: ("input", split(s)[1]) for s in sub.inputs}
             | {split(s)[0]: ("output", split(s)[1]) for s in sub.outputs})
+
+
+# an optional input in a definition: `optional` after its description (dumbo-asp 0.27), or a description starting
+# with "optional" (0.26: said in the text only, as dumbo-asp's own templates do)
+OPTIONAL = re.compile(r'__input__\s*\(\s*"?([a-z_][A-Za-z0-9_\']*)[^.]*?(?:,\s*optional\s*\)|,\s*"optional\b)')
+
+
+def optional_inputs(node: Node, name: str, code: str = "") -> set[str]:
+    """The inputs of the template name that it works without (dumbo-asp's `__input__(..., optional)`): a call may
+    leave them out. Of dumbo-asp's templates, a template of the program in code, or one of the shared library."""
+    if name.startswith("@dumbo/"):
+        try:
+            from tiger.templates import Template
+            return {i.name for i in Template.core_template(name).metadata.interface if i.role == "input" and (
+                getattr(i, "optional", False) or re.match(r"optional\b", i.description or ""))}
+        except Exception:
+            return set()
+    for m in templates.OWN_TEMPLATE.finditer(code):
+        if m.group(2) == name:
+            return set(OPTIONAL.findall(m.group(3)))
+    return set(OPTIONAL.findall(templates.library_templates(node).get(name) or ""))
 
 
 def endless(program: str) -> list[str]:
@@ -75,7 +98,8 @@ def empty_template_inputs(node: Node, program: str) -> list[str]:
                         + (": " + "; ".join(f"write ({b}, {a}), not ({a}, {b})" for a, b in backwards)
                            if backwards else "") + ".")
         mapped = {a for a, _ in pairs if a}
-        for a in sorted(p for p in role if role[p][0] == "input" and p not in mapped
+        optional = optional_inputs(node, name or "", program)
+        for a in sorted(p for p in role if role[p][0] == "input" and p not in mapped and p not in optional
                         and (p, role[p][1]) not in defined):
             said.append(f"`{name}` reads {signature(a)}, which the call does not map and nothing defines: the "
                         f"template gets no {a}. Map it, ({a}, your_predicate).")
@@ -179,7 +203,9 @@ def apply_call(node: Node, code: str, name: str, mapping: list[tuple[str, str]])
         given = dict(called_pairs)
         defined |= {(given.get(p) or p, r[p][1]) for p in r if r[p][0] == "output"}
     mapped = dict(pairs)
-    for p in sorted(p for p in role if role[p][0] == "input" and p not in refused):
+    optional = optional_inputs(node, name, code) - {a.strip() for a, _ in mapping}  # left out of the call: the template
+    # works without them
+    for p in sorted(p for p in role if role[p][0] == "input" and p not in refused and p not in optional):
         target, arity = mapped.get(p, p), role[p][1]
         if (target, arity) in defined:
             continue

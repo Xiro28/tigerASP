@@ -15,7 +15,7 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
-from tiger import bench, checks, mcp_server
+from tiger import bench, checks, mcp_server, mistakes
 from tiger.node import Node, init
 
 SNAPSHOT = Path(__file__).with_name("mcp_v2_snapshot.json")
@@ -246,6 +246,19 @@ def test_check_step_runs_one_step_alone(tmp_path):
     assert call("check_step", name="bare") == "The step bare has no tests."
 
 
+def test_a_step_with_a_helper_not_named_with_two_underscores_keeps_its_tests(tmp_path):
+    n = colouring(tmp_path)
+    call = caller(n)
+    # mine is its own (a predicate outside its interface): renamed __mine, and its tests were lost with the renaming
+    step = dict(name="adjacent", inputs=["edge/2"], outputs=["adj/2"],
+                rules="mine(X,Y) :- edge(X,Y).\nadj(X,Y) :- mine(X,Y).\nadj(Y,X) :- mine(X,Y).",
+                tests=[{"name": "mine", "input": "edge(1,2).", "expect": {"all": ["adj(1,2). adj(2,1)."]}}])
+    assert "Its tests (the step alone): all 1 pass." in call("step", **step)
+    said = call("step", **(step | {"rules": "mine(X,Y) :- edge(X,Y).\nadj(X,Y) :- mine(X,Y)."}))
+    assert "0 of 1 pass" in said and "test mine: fail" in said
+    assert "has no tests" not in said
+
+
 def test_a_step_that_applies_a_library_template(tmp_path):
     n = reachability(tmp_path)
     call = caller(n)
@@ -282,6 +295,24 @@ def test_apply_template_refuses_a_wrong_call(tmp_path):
     assert "there is no template '@dumbo/reachable nodez'" in said and "Close names: @dumbo/reachable nodes" in said
     assert "no pair" in call("apply_template", name="@dumbo/reachable nodes", mapping=["link"])
     assert not (n.path / "solution.lp").exists() or "__apply" not in (n.path / "solution.lp").read_text()
+
+
+def test_an_optional_input_may_be_left_out_of_a_call(tmp_path):
+    n = init(tmp_path / "hire", "Hire", ["cand/1"], ["hire/1"])
+    (n.path / "examples" / "two.in.lp").write_text("cand(a). cand(b).\n")
+    (n.path / "examples" / "two.expect.yaml").write_text(yaml.safe_dump({"optimum": [0]}))
+    n.write_solution("{ hire(X) : cand(X) }.\n")
+    call = caller(n)
+    # @dumbo/minimize selected: weight and level optional (refused as unmapped inputs, and a wrong reminder after)
+    said = call("apply_template", name="@dumbo/minimize selected", mapping={"selected": "hire"})
+    assert said.startswith('Written: __apply_template__("@dumbo/minimize selected", (selected, hire)).\n'), said
+    assert "weight" not in said and "level" not in said
+    said = call("apply_template", name="@dumbo/minimize selected", mapping={"selected": "hire", "weight": "price"})
+    assert "reads weight/2 from price/2, which nothing defines" in said  # mapped to nothing: still said
+    own = ('__template__("t").\n    __input__(a, 1).\n    __input__(b, 1, "optional more of them").\n'
+           '    __output__(c, 1).\n    c(X) :- a(X).\n    c(X) :- b(X).\n__end__.\n')
+    assert mistakes.apply_call(n, own, "t", [("a", "cand")]) == ('__apply_template__("t", (a, cand)).', [])
+    assert mistakes.empty_template_inputs(n, own + '__apply_template__("t", (a, cand), (c, hire)).\n') == []
 
 
 def test_apply_template_of_the_program_and_inputs_given_by_another_call(tmp_path):
