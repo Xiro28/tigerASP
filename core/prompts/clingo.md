@@ -61,7 +61,7 @@ What each form says:
 
 How to write it:
 - Names: a predicate or a constant starts with a lowercase letter, a variable with an uppercase one, and a variable
-  never takes arguments (never Ns(N)). dp(l,c) has two constants, dp(L,C) two variables.
+  never takes arguments (never Ns(N)). fits(j,m) has two constants, fits(J,M) two variables.
 - Every rule ends with a period, every comment starts with %. The directives are #show, #const, #minimize and
   #maximize; the aggregates #count, #sum, #min, #max (never #program, #hide, #product, #include or #script).
 - Comparisons: = != < <= > >= (never =<, \=, ==, is). Never X in 1..N, X(1..N) or between(1,N,X).

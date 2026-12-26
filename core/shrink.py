@@ -1,22 +1,20 @@
 """How to write again the rules that ground too much, from the parsed rules (AST), without the LLM, one way for each form: a rule
-that joins too many variables is split, and the split is written out; a total that reads its own totals is added one part
-after the other; a recursion that keeps where it started is counted, or started once; a number counted along chosen links
-inside a template; a choice among too many values. It says how, where core/heavy.py and core/explosion.py say where."""
+that joins too many variables is split, and the split is written out; a number counted along chosen links inside a template;
+a choice among too many values. It says how, where core/heavy.py and core/explosion.py say where."""
 
 import re
 
 from clingo import ast
 
 from core.asp import statements, variables
-from core.causes import C, T, body_of, cause, reads, written
-from core.endless import _Rule, alone, moves, reachable
-from core.heavy import counter, decided, named
+from core.causes import T, body_of, cause, reads, written
+from core.endless import _Rule, reachable
+from core.heavy import counter, decided
 
 SAID = 4  # said, the split rules counting as one
 SPLIT = 5  # rules split
 JOINED = 4  # variables, at least, of a rule that is split
 LEAST, SHARE = 50_000, 0.1  # ground rules, at least, and of all those counted, for a predicate to be heavy
-SUMS = (ast.AggregateFunction.Sum, ast.AggregateFunction.SumPlus, ast.AggregateFunction.Count)
 PLAIN = (T.SymbolicAtom, T.Comparison)
 
 
@@ -28,8 +26,7 @@ def shrunk(own: str, program: str, keys: list[str]) -> list[str]:
     chosen, reach = decided(everything), reachable(everything)
     defined = {sig[0] for r in mine for sig, _ in r.heads}
     heavy = [r for r in mine if set(keys_of(r.statement)) & set(keys)]
-    said = [recursive_total(r, chosen, reach, own) for r in mine] + [kept_start(r, chosen, reach, own) for r in heavy]
-    said += [in_template(r, chosen, reach, program) for r in everything if {sig[0] for sig, _ in r.heads} & set(keys) - defined]
+    said = [in_template(r, chosen, reach, program) for r in everything if {sig[0] for sig, _ in r.heads} & set(keys) - defined]
     said += [wide_choice(r, own) for r in heavy if r.statement.head.ast_type == T.Aggregate and keys[0] in keys_of(r.statement)]
     names = (f"part{n}" for n in range(1, 1000) if not re.search(rf"\bpart{n}\b", program))
     names_heavy = {key.removeprefix(":-") for key in keys}
@@ -107,42 +104,6 @@ def seen(node) -> set[str]:
 def positive(literal) -> bool:
     """Whether a literal is an atom that gives values to its variables."""
     return literal.ast_type == T.Literal and literal.sign == ast.Sign.NoSign and literal.atom.ast_type == T.SymbolicAtom
-
-
-def recursive_total(rule: _Rule, chosen: set, reach: dict, own: str) -> str:
-    """size(X,S+1) :- node(X), S = #sum{ T,C : child(X,C), size(C,T) }: clingo tries every total the parts could give."""
-    for lit in rule.statement.body:
-        if lit.ast_type != T.Literal or lit.atom.ast_type != T.BodyAggregate or lit.atom.function not in SUMS:
-            continue
-        guard = lit.atom.left_guard
-        if not guard or guard.comparison != C.Equal or guard.term.ast_type != T.Variable:
-            continue
-        for head, _ in rule.heads:
-            inside = [sig for e in lit.atom.elements for sig, _ in reads(e.condition).atoms]
-            if head not in chosen and any(sig == head or sig in reach.get(head, ()) for sig in inside):
-                return cause(f"{named(head)} is a total of other {named(head)}", [rule.statement], own,
-                             "clingo does not wait for the parts to be known: it makes an atom for every total they could give. No choice is in it, so add the parts one after the "
-                             "other, with no aggregate: each atom then has one value only. The parts of X in the order of their numbers, first(X,C) and next(X,C,D) with #min:\n"
-                             "    upto(X,C,S) :- first(X,C), value(C,S).\n    upto(X,D,S+V) :- upto(X,C,S), next(X,C,D), value(D,V).\n"
-                             "    value(X,S+1) :- upto(X,C,S), not next(X,C,_).     and a rule for an X without parts")
-    return ""
-
-
-def kept_start(rule: _Rule, chosen: set, reach: dict, own: str) -> str:
-    """under(X,Z) :- under(X,Y), child(Y,Z), with no choice in it: an atom for each start and each element reached."""
-    if any(True for _ in moves(rule, reach)):
-        return ""
-    for head, args in rule.heads:
-        for sig, others in rule.atoms:
-            if head in chosen or sig != head or head not in reach.get(head, ()):
-                continue
-            carried = {v[0] for _, t in args if (v := alone(t)) and v[1] == 0} & {v[0] for _, t in others if (v := alone(t)) and v[1] == 0}
-            rest = [lit for lit in rule.statement.body if str(lit) != f"{sig[0]}({','.join(str(t) for _, t in others)})"]
-            if kept := sorted(carried - variables(rest)):
-                return cause(f"{named(head)} carries {', '.join(kept)} through the whole recursion", [rule.statement], own,
-                             f"It makes an atom for each {', '.join(kept)} with each element it meets. When only how many there are is needed, keep the number and not the elements: the count of an "
-                             "element is one more than the counts of its parts, added one after the other with no aggregate. When only whether something is reached is needed, start from one element")
-    return ""
 
 
 def in_template(rule: _Rule, chosen: set, reach: dict, program: str) -> str:

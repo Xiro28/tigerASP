@@ -646,7 +646,7 @@ The rules of clingo it breaks:
 - Names: a predicate or a constant starts with a lowercase letter; a variable starts with an uppercase letter and
   never takes arguments:
     ns(N) :- N = #count{ V : node(V) }.     (never Ns(N): clingo reads Ns as a variable)
-    dp(L,C) :- len(L), carry(C).            (never dp(l,c): l and c are constants, not variables)
+    fits(J,M) :- job(J), machine(M).        (never fits(j,m): j and m are constants, not variables)
 ```
 
 Why: in grid g1, 99 of the 205 encodings written by 2026-12-15 02:00 did not run. 57 of the errors were forms from other languages (`S =< T`, `(a ; b)` and `not (A, B)` in a body, `H = S*S//2`, `min(I1,I2)`, `S = 1 + #sum{...}`), several of them already forbidden by the reminder 50 lines above; g1D on centered_door wrote `Ns(N) :- N = #count{ I : x_node(I) }.` in 13 encodings in a row, and each fix saw only "unexpected (". The reminder did not say that a predicate starts with a lowercase letter, nor that an aggregate is never part of an arithmetic expression or a head; these rules were added. Measured offline on the errors of the v4 runs (2026-12-11 to 12-15): of 462 clingo errors, 459 get their rules from the patterns, 1 from the embedder and 2 none; on the 95 of g1 all get them from the patterns. Patterns first: on 25 errors with a pattern, the embedder's first rule was the pattern's in 15 only, with cosines between 0.6 and 0.79 and close to each other. `CLINGO_RULES=off` leaves only the reminder of the system prompt.
@@ -735,10 +735,10 @@ The history keeps one line of it, in the subject: `They grow from: pos (4,304,83
 **How to write the heavy rules again** (since 2026-12-24). When every wrong instance was stopped by the time limits, GROUND also reads how to shrink the rules that ground most (at least 50,000 ground rules and 10% of those counted, or in the chain above), worked out from their form in the AST:
 
 - a rule of 4 variables or more is split: a variable the head does not have goes, with the literals that read it, into a rule of its own that keeps only what the rest needs; one that a single atom reads becomes `_`. The split is written out and has the same answer sets. When none of the heavy rules can be split, the rules that read them are tried, since clingo may be held inside one that no count names;
-- a total that reads its own totals, with no choice in it, is added one part after the other with no aggregate;
-- a recursion that carries its start through every step keeps a number instead, or starts from one element;
 - a number counted by a template along chosen links: the call goes, since the code of a template never changes;
 - a choice that is itself the heaviest predicate gets fewer values, or something smaller is chosen.
+
+Since 2026-12-26 two other forms are no longer said (a total that reads its own totals, a recursion that carries its start): they came from one problem of the benchmark, centered_door, and gave a part of its solution. For the same reason the clingo reminder has three other examples, in place of those that looked like reversible_ledger, centered_door and water_sort, and the message on a total of chosen atoms no longer says to compute it from the facts.
 
 ```
     in place of  ball_in(T2, S2+1, C, T) :- step(T), move(T, F, T2), size(T2, S2, T-1), size(F, S, T-1), ball_in(F, S, C, T-1).

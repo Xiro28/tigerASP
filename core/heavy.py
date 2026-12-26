@@ -44,8 +44,7 @@ def total(rule: _Rule, chosen: set, own: str) -> str:
     for name, of in totals(rule, chosen) if rule.heads else ():  # a constraint keeps it in no atom (assigned)
         return cause(f"{name} is a total of {named(of)}, which a choice decides, kept in {named(rule.heads[0][0])}", [rule.statement], own,
                      "clingo works out every total the choice could give before solving, and they can be as many as the subsets. Keep the total in no atom: "
-                     "write the #sum where it is used, in the constraint that compares it or in #minimize (a difference is one #sum with negative weights). "
-                     "When a rule needs its value, compute it from facts alone, without the choice, if the problem determines it")
+                     "write the #sum where it is used, in the constraint that compares it or in #minimize (a difference is one #sum with negative weights)")
     return ""
 
 

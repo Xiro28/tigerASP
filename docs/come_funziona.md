@@ -14,10 +14,10 @@ Il dettaglio è solo nel messaggio del passo. Nella history resta il vincolo con
 **Dal 24 dicembre: GROUND dice anche come riscrivere la regola** (`core/shrink.py`), non solo quale pesa. Lo ricava il codice dalla forma della regola, senza LLM, e solo quando gli errori sono di tempo:
 
 - **Troppe variabili insieme**: una variabile che serve solo a una parte del corpo va in una regola a parte, e la regola spezzata è già scritta. `ball_in(F,P,C,T) :- move(T,F,T2), ...` non usa `T2`: diventa `move(T,F,_)`. Su `ball_sort` le regole ground di un encoding sono scese da 2,29 milioni a 289 mila.
-- **Un totale che legge i propri totali** (`size(X,S+1) :- S = #sum{ T,C : child(X,C), size(C,T) }`): si somma un pezzo alla volta, senza aggregato. Sull'istanza più grande di `centered_door`, da più di 40 secondi a 0,04.
-- **Una ricorsione che si porta dietro l'elemento di partenza**: se serve solo il numero, si tiene il numero.
 - **Un numero contato da un template lungo collegamenti da scegliere**: il template non si cambia, quindi si toglie la chiamata e si scrive quella parte.
 - **Una scelta tra troppi valori**: solo i valori possibili, oppure si sceglie qualcosa di più piccolo.
+
+Dal 26 dicembre non si dicono più due forme (un totale che legge i propri totali, una ricorsione che si porta dietro l'elemento di partenza): venivano da un problema del benchmark, `centered_door`, e davano una parte della sua soluzione. Per lo stesso motivo sono cambiati tre esempi del promemoria di clingo, e il messaggio sui totali delle scelte non dice più di calcolarli dai fatti.
 
 In fondo ricorda che, se ogni soluzione valida va bene, forse si può costruire con le regole, senza scelte. Non resta nella history.
 

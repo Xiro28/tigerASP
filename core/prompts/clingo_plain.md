@@ -2,7 +2,7 @@ clingo syntax (not Prolog). Use only these forms:
 - Names: a predicate or a constant starts with a lowercase letter; a variable starts with an uppercase letter and
   never takes arguments:
     ns(N) :- N = #count{ V : node(V) }.     (never Ns(N): clingo reads Ns as a variable)
-    dp(L,C) :- len(L), carry(C).            (never dp(l,c): l and c are constants, not variables)
+    fits(J,M) :- job(J), machine(M).        (never fits(j,m): j and m are constants, not variables)
 - Code: the encoding holds only clingo: rules, each ending with a period, and comments, each starting with %.
   The directives are #show p/2. (one predicate each), #const n = 3. (a lowercase name), #minimize and
   #maximize; the aggregates are #count, #sum, #min, #max (never #program, #hide, #product, #include or #script).
@@ -23,7 +23,7 @@ clingo syntax (not Prolog). Use only these forms:
 - Choice: inside { } an atom comes before the colon, and the conditions after it are atoms or comparisons (never a
   bare variable):
     1 { sched(J,M) : machine(M) } 1 :- job(J).
-    1 { horizon(N) : num(N), N <= M } 1 :- max_horizon(M).
+    1 { runs(J,S) : shift(S), S <= N } 1 :- job(J), shifts(N).
 - Counting: #count{ X : condition } compared with a number, in a body or a constraint; to count pairs, put more terms before the colon -> #count{ J,D : works(W,J,D) } > 5.
   Never { X : ... } without #count. An aggregate is never the head of a rule: to choose exactly one, write a
   choice rule (1 { mode(M,S) : rate(S) } 1 :- machine(M).); to require a count, write a constraint
@@ -38,7 +38,7 @@ clingo syntax (not Prolog). Use only these forms:
   In a body an aggregate is compared or assigned: S = #sum{ ... }, #count{ ... } >= 2. It is a whole term, never
   part of an arithmetic expression: never S = 1 + #sum{ ... } or #count{ ... } + 1 > N; assign it first, then
   compute: S0 = #sum{ ... }, S = S0 + 1.
-  Inside an aggregate the conditions after the colon are separated by commas: #sum{ L,A,B : w(A,B,L), A < B };
+  Inside an aggregate the conditions after the colon are separated by commas: #sum{ H,J : hours(J,H), H > 2 };
   a ; starts another element (#sum{ W,I : a(I,W) ; -W,I : b(I,W) }).
 - Constraint: :- body.  Every rule ends with a period.
 - Safety: every variable of a rule must appear in a positive body atom (bind it with a domain such as num(X)). A

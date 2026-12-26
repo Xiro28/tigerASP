@@ -68,19 +68,6 @@ def test_only_what_is_heavy_is_split():
     assert "in place of  far(X)" in shrunk(held, held, ["pair"])[0]  # clingo is held inside far, that no count names
 
 
-def test_a_total_of_its_own_totals_is_added_one_part_at_a_time():
-    code = "size(X,S+1) :- node(X), S = #sum{ T,C : child(X,C), size(C,T) }."
-    said = shrunk(code, code, [])
-    assert len(said) == 1 and said[0].startswith("size/2 is a total of other size/2") and "upto(X,D,S+V)" in said[0]
-    assert shrunk("size(X,S) :- node(X), S = #sum{ T,C : child(X,C), own(C,T) }.", "", []) == []
-
-
-def test_a_start_carried_through_a_recursion_with_no_choice():
-    code = "under(X,Y) :- child(X,Y). under(X,Z) :- under(X,Y), child(Y,Z)."
-    assert shrunk(code, code, ["under"])[0].startswith("under/2 carries X through the whole recursion")
-    assert shrunk(code, code + " { child(X,Y) : e(X,Y) }.", ["under"]) == []  # core/heavy.py says it
-
-
 def test_a_number_counted_by_a_template_along_chosen_links():
     template = "__pos(Y,P+1) :- __pos(X,P), next(X,Y), P < 9. __pos(1,1)."
     own = "{ next(X,Y) : e(X,Y) }."
