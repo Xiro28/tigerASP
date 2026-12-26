@@ -89,20 +89,24 @@ def on_instance(program: str, facts: str, expected, origins: dict[str, str], rul
         reason = found["causes"][0].split("\n")[0].rstrip(":") if found["causes"] else "the program grounds too many atoms"
         return found | {"errors": [f"the grounding takes more than {EXAMPLE_GROUND} s: {reason}"], "match": False}
     errors, report = answer_errors(program, facts, expected, result, form)
-    if errors and (result["status"] == "UNKNOWN" or (optimize and result["status"] == "SAT" and not result["answers"])):
+    if errors and result["status"] == "UNKNOWN":
         errors.append(f"the solving takes more than {SOLVE_EXAMPLE} s and is stopped")
     return found | {"errors": errors, "match": report["match"] if not errors else False} | ({"rejected": True} if report.get("rejected") else {})
 
 
 def answer_errors(program: str, facts: str, expected, result: dict, form: list[str] | None = None) -> tuple[list[str], dict]:
     """What is wrong in the answers of a run on an instance, against what it must give (example_errors) and the form of the
-    output (form), and the report on the match: the same check for an encoding and for a run of the tool clingo."""
+    output (form), and the report on the match: the same check for an encoding and for a run of the tool clingo. A program that
+    optimizes and proves no answer optimal in time is too slow there, as when the problem is scored."""
     optimize, report = "#minimize" in program or "#maximize" in program or ":~" in program, {"match": None}
     errors = example_errors(program + "\n" + facts, expected, output_of(expected), result, report, optimize)
+    if optimize and result["status"] == "SAT" and not result["answers"]:
+        errors.append(f"the solving takes more than {int(result.get('times', {}).get('solve', SOLVE_EXAMPLE))} s and is stopped: {UNPROVEN}")
     return ((form or []) + errors if result["status"] == "SAT" else errors), report
 
 
 UNSAT_SECONDS = 10  # seconds of grounding and of solving of each of those runs
+UNPROVEN = "answers were found, but none is proven the best one, and an answer counts only when it is"
 OPTIMIZES = ("this program optimizes (#minimize, #maximize or :~). Keep that only when the problem asks for the least or the most: when any "
              "solution is accepted, take it out, because clingo must also prove that no other solution is better.")
 UNSAT_TRACED = 3  # constraints found by unsat_causes whose violation is traced (missing)

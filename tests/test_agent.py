@@ -519,6 +519,18 @@ def test_a_program_that_optimizes_is_told_so(folder):
     assert note not in runner.report(runner.run_encoding(folder, 2))
 
 
+def test_an_optimum_not_proven_in_time_is_too_slow():
+    program, facts = "1 { pick(X) : n(X) } 1. #minimize{ X : pick(X) }.", "n(1..3)."
+    stopped = {"status": "SAT", "answers": [], "costs": [], "messages": [], "times": {"solve": 120.1}}
+    for expected in ("pick(1).", lambda answer: ""):  # an only answer, a judge of many
+        errors, _ = runner.answer_errors(program, facts, expected, stopped)
+        assert len(errors) == 1 and errors[0].startswith("the solving takes more than 120 s and is stopped"), errors
+        assert runner.only_slow({"i1": {"status": "SAT", "errors": errors}})
+    proven = stopped | {"answers": [["pick(1)"]], "costs": [[1]]}
+    assert runner.answer_errors(program, facts, "pick(1).", proven)[0] == []
+    assert runner.answer_errors("pick(1).", facts, lambda answer: "", stopped | {"answers": [[]]})[0] == []
+
+
 def test_an_output_in_another_form_is_a_wrong_run(folder):
     folder.path.joinpath("problem.md").write_text("Reach the nodes.\n## Output\n`reach(X,N)`: node X is reached, in N steps.")
     folder.path.joinpath("instances", "i1.expected").unlink(missing_ok=True)
