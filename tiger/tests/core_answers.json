@@ -1,0 +1,312 @@
+{
+ "functions": [
+  [
+   "run_program col(1..3).\n{ color(X",
+   "4+ answer sets (more than 3: the first 3 shown; check counts them on the output predicates):\nanswer set: col(1). col(2). col(3).\nanswer set: the same as answer set 1 on the predicates shown (they differ in others)\nanswer set: the same as answer set 1 on the predicates shown (they differ in others)"
+  ],
+  [
+   "run_program col(1..3).\n{ color(X",
+   "4+ answer sets (more than 3: the first 3 shown; check counts them on the output predicates):\nanswer set: col(1). col(2). col(3).\nanswer set: the same as answer set 1 on the predicates shown (they differ in others)\nanswer set: the same as answer set 1 on the predicates shown (they differ in others)"
+  ],
+  [
+   "run_program col(1..3)\n{ color(X,",
+   "No answer set (on example triangle)."
+  ],
+  [
+   "run_program color(X,C) :- node(X",
+   "error:\n- line 1: color(X,C) :- node(X).\n  error: unsafe variable C: in no positive atom of the body (outside aggregates)"
+  ],
+  [
+   "run_program judge",
+   "No answer set (on the facts given)."
+  ],
+  [
+   "run_errors col(1..3)\n{ color(X,",
+   ""
+  ],
+  [
+   "run_errors color(X,C) :- node(X",
+   "line 1: color(X,C) :- node(X).\n  error: unsafe variable C: in no positive atom of the body (outside aggregates)"
+  ],
+  [
+   "run_errors col(1..3).\n{ color(X",
+   ""
+  ],
+  [
+   "empty_template_inputs",
+   "`@dumbo/reachable nodes` reads its start from __start, which nothing defines: the template gets no start. In a mapping (A, B), A is the template's predicate and B the program's that gives it."
+  ],
+  [
+   "endless",
+   "Grounding may never end: `dist(Y,(D+1)) :- dist(X,D); edge(X,Y).`: (D+1) grows with each step of the recursion and nothing bounds it. It ends only if the recursion can never go round a cycle; if it can, bound the number in the rule (`L <= D`, with D given), or derive it from a finite domain (`step(N)`); for a shortest distance, compute it with a bound, or reach the targets with a recursion that carries no number."
+  ],
+  [
+   "uncommented",
+   "a.\nb(\"%\")."
+  ]
+ ],
+ "hook": [
+  [
+   "syntax",
+   "tiger ran solution.lp: 0 of 2 examples pass.\n- path: fail (not an answer set: color(1,1). color(2,2).  [there is no answer set at all])\n- triangle: fail (expected 6 answer sets, found 0)"
+  ],
+  [
+   "loose",
+   "tiger ran solution.lp: 0 of 2 examples pass.\n- path: fail (an answer set, expected to be rejected: color(1,1). color(2,1).)\n- triangle: fail (expected 6 answer sets, found 7 or more)"
+  ],
+  [
+   "redundant",
+   "tiger ran solution.lp: all 2 examples pass.\n- path: pass\n- triangle: pass\n<system-reminder>\nThe examples pass also without any one of these constraints: either the other rules imply it, or no example tests it. Add an example only if the text requires the constraint, on an input where only it decides:\n- `#false :- color(X,C); color(X,D); C != D.`\n</system-reminder>"
+  ],
+  [
+   "wrong map",
+   "tiger ran solution.lp: all 2 examples pass.\n- path: pass\n- triangle: pass\n<system-reminder>\n`@dumbo/reachable nodes` reads its start from __start, which nothing defines: the template gets no start. In a mapping (A, B), A is the template's predicate and B the program's that gives it.\n</system-reminder>"
+  ]
+ ],
+ "mcp": [
+  [
+   "check empty",
+   "solution.lp is empty."
+  ],
+  [
+   "run empty",
+   "Nothing to run: solution.lp is empty and no rules were given."
+  ],
+  [
+   "write syntax",
+   "tiger ran solution.lp: 0 of 2 examples pass.\n- path: fail (not an answer set: color(1,1). color(2,2).  [there is no answer set at all])\n- triangle: fail (expected 6 answer sets, found 0)"
+  ],
+  [
+   "write unsafe",
+   "tiger ran solution.lp on the examples. It does not run:\n- line 1: color(X,C) :- node(X).\n  error: unsafe variable C: in no positive atom of the body (outside aggregates)"
+  ],
+  [
+   "write loose",
+   "tiger ran solution.lp: 0 of 2 examples pass.\n- path: fail (an answer set, expected to be rejected: color(1,1). color(2,1).)\n- triangle: fail (expected 6 answer sets, found 7 or more)"
+  ],
+  [
+   "edit missing",
+   "old_text occurs 0 times in solution.lp, not once: copy it exactly, with enough lines around it to be unique.\nsolution.lp now:\ncol(1..3).\n{ color(X,C) : col(C) } = 1 :- node(X).\n"
+  ],
+  [
+   "edit twice",
+   "old_text occurs 3 times in solution.lp, not once: copy it exactly, with enough lines around it to be unique.\nsolution.lp now:\ncol(1..3).\n{ color(X,C) : col(C) } = 1 :- node(X).\n"
+  ],
+  [
+   "edit good",
+   "tiger ran solution.lp: all 2 examples pass.\n- path: pass\n- triangle: pass\n<system-reminder>\nThe examples pass also without any one of these constraints: either the other rules imply it, or no example tests it. Add an example only if the text requires the constraint, on an input where only it decides:\n- `#false :- color(X,C); color(X,D); C != D.`\n</system-reminder>"
+  ],
+  [
+   "check",
+   "tiger ran solution.lp: all 2 examples pass.\n- path: pass\n- triangle: pass\n<system-reminder>\nThe examples pass also without any one of these constraints: either the other rules imply it, or no example tests it. Add an example only if the text requires the constraint, on an input where only it decides:\n- `#false :- color(X,C); color(X,D); C != D.`\n</system-reminder>"
+  ],
+  [
+   "run example",
+   "4+ answer sets (more than 3: the first 3 shown; check counts them on the output predicates):\nanswer set: col(1). col(2). col(3).\nanswer set: the same as answer set 1 on the predicates shown (they differ in others)\nanswer set: the same as answer set 1 on the predicates shown (they differ in others)"
+  ],
+  [
+   "run facts",
+   "4+ answer sets (more than 3: the first 3 shown; check counts them on the output predicates):\nanswer set: edge(1,2). node(1). node(2).\nanswer set: the same as answer set 1 on the predicates shown (they differ in others)\nanswer set: the same as answer set 1 on the predicates shown (they differ in others)"
+  ],
+  [
+   "run no example",
+   "There is no example 'square': the examples are path, triangle; or give facts."
+  ],
+  [
+   "run alone unsat",
+   "No answer set (on the facts given)."
+  ],
+  [
+   "run rules",
+   "No answer set (on example triangle)."
+  ],
+  [
+   "run alone",
+   "1 answer set:\nanswer set: p(1). p(2). q(2)."
+  ],
+  [
+   "write endless",
+   "tiger ran solution.lp: all 2 examples pass.\n- path: pass\n- triangle: pass\n<system-reminder>\nGrounding may never end: `dist(Y,(D+1)) :- dist(X,D); edge(X,Y).`: (D+1) grows with each step of the recursion and nothing bounds it. It ends only if the recursion can never go round a cycle; if it can, bound the number in the rule (`L <= D`, with D given), or derive it from a finite domain (`step(N)`); for a shortest distance, compute it with a bound, or reach the targets with a recursion that carries no number.\n</system-reminder>"
+  ],
+  [
+   "write wrong map",
+   "tiger ran solution.lp: all 2 examples pass.\n- path: pass\n- triangle: pass\n<system-reminder>\n`@dumbo/reachable nodes` reads its start from __start, which nothing defines: the template gets no start. In a mapping (A, B), A is the template's predicate and B the program's that gives it.\n</system-reminder>"
+  ],
+  [
+   "find_templates",
+   "The best matches, first:\n- @dumbo/reachable nodes: Compute the nodes reached from the node(s) in `start/1`.\n- @dumbo/unique start node: Compute the node (`first/1`) among `node/1` that no chosen link (`next/2`) enters, and require a unique such node: every other node is entered by a chosen link (restrict `node/1` to cover only a…\n- @dumbo/reachable nodes per scenario: Compute, for every scenario, the nodes reached (`reach(Scenario,Node)`) from its start nodes (`start(Scenario,Node)`) following `link/2` without entering the nodes blocked in that scenario…\n- @dumbo/guess path between two nodes: Guess a simple directed path (in `path/2`) from the node in `source/1` to the node in `target/1`, following `link/2`.\n- @dumbo/node degrees: Compute the in-degree (`in_degree/2`) and out-degree (`out_degree/2`) of every node in `node/1` for the directed graph `link/2`; nodes without links have degree 0.\n- @dumbo/guess start times: Guess a start time (`start/2`) in `time/1` for every task in `task/1`.\n- @dumbo/shortest distance: Compute the length (`distance/2`) of the shortest directed path from the node(s) in `start/1` to every reachable node, following `link/2`.\n- @dumbo/weighted shortest distance: Compute the length (`distance/2`) of the shortest directed path from the node(s) in `start/1` to every reachable node, following weighted links `link/3`.\n- @dumbo/guess non-branching links: Guess links (`next/2`) among the directed links `link/2` between the nodes in `node/1`, with at most one link leaving and at most one entering each node: paths and cycles that never branch…\n- @dumbo/connected graph: Require every node in `node/1` to be reachable from the smallest node via directed links `link/2`.\n- @dumbo/connected undirected graph: Require the undirected graph `node/1`, `link/2` to be connected (links in any direction).\n- @dumbo/hamiltonian cycle: Guess a Hamiltonian cycle (in `cycle/2`) of the directed graph encoded by predicates `node/1` and `link/2`.\n- @dumbo/hamiltonian path: Guess a Hamiltonian path (in `path/2`) of the directed graph encoded by predicates `node/1` and `link/2`.\n- @dumbo/path positions: Number the nodes along a simple path or loop (`path/2`, e.g. guessed by `@dumbo/hamiltonian path` or `@dumbo/single loop in grid`): `position(Node,I)` with the first node at position 1.\n- @dumbo/routing tree to targets: Guess links (`route/2`) forming a tree that reaches every node in `target/1` from the node(s) in `root/1`, following directed links `link/2`: every routed node other than a root has exactly one…\n- @dumbo/spanning tree of undirected graph: Guess a spanning tree of the undirected graph encoded by predicates `node/1` and `link/2`.\n- @dumbo/all simple directed paths and their length: Compute all simple paths (no repeating nodes), and their length, of the directed graph encoded by predicates `node/1` and `link/2`.\n- @dumbo/all simple directed paths: Compute all simple paths (no repeating nodes) of the directed graph encoded by predicates `node/1` and `link/2`.\n- @dumbo/all simple directed paths of given length: Compute all simple paths (no repeating nodes) of the directed graph encoded by predicates `node/1` and `link/2`.\n- @dumbo/cycle detection: Detect cycles in the graph encoded by predicate `link/2`.\n- @dumbo/strongly connected components: Compute the strongly connected components (SCCs) of the graph encoded by predicates `node/1` and `link/2`.\n- @dumbo/condensation graph: Compute the condensation graph of the graph encoded by predicates `node/1` and `link/2`.\n- @dumbo/graph coloring: Guess a coloring (`assign/2`) of the nodes in `node/1` with colors in `color/1` such that linked nodes (`link/2`) have different colors.\n- @dumbo/independent set: Require the nodes in `selected/1` to form an independent set of the graph encoded by `link/2`: no two selected nodes are linked. `selected/1` is usually guessed, e.g. `{selected(X) : node(X)}.`…"
+  ],
+  [
+   "template",
+   "@dumbo/reachable nodes: Compute the nodes reached from the node(s) in `start/1`.\n  in start/1 (the source nodes), link/2 (directed edges); out reach/1 (nodes reachable from some start node (start nodes included))\n  __apply_template__(\"@dumbo/reachable nodes\", (start, origin), (link, track), (reach, accessible)).\n\nCompute the nodes reached from the node(s) in `start/1`. Reached nodes are stored in `reach/1`.\n\nTopic: graphs. Applied by @tiger."
+  ],
+  [
+   "skill",
+   "# Debugging\n\n- Look before changing: `run` solution.lp on the failing example, with `show` on the predicates in question.\n- An expected atom is missing: show the body predicates of the rule that should derive it, and find the one that\n  is missing. An atom no rule derives is never true.\n- No answer set where one is expected: add the expected answer as rules of the moment (`:- not out(1,2).` for each\n  of its atoms), and turn the constraints into atoms (`bad(row,R) :- ...` in place of `:- ...`): `run` with\n  `show: bad` names the constraint that rejects it.\n- Assertions that keep the answer set: a rule with head `__debug__(\"text\", term, ...)` says that something\n  unexpected holds (`__debug__(\"node \", N, \" has no colour\") :- node(N), not colored(N,_).`). `check` and `run` show its\n  message with each example, also when there is no answer set (then from the rules without the constraints), so\n  a wrong helper shows itself where a constraint would only reject. Keep the useful ones in the program: they cost\n  nothing in the output. dumbo-asp's debugging templates are ready ones:\n  `@dumbo/debug expected some instances (arity 1)` (one per arity), `@dumbo/debug relation is a function`,\n  `@dumbo/debug values in domain`.\n- A message `tiger: NAME reads its P from Q, which has no atom on this input`: the template call is fed nothing\n  there (Q derived under another name or shape, or not at all).\n- Too many answer sets: two that differ show a freedom that no constraint removes.\n- An unexpected atom: the rule that derives it applies; show its body.\n- The same failure after several edits: the cause is elsewhere. List the requirements of the text and the rule\n  for each; one is missing or says something else."
+  ]
+ ],
+ "stepwise": [
+  [
+   "write before plan",
+   "Not written: this node has no program yet: plan it first (plan): its parts, the logic it needs more than once and how it is written once, and whether to split it. Then write the draft."
+  ],
+  [
+   "plan",
+   "Planned: one program for this node, written in 3 steps, one at a time: 1. colours; 2. adjacent; 3. proper.\n\nStep 1 of 3: colours. the colours there are\nIt defines: col/1.\nNo template planned; these may do it (tested: `template` NAME shows the interface): @dumbo/connected per group (Require the nodes of each group (`in_group(Node,Group)`) to be connected using the links (); @dumbo/all equal per group (Require the elements of each group (`in_group/2`) to have the same value (`assign(Element,); @dumbo/value changes along sequence (Compute the positions where the value of a sequence differs from the previous position (`c); @dumbo/guess connected subset (Guess a connected set of nodes (`selected/1`) of the undirected graph `node/1`, `link/2`, ); @dumbo/generate grid (Generate `grid/2`, `row/1` and `col/1` from `rows/1` and `cols/1`.); @dumbo/earliest goal time (Compute the earliest time step (`goal_time/1`) of `time/1` at which every fluent in `goal/); @dumbo/value precedence (Break the symmetry of interchangeable values: the elements (in natural order) take values ).\nWrite the step as a template of the program, with its interface, and apply it right after:\n__template__(\"colours\").\n    __doc__(\"the colours there are\").\n    __input__(p, N, \"what it reads: an input of the problem, or what another step defines\").\n    __output__(col, 1, \"what it holds\").\n    % its rules\n__end__.\n__apply_template__(\"colours\").\nWhat it declares (__input__, __output__) is shared with the rest of the program, under the same names; every other predicate in it is its own, as in a subproblem. What it reads from another step, earlier or later, is an __input__. (A template that does the step instead: apply it, and no template of your own is needed.)\nAbove its rules, write the line `% step: colours -> TEMPLATE`, the one that does it; or `-> own template: why none of those found does it`.\nWrite the draft with it. tiger shows what the step's predicates derive on the smallest example; when they do what the step says, call next_step. The examples test the whole program: they are for the last step."
+  ],
+  [
+   "next_step empty",
+   "Not done: the draft is empty: write the rules of step 1 (colours) first."
+  ],
+  [
+   "write step 1",
+   "The draft has 1 lines. It runs. (0 of 2 examples pass: they test the whole program, which is not complete before the last step.)\nStep 1 of 3 (colours), on the smallest example (path):\n- col/1: col(1). col(2). col(3)."
+  ],
+  [
+   "next_step 1",
+   "Not done yet: the step is not a template of the program: write its rules inside `__template__(\"colours\"). ... __end__.` with its interface, and apply it. Fix it, or call next_step again to go on as it is (say why).\nStep 1 of 3 (colours), on the smallest example (path):\n- col/1: col(1). col(2). col(3)."
+  ],
+  [
+   "next_step 1 again",
+   "Step 1 done.\n\nStep 2 of 3: adjacent. the nodes an edge joins, both ways\nIt defines: adj/2.\nNo template planned; these may do it (tested: `template` NAME shows the interface): @dumbo/node degrees (Compute the in-degree (`in_degree/2`) and out-degree (`out_degree/2`) of every node in `no); @dumbo/guess path between two nodes (Guess a simple directed path (in `path/2`) from the node in `source/1` to the node in `tar); @dumbo/undirected edges (Normalize the links of an undirected graph given in either or both directions (`link/2`): ); @dumbo/reachable nodes (Compute the nodes reached from the node(s) in `start/1`.); @dumbo/reachable nodes per scenario (Compute, for every scenario, the nodes reached (`reach(Scenario,Node)`) from its start nod); @dumbo/edge crossings between layers (Compute the crossings (`crossing(X1,Y1,X2,Y2)`) of the links `link/2` drawn between layers); @dumbo/adjacent grid cells (Compute the orthogonally adjacent cells (`adjacent(R1,C1,R2,C2)`, in both orders) of the g); @dumbo/king adjacent grid cells (Compute the cells touching each other orthogonally or diagonally (`adjacent(R1,C1,R2,C2)`,).\nWrite the step as a template of the program, with its interface, and apply it right after:\n__template__(\"adjacent\").\n    __doc__(\"the nodes an edge joins, both ways\").\n    __input__(p, N, \"what it reads: an input of the problem, or what another step defines\").\n    __output__(adj, 2, \"what it holds\").\n    % its rules\n__end__.\n__apply_template__(\"adjacent\").\nWhat it declares (__input__, __output__) is shared with the rest of the program, under the same names; every other predicate in it is its own, as in a subproblem. What it reads from another step, earlier or later, is an __input__. (A template that does the step instead: apply it, and no template of your own is needed.)\nAbove its rules, write the line `% step: adjacent -> TEMPLATE`, the one that does it; or `-> own template: why none of those found does it`.\nAdd it to the draft (edit: below the earlier steps). tiger shows what the step's predicates derive on the smallest example; when they do what the step says, call next_step. The examples test the whole program: they are for the last step."
+  ],
+  [
+   "edit step 2",
+   "Edited. It runs. (0 of 2 examples pass: they test the whole program, which is not complete before the last step.)\nStep 2 of 3 (adjacent), on the smallest example (path):\n- adj/2: adj(1,2). adj(2,1)."
+  ],
+  [
+   "edit step 2 unsat",
+   "Edited. It runs. (0 of 2 examples pass: they test the whole program, which is not complete before the last step.)\nStep 2 of 3 (adjacent), on the smallest example (path): no answer set: the rules so far reject every answer there. Without any one of these constraints of the draft there is an answer set: `#false :- adj(1,2).`. Fix the one that is wrong (run, with show, its body's atoms) before going on."
+  ],
+  [
+   "next_step 2 unsat",
+   "Not done yet: adj/2, which the step defines, has no atom in the first answer set of any example: is the rule missing, or does it never fire?; the step is not a template of the program: write its rules inside `__template__(\"adjacent\"). ... __end__.` with its interface, and apply it. Fix it, or call next_step again to go on as it is (say why).\nStep 2 of 3 (adjacent), on the smallest example (path): no answer set: the rules so far reject every answer there. Without any one of these constraints of the draft there is an answer set: `#false :- adj(1,2).`. Fix the one that is wrong (run, with show, its body's atoms) before going on."
+  ],
+  [
+   "edit step 2 back",
+   "Edited. It runs. (0 of 2 examples pass: they test the whole program, which is not complete before the last step.)\nStep 2 of 3 (adjacent), on the smallest example (path):\n- adj/2: adj(1,2). adj(2,1)."
+  ],
+  [
+   "next_step 2",
+   "Step 2 done.\n\nStep 3 of 3: proper. one colour per node, the ends of an edge differ\nIt defines: color/2.\nNo template planned; these may do it (tested: `template` NAME shows the interface): @dumbo/reachable nodes per scenario (Compute, for every scenario, the nodes reached (`reach(Scenario,Node)`) from its start nod); @dumbo/all different per group (Require the elements of each group (`in_group/2`) to have pairwise different values (`assi); @dumbo/exactly one per group (Require that every group in `group/1` contains exactly one selected element (`selected/1`)); @dumbo/at most one per group (Require that every group (given by `in_group/2`) contains at most one selected element (`s); @dumbo/one action per step (Guess exactly one action (`occurs(Action,T)`) among `action/1` for every time step T > 0 i); @dumbo/incremental one action per step (Guess exactly one action (`occurs(Action,t)`) among `action/1` at each step t of increment); @dumbo/perfect matching (Guess a perfect matching (in `matching/2`) of the undirected graph `node/1`, `link/2`: a s); @dumbo/guess path between two nodes (Guess a simple directed path (in `path/2`) from the node in `source/1` to the node in `tar).\nWrite the step as a template of the program, with its interface, and apply it right after:\n__template__(\"proper\").\n    __doc__(\"one colour per node, the ends of an edge differ\").\n    __input__(p, N, \"what it reads: an input of the problem, or what another step defines\").\n    __output__(color, 2, \"what it holds\").\n    % its rules\n__end__.\n__apply_template__(\"proper\").\nWhat it declares (__input__, __output__) is shared with the rest of the program, under the same names; every other predicate in it is its own, as in a subproblem. What it reads from another step, earlier or later, is an __input__. (A template that does the step instead: apply it, and no template of your own is needed.)\nAbove its rules, write the line `% step: proper -> TEMPLATE`, the one that does it; or `-> own template: why none of those found does it`.\nAdd it to the draft (edit: below the earlier steps). tiger shows what the step's predicates derive on the smallest example; when they do what the step says, call next_step. This is the last step: the draft now answers to every example."
+  ],
+  [
+   "next_step 3",
+   "Not done yet: color/2, which the step defines, has no atom in the first answer set of any example: is the rule missing, or does it never fire?; the step is not a template of the program: write its rules inside `__template__(\"proper\"). ... __end__.` with its interface, and apply it. Fix it, or call next_step again to go on as it is (say why).\nStep 3 of 3 (proper), on the smallest example (path):\n- color/2: none"
+  ],
+  [
+   "edit step 3",
+   "Edited. All 2 examples pass. All 3 steps are written: the last one (proper) is closed with this change. Recorded as attempt 2: the solution now.\n- path: pass\n- triangle: pass\n<system-reminder>\nThe node passes all its examples: call done, unless something above needs an example (done closes the to-do list and the plan: no need to update them first).\n</system-reminder>"
+  ]
+ ],
+ "workbench": [
+  [
+   "read empty",
+   "The draft is empty."
+  ],
+  [
+   "check empty",
+   "The draft is empty: write it first."
+  ],
+  [
+   "run empty",
+   "Nothing to run: the draft is empty and no rules were given."
+  ],
+  [
+   "write syntax",
+   "The draft has 2 lines. 0 of 2 examples pass. Recorded as attempt 1: the solution now.\n- path: fail (not an answer set: color(1,1). color(2,2).  [there is no answer set at all])\n- triangle: fail (expected 6 answer sets, found 0)"
+  ],
+  [
+   "write unsafe",
+   "The draft has 1 lines. It does not run:\n- line 1: color(X,C) :- node(X).\n  error: unsafe variable C: in no positive atom of the body (outside aggregates)"
+  ],
+  [
+   "write loose",
+   "The draft has 2 lines. 0 of 2 examples pass.\n- path: fail (an answer set, expected to be rejected: color(1,1). color(2,1).)\n- triangle: fail (expected 6 answer sets, found 7 or more)"
+  ],
+  [
+   "read",
+   "   1  col(1..3).\n   2  { color(X,C) : col(C) } = 1 :- node(X)."
+  ],
+  [
+   "edit missing",
+   "old_text is not in the draft: read the draft and copy the text exactly, spaces included."
+  ],
+  [
+   "edit twice",
+   "old_text occurs 3 times in the draft: include more of the lines around it."
+  ],
+  [
+   "edit good",
+   "Edited. All 2 examples pass. Recorded as attempt 2: the solution now.\n- path: pass\n- triangle: pass\n<system-reminder>\nThe solution passes all the examples also without any one of these constraints: either the other rules imply it, or no example tests it. Add an example only if the text requires the constraint, on an input where only it decides: an example tests a constraint when the solution without it fails the example: usually sat false (the input breaks only this rule of the text), or all / models (without it, the solution gives answer sets more). A rejects of an output that other rules reject too tests nothing. When no input of the text tells them apart, the other rules imply the constraint: leave it, no example is needed.\n- `#false :- color(X,C); color(X,D); C != D.`\n\nThe node passes all its examples: call done, unless something above needs an example (done closes the to-do list and the plan: no need to update them first).\n\nSome constraints are tested by no example: the skill `examples` applies.\n\n# Examples\n\n- Keep examples small and basic: one thing each, on the smallest input that shows it (2 or 3 items), its\n  expected output read at a glance. A wrong example costs more than a missing one; tiger leaves out one of more\n  than 15 input facts, or of more than 4 answer sets. Large inputs are the human's.\n- An example tests a constraint only when its expectation fails without it. `contains` never does (a program\n  with fewer constraints has more answer sets, including those); `sat: false`, `rejects`, `all`, `models`,\n  `never` and `cautious` do.\n- For a constraint no example tests: find the smallest input where some candidate answer set breaks only that\n  requirement of the text, then say it, with `rejects` (that answer set) or `all` / `models` (the exact answer sets).\n- The expectation comes from the text, never from what the draft outputs, and never from atoms listed in your\n  head: write a scratch encoding (the text said as directly as you can, brute force is fine), `run` it alone\n  (`draft: false`) on a small input, and check its answer sets against the text.\n- Counting is where expectations go wrong: give `models` or `all` from the scratch encoding's run, on an input\n  small enough that its answer sets can be read one by one. On a larger input say what you are sure of: `sat`, a\n  whole output that `contains` or `rejects`, an atom the text forces (`cautious`) or forbids (`never`).\n- The edge cases: for each input predicate, an input where it has no facts while the others have some (orders\n  and no trucks, trucks and no orders). A rule written for the usual case often accepts these, because nothing\n  is derived there for a constraint to reject.\n- An output is facts, `\"a(1). b(2).\"`, on the output predicates only.\n- A constraint that no input can break follows from the others: no example is needed; say so and call done.\n- A quick check of the program itself can also sit in solution.lp, as a dumbo-asp test block: facts, then what\n  to expect (`__expect__(sat)` or `(unsat)`, `__expect_model__(...)`, `__expect_models__(N)` or `(MIN, MAX)`,\n  `__expect_answer_set__(...)`, `__expect_no_answer_set__(...)`, `__expect_true__(...)`, `__expect_false__(...)`,\n  `__expect_possible__(...)`, `__expect_cost__(...)`, `__expect_horizon__(N)` for an incremental program: its\n  first answer set at N steps; `__timeout__(SECONDS)` to give it more time, `__project__(p, ...)` to compare\n  only those predicates, `__const__(name, value)` for a `#const`, `__max_steps__(N)` for the largest horizon), between\n  `__test__(\"name\").` and `__end_test__.`. `check` runs it with the program's rules, as `test NAME`; it is never\n  part of the program clingo runs on an input. The examples stay the human's contract: a test block adds to them.\n</system-reminder>"
+  ],
+  [
+   "check",
+   "All 2 examples pass.\n- path: pass\n- triangle: pass"
+  ],
+  [
+   "read expanded",
+   "The draft as clingo gets it, its template calls expanded (to read: the calls stay in the draft; a template's rules change through its arguments):\ncol(1..3).\n{ color(X,C) : col(C) } = 1 :- node(X).\n:- edge(X,Y), color(X,C), color(Y,C).\n:- color(X,C), color(X,D), C != D."
+  ],
+  [
+   "run example",
+   "4+ answer sets (more than 3: the first 3 shown; check counts them on the output predicates):\nanswer set: col(1). col(2). col(3).\nanswer set: the same as answer set 1 on the predicates shown (they differ in others)\nanswer set: the same as answer set 1 on the predicates shown (they differ in others)"
+  ],
+  [
+   "run example list",
+   "4+ answer sets (more than 3: the first 3 shown; check counts them on the output predicates):\nanswer set: col(1). col(2). col(3).\nanswer set: the same as answer set 1 on the predicates shown (they differ in others)\nanswer set: the same as answer set 1 on the predicates shown (they differ in others)"
+  ],
+  [
+   "run facts",
+   "4+ answer sets (more than 3: the first 3 shown; check counts them on the output predicates):\nanswer set: edge(1,2). edge(2,3). edge(3,4). edge(4,1).\nanswer set: the same as answer set 1 on the predicates shown (they differ in others)\nanswer set: the same as answer set 1 on the predicates shown (they differ in others)"
+  ],
+  [
+   "run no example",
+   "There is no example 'square': the examples are path, triangle; or give facts."
+  ],
+  [
+   "run alone unsat",
+   "No answer set (on the facts given).\nBefore changing rules: does this input have a solution at all, by the text? (Some inputs have none.) Try the rules on an input you know has one."
+  ],
+  [
+   "run rejects",
+   "No answer set (on example triangle).\nThe draft ran too (draft true), with your rules: its constraints apply. To try your rules alone, run with draft false.\nBefore changing rules: does this input have a solution at all, by the text? (Some inputs have none.) Try the rules on an input you know has one.\n<system-reminder>\n6 runs since the draft or the examples last changed. If they keep telling you the same thing, change course: edit the draft with what you learned, write the rules yourself instead of fitting a template, try an input that surely has a solution, or `ask`.\n</system-reminder>"
+  ],
+  [
+   "run alone",
+   "1 answer set:\nanswer set: p(1). p(2). q(2)."
+  ],
+  [
+   "run error",
+   "error:\n- line 1: r(X) :- .\n  error: unsafe variable X: in no positive atom of the body (outside aggregates)"
+  ],
+  [
+   "run unsafe",
+   "error:\n- line 1: r(X) :- node(Y).\n  error: unsafe variable X: in no positive atom of the body (outside aggregates)"
+  ],
+  [
+   "write endless",
+   "The draft has 5 lines. All 2 examples pass.\n<system-reminder>\nGrounding may never end: `dist(Y,(D+1)) :- dist(X,D); edge(X,Y).`: (D+1) grows with each step of the recursion and nothing bounds it. It ends only if the recursion can never go round a cycle; if it can, bound the number in the rule (`L <= D`, with D given), or derive it from a finite domain (`step(N)`); for a shortest distance, compute it with a bound, or reach the targets with a recursion that carries no number.\n</system-reminder> Recorded as attempt 3: the solution now.\n- path: pass\n- triangle: pass\n<system-reminder>\nThe node passes all its examples: call done, unless something above needs an example (done closes the to-do list and the plan: no need to update them first).\n</system-reminder>"
+  ],
+  [
+   "write wrong map",
+   "The draft has 4 lines. All 2 examples pass.\n<system-reminder>\n`@dumbo/reachable nodes` reads its start from __start, which nothing defines: the template gets no start. In a mapping (A, B), A is the template's predicate and B the program's that gives it.\n</system-reminder> Recorded as attempt 4: the solution now.\n- path: pass\n- triangle: pass\n<system-reminder>\nThe node passes all its examples: call done, unless something above needs an example (done closes the to-do list and the plan: no need to update them first).\n</system-reminder>"
+  ],
+  [
+   "template",
+   "@dumbo/reachable nodes: Compute the nodes reached from the node(s) in `start/1`.\n  in start/1 (the source nodes), link/2 (directed edges); out reach/1 (nodes reachable from some start node (start nodes included))\n  __apply_template__(\"@dumbo/reachable nodes\", (start, origin), (link, track), (reach, accessible)).\n\nCompute the nodes reached from the node(s) in `start/1`. Reached nodes are stored in `reach/1`.\n\nTopic: graphs. Applied by @tiger."
+  ],
+  [
+   "template none",
+   "There is no template '@dumbo/no such template'. Close names: @dumbo/unique start node, @dumbo/subsets, @dumbo/hitting set, @dumbo/discard duplicate sets, @dumbo/polyomino placement."
+  ],
+  [
+   "submit",
+   "Recorded as attempt 5: 2 of 2 examples pass. It is the solution now.\n- path: pass\n- triangle: pass\n<system-reminder>\nThe node passes all its examples: call done, unless something above needs an example (done closes the to-do list and the plan: no need to update them first).\n</system-reminder>"
+  ],
+  [
+   "done",
+   "Done."
+  ]
+ ]
+}

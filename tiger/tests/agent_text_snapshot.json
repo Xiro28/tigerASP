@@ -1,0 +1,2491 @@
+{
+ "constants": {
+  "ACCEPTED": [
+   "\"_tiger/.trace/accepted\"",
+   "\"the human (the model's proposal, accepted)\""
+  ],
+  "AGENT_TOOLS": [
+   "[\"decompose\", \"subproblem\"]"
+  ],
+  "AGGREGATE": [
+   "[\"Name\", \"Builtin\"]"
+  ],
+  "ANSWERS": [
+   "\"_tiger/answer.md\""
+  ],
+  "APPLY": [
+   "\"__apply_template__\"",
+   "[\"Keyword\", \"Reserved\"]"
+  ],
+  "ASYNC_TOOLS": [
+   "[\"decompose\", \"subproblem\", \"delegate\"]"
+  ],
+  "ATTEMPTS": [
+   "\"_tiger/.trace/attempts.md\""
+  ],
+  "ATTEMPT_FOLDER": [
+   "\"_tiger/.trace/attempts\""
+  ],
+  "AUTO_QUESTION": [
+   "\"# The whole problem (the root's text)\\n\\n{problem}\\n\\n# Its specification\\n\\n{spec}\\n\\n# The part that asks: {node}\\n\\nInterface: {interface}\\n\\n{description}\\n\\n## Its examples\\n\\n{examples}\\n\\n## Its program now\\n\\n{program}\\n\\n# The question\\n\\n{question}\""
+  ],
+  "AUTO_REVIEWER": [
+   "\"You answer, in place of the human who wrote a problem, a question that an agent asks while it writes\\nan answer set program (ASP, clingo) for one part of that problem. You see the whole problem; the agent sees only its\\npart. Answer as the author would:\\n- Decide by the problem's text (quote the words that decide). When the question is whether an example is right,\\n  check it against the text: what the text requires of that input.\\n- The decision first, in one sentence (yes / no / which reading), then why, in at most three more sentences.\\n- When the text does not decide, choose the most plausible reading, and say that it is a choice.\\n- No code, no plan: only the answer to the question.\""
+  ],
+  "BLOCK": [
+   "[\"Name\", \"Tag\"]"
+  ],
+  "BLOCKERS": [
+   "[\"example\", \"text\", \"interface\", \"part\", \"other\"]"
+  ],
+  "BRIEF": [
+   "\"_tiger/.trace/brief.md\""
+  ],
+  "CHAT": [
+   "\"You work with the user in a chat: they read what you write and answer. Answer with text and no tool call when you want them to read or to decide something: your turn ends, and they answer; done and ask also give them the turn. When their message is a question, or asks you to wait, answer it with text alone: they decide what comes next. When it asks for work, work with the tools as in any session.\""
+  ],
+  "CHAT_COMMANDS": [
+   "[[\"/check\", \"the examples on the solution\"], [\"/draft\", \"the draft and its results\"], [\"/todo\", \"the model's to-do list\"], [\"/memory\", \"the memory of the tree\"], [\"/decompose [TEXT]\", \"ask the model to split the node into subproblems (TEXT: how)\"], [\"/split [TEXT]\", \"ask the model to split the current program as it is, to find the part that is wrong\"], [\"/btw TEXT\", \"a note the model reads at its next turn, without stopping (while it waits for you: a message)\"], [\"/compact\", \"summarize the conversation\"], [\"/exit\", \"leave (also Ctrl-D); `tiger chat --resume` goes on later\"], [\"Ctrl-C\", \"stop the model's turn\"], [\"an empty line\", \"tell the model to go on\"]]"
+  ],
+  "CHAT_DECOMPOSE": [
+   "\"Decompose this node: split it into subproblems with the decompose tool (names, texts and interfaces; examples and code are optional), each solved in a session of its own, then write this node's program applying them. Do not write one program for the whole node.\""
+  ],
+  "CHAT_HELP": [
+   "\"/check             the examples on the solution\\n/draft             the draft and its results\\n/todo              the model's to-do list\\n/memory            the memory of the tree\\n/decompose [TEXT]  ask the model to split the node into subproblems (TEXT: how)\\n/split [TEXT]      ask the model to split the current program as it is, to find the part that is wrong\\n/btw TEXT          a note the model reads at its next turn, without stopping (while it waits for you: a message)\\n/compact           summarize the conversation\\n/exit              leave (also Ctrl-D); `tiger chat --resume` goes on later\\nCtrl-C             stop the model's turn\\nan empty line      tell the model to go on\""
+  ],
+  "CHAT_SENDS": [
+   "{\"/decompose\": \"Decompose this node: split it into subproblems with the decompose tool (names, texts and interfaces; examples and code are optional), each solved in a session of its own, then write this node's program applying them. Do not write one program for the whole node.\", \"/split\": \"Split the current program as it is: call decompose with split_program true (each part's code is its rules as they are, and this node's code applies them; the split must behave as the program on the examples). Then the part that fails its own examples is the wrong one.\"}"
+  ],
+  "CHAT_SPLIT": [
+   "\"Split the current program as it is: call decompose with split_program true (each part's code is its rules as they are, and this node's code applies them; the split must behave as the program on the examples). Then the part that fails its own examples is the wrong one.\""
+  ],
+  "CLAUDE_ASP": [
+   "\"claude-asp\""
+  ],
+  "CLAUDE_BASH": [
+   "[\"clingo\", \"time clingo\", \"tiger check\", \"tiger run\", \"tiger templates\", \"cat\", \"ls\", \"head\", \"tail\", \"wc\", \"grep\", \"sort\", \"uniq\", \"diff\", \"which\", \"pwd\", \"cd\"]"
+  ],
+  "CLAUDE_ENV": [
+   "\"TIGER_CLAUDE\""
+  ],
+  "CLAUDE_LOGIN_ENV": [
+   "\"TIGER_CLAUDE_LOGIN\""
+  ],
+  "CLAUDE_OUTPUT_ENV": [
+   "\"TIGER_CLAUDE_MAX_OUTPUT\""
+  ],
+  "CLAUDE_PROMPT": [
+   "\"Write an answer set program for clingo 5.8, in the file solution.lp of this folder, that solves the problem described in problem.md. Its front matter gives the interface: the input predicates, given as facts by each instance, and the output predicates, which the program must define.\\n\\nThe examples are in examples/: NAME.in.lp holds the input facts of an instance, NAME.expect.yaml what the answer sets of the program, projected on the output predicates, must be: sat (there is an answer set, or none), models (how many), contains (outputs that must be answer sets), rejects (outputs that must not), all (exactly these outputs), optimum (the optimal cost, when the program optimizes), brave / cautious / never (atoms true in some / every / no answer set), judge (the problem's own checker must accept every answer set). The program is scored on other instances too, which you do not see: it must be correct in general, not only on the examples.\\n\\nRun `tiger check .` to test solution.lp on every example (it says which expectation fails and why); you can also run `clingo` directly. Put files of your own (test instances, other encodings) in scratch/: only this folder can be written, and the shell runs clingo, tiger check and commands that only read (cat, ls, head, grep, diff, ...). Do not change problem.md or the examples. Stop when every example passes.\""
+  ],
+  "CLAUDE_TOOLS_NOTE": [
+   "\"How to call tools: call a tool only through the tool-calling interface (a tool_use block). Never write a tool call as text in your reply, such as Read[ARGS]{...}, Bash(...) or a JSON object: text is not run, and a reply without a tool call ends your work. Keep calling tools until every example passes; reply with text only when the work is done.\""
+  ],
+  "CLINGO_ENV": [
+   "\"TIGER_CLINGO\""
+  ],
+  "CLINGO_OPTION": [
+   "\"__clingo_option__\""
+  ],
+  "CONSEQUENCES": [
+   "[\"--enum-mode=brave\", \"--enum-mode=cautious\"]"
+  ],
+  "CONVERSATIONS": [
+   "\"_tiger/.trace/conversations\""
+  ],
+  "CONVERSATION_SUFFIXES": [
+   "[\".yaml\", \".json\"]"
+  ],
+  "CUT_AGAIN": [
+   "\"<system-reminder>\\nYour answer was cut again before any tool call{kept}. Do not reason further: call a tool now with what you have (write or edit the draft, run a part, check), and let the result show what to change.\\n</system-reminder>\""
+  ],
+  "CUT_REMINDER": [
+   "\"<system-reminder>\\nYour last answer reasoned until it was cut, without calling a tool. Do not work out the whole program first: call a tool now (write a first draft, or run a part), and let the results show what to change.\\n</system-reminder>\""
+  ],
+  "DEBUG_FLAG": [
+   "\"--debug\""
+  ],
+  "DECOMPOSE": [
+   "[\"auto\", \"always\", \"never\"]"
+  ],
+  "DECOMPOSE_ENV": [
+   "\"TIGER_DECOMPOSE\""
+  ],
+  "DECOMPOSING": [
+   "\"Decompose this node: split it into subproblems first (decompose), each solved and tested in a session of its own; then write this node's program applying them, until it passes all its examples; then `done`. The draft (the node's current program, if any) is not changed before the split: read it for ideas, but the program you write applies the subproblems.\""
+  ],
+  "DECOMPOSITION": [
+   "\"- A subproblem's interface is its contract: its input is all the data it needs (a bound such as `size/1`\\n  included, when it speaks of 1..N), its output what it produces or checks; every other predicate is its own.\\n- This node's input and output are requirements of its interface, which its own program meets. A subproblem is\\n  stated in predicates of its own, in the shape its concern needs and as general as it can be: a proper colouring\\n  of one day reads `colour(X,C)`, not this node's `paint(X,D,C)` over days D. This node's program remaps them with\\n  `__apply_template__`, and derives the shape they take when it differs:\\n      monday(X,C) :- paint(X,1,C).    tuesday(X,C) :- paint(X,2,C).\\n      __apply_template__(\\\"PREFIX/proper\\\", (colour, monday)).\\n      __apply_template__(\\\"PREFIX/proper\\\", (colour, tuesday)).\\n- Putting the parts together (each part applied, the rules across parts, the output defined) is this node's own\\n  program, written after the split: never a subproblem (`main`, `combine`), whose session would not see the other\\n  parts. The guess may be either: a subproblem of its own (the choice and the rules that restrict it), or rules of\\n  this node.\\n- The same logic twice (two days, two layers, rows and columns) is written once and applied twice with different\\n  mappings: one subproblem when it is hard to get right (it is then tested alone, on small examples of its own), a\\n  template of the program when it is a few easy rules; never two copies of the rules, never two subproblems that\\n  say the same thing.\\n- A transition reads the state at S (`at(S,...)`) and defines the next (`next(S+1,...)`); applied with\\n  `(at, at), (next, at)` it extends the state step by step.\\n- A session is one round: when changes stop doing better, the round ends and the next one starts from the best\\n  attempt, with a fresh context. When the failures keep pointing at one block of the draft (a commented section),\\n  hand it to a subagent (`delegate`): it starts from the block's rules, keeps what already passes, and its call\\n  replaces the block when the draft does at least as well with it. Meanwhile, work on the rest. To find which\\n  part is wrong when you cannot see it, `decompose` the program as it is (split_program).\\n\"",
+   "\"decomposition\""
+  ],
+  "DERBY_JUDGE": [
+   "\"\\\"\\\"\\\"The judge of {problem}: many orders are optimal, so an answer is right when its order of the instances is\\none (every instance at one of the positions 1..n) whose entertainment equals the optimum, that of the official\\nsolution (in .judge/instances/<instance>.optimum). The atoms of an answer set on stdin, the instance as the argument;\\nexit 0 when right (written by tiger bench, from the definition in the problem's text).\\\"\\\"\\\"\\nimport re, sys\\nfrom pathlib import Path\\n\\nFOLDER = Path(__file__).resolve().parent / \\\".judge\\\"\\n\\n\\ndef entertainment(facts: str, order: list) -> int:\\n    \\\"\\\"\\\"2 points each time the set of leaders changes after an instance (i > 1), 1 each time the set of the last.\\\"\\\"\\\"\\n    scores = {{(i, t): int(s) for i, t, s in re.findall(r\\\"score\\\\((\\\\w+),(\\\\w+),(\\\\d+)\\\\)\\\", facts)}}\\n    solvers = sorted({{t for _, t in scores}})\\n    total, points, before = dict.fromkeys(solvers, 0), 0, None\\n    for k, instance in enumerate(order):\\n        for t in solvers:\\n            total[t] += scores.get((instance, t), 0)\\n        high, low = max(total.values()), min(total.values())\\n        now = ({{t for t in solvers if total[t] == high}}, {{t for t in solvers if total[t] == low}})\\n        if k > 0:\\n            points += 2 * (now[0] != before[0]) + (now[1] != before[1])\\n        before = now\\n    return points\\n\\n\\ndef order_of(atoms: list, instances: set):\\n    \\\"\\\"\\\"The instances by position, or why the atoms are not an order of them.\\\"\\\"\\\"\\n    at = [re.fullmatch(r\\\"position\\\\((\\\\w+),(\\\\d+)\\\\)\\\\.?\\\", a) for a in atoms if a.startswith(\\\"position(\\\")]\\n    if not all(at):\\n        return \\\"a position atom is not position(I,P)\\\"\\n    places = {{}}\\n    for m in at:\\n        places.setdefault(m.group(1), []).append(int(m.group(2)))\\n    n = len(instances)\\n    if set(places) != instances or any(len(p) != 1 for p in places.values()) \\\\\\n            or sorted(p[0] for p in places.values()) != list(range(1, n + 1)):\\n        return f\\\"not one position in 1..{{n}} for each of the {{n}} instances, each position used once\\\"\\n    return sorted(places, key=lambda i: places[i][0])\\n\\n\\nif __name__ == \\\"__main__\\\":\\n    if sys.argv[1] == \\\"--facts\\\":\\n        print(\\\"an input of your own cannot be judged: the optimum of its entertainment is not known\\\")\\n        sys.exit(2)\\n    instance = sys.argv[1]\\n    facts = (FOLDER / \\\"instances\\\" / f\\\"{{instance}}.lp\\\").read_text()\\n    instances = set(re.findall(r\\\"score\\\\((\\\\w+),\\\", facts))\\n    order = order_of([line.strip() for line in sys.stdin if line.strip()], instances)\\n    if isinstance(order, str):\\n        print(order)\\n        sys.exit(1)\\n    got, best = entertainment(facts, order), int((FOLDER / \\\"instances\\\" / f\\\"{{instance}}.optimum\\\").read_text())\\n    if got == best:\\n        sys.exit(0)\\n    print(f\\\"the entertainment of the order is {{got}}, the optimum is {{best}}\\\")\\n    sys.exit(1)\\n\""
+  ],
+  "DERIVED": [
+   "\"parent_\""
+  ],
+  "DIRECTIVE": [
+   "[\"Keyword\", \"Namespace\"]"
+  ],
+  "DRAFT": [
+   "\"_tiger/.trace/conversations/draft.lp\""
+  ],
+  "DUMBO_TEMPLATE": [
+   "[\"dumbo_asp.primitives.templates\", \"Template\"]"
+  ],
+  "EMBED_KEY_ENV": [
+   "\"TIGER_EMBED_KEY\""
+  ],
+  "EMBED_MODEL": [
+   "\"qwen3-embedding:8b\""
+  ],
+  "EMBED_URL_ENV": [
+   "\"TIGER_EMBED_URL\""
+  ],
+  "ENCODING": [
+   "\"encoding.lp\""
+  ],
+  "ENDINGS_SAID": [
+   "[\"done\", \"ask\"]"
+  ],
+  "ENV": [
+   "\"TIGER_GENERATED_TEMPLATES\"",
+   "\"TIGER_LIBRARY\""
+  ],
+  "ERROR": [
+   "\"error\""
+  ],
+  "EXAMPLE": [
+   "{\"properties\": {\"expect\": {\"description\": \"what its answer sets must be\", \"properties\": {\"all\": {\"description\": \"exactly these outputs (each item one whole answer set, all its output atoms in one string)\", \"items\": {\"type\": \"string\"}, \"type\": \"array\"}, \"brave\": {\"description\": \"atoms true in some answer set\", \"type\": \"string\"}, \"cautious\": {\"description\": \"atoms true in every answer set\", \"type\": \"string\"}, \"contains\": {\"description\": \"outputs that must be answer sets; each item is one whole answer set, all its output atoms in one string (\\\"run(1,1,2). run(1,4,2).\\\"): two items are two different answer sets. For single atoms: cautious, brave\", \"items\": {\"type\": \"string\"}, \"type\": \"array\"}, \"models\": {\"description\": \"how many answer sets, on the output predicates\", \"type\": \"integer\"}, \"never\": {\"description\": \"atoms true in no answer set\", \"type\": \"string\"}, \"optimum\": {\"description\": \"the optimal cost per level, highest first\", \"items\": {\"type\": \"integer\"}, \"type\": \"array\"}, \"rejects\": {\"description\": \"outputs that must not be answer sets (each item one whole answer set, all its output atoms in one string)\", \"items\": {\"type\": \"string\"}, \"type\": \"array\"}, \"sat\": {\"description\": \"false: no answer set\", \"type\": \"boolean\"}}, \"type\": \"object\"}, \"input\": {\"description\": \"its input facts\", \"type\": \"string\"}, \"name\": {\"type\": \"string\"}}, \"required\": [\"name\", \"input\", \"expect\"], \"type\": \"object\"}"
+  ],
+  "EXAMPLES": [
+   "\"examples\""
+  ],
+  "EXAMPLES_KEPT": [
+   "\"checks.json\""
+  ],
+  "EXAMPLE_TOOLS": [
+   "[\"run\", \"skill\", \"todo\", \"add_examples\", \"ask\", \"done\"]"
+  ],
+  "EXPECTATION": [
+   "[\"Name\", \"Builtin\", \"Pseudo\"]"
+  ],
+  "EXPECTATIONS": [
+   "\"- The expectation comes from the text: never from what the draft gives, never from atoms worked out in your\\nhead. Compute it with a scratch encoding (the text said as directly as you can, brute force is fine), run alone\\n(run with draft false) on the input, and check its answer sets against the text. Say what you are sure of: \\\"sat\\\",\\n\\\"contains\\\" or \\\"rejects\\\" a whole output, \\\"cautious\\\" / \\\"never\\\" an atom the text forces or forbids; \\\"models\\\" or\\n\\\"all\\\" for an input small enough that the scratch run lists every answer set.\\n- \\\"expect\\\": \\\"sat\\\" (false: no answer set), \\\"models\\\" (how many, on the output predicates), \\\"contains\\\" /\\n\\\"rejects\\\" (outputs that must / must not be answer sets), \\\"all\\\" (exactly these outputs), \\\"optimum\\\" (the optimal cost\\nper level), \\\"cautious\\\" / \\\"brave\\\" / \\\"never\\\" (atoms true in every / some / no answer set). An output is all the\\noutput atoms of one answer set, in one string: \\\"a(1). b(2).\\\" (\\\"\\\" for an empty one); a list of outputs is a list of\\nanswer sets ([\\\"a(1). b(2).\\\"] is one, [\\\"a(1).\\\", \\\"b(2).\\\"] two). Atoms alone: cautious, brave or never.\\n- Include one that a program accepting too much would fail (sat false, rejects, models, all or never).\"",
+   "\"expect|expect_model|expect_models|expect_true|expect_false|expect_possible|expect_cost|expect_answer_set|expect_no_answer_set|expect_horizon|expect_value|project|timeout|input_file|max_steps|const\""
+  ],
+  "FACTS_ENV": [
+   "\"TIGER_EXAMPLE_FACTS\""
+  ],
+  "FAIL": [
+   "\"fail\""
+  ],
+  "FAILED": [
+   "\"Error executing tool\""
+  ],
+  "FILE": [
+   "\"_tiger/.trace/state.json\"",
+   "\"_tiger/memory.md\"",
+   "\"_tiger/spec.md\"",
+   "\"blame.json\"",
+   "\"problem.lp\""
+  ],
+  "FIX_IT": [
+   "\"If it is wrong (an input where it gives what its text forbids), fix it instead of writing another: call subproblem with its name and a note that gives that input and what its text expects there: its session adds it as an example and corrects it.\""
+  ],
+  "FOLDER": [
+   "\"_tiger/.trace/attempts\"",
+   "\"_tiger/.trace/oracle\"",
+   "\"skills\""
+  ],
+  "FORWARDED": [
+   "[\"content-type\", \"authorization\", \"x-api-key\", \"anthropic-version\", \"anthropic-beta\", \"accept\"]"
+  ],
+  "FOUND": [
+   "\"found\""
+  ],
+  "GENERATOR": [
+   "\"generator.lp\""
+  ],
+  "GOING_ON": [
+   "{\"ask\": \"This session ended with a question for the human, and goes on now in the same conversation (the turns start again). The draft is as it was; its results now:\", \"done\": \"This session ended with done, and goes on now in the same conversation (the turns start again). The draft is as it was; its results now:\", \"stopped\": \"This session was stopped, and goes on now where it was (the turns start again). The draft is as it was; its results now:\"}"
+  ],
+  "GROUNDED": [
+   "\"grounded\""
+  ],
+  "GUIDE_FROM": [
+   "\"This folder is an ASP problem: write `solution.lp`, a program for clingo 5.8 that solves the problem of\\n`problem.md` and passes its examples. Its front matter gives the interface: the input predicates (facts given by\\neach instance) and the output predicates (the program defines them).\""
+  ],
+  "GUIDE_TO": [
+   "\"This folder is an ASP problem, stated in `problem.lp` as a template: its `__doc__` and comments are the problem,\\nits `__input__` and `__output__` the interface (the facts each instance gives, the predicates the program\\ndefines), its test blocks the examples. Its body is `solution.lp` (`__include_file__`): write it, a program\\nfor clingo 5.8 that solves the problem and passes the examples.\""
+  ],
+  "HAND": [
+   "[\"all\", \"models\", \"optimum\"]"
+  ],
+  "HIDDEN_TOPICS": [
+   "[\"utilities\"]"
+  ],
+  "HIDE": [
+   "\"hide_templates\""
+  ],
+  "HIDE_ENV": [
+   "\"TIGER_HIDE_TEMPLATES\""
+  ],
+  "HOLDOUT": [
+   "\"holdout\""
+  ],
+  "HOLDOUT_KEPT": [
+   "\"holdout.json\""
+  ],
+  "HOLDOUT_ONLY": [
+   "\"h_\""
+  ],
+  "HORIZON": [
+   "\"horizon\""
+  ],
+  "IMPURE_SAID": [
+   "\"an @f(...) function of a #script (python) must be a function of its arguments, to make a term: nothing kept between calls (at the top of the script only imports, functions and constants; no global or nonlocal, no default value but a constant, nothing set on a name of the script), so that the rules compute and the script does not collect the input to solve it; this one is not: \""
+  ],
+  "INCLUDE": [
+   "\"__include_file__(\\\"solution.lp\\\").\""
+  ],
+  "INDEX_LEFT_OUT": [
+   "[\"utilities\"]"
+  ],
+  "INSTRUCTION": [
+   "\"Instruct: Given a step of an answer set program, retrieve the template that does it\\nQuery: \""
+  ],
+  "INSTRUCTIONS": [
+   "\"tiger checks answer set programs (clingo 5.8) for the problem in this folder: problem.md (the text and its interface), examples/ (NAME.in.lp the input facts, NAME.expect.yaml what the answer sets must be), solution.lp (the program). Write and edit solution.lp with write_solution and edit_solution: each answers with the results on every example. Use run to try a part, a scratch encoding or a template call on one input; find_templates and template for the templates (__apply_template__); skill for notes on ASP. Run, never simulate: clingo computes every output.\""
+  ],
+  "INSTRUCTIONS_FROM": [
+   "\"problem.md (the text and its interface)\""
+  ],
+  "INSTRUCTIONS_TO": [
+   "\"problem.lp (the problem as a template whose body is solution.lp: its text, interface and examples)\""
+  ],
+  "JUDGE": [
+   "\"\\\"\\\"\\\"The contest's checker of {problem}, as tiger's judge: the atoms of an answer set on stdin, one per line; the\\ninstance as the argument. Exit 0 when the checker accepts it (written by tiger bench).\\\"\\\"\\\"\\nimport importlib.util, subprocess, sys, tempfile\\nfrom pathlib import Path\\n\\nFOLDER = Path(__file__).resolve().parent / \\\".judge\\\"  # the checker, convert.py and the contest's inputs\\natoms = [line.strip() for line in sys.stdin if line.strip()]\\nspec = importlib.util.spec_from_file_location(\\\"convert\\\", FOLDER / \\\"convert.py\\\")\\nconvert = importlib.util.module_from_spec(spec)\\nspec.loader.exec_module(convert)\\nif sys.argv[1] == \\\"--facts\\\":  # an input of the agent's own, as facts: no best known; exit 2 when it cannot be judged\\n    instance = None\\n    try:\\n        given = convert.input_text(Path(sys.argv[2]).read_text())\\n    except Exception as e:\\n        print(f\\\"the facts are not an input of this problem: {{e}}\\\")\\n        sys.exit(2)\\nelse:\\n    instance = sys.argv[1]\\n    given = (FOLDER / \\\"instances\\\" / f\\\"{{instance}}.in\\\").read_text()\\ntry:\\n    answer = convert.answer(atoms, given)\\nexcept Exception as e:\\n    print(f\\\"the answer set cannot be written in the contest's output format: {{e!r}}\\\")\\n    sys.exit(1)\\nwith tempfile.TemporaryDirectory() as work:\\n    if (FOLDER / \\\"check.py\\\").exists():\\n        (Path(work) / \\\"in\\\").write_text(given)\\n        (Path(work) / \\\"out\\\").write_text(answer)\\n        command, stdin = [sys.executable, \\\"-W\\\", \\\"ignore\\\", str(FOLDER / \\\"check.py\\\"), f\\\"{{work}}/in\\\", f\\\"{{work}}/out\\\"], \\\"\\\"\\n    else:\\n        command, stdin = [sys.executable, \\\"-W\\\", \\\"ignore\\\", str(FOLDER / \\\"checker.py\\\"), \\\"--quiet\\\"], given.rstrip(\\\"\\\\n\\\") + \\\"\\\\n\\\" + answer\\n    result = subprocess.run(command, cwd=work, input=stdin, capture_output=True, text=True, timeout=110)\\nprinted = result.stdout.strip().splitlines()\\nif result.returncode == 0 and printed and (printed[-1].strip().startswith(\\\"CORRECT\\\") or printed[-1].strip() == \\\"OK\\\"):\\n    best = FOLDER / \\\"instances\\\" / f\\\"{{instance}}.best\\\"\\n    if instance is None or not best.exists():\\n        sys.exit(0)\\n    # the best known: \\\"label: number\\\" lines, the first the most important, lower better; the checker prints the same.\\n    # \\\"margin: 1%\\\": each bound that much higher (the time and the load of a machine change what a search reaches)\\n    lines = [(k.strip(), v.strip()) for k, v in (l.split(\\\":\\\", 1) for l in best.read_text().splitlines() if \\\":\\\" in l)]\\n    margin = next((float(v.rstrip(\\\"%\\\")) / 100 for k, v in lines if k == \\\"margin\\\"), 0.0)\\n    wanted = [(k, float(v)) for k, v in lines if k != \\\"margin\\\"]\\n    said = {{k.strip(): v.strip() for k, v in (l.split(\\\":\\\", 1) for l in printed if \\\":\\\" in l)}}\\n    try:\\n        mine = [float(said[k]) for k, _ in wanted]\\n    except (KeyError, ValueError):\\n        print(f\\\"the checker accepts it, but does not print its cost ({{', '.join(k for k, _ in wanted)}})\\\")\\n        sys.exit(1)\\n    if mine <= [v * (1 + margin) for _, v in wanted]:\\n        sys.exit(0)\\n    show = lambda values: \\\", \\\".join(f\\\"{{k}} {{v:g}}\\\" for (k, _), v in zip(wanted, values))\\n    print(f\\\"valid, but not as good as the best known: {{show(mine)}}, where the best known is {{show(v for _, v in wanted)}}\\\"\\n          f\\\" (the first counts first; lower is better; a margin of {{margin:.0%}}): only the best solution scores\\\")\\n    sys.exit(1)\\nprint(((result.stdout + result.stderr).strip())[-500:] or f\\\"checker exit code {{result.returncode}}\\\")\\nsys.exit(1)\\n\""
+  ],
+  "JUDGED": [
+   "\"and the problem's checker accepts each answer set (tiger's results run it)\""
+  ],
+  "JUDGE_FOLDER": [
+   "\".judge\""
+  ],
+  "JUDGE_ROOT_ENV": [
+   "\"TIGER_JUDGE_ROOT\""
+  ],
+  "KEEP_FROM": [
+   "\"Do not change `problem.md` or the examples.\""
+  ],
+  "KEEP_TO": [
+   "\"Do not change `problem.lp`, `problem.md` or the examples.\""
+  ],
+  "KILO_BARE": [
+   "\"kilo-bare\""
+  ],
+  "KILO_BASH": [
+   "[\"clingo *\", \"cat *\", \"ls *\", \"head *\", \"tail *\", \"wc *\", \"grep *\", \"sort *\", \"diff *\", \"pwd\"]"
+  ],
+  "KILO_CUT": [
+   "\"Your last answer was cut: it reached the most tokens an answer may have, before any tool call. Do not work the problem out in your reasoning: act. Write or edit solution.lp, or run a part, and let tiger's results decide.\""
+  ],
+  "KILO_ENV": [
+   "\"TIGER_KILO\""
+  ],
+  "KILO_PROMPT": [
+   "\"Write solution.lp, an answer set program for clingo 5.8 that solves the problem in problem.md and passes the examples in examples/ (AGENTS.md says how to work). Write and change solution.lp only with tiger's tools write_solution and edit_solution: each answers with the results on every example. The program is scored on other instances too, which you do not see: it must be correct in general. Stop when every example passes and it is right on inputs of your own too (AGENTS.md says how to try them).\""
+  ],
+  "KILO_TEMPLATE": [
+   "\"kilo-template\""
+  ],
+  "KILO_TOOLS_OFF": [
+   "[\"question\", \"task\", \"suggest\", \"goal_report\", \"goal\", \"board_read\", \"board_post\", \"kilo_local_recall\", \"background_process\", \"schedule_wakeup\", \"cancel_wakeup\", \"cron_create\", \"cron_list\", \"cron_delete\", \"agent_manager_models\", \"link_pr\", \"skill\"]"
+  ],
+  "KIND_INSTRUCTION": [
+   "\"Instruct: Given the text of a problem, retrieve the kind of problem it is\\nQuery: \""
+  ],
+  "LANGUAGE": [
+   "[\"Keyword\", \"Constant\"]"
+  ],
+  "LIBRARY_TOPIC": [
+   "\"shared library\""
+  ],
+  "LISTS": [
+   "[\"contains\", \"rejects\", \"all\"]"
+  ],
+  "LOCAL": [
+   "[\"Name\", \"Decorator\"]"
+  ],
+  "MAX_STEPS_ENV": [
+   "\"TIGER_MAX_STEPS\""
+  ],
+  "MCP_TOOLS": [
+   "\"## tiger checks your work\\n\\ntiger's tools (an MCP server) write and check `solution.lp`. Write it with `write_solution` and change it with\\n`edit_solution` (never with another editing tool): each answers with the results on every example: which pass,\\nfor a failure the constraints that reject the expected answer set (or what the rules force instead), for an error\\nthe line and its fix, for a timeout whether grounding or search did not end. `<system-reminder>` blocks in them\\ncome from tiger: act on them. The work is done when every example passes.\\n\\n- `check`: the results of `solution.lp` again.\\n- `run`: the first answer sets of some `rules` on one `input` (the name of an example, or facts), added to\\n  `solution.lp` or alone (`solution_too: false`); `show` the predicates in question. Use it to try a part, a\\n  scratch encoding, or a template call alone. On facts of your own and no `rules`, it also says whether the\\n  problem's judge (when its examples have one) accepts each answer set of `solution.lp`.\\n- Once every example passes, `run` `solution.lp` on a few inputs of your own (facts), of other shapes and sizes\\n  than the examples: no answer set on an input that has a solution, or an answer set the judge rejects, is a\\n  mistake the examples miss.\\n- `find_templates`: the templates that do a step, found by meaning; `template`: one's documentation.\\n- `skill`: a note on ASP for a kind of problem (choices, grids, reachability, planning, optimization, grounding,\\n  debugging, examples, templates, decomposition).\\n\\n\""
+  ],
+  "MCP_WORDS": [
+   "[[\"`draft: false`\", \"`solution_too: false`\"], [\"\\\\bthe draft\\\\b\", \"solution.lp\"], [\"`add_examples`\", \"a new example in examples/\"]]"
+  ],
+  "MEMORY": [
+   "\"_tiger/memory.md\""
+  ],
+  "METADATA": [
+   "[\"Name\", \"Attribute\"]"
+  ],
+  "MISSING": [
+   "[\"There is no template\", \"the template \\\"\"]"
+  ],
+  "MODEL_WRITTEN": [
+   "\"## Examples written by the model: \""
+  ],
+  "NOISE": [
+   "[\"thinking_tokens\"]"
+  ],
+  "NOT": [
+   "[\"Operator\", \"Word\"]"
+  ],
+  "NOT_TOOLS": [
+   "[\"call\", \"acall\", \"notes\", \"results\", \"offered\", \"toolset\"]"
+  ],
+  "OLD_LAYOUT": [
+   "{\"answers.md\": \"_tiger/answer.md\", \"attempts\": \"_tiger/.trace/attempts\", \"attempts.md\": \"_tiger/.trace/attempts.md\", \"brief.md\": \"_tiger/.trace/brief.md\", \"conversations\": \"_tiger/.trace/conversations\", \"memory.md\": \"_tiger/memory.md\", \"oracle\": \"_tiger/.trace/oracle\", \"question.md\": \"_tiger/question.md\", \"report.md\": \"_tiger/.trace/report.md\", \"spec.md\": \"_tiger/spec.md\", \"state.json\": \"_tiger/.trace/state.json\"}"
+  ],
+  "ONE_RULE": [
+   "\"2. **Small steps.** Write a few rules at a time and check them before adding more. A part that a template\\n   already does is applied, not written again; logic needed twice is written once, as a template of the program\\n   (`__template__(\\\"NAME\\\"). ... __end__.`) applied twice.\\n\""
+  ],
+  "OPENAI_EMBED_MODEL": [
+   "\"text-embedding-3-small\""
+  ],
+  "OPENAI_HOST": [
+   "\"api.openai.com\""
+  ],
+  "OPENAI_URL": [
+   "\"https://api.openai.com/v1\""
+  ],
+  "OPTIMUM": [
+   "\"optimum\""
+  ],
+  "OPTN": [
+   "[\"--opt-mode=optN\"]"
+  ],
+  "ORACLE": [
+   "\"_tiger/.trace/oracle\""
+  ],
+  "OUTCOME_COLOUR": [
+   "{\"ask\": \"yellow\", \"done\": \"green\", \"waiting\": \"yellow\"}"
+  ],
+  "OUTSIDE_SAID": [
+   "\"#include and __input_file__ are not allowed: a program and its test blocks have their own rules and the facts tiger gives them, nothing read from files\""
+  ],
+  "PASS": [
+   "\"pass\""
+  ],
+  "PLAIN_WORDS": [
+   "{\"at most k per group\": \"no group has more than a given number of the chosen things; an upper limit on how many\", \"exactly k per group\": \"every group has precisely two, or a given number, of the chosen things\", \"exactly one per group\": \"choose exactly one candidate for each item\", \"guess total function\": \"each item gets exactly one value; assign one of the options to every item; every x belongs to one y\", \"inertia\": \"what no action changes stays as it was; a condition remains true or false until something changes it\", \"inertia of multi-valued fluents\": \"where each thing is at each step; the position or content of a thing stays the same until an action changes it\", \"multi-valued action effects\": \"an action gives a thing a new position, place or value, replacing the old one\", \"resource usage over time\": \"how much of a limited resource the tasks active at the same time use together; never more than the capacity\", \"transitive closure\": \"all direct and indirect predecessors or successors; pairs linked through a chain\"}"
+  ],
+  "PLAN_FIRST": [
+   "\"This node has no program yet: plan it first (plan): name its parts, the logic it needs more than once (rows and columns, every day) and how that is written once (one subproblem when it is hard to get right, a template of the program when it is a few easy rules), and whether to split it. write and edit are refused until it is planned.\""
+  ],
+  "PLAN_PART": [
+   "{\"properties\": {\"defines\": {\"description\": \"the predicates its rules define (name/arity); none for a check that only rejects\", \"items\": {\"type\": \"string\"}, \"type\": \"array\"}, \"does\": {\"description\": \"what it computes or checks\", \"type\": \"string\"}, \"name\": {\"description\": \"a few words\", \"type\": \"string\"}, \"template\": {\"description\": \"the template that does its step (\\\"@dumbo/...\\\", from the list of templates or from find_templates), or \\\"none: why no template does it\\\": rules of your own\", \"type\": \"string\"}}, \"required\": [\"name\", \"does\", \"defines\", \"template\"], \"type\": \"object\"}"
+  ],
+  "PLUGIN": [
+   "\"tiger-asp\""
+  ],
+  "POINTER": [
+   "\"The problem is stated in problem.lp, as the template that the program is: solution.lp is its body.\\n\""
+  ],
+  "PREFERRED_OPTIONS": [
+   "[\"--heuristic=Domain\", \"--enum-mode=domRec\"]"
+  ],
+  "PREFIX": [
+   "\"__debug__(\"",
+   "\"mcp__tiger__\"",
+   "\"tiger_\""
+  ],
+  "PROBLEM": [
+   "\"problem.md\""
+  ],
+  "PROGRESS": [
+   "\"progress\""
+  ],
+  "PROMPT": [
+   "\"Write solution.lp, an answer set program for clingo 5.8: the body of the template in problem.lp, which states the problem, its interface and its examples as tests (AGENTS.md says how to work). Write and change solution.lp only with tiger's tools write_solution and edit_solution: each answers with the results on every example. The program is scored on other instances too, which you do not see: it must be correct in general. Stop when every example passes and it is right on inputs of your own too (AGENTS.md says how to try them).\""
+  ],
+  "PROMPTS_ENV": [
+   "\"TIGER_PROMPTS\""
+  ],
+  "PROPOSE_ENV": [
+   "\"TIGER_PROPOSE\""
+  ],
+  "PROVIDER": [
+   "\"claude-code\""
+  ],
+  "QUESTION": [
+   "\"_tiger/question.md\""
+  ],
+  "RAW": [
+   "[\"Literal\", \"String\", \"Backtick\"]"
+  ],
+  "READING": [
+   "[\"run\", \"check\", \"read\", \"template\", \"find_templates\", \"skill\"]"
+  ],
+  "REASONING_VERBS": [
+   "[\"pondering\", \"mulling\", \"noodling\", \"untangling\", \"zigzagging\", \"musing\", \"puzzling\", \"weighing\", \"chewing on it\", \"turning it over\", \"percolating\", \"brewing\", \"sifting\", \"piecing\", \"tinkering\", \"deliberating\", \"ruminating\", \"sketching\", \"connecting dots\", \"wrangling\", \"unknotting\", \"simmering\", \"scheming\", \"figuring\", \"reckoning\", \"cogitating\", \"contemplating\", \"hatching\", \"juggling\", \"circling\"]"
+  ],
+  "REFUSED": [
+   "\"it changes what tiger checks (the answer sets, their number or the program), not how clingo searches\""
+  ],
+  "REPORT": [
+   "\"_tiger/.trace/report.md\""
+  ],
+  "REQUIREMENT": [
+   "{\"properties\": {\"quote\": {\"description\": \"the words of the problem's text it comes from, copied exactly (pieces joined with ...)\", \"type\": \"string\"}, \"text\": {\"description\": \"one sentence, in the words of the vocabulary\", \"type\": \"string\"}}, \"required\": [\"text\", \"quote\"], \"type\": \"object\"}"
+  ],
+  "ROLES": [
+   "[\"input\", \"output\", \"helper\"]"
+  ],
+  "ROOT_TEMPLATE": [
+   "\"@tiger\""
+  ],
+  "ROUNDS_AGAIN": [
+   "[\"round\", \"loop\"]"
+  ],
+  "SCRATCH": [
+   "\"_tiger/.trace/conversations\""
+  ],
+  "SCRIPT_SAID": [
+   "\"a #script (python) may only compute on numbers, strings and symbols, for the functions of @f(...) terms (imports `from M import name` of clingo, math, itertools, functools, fractions; common built-in functions; no name starting with _), and this one does not: \""
+  ],
+  "SESSION_DONE_ENV": [
+   "\"TIGER_BENCH_SESSION_DONE\""
+  ],
+  "SKIP": [
+   "\"skip\""
+  ],
+  "SLOW": [
+   "\"slow:\""
+  ],
+  "SOLUTION": [
+   "\"solution.lp\""
+  ],
+  "SOLVING": [
+   "\"Solve this node: a program that passes all its examples (applying its subproblems, when it is split), then `done`. The draft starts as the node's current solution (empty when it has none), or as the draft an earlier session left.\""
+  ],
+  "SPEC": [
+   "\"_tiger/spec.md\""
+  ],
+  "SPINNER": [
+   "\"⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏\""
+  ],
+  "SPINNERS": [
+   "{\"call\": \"◐◓◑◒\", \"session\": \"⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏\", \"thinking\": \"·✢✳✶✻✽✻✶✳✢\", \"waiting\": \"◜◝◞◟\", \"writing\": \"··••●●••\"}"
+  ],
+  "SPLIT_FIRST": [
+   "\"This session decomposes the node: call decompose before anything else (the subproblems' names, texts and interfaces; their examples and code are optional). write and edit are refused until the node is split. A hint of the user that names the parts is the split to make.\""
+  ],
+  "SPLIT_RULE": [
+   "\"2. **Reuse, and split when it pays.** Logic that the node needs more than once (rows and columns, two\\n   days, two layers) is written once and applied once per use, each use's data mapped to its predicates. When it\\n   is hard to get right (a transition, a path, a recursive count), it is one\\n   subproblem (`decompose`), tested alone on small examples of its own, then applied twice; when it is a few easy\\n   rules (all different, at most K), a template of the program (`__template__(\\\"NAME\\\").` its rules `__end__.`; the\\n   skill `templates`). Decide it in the plan, before the first draft (`plan`): never write a block, then a copy of\\n   it with other names.\\n   Otherwise a node is one program while it stays short and clear. When a part can be stated and tested alone and\\n   is hard to get right (a general problem inside this one, a transition from step S to S+1, a tricky check),\\n   `decompose` it: each part becomes a subproblem, solved and tested on small examples of its own in a session of\\n   its own, then a template that this node applies and connects with a few rules. A step that a template already\\n   does is applied, not written again.\\n\""
+  ],
+  "STATE": [
+   "\"_tiger/.trace/state.json\""
+  ],
+  "STATE_COLOUR": [
+   "{\"bad\": \"red\", \"good\": \"green\", \"plain\": \"white\", \"warned\": \"yellow\", \"working\": \"cyan\"}"
+  ],
+  "STOPPED": [
+   "\"This session was stopped, and goes on now where it was (the turns start again). The draft is as it was; its results now:\""
+  ],
+  "STUCK": [
+   "\"stuck\""
+  ],
+  "STYLE": [
+   "{\"decomposed\": \"cyan\", \"failing\": \"red\", \"open\": \"yellow\", \"solved\": \"green\", \"untested\": \"magenta\"}"
+  ],
+  "SUB": [
+   "\"sub\""
+  ],
+  "SUB_RULE": [
+   "\"2. **One concern, and reused.** This node is a subproblem: one concern of its parent, solved and tested\\n   alone, then applied by the parent as a template (maybe more than once, with different mappings). Write it as\\n   one program, in its own predicates, with `__debug__` assertions on what it assumes of its input (they fire in\\n   the parent when it maps data of another shape). When changes of it keep failing, `decompose` is offered. A part that a\\n   template already does is applied, not written again; logic needed twice is written once, as a template of the\\n   program (`__template__(\\\"NAME\\\"). ... __end__.`) applied twice.\\n\""
+  ],
+  "SYSTEM": [
+   "\"You review an answer set program (ASP, clingo) written by an agent, part by part: each part is a node\\nwith its own text, interface and program, and a part applies its subproblems as templates (`__apply_template__`,\\nwith the mapping of their predicates). The program passes the examples it was tested on. Find where it is wrong\\nanyway, by the text of the whole problem: look at where the parts meet.\\n- An interface that loses information the text needs (an order, an index, a count), a subproblem's output that no\\n  part reads, an input a subproblem never receives, a condition of the text that no part says, a case of the text\\n  that no example has (an input predicate with no facts, a single item, a tie).\\n- For each suspicion, an input of the whole problem, as small as it can be (a few facts of the root's input\\n  predicates only), and whether the text gives it an answer set (sat true) or none (sat false), with the words of\\n  the text that decide it.\\n- Work out what the text says, not what the program does: tiger runs the program on your inputs.\\nAnswer with a JSON list in a ```json fence, at most 6 items, nothing else:\\n[{\\\"input\\\": \\\"facts.\\\", \\\"sat\\\": true, \\\"why\\\": \\\"the words of the text that decide it; the part you suspect\\\"}]\\nAn empty list if you suspect nothing.\""
+  ],
+  "TALK_REMINDER": [
+   "\"<system-reminder>\\nYour last answer was stopped: {chars} characters of reasoning without calling a tool. Work as a programmer at a terminal: a sentence or two on what you will try, then the call: write or edit the draft, run it on a small input with show, run a scratch encoding (draft false), check. Let the result tell you what is wrong; do not argue it out in words first. You had begun: \\\"{start}\\\"{kept}. Call a tool now.\\n</system-reminder>\""
+  ],
+  "TEMPLATE": [
+   "\"template.lp\"",
+   "[\"Name\", \"Class\"]"
+  ],
+  "TERM": [
+   "{\"properties\": {\"meaning\": {\"description\": \"what an atom says, with its arguments: edge(X,Y): a road from X to Y\", \"type\": \"string\"}, \"predicate\": {\"description\": \"name/arity, e.g. edge/2\", \"type\": \"string\"}, \"role\": {\"default\": \"helper\", \"description\": \"input (given as facts), output (computed), or helper (in between)\", \"type\": \"string\"}}, \"required\": [\"predicate\", \"meaning\"], \"type\": \"object\"}"
+  ],
+  "TESTS_A_CONSTRAINT": [
+   "\"an example tests a constraint when the solution without it fails the example: usually sat false (the input breaks only this rule of the text), or all / models (without it, the solution gives answer sets more). A rejects of an output that other rules reject too tests nothing. When no input of the text tells them apart, the other rules imply the constraint: leave it, no example is needed.\""
+  ],
+  "THREADS": [
+   "[\"--parallel-mode=4\"]"
+  ],
+  "TIED": [
+   "\"- code is this node's program, applying every subproblem with the mapping it will use, and the rules\\n              that connect them (what each reads, made from this node's input; what each writes, used): each\\n              subproblem's session reads it, and examples are taken from this node's through it. It may be\\n              changed later. Examples are optional: a subproblem without examples writes its own in its session.\""
+  ],
+  "TIGER": [
+   "\"_tiger\""
+  ],
+  "TIGER_MARK": [
+   "\"tiger: \""
+  ],
+  "TIMEOUT": [
+   "\"timeout\""
+  ],
+  "TODO": [
+   "\"_tiger/.trace/conversations/todo.yaml\""
+  ],
+  "TODO_MARKS": [
+   "{\"done\": [\"✓\", \"green\"], \"in_progress\": [\"▸\", \"bold cyan\"], \"pending\": [\"·\", \"dim\"]}"
+  ],
+  "TODO_STATES": [
+   "[\"pending\", \"in_progress\", \"done\"]"
+  ],
+  "TODO_STATUS": [
+   "{\" \": \"pending\", \">\": \"in_progress\", \"x\": \"done\"}"
+  ],
+  "TOOLS": [
+   "[\"find_templates\", \"template\"]"
+  ],
+  "TOOLS_NOTE": [
+   "\"\\n\\nThe tools named above are tiger's, as mcp__tiger__<name> (mcp__tiger__write, mcp__tiger__check, ...); there are no others: no shell, no file tools.\""
+  ],
+  "TOOL_NAMES": [
+   "[\"plan\", \"next_step\", \"write\", \"edit\", \"read\", \"check\", \"compare\", \"run\", \"template\", \"find_templates\", \"skill\", \"specify\", \"todo\", \"remember\", \"add_examples\", \"decompose\", \"delegate\", \"subproblem\", \"interface\", \"ask\", \"done\"]"
+  ],
+  "TOOL_WORDS": [
+   "[[\"`run` the call alone \\\\(`draft: false`, the call in `rules`\\\\)\", \"run the call alone (`tiger run . FILE INPUT`, the call in FILE)\"], [\"`run` it alone \\\\(`draft: false`\\\\)\", \"run it alone (`tiger run . FILE INPUT`)\"], [\"\\\\(`draft: false`, the part in `rules`\\\\)\", \"(`tiger run . FILE INPUT`, the part in FILE)\"], [\"`run` with\\\\s+`show: (\\\\w+)`\", \"`tiger run . FILE INPUT --show \\\\1`\"], [\"with `show` on\", \"with `--show` on\"], [\"`run`\", \"`tiger run`\"], [\"`find_templates`\", \"`tiger templates . --search WORDS`\"], [\"\\\\(`template`\\\\)\", \"(`tiger templates . NAME`)\"], [\"\\\\(`draft: false`\\\\)\", \"(`tiger run . FILE INPUT`)\"], [\"`add_examples`\", \"a new example in examples/\"]]"
+  ],
+  "TRACE": [
+   "\"_tiger/.trace\""
+  ],
+  "TRACE_REMINDER": [
+   "\"<system-reminder>\\nYour last answer was stopped: it was working out ground atoms by hand (e.g. {sample}). Never compute an output in your head, neither what the draft derives nor what an example should expect. Write the rules and let clingo compute it: to see what the draft does, edit it or check it, or run it on a small input with show; to know what an output should be, write a scratch encoding, the text said as directly as you can (brute force is fine), and run it alone (run with draft false and the rules) on that input. Call a tool now; reason only about what a result shows.\\n</system-reminder>\""
+  ],
+  "TREE_TOPIC": [
+   "\"this tree\""
+  ],
+  "TURNS_ENV": [
+   "\"TIGER_TURNS\""
+  ],
+  "UNNAMED": [
+   "\"(an aggregate or a choice)\""
+  ],
+  "UNSAFE_HINT": [
+   "\"safety: every variable of the rule (in its head, in a negated literal, in a comparison or in arithmetic) must occur in a positive body literal of the same rule, outside aggregates; a variable that only ranges between two values is bound by an interval: `X = A..B` (not by `A <= X, X <= B` alone)\""
+  ],
+  "UNTESTED": [
+   "\"untested\""
+  ],
+  "UNTIED": [
+   "\"- Examples and code are optional: a subproblem without examples writes its own in its session, and\\n              this node's program can be written (write) once the subproblems are solved.\""
+  ],
+  "WAIT": [
+   "\"wait\""
+  ],
+  "WAITING": [
+   "\"waiting\""
+  ],
+  "WARNING": [
+   "\"warning\""
+  ],
+  "WHY": [
+   "{\"optimum\": \"The examples expect an optimal cost\", \"stuck\": \"The node fails the same way again\", \"timeout\": \"An example timed out\", \"untested\": \"Some constraints are tested by no example\"}"
+  ],
+  "WRITTEN": [
+   "[\"_tiger/.trace/attempts\", \"_tiger/.trace/attempts.md\", \"_tiger/.trace/state.json\", \"_tiger/.trace/conversations\", \"_tiger/question.md\"]",
+   "{\"ask\": [\"question\", \"evidence\"], \"done\": [\"reason\", \"report\"], \"remember\": [\"note\"]}"
+  ]
+ },
+ "files": {
+  "claude/CLAUDE.md": "eab2adcb946cd7e68ee2cf8b5679eb33c514565d90607cd3d0af9023615df94e",
+  "prompts/compact.md": "2138ba74c8a5080097d01b70ec6b64d894ac3f3f769f28aece1e242bfdfa72e4",
+  "prompts/examples.md": "1495c64b817a81df785d27c387c0ae6711ee782bdb953ca0919d0a3964e41777",
+  "prompts/session.md": "1b48e343cbd5a80442933b1edafa10cd8f4fca0746ea4a1d2cdaf6de76f1e5da",
+  "prompts/skills/choices.md": "21c15693656eeaaaedcd59146215c7901e1d4714ef9edc585ba23a3915b411fb",
+  "prompts/skills/debugging.md": "adab1e1c8555110f3791122c98eef19f80b9a38280475243c100fb7e9ec5c60b",
+  "prompts/skills/decomposition.md": "4dbff4e8ed0ba3663c20812e3509f0979d26e52e971918447dc1762a8ef2435c",
+  "prompts/skills/examples.md": "aca54d1b2ec77e49991de87cf877d0287fc0ae55bf295a1e33f0b5a599dcc3c4",
+  "prompts/skills/grids.md": "01d8e26789a23d2f8c2075f091dc1e7a992b8e206a289f8544661a28d61483eb",
+  "prompts/skills/grounding.md": "310b1d86f7f41a567a64d93f072beb0afcdb06ab6820065937394e92f6eaaf06",
+  "prompts/skills/optimization.md": "6600a634187b6cc85afec5cfd0b65f49343c53108b82b1aefd647a8c4e0875b0",
+  "prompts/skills/planning.md": "206b5d8ed5edb73ce8fa840e6f9c10009f80e6a5e45e0d00ac2126a1b46331cb",
+  "prompts/skills/reachability.md": "0f4d4412eed8133656051ebc5d208c80f2e3069884dc1d435eaa76170042fda0",
+  "prompts/skills/templates.md": "0e84363e0fb0d7cd21e63aa48906b203235c898ae85a6d6011f2b532f38302c5",
+  "prompts/system.md": "e8d3aacc2b5ff4b3b79450b0e85a9fb0da8a76e99bb4f81cc6e29b87672c1ec4"
+ },
+ "guides": {
+  "cli": "# Answer set programming in this folder\n\nThis folder is an ASP problem: write `solution.lp`, a program for clingo 5.8 that solves the problem of\n`problem.md` and passes its examples. Its front matter gives the interface: the input predicates (facts given by\neach instance) and the output predicates (the program defines them).\n\n- `examples/NAME.in.lp`: the input facts of an instance; `examples/NAME.expect.yaml`: what the answer sets,\n  projected on the output predicates, must be (sat, models, contains, rejects, all, optimum, brave, cautious,\n  never; judge: the problem's own checker accepts every answer set).\n- The program is scored also on instances you do not see: it must be right in general, not only on the examples.\n- Do not change `problem.md` or the examples. Files of your own (scratch encodings, small inputs) go in `scratch/`.\n\n## Two rules above all\n\n1. **Run, never simulate.** You cannot execute ASP in your head, and you need not: clingo computes every output.\n   Never list ground atoms, trace rules, solve the puzzle or count answer sets in your reasoning: run a command\n   and read its answer. Thinking about a puzzle for long is the most common way to fail here: a run costs a\n   second, a page of reasoning costs minutes and proves nothing.\n   - Work as a programmer at a terminal: one or two sentences (what you will try, or what the last result\n     shows), then the command. Most turns are: write or edit → read the results → run the part that surprises\n     you → edit.\n   - To know what an output should be, write a **scratch encoding** in `scratch/` (the text said as directly as\n     you can, brute force is fine) and run it alone on a small input.\n2. **Write a first draft soon.** As soon as you know the interface, write `solution.lp`, even if incomplete, and\n   let the results find its mistakes. Do not design the whole program first.\n\n## tiger checks your work\n\nEvery time you write or edit `solution.lp`, tiger runs it on every example and its result comes back with the\ntool's answer: which examples pass, for a failure the constraints that reject the expected answer set (or what\nthe rules force instead), for an error the line and its fix, for a timeout whether grounding or search did not\nend. `<system-reminder>` blocks in it come from tiger: act on them. You cannot stop while an example fails.\n\nCommands (the shell runs these and commands that only read):\n\n- `tiger check .`: the examples on `solution.lp`, in a table.\n- `tiger run . FILE INPUT [--show p,q]`: the rules of FILE (they may apply templates) on INPUT, the name of an\n  example (`example`, `c1`) or a file of facts; the first answer sets. Use it to try a part, a scratch encoding,\n  or a template call alone. `tiger run . solution.lp FILE` on facts of your own also says whether the problem's\n  judge (when its examples have one) accepts each answer set.\n- Once every example passes, run `solution.lp` on a few inputs of your own (files of facts in `scratch/`), of\n  other shapes and sizes than the examples: no answer set on an input that has a solution, or an answer set the\n  judge rejects, is a mistake the examples miss.\n- `tiger templates . --search WORDS`: the templates that do a step, found by meaning; `tiger templates . NAME`:\n  one's documentation (what it reads, what it defines, an example call).\n- `clingo FILE ... 0`: plain clingo, for a program that applies no template.\n\n## Templates\n\n**Before the first draft**, list the steps of the program (3 to 6, each a guess, a check, something computed or an\nobjective) and search the templates once for each step, in words of what it does (`tiger templates . --search\nWORDS`). Then write the draft with a line above each step's rules: `% step: what it does -> TEMPLATE`, or `-> own\nrule: why no template found does it`. Every step of `solution.lp` has its line.\n\nA template is a tested piece of ASP, applied with\n\n    __apply_template__(\"NAME\", (template_predicate, your_predicate), ...).\n\nThe call copies its rules into the program, each template predicate renamed as mapped. NAME is \"@dumbo/<name>\"\n(dumbo-asp) or \"@tiger/<path>\" (a solved subproblem). Only `tiger run` and `tiger check` expand templates: plain\nclingo does not.\n\n- A template is a step, not a whole solution: apply it for the step it does, with your own rules around it.\n- Logic needed twice (rows and columns, two days) is written once, as a template of solution.lp\n  (`__template__(\"NAME\").` its rules `__end__.`), and applied once per use with different mappings; decide it before\n  the first draft (the skill `templates`). Never a block, then a copy of it with other names.\n  Before the call, rules that put your data in the shape it reads; after, rules that read its output back:\n\n      link(X,Y) :- track(X,Y), not closed(X,Y).\n      __apply_template__(\"@dumbo/reachable nodes\", (start, hub), (link, link), (reach, reached)).\n      :- station(S), not reached(S).\n\n- Map every predicate of the template that you give or read, with the arity documented, and define its inputs.\n- Write the rules yourself when no template does a step as the text means it, or fitting one costs more rules\n  than it saves. The skill `templates` says more.\n\nThree small programs, each written as its steps. Every `% step:` line says which template does the step, or why\nnone does. A print shop schedules its jobs:\n\n    slot(0..H) :- horizon(H).\n    % step: each job starts at one slot -> @dumbo/guess start times\n    __apply_template__(\"@dumbo/guess start times\", (task, job), (time, slot), (start, begins)).\n    % step: a press does one job at a time -> @dumbo/no overlapping tasks\n    __apply_template__(\"@dumbo/no overlapping tasks\", (start, begins), (duration, lasts), (uses, on_press)).\n    % step: a job waits for those it needs -> @dumbo/task precedences\n    __apply_template__(\"@dumbo/task precedences\", (start, begins), (duration, lasts), (before, needed_by)).\n    % step: no job starts while its press is cleaned -> own rule: a single constraint\n    :- begins(J,S), on_press(J,P), cleaning(P,S).\n    % step: the last job ends as early as possible -> @dumbo/task end times, @dumbo/minimize the maximum\n    __apply_template__(\"@dumbo/task end times\", (start, begins), (duration, lasts), (end, finishes)).\n    __apply_template__(\"@dumbo/minimize the maximum\", (value, finishes), (maximum, last_end)).\n\nHelpers go to the stalls of a fair: first the fewest unhappy helpers, then the least walking:\n\n    % step: each helper gets one stall -> @dumbo/guess total function\n    __apply_template__(\"@dumbo/guess total function\", (domain, helper), (codomain, stall), (function, helps_at)).\n    % step: at most K helpers at a stall -> @dumbo/at most k per group (its elements: the pairs)\n    placed((H,S)) :- helps_at(H,S).\n    at_stall((H,S),S) :- helper(H), stall(S).\n    __apply_template__(\"@dumbo/at most k per group\", (quota, room_for), (in_group, at_stall), (selected, placed)).\n    % step: the two criteria, the more important at the higher level -> @dumbo/minimize selected, twice\n    first(2). second(1).\n    unhappy(H) :- helps_at(H,S), dislikes(H,S).\n    walk((H,S),M) :- metres(H,S,M).\n    __apply_template__(\"@dumbo/minimize selected\", (selected, unhappy), (level, first)).\n    __apply_template__(\"@dumbo/minimize selected\", (selected, placed), (weight, walk), (level, second)).\n\nTwo rotas of a shared house with the same rules, said once in a template of the program and applied twice:\n\n    __template__(\"rota\").\n        { duty(D,P) : able(P) } = 1 :- day(D).\n        :- duty(D,P), duty(D+1,P).\n        :- able(P), most(K), #count { D : duty(D,P) } > K.\n    __end__.\n    % step: who cooks and who cleans each day -> own template \"rota\", applied twice: no template has these rules\n    __apply_template__(\"rota\", (duty, cooks), (able, can_cook)).\n    __apply_template__(\"rota\", (duty, cleans), (able, can_clean)).\n    % step: nobody cooks and cleans on the same day -> own rule: a single constraint\n    :- cooks(D,P), cleans(D,P).\n\n## Skills\n\nNotes on ASP for kinds of problems (choices, grids, reachability, planning, optimization, grounding, debugging,\nexamples, templates, decomposition): load the one that fits the problem, or the one a result calls for.\n\n## Predicates\n\n- The input predicates are given as facts by each example: the program reads them and never defines them. It\n  defines every output predicate. Every other predicate is a helper: name it for what it means.\n- A solution passes an example when its answer sets, restricted to the output predicates, meet the expectation\n  (with weak constraints, only the optimal answer sets count).\n- Plain clingo: no #include, no #script, no Python or Lua; #show is not needed.\n\n## From the text to rules\n\nA requirement (\"must\", \"no\", \"every ... has\") is a constraint (`:- ...`): it rejects the answer sets that break\nit. A definition (\"is called\", \"holds when\") is a rule: it derives. A choice is a choice rule.\n\n- \"each X gets exactly one Y\" → `{ assign(X,Y) : y(Y) } = 1 :- x(X).`\n- \"some Xs are selected\" → `{ sel(X) : x(X) }.`\n- \"no two Xs get the same Y\" → `:- assign(X1,Y), assign(X2,Y), X1 < X2.`\n- \"each Y is used by at most K Xs\" → `:- y(Y), max(K), #count { X : assign(X,Y) } > K.`\n- \"if X is P, then X is Q\" (a requirement) → `:- p(X), not q(X).`\n- \"every X has some Y with P\" → `has(X) :- p(X,Y). :- x(X), not has(X).`\n- \"Z is reachable from X\" → `reach(X,X) :- node(X). reach(X,Z) :- reach(X,Y), edge(Y,Z).`\n- \"neighbouring cells\" → `adj(R,C,R+DR,C+DC) :- cell(R,C), cell(R+DR,C+DC), DR = -1..1, DC = -1..1, |DR|+|DC| = 1.`\n- \"minimize the total cost\" → `:~ assign(X,Y), cost(X,Y,C). [C@1,X,Y]`\n\nTraps:\n- The higher `@N` is the more important criterion: it is minimized first, and a lower level only breaks its ties.\n      % first the fewest cancelled lessons, then the fewest moved ones\n      :~ cancelled(L). [1@2,L]\n      :~ moved(L). [1@1,L]\n- A requirement written as a rule (`q(X) :- p(X).`) makes it true instead of checking it.\n- `{ a ; b }` allows none and both: \"exactly one\" is `{ a ; b } = 1`; `1 { ... }` is \"at least one\".\n- A count with no variable bound outside counts over everything: `:- y(Y), #count { X : assign(X,Y) } > 1.` is one\n  count per Y.\n- `#sum { W,I : ... }` adds W once per distinct tuple: give each weight an identifier.\n- A constraint removes the whole answer set, not a tuple.\n\n## Mistakes clingo rejects\n\n- `X =< Y` → `X <= Y`; `X <> Y` → `X != Y`; `X mod 2` → `X \\ 2`.\n- unsafe: a variable only in the head, under `not`, or in a comparison: bind it with a positive atom\n  (`big(X) :- num(X), X > 5.`); a range is `X = 1..N`, not `1 <= X, X <= N`.\n- `not` on a conjunction, a disjunction in a body: name it with a helper rule.\n- every statement ends with a period, a template call too.\n\n## Writing for a reader\n\nGroup the rules by what they do, each group under a one-line comment. Say each thing once: rules that repeat\nfor rows and columns can often be one rule with an argument that tells them apart.\n",
+  "mcp": "# Answer set programming in this folder\n\nThis folder is an ASP problem: write `solution.lp`, a program for clingo 5.8 that solves the problem of\n`problem.md` and passes its examples. Its front matter gives the interface: the input predicates (facts given by\neach instance) and the output predicates (the program defines them).\n\n- `examples/NAME.in.lp`: the input facts of an instance; `examples/NAME.expect.yaml`: what the answer sets,\n  projected on the output predicates, must be (sat, models, contains, rejects, all, optimum, brave, cautious,\n  never; judge: the problem's own checker accepts every answer set).\n- The program is scored also on instances you do not see: it must be right in general, not only on the examples.\n- Do not change `problem.md` or the examples. Try scratch encodings and small inputs with `run`.\n\n## Two rules above all\n\n1. **Run, never simulate.** You cannot execute ASP in your head, and you need not: clingo computes every output.\n   Never list ground atoms, trace rules, solve the puzzle or count answer sets in your reasoning: run a command\n   and read its answer. Thinking about a puzzle for long is the most common way to fail here: a run costs a\n   second, a page of reasoning costs minutes and proves nothing.\n   - Work as a programmer at a terminal: one or two sentences (what you will try, or what the last result\n     shows), then the command. Most turns are: write or edit → read the results → run the part that surprises\n     you → edit.\n   - To know what an output should be, write a **scratch encoding** (the text said as directly as\n     you can, brute force is fine) and `run` it alone on a small input.\n2. **Write a first draft soon.** As soon as you know the interface, write `solution.lp`, even if incomplete, and\n   let the results find its mistakes. Do not design the whole program first.\n\n## tiger checks your work\n\ntiger's tools (an MCP server) write and check `solution.lp`. Write it with `write_solution` and change it with\n`edit_solution` (never with another editing tool): each answers with the results on every example: which pass,\nfor a failure the constraints that reject the expected answer set (or what the rules force instead), for an error\nthe line and its fix, for a timeout whether grounding or search did not end. `<system-reminder>` blocks in them\ncome from tiger: act on them. The work is done when every example passes.\n\n- `check`: the results of `solution.lp` again.\n- `run`: the first answer sets of some `rules` on one `input` (the name of an example, or facts), added to\n  `solution.lp` or alone (`solution_too: false`); `show` the predicates in question. Use it to try a part, a\n  scratch encoding, or a template call alone. On facts of your own and no `rules`, it also says whether the\n  problem's judge (when its examples have one) accepts each answer set of `solution.lp`.\n- Once every example passes, `run` `solution.lp` on a few inputs of your own (facts), of other shapes and sizes\n  than the examples: no answer set on an input that has a solution, or an answer set the judge rejects, is a\n  mistake the examples miss.\n- `find_templates`: the templates that do a step, found by meaning; `template`: one's documentation.\n- `skill`: a note on ASP for a kind of problem (choices, grids, reachability, planning, optimization, grounding,\n  debugging, examples, templates, decomposition).\n\n## Templates\n\n**Before the first draft**, list the steps of the program (3 to 6, each a guess, a check, something computed or an\nobjective) and search the templates once for each step, in words of what it does (`find_templates`). Then write the draft with a line above each step's rules: `% step: what it does -> TEMPLATE`, or `-> own\nrule: why no template found does it`. Every step of `solution.lp` has its line.\n\nA template is a tested piece of ASP, applied with\n\n    __apply_template__(\"NAME\", (template_predicate, your_predicate), ...).\n\nThe call copies its rules into the program, each template predicate renamed as mapped. NAME is \"@dumbo/<name>\"\n(dumbo-asp) or \"@tiger/<path>\" (a solved subproblem). Only tiger's tools expand templates: plain clingo does not.\n\n- A template is a step, not a whole solution: apply it for the step it does, with your own rules around it.\n- Logic needed twice (rows and columns, two days) is written once, as a template of solution.lp\n  (`__template__(\"NAME\").` its rules `__end__.`), and applied once per use with different mappings; decide it before\n  the first draft (the skill `templates`). Never a block, then a copy of it with other names.\n  Before the call, rules that put your data in the shape it reads; after, rules that read its output back:\n\n      link(X,Y) :- track(X,Y), not closed(X,Y).\n      __apply_template__(\"@dumbo/reachable nodes\", (start, hub), (link, link), (reach, reached)).\n      :- station(S), not reached(S).\n\n- Map every predicate of the template that you give or read, with the arity documented, and define its inputs.\n- Write the rules yourself when no template does a step as the text means it, or fitting one costs more rules\n  than it saves. The skill `templates` says more.\n\nThree small programs, each written as its steps. Every `% step:` line says which template does the step, or why\nnone does. A print shop schedules its jobs:\n\n    slot(0..H) :- horizon(H).\n    % step: each job starts at one slot -> @dumbo/guess start times\n    __apply_template__(\"@dumbo/guess start times\", (task, job), (time, slot), (start, begins)).\n    % step: a press does one job at a time -> @dumbo/no overlapping tasks\n    __apply_template__(\"@dumbo/no overlapping tasks\", (start, begins), (duration, lasts), (uses, on_press)).\n    % step: a job waits for those it needs -> @dumbo/task precedences\n    __apply_template__(\"@dumbo/task precedences\", (start, begins), (duration, lasts), (before, needed_by)).\n    % step: no job starts while its press is cleaned -> own rule: a single constraint\n    :- begins(J,S), on_press(J,P), cleaning(P,S).\n    % step: the last job ends as early as possible -> @dumbo/task end times, @dumbo/minimize the maximum\n    __apply_template__(\"@dumbo/task end times\", (start, begins), (duration, lasts), (end, finishes)).\n    __apply_template__(\"@dumbo/minimize the maximum\", (value, finishes), (maximum, last_end)).\n\nHelpers go to the stalls of a fair: first the fewest unhappy helpers, then the least walking:\n\n    % step: each helper gets one stall -> @dumbo/guess total function\n    __apply_template__(\"@dumbo/guess total function\", (domain, helper), (codomain, stall), (function, helps_at)).\n    % step: at most K helpers at a stall -> @dumbo/at most k per group (its elements: the pairs)\n    placed((H,S)) :- helps_at(H,S).\n    at_stall((H,S),S) :- helper(H), stall(S).\n    __apply_template__(\"@dumbo/at most k per group\", (quota, room_for), (in_group, at_stall), (selected, placed)).\n    % step: the two criteria, the more important at the higher level -> @dumbo/minimize selected, twice\n    first(2). second(1).\n    unhappy(H) :- helps_at(H,S), dislikes(H,S).\n    walk((H,S),M) :- metres(H,S,M).\n    __apply_template__(\"@dumbo/minimize selected\", (selected, unhappy), (level, first)).\n    __apply_template__(\"@dumbo/minimize selected\", (selected, placed), (weight, walk), (level, second)).\n\nTwo rotas of a shared house with the same rules, said once in a template of the program and applied twice:\n\n    __template__(\"rota\").\n        { duty(D,P) : able(P) } = 1 :- day(D).\n        :- duty(D,P), duty(D+1,P).\n        :- able(P), most(K), #count { D : duty(D,P) } > K.\n    __end__.\n    % step: who cooks and who cleans each day -> own template \"rota\", applied twice: no template has these rules\n    __apply_template__(\"rota\", (duty, cooks), (able, can_cook)).\n    __apply_template__(\"rota\", (duty, cleans), (able, can_clean)).\n    % step: nobody cooks and cleans on the same day -> own rule: a single constraint\n    :- cooks(D,P), cleans(D,P).\n\n## Skills\n\nNotes on ASP for kinds of problems (choices, grids, reachability, planning, optimization, grounding, debugging,\nexamples, templates, decomposition): load the one that fits the problem, or the one a result calls for.\n\n## Predicates\n\n- The input predicates are given as facts by each example: the program reads them and never defines them. It\n  defines every output predicate. Every other predicate is a helper: name it for what it means.\n- A solution passes an example when its answer sets, restricted to the output predicates, meet the expectation\n  (with weak constraints, only the optimal answer sets count).\n- Plain clingo: no #include, no #script, no Python or Lua; #show is not needed.\n\n## From the text to rules\n\nA requirement (\"must\", \"no\", \"every ... has\") is a constraint (`:- ...`): it rejects the answer sets that break\nit. A definition (\"is called\", \"holds when\") is a rule: it derives. A choice is a choice rule.\n\n- \"each X gets exactly one Y\" → `{ assign(X,Y) : y(Y) } = 1 :- x(X).`\n- \"some Xs are selected\" → `{ sel(X) : x(X) }.`\n- \"no two Xs get the same Y\" → `:- assign(X1,Y), assign(X2,Y), X1 < X2.`\n- \"each Y is used by at most K Xs\" → `:- y(Y), max(K), #count { X : assign(X,Y) } > K.`\n- \"if X is P, then X is Q\" (a requirement) → `:- p(X), not q(X).`\n- \"every X has some Y with P\" → `has(X) :- p(X,Y). :- x(X), not has(X).`\n- \"Z is reachable from X\" → `reach(X,X) :- node(X). reach(X,Z) :- reach(X,Y), edge(Y,Z).`\n- \"neighbouring cells\" → `adj(R,C,R+DR,C+DC) :- cell(R,C), cell(R+DR,C+DC), DR = -1..1, DC = -1..1, |DR|+|DC| = 1.`\n- \"minimize the total cost\" → `:~ assign(X,Y), cost(X,Y,C). [C@1,X,Y]`\n\nTraps:\n- The higher `@N` is the more important criterion: it is minimized first, and a lower level only breaks its ties.\n      % first the fewest cancelled lessons, then the fewest moved ones\n      :~ cancelled(L). [1@2,L]\n      :~ moved(L). [1@1,L]\n- A requirement written as a rule (`q(X) :- p(X).`) makes it true instead of checking it.\n- `{ a ; b }` allows none and both: \"exactly one\" is `{ a ; b } = 1`; `1 { ... }` is \"at least one\".\n- A count with no variable bound outside counts over everything: `:- y(Y), #count { X : assign(X,Y) } > 1.` is one\n  count per Y.\n- `#sum { W,I : ... }` adds W once per distinct tuple: give each weight an identifier.\n- A constraint removes the whole answer set, not a tuple.\n\n## Mistakes clingo rejects\n\n- `X =< Y` → `X <= Y`; `X <> Y` → `X != Y`; `X mod 2` → `X \\ 2`.\n- unsafe: a variable only in the head, under `not`, or in a comparison: bind it with a positive atom\n  (`big(X) :- num(X), X > 5.`); a range is `X = 1..N`, not `1 <= X, X <= N`.\n- `not` on a conjunction, a disjunction in a body: name it with a helper rule.\n- every statement ends with a period, a template call too.\n\n## Writing for a reader\n\nGroup the rules by what they do, each group under a one-line comment. Say each thing once: rules that repeat\nfor rows and columns can often be one rule with an argument that tells them apart.\n"
+ },
+ "mcp": {
+  "INSTRUCTIONS": "tiger checks answer set programs (clingo 5.8) for the problem in this folder: problem.md (the text and its interface), examples/ (NAME.in.lp the input facts, NAME.expect.yaml what the answer sets must be), solution.lp (the program). Write and edit solution.lp with write_solution and edit_solution: each answers with the results on every example. Use run to try a part, a scratch encoding or a template call on one input; find_templates and template for the templates (__apply_template__); skill for notes on ASP. Run, never simulate: clingo computes every output.",
+  "instructions": "tiger checks answer set programs (clingo 5.8) for the problem in this folder: problem.md (the text and its interface), examples/ (NAME.in.lp the input facts, NAME.expect.yaml what the answer sets must be), solution.lp (the program). Write and edit solution.lp with write_solution and edit_solution: each answers with the results on every example. Use run to try a part, a scratch encoding or a template call on one input; find_templates and template for the templates (__apply_template__); skill for notes on ASP. Run, never simulate: clingo computes every output.",
+  "tools": [
+   {
+    "description": "The results of solution.lp on every example.",
+    "input": {
+     "properties": {},
+     "type": "object"
+    },
+    "name": "check"
+   },
+   {
+    "description": "Replace old_text, which must occur exactly once in solution.lp, with new_text; then run it on every\nexample: the results come back.",
+    "input": {
+     "properties": {
+      "new_text": {
+       "type": "string"
+      },
+      "old_text": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "old_text",
+      "new_text"
+     ],
+     "type": "object"
+    },
+    "name": "edit_solution"
+   },
+   {
+    "description": "The templates that do a step described in your words (e.g. \"connected cells of a grid\"), best first. One\nstep at a time, in words of what it computes or checks: call it once for each step of the program.",
+    "input": {
+     "properties": {
+      "query": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "query"
+     ],
+     "type": "object"
+    },
+    "name": "find_templates"
+   },
+   {
+    "description": "The first answer sets of some rules on one input: input is the name of an example (e.g. \"c1\") or facts.\nrules are added to solution.lp (solution_too: false runs them alone, e.g. a scratch encoding or one template\ncall). show: the predicates to show, comma-separated (default: all but __helpers). On facts and no rules: also\nwhether the problem's judge, when its examples have one, accepts each answer set of solution.lp.",
+    "input": {
+     "properties": {
+      "input": {
+       "type": "string"
+      },
+      "rules": {
+       "default": "",
+       "type": "string"
+      },
+      "show": {
+       "default": "",
+       "type": "string"
+      },
+      "solution_too": {
+       "default": true,
+       "type": "boolean"
+      }
+     },
+     "required": [
+      "input"
+     ],
+     "type": "object"
+    },
+    "name": "run"
+   },
+   {
+    "description": "A note on ASP for a kind of problem. The skills: choices (Guess and check: choice rules and their bounds, counts over items, values and groups, values given in advance.), debugging (Finding why the draft does not give what an example expects: running parts, showing helpers, naming the constraints that fail.), decomposition (When a problem is worth splitting into subproblems, and how: the same logic applied several times, a general problem inside a specific one, a transition applied at every step, a feasible solution then its cost; and when not.), examples (Writing examples: what each expectation tests, and an input on which only one constraint rejects an answer set.), grids (Grids: cells, neighbours, rows, columns and diagonals as lines, cells in order along a line, points between cells.), grounding (The program is too slow on an example (a timeout): make the ground program smaller, or the search easier.), optimization (The problem asks for the best solution (minimize or maximize): weak constraints, priorities, and what an `optimum` example checks.), planning (Planning over time steps: states, one action per step, preconditions, effects, what does not change, the goal; the bound on the steps from the instance, the length chosen by the solver; cuts that lose no plan; the shortest plan, also incremental.), reachability (Reachability, connectivity, paths and cycles written by hand: recursive rules from a start, constraints on what is not reached.), templates (Applying templates: mapping predicates, putting data in the shape a template takes, reading its output back, applying one several times; writing your own in the program, for logic needed twice.)",
+    "input": {
+     "properties": {
+      "name": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "name"
+     ],
+     "type": "object"
+    },
+    "name": "skill"
+   },
+   {
+    "description": "A template's documentation: what it does, the predicates it reads and defines, an example call.",
+    "input": {
+     "properties": {
+      "name": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "name"
+     ],
+     "type": "object"
+    },
+    "name": "template"
+   },
+   {
+    "description": "Write solution.lp (the whole program) and run it on every example: the results come back.",
+    "input": {
+     "properties": {
+      "program": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "program"
+     ],
+     "type": "object"
+    },
+    "name": "write_solution"
+   }
+  ]
+ },
+ "workbench": {
+  "definitions_root": [
+   {
+    "function": {
+     "description": "Before the first draft of this node: name its parts, the logic it needs more than once, and whether to split it into subproblems. write and edit are refused until it is planned.\n\n- A part is a piece that can be stated alone: a structure computed from the input, a guess, a check, an objective, a general problem inside this one (reachability, a matching, a path).\n- twice: each piece of logic the node needs more than once (the same check on rows and on columns, the same rules for every day), and how it is written once: one subproblem applied twice when it is hard to get right (a transition, a path, a recursive count: then split true), a template of the program (`__template__(\"NAME\"). ... __end__.`, applied once per use) when it is a few easy rules (all different, at most K). Empty when there is none. Never a block, then a copy of it with other names.\n- split true when a part is hard to get right and can be stated and tested alone (the logic needed twice above, a general problem inside the node, a transition): then call decompose, each such part a subproblem whose template this node applies (`__apply_template__(\"@tiger/NAME\", (P, Q), ...)`); the easy parts stay rules of this node.\n- split false when one program says it all: the parts become your to-do list.\n- A part that a template does exactly is no subproblem: apply the template.",
+     "name": "plan",
+     "parameters": {
+      "properties": {
+       "parts": {
+        "description": "the parts, usually 2 to 4",
+        "items": {
+         "properties": {
+          "defines": {
+           "description": "the predicates its rules define (name/arity); none for a check that only rejects",
+           "items": {
+            "type": "string"
+           },
+           "type": "array"
+          },
+          "does": {
+           "description": "what it computes or checks",
+           "type": "string"
+          },
+          "name": {
+           "description": "a few words",
+           "type": "string"
+          },
+          "template": {
+           "description": "the template that does its step (\"@dumbo/...\", from the list of templates or from find_templates), or \"none: why no template does it\": rules of your own",
+           "type": "string"
+          }
+         },
+         "required": [
+          "name",
+          "does",
+          "defines",
+          "template"
+         ],
+         "type": "object"
+        },
+        "type": "array"
+       },
+       "reason": {
+        "description": "why this split, or why one program",
+        "type": "string"
+       },
+       "split": {
+        "description": "true: the parts become subproblems (decompose next)",
+        "type": "boolean"
+       },
+       "twice": {
+        "description": "the logic needed more than once, each with its uses and how it is written once (\"the same limits on every day: a template of the program, applied per day\"); empty when none",
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       }
+      },
+      "required": [
+       "parts",
+       "twice",
+       "split",
+       "reason"
+      ],
+      "type": "object"
+     }
+    },
+    "type": "function"
+   },
+   {
+    "function": {
+     "description": "Close the step of the plan that is open and open the next one, when the step's rules are in the draft and do what the step says. tiger checks the step first: the draft runs, each predicate the step defines has atoms on some example, the template the step planned is applied, no assertion fires; it refuses once for each, and a second call goes on (say why in reason).\n\n- After the last step, the draft answers to every example.",
+     "name": "next_step",
+     "parameters": {
+      "properties": {
+       "reason": {
+        "description": "what the step's rules do now, in a few words",
+        "type": "string"
+       }
+      },
+      "required": [
+       "reason"
+      ],
+      "type": "object"
+     }
+    },
+    "type": "function"
+   },
+   {
+    "function": {
+     "description": "Write the whole draft of this node's program. The draft is then run on every example, as a solution is tested, and you get the results: for each example pass or fail, and for a failure the constraint that rejects the expected answer set, or what the rules force instead; for an error, the line and the fix. A draft that does better than the solution, or passes every example, becomes the solution.\n\n- Write a first version soon: running it finds mistakes faster than reasoning about it.\n- Afterwards, change it with edit: it sends only what changes.\n- The facts of the examples are given: never copy them into the draft.",
+     "name": "write",
+     "parameters": {
+      "properties": {
+       "program": {
+        "description": "the whole program",
+        "type": "string"
+       }
+      },
+      "required": [
+       "program"
+      ],
+      "type": "object"
+     }
+    },
+    "type": "function"
+   },
+   {
+    "function": {
+     "description": "Replace a piece of the draft with new text, then run the draft on every example, as write does.\n\n- old_text must occur exactly once in the draft: include enough of the lines around it.\n- An empty new_text deletes old_text.",
+     "name": "edit",
+     "parameters": {
+      "properties": {
+       "new_text": {
+        "description": "the text to put instead",
+        "type": "string"
+       },
+       "old_text": {
+        "description": "the exact text to replace",
+        "type": "string"
+       }
+      },
+      "required": [
+       "old_text",
+       "new_text"
+      ],
+      "type": "object"
+     }
+    },
+    "type": "function"
+   },
+   {
+    "function": {
+     "description": "The draft, with line numbers.\n\n- expanded true: the program as clingo gets it, each template call's rules under the call they come from: to see what a template does with your arguments, when its rules ground too much or reject an answer set. Read it, never copy it into the draft: change the call's arguments, or your own rules.",
+     "name": "read",
+     "parameters": {
+      "properties": {
+       "expanded": {
+        "description": "true: the template calls expanded (default false)",
+        "type": "boolean"
+       }
+      },
+      "required": [],
+      "type": "object"
+     }
+    },
+    "type": "function"
+   },
+   {
+    "function": {
+     "description": "Run the draft on every example, as `tiger check` does, and get the results: pass or fail for each, and for a failure what is wrong. write and edit do it after each change: call check after add_examples, or to see the results again.\n\n- This is how you know what the program does: never work it out by hand.",
+     "name": "check",
+     "parameters": {
+      "properties": {},
+      "required": [],
+      "type": "object"
+     }
+    },
+    "type": "function"
+   },
+   {
+    "function": {
+     "description": "Compare the draft with an independent encoding of the text, on many small inputs that a generator makes: how to find the inputs no example has, where the draft is wrong.\n\n- encoding: the text said as directly as you can, written apart from the draft (not a copy of it): brute force is fine, the inputs are small. Same inputs and outputs as this node.\n- generator: a program whose answer sets are inputs of this node: choice rules over the input predicates within small bounds (the smallest sizes the text allows, and one or two more), constraints that keep only inputs the text allows. The smallest come first: an input predicate with no facts, a single fact. Where the draft works differently by size or value (one method for small inputs, another for larger ones), let it make inputs on both sides of where it switches.\n- Both are kept (oracle/): call it again with only the one you change.\n- Each input where they differ: decide it by the text. The draft wrong: fix it, and add the input as an example. The encoding wrong: fix the encoding.",
+     "name": "compare",
+     "parameters": {
+      "properties": {
+       "encoding": {
+        "description": "the independent encoding (ASP); omit to keep the saved one",
+        "type": "string"
+       },
+       "generator": {
+        "description": "the program that makes the inputs (ASP); omit to keep the saved one",
+        "type": "string"
+       }
+      },
+      "required": [],
+      "type": "object"
+     }
+    },
+    "type": "function"
+   },
+   {
+    "function": {
+     "description": "Run the draft on one input, with rules of the moment added, and see its first answer sets: what a rule, a part or a template derives, instead of working it out in your head.\n\n- input: the name of an example (its facts are used), or a few facts of your own: a small case shows more than a large one.\n- show: the predicates to see (name or name/arity); without it, every atom but those of predicates named __x.\n- rules: added for this run only: a constraint to test an idea (`:- not reached(3).`), a template call to see what it does.\n- draft false: the rules alone, without the draft: a scratch encoding, to compute what an output should be (what an example expects) instead of working it out by hand.",
+     "name": "run",
+     "parameters": {
+      "properties": {
+       "draft": {
+        "description": "false: run the rules alone (default true)",
+        "type": "boolean"
+       },
+       "input": {
+        "description": "an example's name, or facts",
+        "type": "string"
+       },
+       "rules": {
+        "description": "rules added for this run only",
+        "type": "string"
+       },
+       "show": {
+        "description": "predicates to see",
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       }
+      },
+      "required": [
+       "input"
+      ],
+      "type": "object"
+     }
+    },
+    "type": "function"
+   },
+   {
+    "function": {
+     "description": "The documentation of a template: what it does, the shape of each predicate it reads and defines, an example call.\n\n- Its rules are never needed: run it (draft false, with the call and a few facts) to see what it does with your mapping.",
+     "name": "template",
+     "parameters": {
+      "properties": {
+       "name": {
+        "description": "\"@dumbo/...\", \"lib/...\" or \"@tiger/...\"",
+        "type": "string"
+       }
+      },
+      "required": [
+       "name"
+      ],
+      "type": "object"
+     }
+    },
+    "type": "function"
+   },
+   {
+    "function": {
+     "description": "Search the templates (dumbo-asp's, the shared library's, this tree's) with your own words: the best matches, with what each does.\n\n- One part at a time, in words of what it computes or checks: \"no cycle among the chosen edges\", \"every value once per row\".",
+     "name": "find_templates",
+     "parameters": {
+      "properties": {
+       "query": {
+        "description": "what the part computes or checks",
+        "type": "string"
+       }
+      },
+      "required": [
+       "query"
+      ],
+      "type": "object"
+     }
+    },
+    "type": "function"
+   },
+   {
+    "function": {
+     "description": "A note on ASP for a kind of problem (optimization, reachability, ...): how to write it and the mistakes to avoid.\n\n- The session prompt lists the skills; call one when the problem is of its kind, before writing that part.",
+     "name": "skill",
+     "parameters": {
+      "properties": {
+       "name": {
+        "description": "a skill of the list",
+        "type": "string"
+       }
+      },
+      "required": [
+       "name"
+      ],
+      "type": "object"
+     }
+    },
+    "type": "function"
+   },
+   {
+    "function": {
+     "description": "Say the problem again, cleaned up, in spec.md (problem.md stays as it is): the vocabulary (each predicate, its role and what an atom of it means), the requirements one by one (R1, R2, ... in the order given), the objective, and the readings you chose where the text is ambiguous. Texts of contests are often long and tangled on purpose: here each condition becomes one plain sentence.\n\n- Every condition of the text is a requirement, also those the examples do not test. The input and output formats are requirements of the interface: say them in the vocabulary (what an atom means, the ranges of its arguments), not as R1, R2, ...: this node meets them by its mappings, and its subproblems use predicates of their own. The story is no requirement, nor \"no answer when nothing satisfies the rules\" (that is how ASP works: the constraints say it), nor the domains (rows, values 1..N), which are rules of the parts that need them.\n- quote: the words of the text a requirement comes from, copied exactly (pieces joined with ...): tiger checks them.\n- The vocabulary has the node's inputs and outputs with their roles; add the helpers the requirements speak of (a cell, a step, a distance).\n- Optional: worth it for a long or tangled text. Call it again to correct it: it replaces spec.md.",
+     "name": "specify",
+     "parameters": {
+      "properties": {
+       "objective": {
+        "description": "what to minimize or maximize, with priorities; empty when none",
+        "type": "string"
+       },
+       "readings": {
+        "description": "where the text is ambiguous: the reading chosen, and why",
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       "requirements": {
+        "items": {
+         "properties": {
+          "quote": {
+           "description": "the words of the problem's text it comes from, copied exactly (pieces joined with ...)",
+           "type": "string"
+          },
+          "text": {
+           "description": "one sentence, in the words of the vocabulary",
+           "type": "string"
+          }
+         },
+         "required": [
+          "text",
+          "quote"
+         ],
+         "type": "object"
+        },
+        "type": "array"
+       },
+       "vocabulary": {
+        "items": {
+         "properties": {
+          "meaning": {
+           "description": "what an atom says, with its arguments: edge(X,Y): a road from X to Y",
+           "type": "string"
+          },
+          "predicate": {
+           "description": "name/arity, e.g. edge/2",
+           "type": "string"
+          },
+          "role": {
+           "default": "helper",
+           "description": "input (given as facts), output (computed), or helper (in between)",
+           "type": "string"
+          }
+         },
+         "required": [
+          "predicate",
+          "meaning"
+         ],
+         "type": "object"
+        },
+        "type": "array"
+       }
+      },
+      "required": [
+       "vocabulary",
+       "requirements"
+      ],
+      "type": "object"
+     }
+    },
+    "type": "function"
+   },
+   {
+    "function": {
+     "description": "Your plan for this node, as a list: the requirements of the text and the steps to take, each pending, in_progress or done. Give the whole list each time: it replaces the last one.\n\n- Use it when the node has several requirements or takes several steps: write it before the first draft, then mark each item as you go. Not for a node a few rules solve.\n- One item in_progress at a time; mark it done as soon as it is (the examples that test it pass).\n- The list is kept with the node: a later session starts from it.",
+     "name": "todo",
+     "parameters": {
+      "properties": {
+       "items": {
+        "items": {
+         "properties": {
+          "status": {
+           "enum": [
+            "pending",
+            "in_progress",
+            "done"
+           ],
+           "type": "string"
+          },
+          "text": {
+           "description": "a requirement or a step, in a few words",
+           "type": "string"
+          }
+         },
+         "required": [
+          "text",
+          "status"
+         ],
+         "type": "object"
+        },
+        "type": "array"
+       }
+      },
+      "required": [
+       "items"
+      ],
+      "type": "object"
+     }
+    },
+    "type": "function"
+   },
+   {
+    "function": {
+     "description": "Add a note to the memory of this tree (memory.md), which later sessions read: on this node and the nodes below it (and, from the root, on every node).\n\n- Only what later sessions need and neither the text nor the examples say: a reading of the text that the examples confirm, an encoding that grounds too much here, a template that fits.\n- One sentence. Not the state of this session: the draft and the to-do list are kept already.",
+     "name": "remember",
+     "parameters": {
+      "properties": {
+       "note": {
+        "description": "the note, one sentence",
+        "type": "string"
+       }
+      },
+      "required": [
+       "note"
+      ],
+      "type": "object"
+     }
+    },
+    "type": "function"
+   },
+   {
+    "function": {
+     "description": "Write examples into this node.\n\n- Only for a requirement of the text that no example tests, or to correct an example you wrote (same name). More examples are not better.\n- Simple and basic: one thing each, on the smallest input that shows it (2 or 3 items), its expected output read at a glance. A wrong example costs more than a missing one. More than 15 input facts, or more than 4 answer sets, and it is left out.\n- Among the first ones, the edge cases: an input predicate with no facts while the others have some (a rule written for the usual case often accepts them: nothing is derived there to reject).\n- The human's examples are never replaced.\n- The expectation comes from the text: never from what the draft gives, never from atoms worked out in your head. Compute it with a scratch encoding (the text said as directly as you can, brute force is fine), run alone (run with draft false) on the input, and check its answer sets against the text. Say what you are sure of: \"sat\", \"contains\" or \"rejects\" a whole output, \"cautious\" / \"never\" an atom the text forces or forbids; \"models\" or \"all\" for an input small enough that the scratch run lists every answer set.\n- \"expect\": \"sat\" (false: no answer set), \"models\" (how many, on the output predicates), \"contains\" / \"rejects\" (outputs that must / must not be answer sets), \"all\" (exactly these outputs), \"optimum\" (the optimal cost per level), \"cautious\" / \"brave\" / \"never\" (atoms true in every / some / no answer set). An output is all the output atoms of one answer set, in one string: \"a(1). b(2).\" (\"\" for an empty one); a list of outputs is a list of answer sets ([\"a(1). b(2).\"] is one, [\"a(1).\", \"b(2).\"] two). Atoms alone: cautious, brave or never.\n- Include one that a program accepting too much would fail (sat false, rejects, models, all or never).",
+     "name": "add_examples",
+     "parameters": {
+      "properties": {
+       "examples": {
+        "items": {
+         "properties": {
+          "expect": {
+           "description": "what its answer sets must be",
+           "properties": {
+            "all": {
+             "description": "exactly these outputs (each item one whole answer set, all its output atoms in one string)",
+             "items": {
+              "type": "string"
+             },
+             "type": "array"
+            },
+            "brave": {
+             "description": "atoms true in some answer set",
+             "type": "string"
+            },
+            "cautious": {
+             "description": "atoms true in every answer set",
+             "type": "string"
+            },
+            "contains": {
+             "description": "outputs that must be answer sets; each item is one whole answer set, all its output atoms in one string (\"run(1,1,2). run(1,4,2).\"): two items are two different answer sets. For single atoms: cautious, brave",
+             "items": {
+              "type": "string"
+             },
+             "type": "array"
+            },
+            "models": {
+             "description": "how many answer sets, on the output predicates",
+             "type": "integer"
+            },
+            "never": {
+             "description": "atoms true in no answer set",
+             "type": "string"
+            },
+            "optimum": {
+             "description": "the optimal cost per level, highest first",
+             "items": {
+              "type": "integer"
+             },
+             "type": "array"
+            },
+            "rejects": {
+             "description": "outputs that must not be answer sets (each item one whole answer set, all its output atoms in one string)",
+             "items": {
+              "type": "string"
+             },
+             "type": "array"
+            },
+            "sat": {
+             "description": "false: no answer set",
+             "type": "boolean"
+            }
+           },
+           "type": "object"
+          },
+          "input": {
+           "description": "its input facts",
+           "type": "string"
+          },
+          "name": {
+           "type": "string"
+          }
+         },
+         "required": [
+          "name",
+          "input",
+          "expect"
+         ],
+         "type": "object"
+        },
+        "type": "array"
+       },
+       "reason": {
+        "description": "what they test that the others do not, or why one is corrected",
+        "type": "string"
+       }
+      },
+      "required": [
+       "examples",
+       "reason"
+      ],
+      "type": "object"
+     }
+    },
+    "type": "function"
+   },
+   {
+    "function": {
+     "description": "Split this node into subproblems, each a node of its own (sub/NAME: its text and interface), solved in a session of its own before you go on. This node's program applies their templates: `__apply_template__(\"@tiger/NAME\", (P, Q), ...)`, P the subproblem's predicate and Q this node's.\n\n- Split by concern, as a Python program into functions, whatever the length: each part can be stated alone and checked on small inputs of its own (a structure computed from the input, a guess, a transition from step S to S+1, a check, the same logic applied twice, a general problem inside this one). No subproblem is almost the whole node.\n- A subproblem has its own predicates, in the shape its concern needs, as general as it can be (a proper colouring of one day reads colour(X,C), not this node's paint(X,D,C)); this node's program remaps them, deriving the shape they take first when it differs (monday(X,C) :- paint(X,1,C).). The same concern twice (two days) is one subproblem, applied twice with different mappings.\n- A transition reads the state at S and defines the state at S+1 under another name (next); applied with (at, at), (next, at), it extends this node's state step by step.\n- Examples and code are optional: a subproblem without examples writes its own in its session, and this node's program can be written (write) once the subproblems are solved.\n- Each subproblem is written on its own: one with a mistake is reported and left out, the others are written. A name that exists with the same interface keeps that subproblem; with another interface, it is redefined (its folder written anew), unless this node's program applies it.\n- A check has no output: its constraints reject. An output that only marks what passes is lost unless this node reads it.\n- Worth it also when the program keeps failing and you cannot see where: with split_program, the current program is split as it is (each part's \"code\" is its rules, \"code\" is this node's program applying them, and the split must behave as the program on the examples): the part that fails its own examples is the wrong one.\n- Not for a step that a template does: apply the template, with rules of this node around it.\n- Not for a part of a few easy rules applied once (a domain, a guess): it stays in this node's program. A subproblem costs a session of its own; it pays for logic applied more than once, or hard enough to be tested alone. With split_program too: such a part stays in this node's code.",
+     "name": "decompose",
+     "parameters": {
+      "properties": {
+       "code": {
+        "description": "optional (required with split_program): the whole program of this node, applying the subproblems' templates and adding the rules that connect them",
+        "type": "string"
+       },
+       "reason": {
+        "description": "why this split",
+        "type": "string"
+       },
+       "split_program": {
+        "description": "true: the parts are the current program's rules, split as they are",
+        "type": "boolean"
+       },
+       "subproblems": {
+        "description": "usually 2 or 3",
+        "items": {
+         "properties": {
+          "brief": {
+           "description": "optional: for the session that solves it, what you know and its text does not say: a reading chosen, a pitfall, the shape this node will give its input, how this node will apply it",
+           "type": "string"
+          },
+          "code": {
+           "description": "optional: a program for it, its first attempt (tested on its examples); with split_program, the rules of this part copied from the current program (predicates may be renamed to the part's own, consistently)",
+           "type": "string"
+          },
+          "covers": {
+           "description": "the requirements of the specification it says whole (R1, R2, ...): every requirement is in some part; a helper subproblem may say none",
+           "items": {
+            "type": "string"
+           },
+           "type": "array"
+          },
+          "description": {
+           "description": "what it must do, in its own terms; a condition taken from this node's text is quoted word for word",
+           "type": "string"
+          },
+          "examples": {
+           "description": "optional: up to 6 small and basic ones, in its own predicates, each checking one thing on the smallest input that shows it (at most 15 facts, at most 4 answer sets), checkable at a glance: an answer set it must have (contains), one it must not (rejects), whether there is one (sat); every answer set, their number or the optimum only on at most 6 facts. tiger adds those it can take from this node's examples through code; without any, its session writes its examples first",
+           "items": {
+            "properties": {
+             "expect": {
+              "description": "what its answer sets must be",
+              "properties": {
+               "all": {
+                "description": "exactly these outputs (each item one whole answer set, all its output atoms in one string)",
+                "items": {
+                 "type": "string"
+                },
+                "type": "array"
+               },
+               "brave": {
+                "description": "atoms true in some answer set",
+                "type": "string"
+               },
+               "cautious": {
+                "description": "atoms true in every answer set",
+                "type": "string"
+               },
+               "contains": {
+                "description": "outputs that must be answer sets; each item is one whole answer set, all its output atoms in one string (\"run(1,1,2). run(1,4,2).\"): two items are two different answer sets. For single atoms: cautious, brave",
+                "items": {
+                 "type": "string"
+                },
+                "type": "array"
+               },
+               "models": {
+                "description": "how many answer sets, on the output predicates",
+                "type": "integer"
+               },
+               "never": {
+                "description": "atoms true in no answer set",
+                "type": "string"
+               },
+               "optimum": {
+                "description": "the optimal cost per level, highest first",
+                "items": {
+                 "type": "integer"
+                },
+                "type": "array"
+               },
+               "rejects": {
+                "description": "outputs that must not be answer sets (each item one whole answer set, all its output atoms in one string)",
+                "items": {
+                 "type": "string"
+                },
+                "type": "array"
+               },
+               "sat": {
+                "description": "false: no answer set",
+                "type": "boolean"
+               }
+              },
+              "type": "object"
+             },
+             "input": {
+              "description": "its input facts",
+              "type": "string"
+             },
+             "name": {
+              "type": "string"
+             }
+            },
+            "required": [
+             "name",
+             "input",
+             "expect"
+            ],
+            "type": "object"
+           },
+           "maxItems": 6,
+           "type": "array"
+          },
+          "input": {
+           "description": "signatures name/arity (task/3), given to it as facts",
+           "items": {
+            "type": "string"
+           },
+           "type": "array"
+          },
+          "meanings": {
+           "description": "what an atom of each predicate of its input and output says, its arguments in order, one item each: \"lent(D,B,R): on day D, book B is lent to reader R\". Every predicate this node's text does not describe needs one: its session reads only its own text, and guesses what it is not told",
+           "items": {
+            "type": "string"
+           },
+           "type": "array"
+          },
+          "name": {
+           "description": "lowercase letters, digits and _: its template is then PREFIX/NAME",
+           "type": "string"
+          },
+          "output": {
+           "description": "signatures name/arity of what it computes; none for a check",
+           "items": {
+            "type": "string"
+           },
+           "type": "array"
+          },
+          "steps": {
+           "description": "optional: how you see it done, one sentence a step (a choice, a rule deriving one predicate, a count, a constraint, a template applied); its session reads them as a suggestion",
+           "items": {
+            "type": "string"
+           },
+           "type": "array"
+          },
+          "title": {
+           "description": "a few words",
+           "type": "string"
+          }
+         },
+         "required": [
+          "name",
+          "description"
+         ],
+         "type": "object"
+        },
+        "type": "array"
+       }
+      },
+      "required": [
+       "subproblems",
+       "reason"
+      ],
+      "type": "object"
+     }
+    },
+    "type": "function"
+   },
+   {
+    "function": {
+     "description": "Hand one block of the draft to a subagent, and go on: a subproblem (sub/NAME) starts from the block's rules and is solved in a session of its own, beside this one. When it ends, tiger puts its call, `__apply_template__(\"@tiger/NAME\").`, in place of the block if the draft then passes at least as many examples, and says so; else the block stays.\n\n- For a block where the failures point (the constraint that rejects, the rules that force what is wrong) after changes of it did not fix them: a session with only that block, its own examples and the parent's failures has a better chance than more changes here.\n- The block is rules of the draft, copied as they are (whole lines, one commented section is a good block). Its interface is inferred: what it defines and the rest reads is its output, what it reads and does not define is its input, the rest stays private. A block that shares many predicates with the rest is tangled: choose another.\n- Its examples: on each example the draft passes, the block's input and output there (they must keep passing); the session writes those that tell what the block gets wrong.\n- Meanwhile, leave the block as it is in the draft (its call replaces it only while it is there); work on the other parts.",
+     "name": "delegate",
+     "parameters": {
+      "properties": {
+       "block": {
+        "description": "the block's rules, copied from the draft exactly",
+        "type": "string"
+       },
+       "description": {
+        "description": "what the block must compute or reject, in the problem's terms, as the subproblem's text",
+        "type": "string"
+       },
+       "name": {
+        "description": "the subproblem's name: lowercase, digits and _",
+        "type": "string"
+       },
+       "why": {
+        "description": "what fails, and why you think the block is where",
+        "type": "string"
+       }
+      },
+      "required": [
+       "block",
+       "name",
+       "description"
+      ],
+      "type": "object"
+     }
+    },
+    "type": "function"
+   },
+   {
+    "function": {
+     "description": "Work on a subproblem again, in a session of its own; you get its outcome back.\n\n- A subproblem that tiger blames for a failure here gets first the example this node needs from it.",
+     "name": "subproblem",
+     "parameters": {
+      "properties": {
+       "name": {
+        "description": "the subproblem's folder name",
+        "type": "string"
+       },
+       "note": {
+        "description": "what to look at there, if anything",
+        "type": "string"
+       }
+      },
+      "required": [
+       "name"
+      ],
+      "type": "object"
+     }
+    },
+    "type": "function"
+   },
+   {
+    "function": {
+     "description": "Ask a human, when only a human can decide. When one is at the terminal, the answer is this call's result and the session goes on; otherwise the session ends and the node waits for the answer.\n\n- For an example you believe is wrong (by the text), a text that is ambiguous, contradicts an example or leaves out something needed, an interface that cannot say what the text asks, or a part that keeps failing although text and examples look right.\n- Point at the smallest thing: one example, one sentence, one subproblem.\n- Not for what the text says: read it again first. When the draft gives what the text forbids, the draft is wrong, not the text.",
+     "name": "ask",
+     "parameters": {
+      "properties": {
+       "blocker": {
+        "enum": [
+         "example",
+         "text",
+         "interface",
+         "part",
+         "other"
+        ],
+        "type": "string"
+       },
+       "evidence": {
+        "description": "what shows it, briefly",
+        "type": "string"
+       },
+       "question": {
+        "description": "what the human should decide or change, in one or two precise sentences",
+        "type": "string"
+       }
+      },
+      "required": [
+       "blocker",
+       "question",
+       "evidence"
+      ],
+      "type": "object"
+     }
+    },
+    "type": "function"
+   },
+   {
+    "function": {
+     "description": "End the session.\n\n- Only when the node's solution passes all its examples, or fails only examples you wrote and believe are wrong by the text, while it passes every example of the human.\n- In a subproblem, report to the parent that applies it (report): what each output holds and what each input must hold, the readings you chose, what it does not do. The parent reads only this and the status, not your conversation.",
+     "name": "done",
+     "parameters": {
+      "properties": {
+       "reason": {
+        "description": "in a sentence",
+        "type": "string"
+       },
+       "report": {
+        "description": "for whoever applies this node (a subproblem): its interface as solved, readings chosen, limits; a few lines",
+        "type": "string"
+       }
+      },
+      "required": [
+       "reason"
+      ],
+      "type": "object"
+     }
+    },
+    "type": "function"
+   }
+  ],
+  "definitions_sub": [
+   {
+    "function": {
+     "description": "Before the first draft of this node: name its parts, the logic it needs more than once, and whether to split it into subproblems. write and edit are refused until it is planned.\n\n- A part is a piece that can be stated alone: a structure computed from the input, a guess, a check, an objective, a general problem inside this one (reachability, a matching, a path).\n- twice: each piece of logic the node needs more than once (the same check on rows and on columns, the same rules for every day), and how it is written once: one subproblem applied twice when it is hard to get right (a transition, a path, a recursive count: then split true), a template of the program (`__template__(\"NAME\"). ... __end__.`, applied once per use) when it is a few easy rules (all different, at most K). Empty when there is none. Never a block, then a copy of it with other names.\n- split true when a part is hard to get right and can be stated and tested alone (the logic needed twice above, a general problem inside the node, a transition): then call decompose, each such part a subproblem whose template this node applies (`__apply_template__(\"@tiger/part/NAME\", (P, Q), ...)`); the easy parts stay rules of this node.\n- split false when one program says it all: the parts become your to-do list.\n- A part that a template does exactly is no subproblem: apply the template.",
+     "name": "plan",
+     "parameters": {
+      "properties": {
+       "parts": {
+        "description": "the parts, usually 2 to 4",
+        "items": {
+         "properties": {
+          "defines": {
+           "description": "the predicates its rules define (name/arity); none for a check that only rejects",
+           "items": {
+            "type": "string"
+           },
+           "type": "array"
+          },
+          "does": {
+           "description": "what it computes or checks",
+           "type": "string"
+          },
+          "name": {
+           "description": "a few words",
+           "type": "string"
+          },
+          "template": {
+           "description": "the template that does its step (\"@dumbo/...\", from the list of templates or from find_templates), or \"none: why no template does it\": rules of your own",
+           "type": "string"
+          }
+         },
+         "required": [
+          "name",
+          "does",
+          "defines",
+          "template"
+         ],
+         "type": "object"
+        },
+        "type": "array"
+       },
+       "reason": {
+        "description": "why this split, or why one program",
+        "type": "string"
+       },
+       "split": {
+        "description": "true: the parts become subproblems (decompose next)",
+        "type": "boolean"
+       },
+       "twice": {
+        "description": "the logic needed more than once, each with its uses and how it is written once (\"the same limits on every day: a template of the program, applied per day\"); empty when none",
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       }
+      },
+      "required": [
+       "parts",
+       "twice",
+       "split",
+       "reason"
+      ],
+      "type": "object"
+     }
+    },
+    "type": "function"
+   },
+   {
+    "function": {
+     "description": "Close the step of the plan that is open and open the next one, when the step's rules are in the draft and do what the step says. tiger checks the step first: the draft runs, each predicate the step defines has atoms on some example, the template the step planned is applied, no assertion fires; it refuses once for each, and a second call goes on (say why in reason).\n\n- After the last step, the draft answers to every example.",
+     "name": "next_step",
+     "parameters": {
+      "properties": {
+       "reason": {
+        "description": "what the step's rules do now, in a few words",
+        "type": "string"
+       }
+      },
+      "required": [
+       "reason"
+      ],
+      "type": "object"
+     }
+    },
+    "type": "function"
+   },
+   {
+    "function": {
+     "description": "Write the whole draft of this node's program. The draft is then run on every example, as a solution is tested, and you get the results: for each example pass or fail, and for a failure the constraint that rejects the expected answer set, or what the rules force instead; for an error, the line and the fix. A draft that does better than the solution, or passes every example, becomes the solution.\n\n- Write a first version soon: running it finds mistakes faster than reasoning about it.\n- Afterwards, change it with edit: it sends only what changes.\n- The facts of the examples are given: never copy them into the draft.",
+     "name": "write",
+     "parameters": {
+      "properties": {
+       "program": {
+        "description": "the whole program",
+        "type": "string"
+       }
+      },
+      "required": [
+       "program"
+      ],
+      "type": "object"
+     }
+    },
+    "type": "function"
+   },
+   {
+    "function": {
+     "description": "Replace a piece of the draft with new text, then run the draft on every example, as write does.\n\n- old_text must occur exactly once in the draft: include enough of the lines around it.\n- An empty new_text deletes old_text.",
+     "name": "edit",
+     "parameters": {
+      "properties": {
+       "new_text": {
+        "description": "the text to put instead",
+        "type": "string"
+       },
+       "old_text": {
+        "description": "the exact text to replace",
+        "type": "string"
+       }
+      },
+      "required": [
+       "old_text",
+       "new_text"
+      ],
+      "type": "object"
+     }
+    },
+    "type": "function"
+   },
+   {
+    "function": {
+     "description": "The draft, with line numbers.\n\n- expanded true: the program as clingo gets it, each template call's rules under the call they come from: to see what a template does with your arguments, when its rules ground too much or reject an answer set. Read it, never copy it into the draft: change the call's arguments, or your own rules.",
+     "name": "read",
+     "parameters": {
+      "properties": {
+       "expanded": {
+        "description": "true: the template calls expanded (default false)",
+        "type": "boolean"
+       }
+      },
+      "required": [],
+      "type": "object"
+     }
+    },
+    "type": "function"
+   },
+   {
+    "function": {
+     "description": "Run the draft on every example, as `tiger check` does, and get the results: pass or fail for each, and for a failure what is wrong. write and edit do it after each change: call check after add_examples, or to see the results again.\n\n- This is how you know what the program does: never work it out by hand.",
+     "name": "check",
+     "parameters": {
+      "properties": {},
+      "required": [],
+      "type": "object"
+     }
+    },
+    "type": "function"
+   },
+   {
+    "function": {
+     "description": "Compare the draft with an independent encoding of the text, on many small inputs that a generator makes: how to find the inputs no example has, where the draft is wrong.\n\n- encoding: the text said as directly as you can, written apart from the draft (not a copy of it): brute force is fine, the inputs are small. Same inputs and outputs as this node.\n- generator: a program whose answer sets are inputs of this node: choice rules over the input predicates within small bounds (the smallest sizes the text allows, and one or two more), constraints that keep only inputs the text allows. The smallest come first: an input predicate with no facts, a single fact. Where the draft works differently by size or value (one method for small inputs, another for larger ones), let it make inputs on both sides of where it switches.\n- Both are kept (oracle/): call it again with only the one you change.\n- Each input where they differ: decide it by the text. The draft wrong: fix it, and add the input as an example. The encoding wrong: fix the encoding.",
+     "name": "compare",
+     "parameters": {
+      "properties": {
+       "encoding": {
+        "description": "the independent encoding (ASP); omit to keep the saved one",
+        "type": "string"
+       },
+       "generator": {
+        "description": "the program that makes the inputs (ASP); omit to keep the saved one",
+        "type": "string"
+       }
+      },
+      "required": [],
+      "type": "object"
+     }
+    },
+    "type": "function"
+   },
+   {
+    "function": {
+     "description": "Run the draft on one input, with rules of the moment added, and see its first answer sets: what a rule, a part or a template derives, instead of working it out in your head.\n\n- input: the name of an example (its facts are used), or a few facts of your own: a small case shows more than a large one.\n- show: the predicates to see (name or name/arity); without it, every atom but those of predicates named __x.\n- rules: added for this run only: a constraint to test an idea (`:- not reached(3).`), a template call to see what it does.\n- draft false: the rules alone, without the draft: a scratch encoding, to compute what an output should be (what an example expects) instead of working it out by hand.",
+     "name": "run",
+     "parameters": {
+      "properties": {
+       "draft": {
+        "description": "false: run the rules alone (default true)",
+        "type": "boolean"
+       },
+       "input": {
+        "description": "an example's name, or facts",
+        "type": "string"
+       },
+       "rules": {
+        "description": "rules added for this run only",
+        "type": "string"
+       },
+       "show": {
+        "description": "predicates to see",
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       }
+      },
+      "required": [
+       "input"
+      ],
+      "type": "object"
+     }
+    },
+    "type": "function"
+   },
+   {
+    "function": {
+     "description": "The documentation of a template: what it does, the shape of each predicate it reads and defines, an example call.\n\n- Its rules are never needed: run it (draft false, with the call and a few facts) to see what it does with your mapping.",
+     "name": "template",
+     "parameters": {
+      "properties": {
+       "name": {
+        "description": "\"@dumbo/...\", \"lib/...\" or \"@tiger/...\"",
+        "type": "string"
+       }
+      },
+      "required": [
+       "name"
+      ],
+      "type": "object"
+     }
+    },
+    "type": "function"
+   },
+   {
+    "function": {
+     "description": "Search the templates (dumbo-asp's, the shared library's, this tree's) with your own words: the best matches, with what each does.\n\n- One part at a time, in words of what it computes or checks: \"no cycle among the chosen edges\", \"every value once per row\".",
+     "name": "find_templates",
+     "parameters": {
+      "properties": {
+       "query": {
+        "description": "what the part computes or checks",
+        "type": "string"
+       }
+      },
+      "required": [
+       "query"
+      ],
+      "type": "object"
+     }
+    },
+    "type": "function"
+   },
+   {
+    "function": {
+     "description": "A note on ASP for a kind of problem (optimization, reachability, ...): how to write it and the mistakes to avoid.\n\n- The session prompt lists the skills; call one when the problem is of its kind, before writing that part.",
+     "name": "skill",
+     "parameters": {
+      "properties": {
+       "name": {
+        "description": "a skill of the list",
+        "type": "string"
+       }
+      },
+      "required": [
+       "name"
+      ],
+      "type": "object"
+     }
+    },
+    "type": "function"
+   },
+   {
+    "function": {
+     "description": "Say the problem again, cleaned up, in spec.md (problem.md stays as it is): the vocabulary (each predicate, its role and what an atom of it means), the requirements one by one (R1, R2, ... in the order given), the objective, and the readings you chose where the text is ambiguous. Texts of contests are often long and tangled on purpose: here each condition becomes one plain sentence.\n\n- Every condition of the text is a requirement, also those the examples do not test. The input and output formats are requirements of the interface: say them in the vocabulary (what an atom means, the ranges of its arguments), not as R1, R2, ...: this node meets them by its mappings, and its subproblems use predicates of their own. The story is no requirement, nor \"no answer when nothing satisfies the rules\" (that is how ASP works: the constraints say it), nor the domains (rows, values 1..N), which are rules of the parts that need them.\n- quote: the words of the text a requirement comes from, copied exactly (pieces joined with ...): tiger checks them.\n- The vocabulary has the node's inputs and outputs with their roles; add the helpers the requirements speak of (a cell, a step, a distance).\n- Optional: worth it for a long or tangled text. Call it again to correct it: it replaces spec.md.",
+     "name": "specify",
+     "parameters": {
+      "properties": {
+       "objective": {
+        "description": "what to minimize or maximize, with priorities; empty when none",
+        "type": "string"
+       },
+       "readings": {
+        "description": "where the text is ambiguous: the reading chosen, and why",
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       "requirements": {
+        "items": {
+         "properties": {
+          "quote": {
+           "description": "the words of the problem's text it comes from, copied exactly (pieces joined with ...)",
+           "type": "string"
+          },
+          "text": {
+           "description": "one sentence, in the words of the vocabulary",
+           "type": "string"
+          }
+         },
+         "required": [
+          "text",
+          "quote"
+         ],
+         "type": "object"
+        },
+        "type": "array"
+       },
+       "vocabulary": {
+        "items": {
+         "properties": {
+          "meaning": {
+           "description": "what an atom says, with its arguments: edge(X,Y): a road from X to Y",
+           "type": "string"
+          },
+          "predicate": {
+           "description": "name/arity, e.g. edge/2",
+           "type": "string"
+          },
+          "role": {
+           "default": "helper",
+           "description": "input (given as facts), output (computed), or helper (in between)",
+           "type": "string"
+          }
+         },
+         "required": [
+          "predicate",
+          "meaning"
+         ],
+         "type": "object"
+        },
+        "type": "array"
+       }
+      },
+      "required": [
+       "vocabulary",
+       "requirements"
+      ],
+      "type": "object"
+     }
+    },
+    "type": "function"
+   },
+   {
+    "function": {
+     "description": "Your plan for this node, as a list: the requirements of the text and the steps to take, each pending, in_progress or done. Give the whole list each time: it replaces the last one.\n\n- Use it when the node has several requirements or takes several steps: write it before the first draft, then mark each item as you go. Not for a node a few rules solve.\n- One item in_progress at a time; mark it done as soon as it is (the examples that test it pass).\n- The list is kept with the node: a later session starts from it.",
+     "name": "todo",
+     "parameters": {
+      "properties": {
+       "items": {
+        "items": {
+         "properties": {
+          "status": {
+           "enum": [
+            "pending",
+            "in_progress",
+            "done"
+           ],
+           "type": "string"
+          },
+          "text": {
+           "description": "a requirement or a step, in a few words",
+           "type": "string"
+          }
+         },
+         "required": [
+          "text",
+          "status"
+         ],
+         "type": "object"
+        },
+        "type": "array"
+       }
+      },
+      "required": [
+       "items"
+      ],
+      "type": "object"
+     }
+    },
+    "type": "function"
+   },
+   {
+    "function": {
+     "description": "Add a note to the memory of this tree (memory.md), which later sessions read: on this node and the nodes below it (and, from the root, on every node).\n\n- Only what later sessions need and neither the text nor the examples say: a reading of the text that the examples confirm, an encoding that grounds too much here, a template that fits.\n- One sentence. Not the state of this session: the draft and the to-do list are kept already.",
+     "name": "remember",
+     "parameters": {
+      "properties": {
+       "note": {
+        "description": "the note, one sentence",
+        "type": "string"
+       }
+      },
+      "required": [
+       "note"
+      ],
+      "type": "object"
+     }
+    },
+    "type": "function"
+   },
+   {
+    "function": {
+     "description": "Write examples into this node.\n\n- Only for a requirement of the text that no example tests, or to correct an example you wrote (same name). More examples are not better.\n- Simple and basic: one thing each, on the smallest input that shows it (2 or 3 items), its expected output read at a glance. A wrong example costs more than a missing one. More than 15 input facts, or more than 4 answer sets, and it is left out.\n- Among the first ones, the edge cases: an input predicate with no facts while the others have some (a rule written for the usual case often accepts them: nothing is derived there to reject).\n- The human's examples are never replaced.\n- The expectation comes from the text: never from what the draft gives, never from atoms worked out in your head. Compute it with a scratch encoding (the text said as directly as you can, brute force is fine), run alone (run with draft false) on the input, and check its answer sets against the text. Say what you are sure of: \"sat\", \"contains\" or \"rejects\" a whole output, \"cautious\" / \"never\" an atom the text forces or forbids; \"models\" or \"all\" for an input small enough that the scratch run lists every answer set.\n- \"expect\": \"sat\" (false: no answer set), \"models\" (how many, on the output predicates), \"contains\" / \"rejects\" (outputs that must / must not be answer sets), \"all\" (exactly these outputs), \"optimum\" (the optimal cost per level), \"cautious\" / \"brave\" / \"never\" (atoms true in every / some / no answer set). An output is all the output atoms of one answer set, in one string: \"a(1). b(2).\" (\"\" for an empty one); a list of outputs is a list of answer sets ([\"a(1). b(2).\"] is one, [\"a(1).\", \"b(2).\"] two). Atoms alone: cautious, brave or never.\n- Include one that a program accepting too much would fail (sat false, rejects, models, all or never).",
+     "name": "add_examples",
+     "parameters": {
+      "properties": {
+       "examples": {
+        "items": {
+         "properties": {
+          "expect": {
+           "description": "what its answer sets must be",
+           "properties": {
+            "all": {
+             "description": "exactly these outputs (each item one whole answer set, all its output atoms in one string)",
+             "items": {
+              "type": "string"
+             },
+             "type": "array"
+            },
+            "brave": {
+             "description": "atoms true in some answer set",
+             "type": "string"
+            },
+            "cautious": {
+             "description": "atoms true in every answer set",
+             "type": "string"
+            },
+            "contains": {
+             "description": "outputs that must be answer sets; each item is one whole answer set, all its output atoms in one string (\"run(1,1,2). run(1,4,2).\"): two items are two different answer sets. For single atoms: cautious, brave",
+             "items": {
+              "type": "string"
+             },
+             "type": "array"
+            },
+            "models": {
+             "description": "how many answer sets, on the output predicates",
+             "type": "integer"
+            },
+            "never": {
+             "description": "atoms true in no answer set",
+             "type": "string"
+            },
+            "optimum": {
+             "description": "the optimal cost per level, highest first",
+             "items": {
+              "type": "integer"
+             },
+             "type": "array"
+            },
+            "rejects": {
+             "description": "outputs that must not be answer sets (each item one whole answer set, all its output atoms in one string)",
+             "items": {
+              "type": "string"
+             },
+             "type": "array"
+            },
+            "sat": {
+             "description": "false: no answer set",
+             "type": "boolean"
+            }
+           },
+           "type": "object"
+          },
+          "input": {
+           "description": "its input facts",
+           "type": "string"
+          },
+          "name": {
+           "type": "string"
+          }
+         },
+         "required": [
+          "name",
+          "input",
+          "expect"
+         ],
+         "type": "object"
+        },
+        "type": "array"
+       },
+       "reason": {
+        "description": "what they test that the others do not, or why one is corrected",
+        "type": "string"
+       }
+      },
+      "required": [
+       "examples",
+       "reason"
+      ],
+      "type": "object"
+     }
+    },
+    "type": "function"
+   },
+   {
+    "function": {
+     "description": "Split this node into subproblems, each a node of its own (sub/NAME: its text and interface), solved in a session of its own before you go on. This node's program applies their templates: `__apply_template__(\"@tiger/part/NAME\", (P, Q), ...)`, P the subproblem's predicate and Q this node's.\n\n- Split by concern, as a Python program into functions, whatever the length: each part can be stated alone and checked on small inputs of its own (a structure computed from the input, a guess, a transition from step S to S+1, a check, the same logic applied twice, a general problem inside this one). No subproblem is almost the whole node.\n- A subproblem has its own predicates, in the shape its concern needs, as general as it can be (a proper colouring of one day reads colour(X,C), not this node's paint(X,D,C)); this node's program remaps them, deriving the shape they take first when it differs (monday(X,C) :- paint(X,1,C).). The same concern twice (two days) is one subproblem, applied twice with different mappings.\n- A transition reads the state at S and defines the state at S+1 under another name (next); applied with (at, at), (next, at), it extends this node's state step by step.\n- Examples and code are optional: a subproblem without examples writes its own in its session, and this node's program can be written (write) once the subproblems are solved.\n- Each subproblem is written on its own: one with a mistake is reported and left out, the others are written. A name that exists with the same interface keeps that subproblem; with another interface, it is redefined (its folder written anew), unless this node's program applies it.\n- A check has no output: its constraints reject. An output that only marks what passes is lost unless this node reads it.\n- Worth it also when the program keeps failing and you cannot see where: with split_program, the current program is split as it is (each part's \"code\" is its rules, \"code\" is this node's program applying them, and the split must behave as the program on the examples): the part that fails its own examples is the wrong one.\n- Not for a step that a template does: apply the template, with rules of this node around it.\n- Not for a part of a few easy rules applied once (a domain, a guess): it stays in this node's program. A subproblem costs a session of its own; it pays for logic applied more than once, or hard enough to be tested alone. With split_program too: such a part stays in this node's code.",
+     "name": "decompose",
+     "parameters": {
+      "properties": {
+       "code": {
+        "description": "optional (required with split_program): the whole program of this node, applying the subproblems' templates and adding the rules that connect them",
+        "type": "string"
+       },
+       "reason": {
+        "description": "why this split",
+        "type": "string"
+       },
+       "split_program": {
+        "description": "true: the parts are the current program's rules, split as they are",
+        "type": "boolean"
+       },
+       "subproblems": {
+        "description": "usually 2 or 3",
+        "items": {
+         "properties": {
+          "brief": {
+           "description": "optional: for the session that solves it, what you know and its text does not say: a reading chosen, a pitfall, the shape this node will give its input, how this node will apply it",
+           "type": "string"
+          },
+          "code": {
+           "description": "optional: a program for it, its first attempt (tested on its examples); with split_program, the rules of this part copied from the current program (predicates may be renamed to the part's own, consistently)",
+           "type": "string"
+          },
+          "covers": {
+           "description": "the requirements of the specification it says whole (R1, R2, ...): every requirement is in some part; a helper subproblem may say none",
+           "items": {
+            "type": "string"
+           },
+           "type": "array"
+          },
+          "description": {
+           "description": "what it must do, in its own terms; a condition taken from this node's text is quoted word for word",
+           "type": "string"
+          },
+          "examples": {
+           "description": "optional: up to 6 small and basic ones, in its own predicates, each checking one thing on the smallest input that shows it (at most 15 facts, at most 4 answer sets), checkable at a glance: an answer set it must have (contains), one it must not (rejects), whether there is one (sat); every answer set, their number or the optimum only on at most 6 facts. tiger adds those it can take from this node's examples through code; without any, its session writes its examples first",
+           "items": {
+            "properties": {
+             "expect": {
+              "description": "what its answer sets must be",
+              "properties": {
+               "all": {
+                "description": "exactly these outputs (each item one whole answer set, all its output atoms in one string)",
+                "items": {
+                 "type": "string"
+                },
+                "type": "array"
+               },
+               "brave": {
+                "description": "atoms true in some answer set",
+                "type": "string"
+               },
+               "cautious": {
+                "description": "atoms true in every answer set",
+                "type": "string"
+               },
+               "contains": {
+                "description": "outputs that must be answer sets; each item is one whole answer set, all its output atoms in one string (\"run(1,1,2). run(1,4,2).\"): two items are two different answer sets. For single atoms: cautious, brave",
+                "items": {
+                 "type": "string"
+                },
+                "type": "array"
+               },
+               "models": {
+                "description": "how many answer sets, on the output predicates",
+                "type": "integer"
+               },
+               "never": {
+                "description": "atoms true in no answer set",
+                "type": "string"
+               },
+               "optimum": {
+                "description": "the optimal cost per level, highest first",
+                "items": {
+                 "type": "integer"
+                },
+                "type": "array"
+               },
+               "rejects": {
+                "description": "outputs that must not be answer sets (each item one whole answer set, all its output atoms in one string)",
+                "items": {
+                 "type": "string"
+                },
+                "type": "array"
+               },
+               "sat": {
+                "description": "false: no answer set",
+                "type": "boolean"
+               }
+              },
+              "type": "object"
+             },
+             "input": {
+              "description": "its input facts",
+              "type": "string"
+             },
+             "name": {
+              "type": "string"
+             }
+            },
+            "required": [
+             "name",
+             "input",
+             "expect"
+            ],
+            "type": "object"
+           },
+           "maxItems": 6,
+           "type": "array"
+          },
+          "input": {
+           "description": "signatures name/arity (task/3), given to it as facts",
+           "items": {
+            "type": "string"
+           },
+           "type": "array"
+          },
+          "meanings": {
+           "description": "what an atom of each predicate of its input and output says, its arguments in order, one item each: \"lent(D,B,R): on day D, book B is lent to reader R\". Every predicate this node's text does not describe needs one: its session reads only its own text, and guesses what it is not told",
+           "items": {
+            "type": "string"
+           },
+           "type": "array"
+          },
+          "name": {
+           "description": "lowercase letters, digits and _: its template is then PREFIX/NAME",
+           "type": "string"
+          },
+          "output": {
+           "description": "signatures name/arity of what it computes; none for a check",
+           "items": {
+            "type": "string"
+           },
+           "type": "array"
+          },
+          "steps": {
+           "description": "optional: how you see it done, one sentence a step (a choice, a rule deriving one predicate, a count, a constraint, a template applied); its session reads them as a suggestion",
+           "items": {
+            "type": "string"
+           },
+           "type": "array"
+          },
+          "title": {
+           "description": "a few words",
+           "type": "string"
+          }
+         },
+         "required": [
+          "name",
+          "description"
+         ],
+         "type": "object"
+        },
+        "type": "array"
+       }
+      },
+      "required": [
+       "subproblems",
+       "reason"
+      ],
+      "type": "object"
+     }
+    },
+    "type": "function"
+   },
+   {
+    "function": {
+     "description": "Hand one block of the draft to a subagent, and go on: a subproblem (sub/NAME) starts from the block's rules and is solved in a session of its own, beside this one. When it ends, tiger puts its call, `__apply_template__(\"@tiger/part/NAME\").`, in place of the block if the draft then passes at least as many examples, and says so; else the block stays.\n\n- For a block where the failures point (the constraint that rejects, the rules that force what is wrong) after changes of it did not fix them: a session with only that block, its own examples and the parent's failures has a better chance than more changes here.\n- The block is rules of the draft, copied as they are (whole lines, one commented section is a good block). Its interface is inferred: what it defines and the rest reads is its output, what it reads and does not define is its input, the rest stays private. A block that shares many predicates with the rest is tangled: choose another.\n- Its examples: on each example the draft passes, the block's input and output there (they must keep passing); the session writes those that tell what the block gets wrong.\n- Meanwhile, leave the block as it is in the draft (its call replaces it only while it is there); work on the other parts.",
+     "name": "delegate",
+     "parameters": {
+      "properties": {
+       "block": {
+        "description": "the block's rules, copied from the draft exactly",
+        "type": "string"
+       },
+       "description": {
+        "description": "what the block must compute or reject, in the problem's terms, as the subproblem's text",
+        "type": "string"
+       },
+       "name": {
+        "description": "the subproblem's name: lowercase, digits and _",
+        "type": "string"
+       },
+       "why": {
+        "description": "what fails, and why you think the block is where",
+        "type": "string"
+       }
+      },
+      "required": [
+       "block",
+       "name",
+       "description"
+      ],
+      "type": "object"
+     }
+    },
+    "type": "function"
+   },
+   {
+    "function": {
+     "description": "Add inputs to this subproblem's interface (problem.md), when it needs data that its input does not give: a predicate its text or steps read (a count over facts that it was not given, with only their size as its input).\n\n- Never define such a predicate here (empty rules, a range 1..0): what comes from outside is an input. With it, examples may give its facts.\n- The parent that applies this node maps the new input (or passes its own predicate of that name): it is told.",
+     "name": "interface",
+     "parameters": {
+      "properties": {
+       "input": {
+        "description": "the predicates to add, name/arity (edge/2)",
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       "meanings": {
+        "description": "for each one, its atom with its arguments in order and what each is: \"lent(D,B,R): on day D, book B is lent to reader R\" (the parent gives its facts in that order)",
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       "reason": {
+        "description": "what the node reads them for, in a sentence",
+        "type": "string"
+       }
+      },
+      "required": [
+       "input",
+       "reason",
+       "meanings"
+      ],
+      "type": "object"
+     }
+    },
+    "type": "function"
+   },
+   {
+    "function": {
+     "description": "Ask a human, when only a human can decide. When one is at the terminal, the answer is this call's result and the session goes on; otherwise the session ends and the node waits for the answer.\n\n- For an example you believe is wrong (by the text), a text that is ambiguous, contradicts an example or leaves out something needed, an interface that cannot say what the text asks, or a part that keeps failing although text and examples look right.\n- Point at the smallest thing: one example, one sentence, one subproblem.\n- Not for what the text says: read it again first. When the draft gives what the text forbids, the draft is wrong, not the text.",
+     "name": "ask",
+     "parameters": {
+      "properties": {
+       "blocker": {
+        "enum": [
+         "example",
+         "text",
+         "interface",
+         "part",
+         "other"
+        ],
+        "type": "string"
+       },
+       "evidence": {
+        "description": "what shows it, briefly",
+        "type": "string"
+       },
+       "question": {
+        "description": "what the human should decide or change, in one or two precise sentences",
+        "type": "string"
+       }
+      },
+      "required": [
+       "blocker",
+       "question",
+       "evidence"
+      ],
+      "type": "object"
+     }
+    },
+    "type": "function"
+   },
+   {
+    "function": {
+     "description": "End the session.\n\n- Only when the node's solution passes all its examples, or fails only examples you wrote and believe are wrong by the text, while it passes every example of the human.\n- In a subproblem, report to the parent that applies it (report): what each output holds and what each input must hold, the readings you chose, what it does not do. The parent reads only this and the status, not your conversation.",
+     "name": "done",
+     "parameters": {
+      "properties": {
+       "reason": {
+        "description": "in a sentence",
+        "type": "string"
+       },
+       "report": {
+        "description": "for whoever applies this node (a subproblem): its interface as solved, readings chosen, limits; a few lines",
+        "type": "string"
+       }
+      },
+      "required": [
+       "reason"
+      ],
+      "type": "object"
+     }
+    },
+    "type": "function"
+   }
+  ],
+  "methods": {
+   "acall": {
+    "doc": "A tool called by the model: by name, its arguments as given (each tool says what is wrong with them). A\ntool that may start a session on a subproblem is a coroutine (a + its name). After done or ask, the calls\nleft in the same answer are not made.",
+    "signature": "(self, name: str, arguments: dict) -> str"
+   },
+   "add_examples": {
+    "doc": "",
+    "signature": "(self, examples: list | None = None, reason: str = '') -> str"
+   },
+   "adecompose": {
+    "doc": "",
+    "signature": "(self, subproblems: list | None = None, code: str = '', reason: str = '', split_program: bool = False) -> str"
+   },
+   "adelegate": {
+    "doc": "",
+    "signature": "(self, block: str = '', name: str = '', description: str = '', why: str = '') -> str"
+   },
+   "ask": {
+    "doc": "",
+    "signature": "(self, blocker: str = 'other', question: str = '', evidence: str = '') -> str"
+   },
+   "asubproblem": {
+    "doc": "",
+    "signature": "(self, name: str = '', note: str = '') -> str"
+   },
+   "auto_delegate": {
+    "doc": "At the end of a round that stalled: the block the failures of the best attempt point at, delegated by\ntiger (the round then waits for it, and the next starts from what came of it).",
+    "signature": "(self) -> str"
+   },
+   "call": {
+    "doc": "A tool called by name, out of a session (tiger draft, tests).",
+    "signature": "(self, name: str, arguments: dict) -> str"
+   },
+   "cancel_delegated": {
+    "doc": "",
+    "signature": "(self) -> None"
+   },
+   "check": {
+    "doc": "",
+    "signature": "(self) -> str"
+   },
+   "compare": {
+    "doc": "",
+    "signature": "(self, encoding: str = '', generator: str = '') -> str"
+   },
+   "decompose": {
+    "doc": "",
+    "signature": "(self, subproblems: list | None = None, code: str = '', reason: str = '', split_program: bool = False) -> str"
+   },
+   "done": {
+    "doc": "",
+    "signature": "(self, reason: str = '', report: str = '') -> str"
+   },
+   "edit": {
+    "doc": "",
+    "signature": "(self, old_text: str = '', new_text: str = '') -> str"
+   },
+   "find_templates": {
+    "doc": "",
+    "signature": "(self, query: str = '') -> str"
+   },
+   "interface": {
+    "doc": "A subproblem's input, extended: what it needs from outside is an input, never defined here; what each\nnew predicate holds is written in its text, for the parent that maps it.",
+    "signature": "(self, input: list | None = None, reason: str = '', meanings: list | None = None) -> str"
+   },
+   "next_step": {
+    "doc": "",
+    "signature": "(self, reason: str = '') -> str"
+   },
+   "notes": {
+    "doc": "What tiger finds about the node now, said when a draft is recorded, as Claude Code's reminders are; with the skills\nthat it calls for, not given yet.",
+    "signature": "(self, outcomes: list[tiger.checks.Outcome] = ()) -> list[str]"
+   },
+   "offered": {
+    "doc": "The tools offered now: decompose when the node may be split now.",
+    "signature": "(self, only: tuple[str, ...] | None = None) -> list[dict]"
+   },
+   "plan": {
+    "doc": "Before the first draft of a node with no program (v5's plan step, back: without it, in nono the model\nwrote the row rules, then a copy for the columns, and never thought of one line check applied twice).",
+    "signature": "(self, parts: list | None = None, twice: list | None = None, split: bool = False, reason: str = '') -> str"
+   },
+   "read": {
+    "doc": "",
+    "signature": "(self, expanded: bool = False) -> str"
+   },
+   "remember": {
+    "doc": "",
+    "signature": "(self, note: str = '') -> str"
+   },
+   "restore_plan": {
+    "doc": "An earlier session's plan written step by step and not finished: its steps again, from the step reached\n(a new session, a new round, --resume). False when there is none to go on with.",
+    "signature": "(self) -> bool"
+   },
+   "results": {
+    "doc": "The draft on every example, as a solution is tested; with record, the draft becomes an attempt (and the\nsolution) when it does better than every attempt so far, or passes every example.",
+    "signature": "(self, record: bool = False) -> str"
+   },
+   "run": {
+    "doc": "",
+    "signature": "(self, input: str = '', show: list | str | None = None, rules: str = '', draft: bool = True) -> str"
+   },
+   "set_aside_plan": {
+    "doc": "The node's plan no longer followed (a new plan asked for): said in state.json, its steps out of the to-do\nlist.",
+    "signature": "(self, why: str) -> None"
+   },
+   "settle": {
+    "doc": "The subagents of delegated blocks, waited for (the session is over), and what came of them.",
+    "signature": "(self) -> list[str]"
+   },
+   "skill": {
+    "doc": "",
+    "signature": "(self, name: str = '') -> str"
+   },
+   "specify": {
+    "doc": "",
+    "signature": "(self, vocabulary: list | None = None, requirements: list | None = None, objective: str = '', readings: list | None = None) -> str"
+   },
+   "submit": {
+    "doc": "The draft as an attempt, whatever it does (tiger draft --submit; the model's drafts are recorded by\n_record).",
+    "signature": "(self, reason: str = '') -> str"
+   },
+   "subproblem": {
+    "doc": "",
+    "signature": "(self, name: str = '', note: str = '') -> str"
+   },
+   "template": {
+    "doc": "",
+    "signature": "(self, name: str = '') -> str"
+   },
+   "todo": {
+    "doc": "",
+    "signature": "(self, items: list | None = None) -> str"
+   },
+   "told_apart": {
+    "doc": "The untested constraints that an input the session ran tells apart (the solution has no answer set on it,\nwithout the constraint it has some), each with the latest such input. In nono, a session found that a\nline with a clue and nothing filled was accepted, put back the constraint that rejects it, and kept no\nexample of it: the constraint stayed untested.",
+    "signature": "(self, untested: list[str]) -> list[tuple[str, str]]"
+   },
+   "write": {
+    "doc": "",
+    "signature": "(self, program: str = '') -> str"
+   }
+  },
+  "names": [
+   "plan",
+   "next_step",
+   "write",
+   "edit",
+   "read",
+   "check",
+   "compare",
+   "run",
+   "template",
+   "find_templates",
+   "skill",
+   "specify",
+   "todo",
+   "remember",
+   "add_examples",
+   "decompose",
+   "delegate",
+   "subproblem",
+   "interface",
+   "ask",
+   "done"
+  ]
+ }
+}
