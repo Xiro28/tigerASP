@@ -96,3 +96,21 @@ def test_a_written_test_that_runs_too_long_times_out(ham):
            '    __expect__(sat).\n__end_test__.\n'
     (outcome,) = testblocks.run_written(ham, ham.solution + slow)
     assert outcome.example == "test slow" and outcome.status == checks.TIMEOUT
+
+
+def test_a_test_block_inside_a_template_of_the_program_is_no_test_of_the_program(tmp_path):
+    import yaml
+    from tiger.node import init
+    n = init(tmp_path / "n", "N", ["edge/2"], ["reach/2"])
+    (n.path / "examples" / "e.in.lp").write_text("edge(1,2). edge(2,3).\n")
+    (n.path / "examples" / "e.expect.yaml").write_text(yaml.safe_dump({"contains": ["reach(1,2). reach(2,3). "
+                                                                                   "reach(1,3)."]}))
+    n.write_solution('__template__("closure").\n    __input__(edge, 2, "an edge").\n'
+                     '    __output__(reach, 2, "reached").\n    reach(X,Y) :- edge(X,Y).\n'
+                     '    reach(X,Z) :- reach(X,Y), edge(Y,Z).\n'
+                     '    __test__("chain").\n        edge(1,2). edge(2,3).\n        __apply_template__("closure").\n'
+                     '        __expect_true__(reach(1,3)).\n    __end_test__.\n__end__.\n'
+                     '__apply_template__("closure").\n' + WRITTEN.split("__test__.")[0])
+    assert [w.name for w in testblocks.written(n.solution)] == ["pair"]
+    outcomes = {o.example: o for o in checks.check_all(Node(n.path))}
+    assert set(outcomes) == {"e", "test pair"} and outcomes["e"].ok  # the template's test is not run as the program's

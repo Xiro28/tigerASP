@@ -35,9 +35,18 @@ def strip(code: str) -> str:
     return BLOCK.sub(lambda m: "\n" * m.group(0).count("\n"), code) if "__test__" in code else code
 
 
+def program_blocks(code: str | None) -> list[re.Match]:
+    """The test blocks of code that test the program: those outside a template of the program (a block inside one
+    tests that template alone, as dumbo-asp runs it: run_template)."""
+    from tiger.templates import OWN_TEMPLATE
+    code = code or ""
+    spans = [m.span() for m in OWN_TEMPLATE.finditer(code)] if "__template__" in code else []
+    return [m for m in BLOCK.finditer(code) if not any(a <= m.start() < b for a, b in spans)]
+
+
 def written(code: str | None) -> list[Written]:
-    """The test blocks of code, named as dumbo-asp names them (#1, #2, ... when unnamed)."""
-    return [Written(m.group(1) or f"#{i}", m.group(2)) for i, m in enumerate(BLOCK.finditer(code or ""), start=1)]
+    """The test blocks of the program in code, named as dumbo-asp names them (#1, #2, ... when unnamed)."""
+    return [Written(m.group(1) or f"#{i}", m.group(2)) for i, m in enumerate(program_blocks(code), start=1)]
 
 
 # ------------------------------------------------------------------------------------------------- running them
@@ -61,7 +70,7 @@ def run_written(node: Node, code: str | None = None, timeout: float | None = Non
         return []
     try:
         program = templates.expand(node, code)
-        tests = "\n".join(m.group(0) for m in BLOCK.finditer(code))
+        tests = "\n".join(m.group(0) for m in program_blocks(code))
         if said := asp.outside_said(program + "\n" + tests):  # a test block reads no file: the judge's instances are on the same disk
             return [checks.Outcome(f"test {b.name}", checks.ERROR, said) for b in blocks]
         with asp._STARTING, asp._no_main():  # dumbo-asp's workers are spawned: see asp._no_main
