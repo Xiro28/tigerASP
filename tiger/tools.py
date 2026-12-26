@@ -54,7 +54,7 @@ from pydantic_ai.tools import ToolDefinition
 from pydantic_ai.toolsets import AbstractToolset, FunctionToolset
 
 from tiger import (arguments, asp, attempts, checks, context, lint, memory, mistakes, mutants, running, skills, spec,
-                   splits, state, templates, tree)
+                   splits, state, steps, templates, tree)
 from tiger import compare as comparing  # "compare" is a tool
 from tiger import delegate as delegating  # "delegate" is a tool
 from tiger import review
@@ -63,11 +63,12 @@ from tiger.checks import clean_code
 from tiger.context import reminder
 from tiger.lint import uncommented
 from tiger.mistakes import empty_template_inputs, endless, run_errors, template_roles
-from tiger.running import HAS_ANSWER, REJECTING_SECONDS, RUN_MODELS, RUN_TIMEOUT, run_program
+from tiger.running import HAS_ANSWER, REJECTING_SECONDS, RUN_MODELS, run_program
 from tiger.node import BRIEF, CONVERSATIONS, EXAMPLES, QUESTION, REPORT, SUB, Node, init, set_interface
 
 # the tools' work usable alone moved to core modules (running, mistakes, lint, context): importable from here too
 MOVED = (HAS_ANSWER, RUN_MODELS, empty_template_inputs, endless, run_program, template_roles)
+_step = steps.step_of
 
 TOOL_CHARS = 6000  # a tool's answer, at most
 SCRATCH = CONVERSATIONS  # in a node's folder, out of git: the conversations and the draft
@@ -117,9 +118,7 @@ def split_levels_from_env() -> int:
     return int(value) if value.isdigit() else SPLIT_LEVELS
 
 
-STEP_HORIZON = 2  # the steps an incremental draft is solved at while it has no goal yet (what its step rules derive)
 STEPWISE = 3  # parts of a plan (one program) from which they are written one step at a time (TIGER_STEPWISE)
-STEP_ATOMS = 12  # atoms of each predicate a step defines, shown on the smallest example
 
 
 def stepwise_from_env() -> int:
@@ -799,7 +798,7 @@ class Workbench:
 
         self.planned, self.split_planned = True, split
         kind = self.kind
-        plan = {"parts": [_step(p) for p in given], "twice": twice, "reason": " ".join(str(reason).split()),
+        plan = {"parts": [steps.step_of(p) for p in given], "twice": twice, "reason": " ".join(str(reason).split()),
                 "split": split, "stepwise": not split and 0 < stepwise_from_env() <= len(given), "step": 0,
                 "session": self.conversation, "kind": kind.name if kind else "", "kind_refused": self.kind_refused,
                 "set_aside": ""}
@@ -820,7 +819,7 @@ class Workbench:
             return ("Planned: a split. Call decompose now, each part a subproblem (a piece of logic needed twice is "
                     "one subproblem, applied twice)." + ("" if not twice else once.replace(" Write each", " Or write each")))
         if 0 < stepwise_from_env() <= len(given):
-            self.steps = [_step(p) for p in given]
+            self.steps = [steps.step_of(p) for p in given]
             self.step = 0
             self.step_calls = set(templates.CALLED.findall(self.draft or ""))
             self._step_todo()
@@ -834,7 +833,7 @@ class Workbench:
         """A plan that names no template, for a problem of a kind with templates of its own: refused once, with
         them (and the kind's skill, when the session has not had it). '' when the plan goes on."""
         kind = self.kind
-        if kind is None or not kind.topics or self.kind_refused or any(_step(p)["template"] for p in parts):
+        if kind is None or not kind.topics or self.kind_refused or any(steps.step_of(p)["template"] for p in parts):
             return ""
         found = context.topic_templates(self.node, kind.topics)
         if not found:
@@ -869,7 +868,7 @@ class Workbench:
         if (not plan.get("stepwise") or plan.get("set_aside") or plan.get("split")
                 or not isinstance(step, int) or not 0 <= step < len(parts)):
             return False
-        self.steps = [_step(p) for p in parts if isinstance(p, dict) and p.get("name")]
+        self.steps = [steps.step_of(p) for p in parts if isinstance(p, dict) and p.get("name")]
         if len(self.steps) != len(parts):
             self.steps = []
             return False
@@ -950,7 +949,7 @@ class Workbench:
                 lines.append("No template planned, and none matches it well; the closest (weak matches: apply one "
                              "only if `template` NAME shows that it does the step): "
                              + "; ".join(f"{t} ({' '.join(summary.split())[:90]})" for t, summary in found) + ".")
-            lines.append(_step_skeleton(st))
+            lines.append(steps.skeleton(st))
         lines.append(f"Above its rules, write the line `% step: {st['name']} -> "
                      + (f"{name}`." if name else "TEMPLATE`, the one that does it; or `-> own template: why none of "
                         "those found does it`."))
@@ -962,59 +961,10 @@ class Workbench:
                         " This is the last step: the draft now answers to every example."))
         return "\n".join(lines)
 
-    @staticmethod
-    def _partial(program: str) -> "asp.Result":
-        """A draft not complete yet, solved for what its steps derive: an incremental one that has an answer set at
-        0 steps (no goal yet: its step rules never run) at STEP_HORIZON steps instead, when it has one there."""
-        result = asp.solve(program, 1, RUN_TIMEOUT)
-        if asp.incremental(program) and result.status == "SAT" and result.horizon == 0 and STEP_HORIZON:
-            fixed = asp.solve(program, 1, RUN_TIMEOUT, horizon=STEP_HORIZON)
-            if fixed.status == "SAT" and fixed.models:
-                fixed.horizon = STEP_HORIZON
-                return fixed
-        return result
-
     def _step_view(self) -> str:
         """What the step open now derives on the smallest example: the atoms of each predicate it defines (some),
         the assertions that fire. The draft before the last step is not the whole program: this is what tells."""
-        st = self.steps[self.step]
-        if not self.node.examples:
-            return ""
-        example = min(self.node.examples, key=lambda e: e.input.stat().st_size)
-        try:
-            program = templates.expand(self.node, self.draft)
-        except ValueError as e:
-            return f"Step {self.step + 1} ({st['name']}): the draft does not expand: {e}"
-        result = self._partial(program + "\n" + example.input.read_text())
-        head = f"Step {self.step + 1} of {len(self.steps)} ({st['name']}), on the smallest example ({example.name})" + (
-            f" at {STEP_HORIZON} steps (incremental: the first number of steps with an answer set is 0 while no goal "
-            f"asks for more)" if result.horizon == STEP_HORIZON and asp.incremental(program) else "") + ":"
-        if result.status == "UNSAT":
-            if found := self._rejecting(example.name):
-                return (head + " no answer set: the rules so far reject every answer there. Without any one of these "
-                        "constraints of the draft there is an answer set: " + "; ".join(found) + ". Fix the one that "
-                        "is wrong (run, with show, its body's atoms) before going on.")
-            return (head + " no answer set: the rules so far reject every answer there. Find the constraint (run, "
-                    "with show) before going on.")
-        if result.status != "SAT" or not result.models:
-            return head + f" {result.status.lower()}: " + result.error[:300]
-        atoms = result.models[0].atoms
-        lines = [head]
-        for sig in st["defines"]:
-            name, arity = _signature_of(sig)
-            named = [a for a in atoms if asp.predicate(a)[0] == name]
-            found = sorted(a for a in named if arity is None or asp.predicate(a)[1] == arity)
-            other = sorted({asp.predicate(a)[1] for a in named} - {arity}) if not found and arity is not None else []
-            if other:  # the program defines it with another arity than the plan said: shown as it is
-                found = sorted(named)
-            shown = " ".join(f"{a}." for a in found[:STEP_ATOMS]) + (f" ... ({len(found)} atoms)"
-                                                                      if len(found) > STEP_ATOMS else "")
-            said = (f"{sig} (the draft defines {', '.join(f'{name}/{k}' for k in other)}, not /{arity} as planned)"
-                    if other else sig)
-            lines.append(f"- {said}: {shown or 'none'}")
-        if fired := [a for a in atoms if a.startswith("__debug__(")]:
-            lines.append("- assertions that fire: " + "; ".join(fired[:3]))
-        return "\n".join(lines)
+        return steps.view(self.node, self.draft, self.steps, self.step)
 
     def _step_stall(self, view: str) -> str:
         """Changes of the draft in a step that leave what the step derives as it was: a stall, as changes that do no
@@ -1047,27 +997,7 @@ class Workbench:
         outcomes = checks.check_all(self.node, code=self.draft)
         if errors := run_errors(self.node, self.draft, outcomes):
             return "Not done: the draft does not run:\n" + "\n".join(f"- {e}" for e in errors)
-        doubts = []
-        everywhere = set()
-        for e in self.node.examples:
-            try:
-                result = self._partial(templates.expand(self.node, self.draft) + "\n" + e.input.read_text())
-            except ValueError:
-                continue
-            if result.models:
-                everywhere |= set(result.models[0].atoms)
-        for sig in st["defines"]:
-            name, arity = _signature_of(sig)
-            if not any(asp.predicate(a)[0] == name for a in everywhere):  # another arity than planned: defined
-                doubts.append(("empty " + sig, f"{sig}, which the step defines, has no atom in the first answer set "
-                               "of any example: is the rule missing, or does it never fire?"))
-        if st["template"] and not context.template_doc(self.node, st["template"]).startswith("There is no") \
-                and st["template"] not in templates.CALLED.findall(self.draft):
-            doubts.append(("template", f"the step planned {st['template']}, and the draft does not apply it"))
-        if not st["template"]:
-            doubts += self._step_template_doubts(st)
-        if any(a.startswith("__debug__(") for a in everywhere):
-            doubts.append(("debug", "an assertion fires on an example (check shows which)"))
+        doubts = steps.doubts(self.node, self.draft, st, self.step_calls)
         new = [(k, text) for k, text in doubts if (self.step, k) not in self.step_warned]
         if new:
             self.step_warned |= {(self.step, k) for k, _ in new}
@@ -1095,31 +1025,6 @@ class Workbench:
         self._step_todo()
         self._plan_step()
         return f"All {len(self.steps)} steps are written: the last one ({st['name']}) is closed with this change."
-
-    def _step_template_doubts(self, st: dict) -> list[tuple[str, str]]:
-        """A step with no planned template is a template of the program (or applies one it found): defined, applied,
-        its outputs those the plan says it defines."""
-        name = _step_template(st)
-        applied = set(templates.CALLED.findall(self.draft))
-        block = re.search(r'__template__\(\s*"' + re.escape(name) + r'"\s*\)\s*\.(.*?)__end__\s*\.', self.draft,
-                          re.DOTALL)
-        if block is None:
-            if applied - self.step_calls:  # it applies a template of its own choice: the step is that
-                return []
-            return [("local template", f'the step is not a template of the program: write its rules inside '
-                                       f'`__template__("{name}"). ... __end__.` with its interface, and apply it')]
-        doubts = []
-        if name not in applied:
-            doubts.append(("not applied", f'the template "{name}" is defined and never applied: add '
-                                          f'`__apply_template__("{name}").`'))
-        declared = {(p, int(n)) for p, n in  # the name a constant (dumbo-asp 0.16) or a string
-                    re.findall(r'__output__\(\s*"?(\w+)"?\s*,\s*(\d+)', block.group(1))}
-        missing = [sig for sig in st["defines"]  # by name: the arity the template declares is its interface
-                   if not any(d[0] == _signature_of(sig)[0] for d in declared)]
-        if missing:
-            doubts.append(("outputs", f'the template "{name}" declares no `__output__` for {", ".join(missing)}, '
-                                      f"which the step defines"))
-        return doubts
 
     def _templates_for(self, parts: list[dict]) -> str:
         """The templates whose words or meaning match each part of a plan (context.matching), at most PLAN_FOUND each,
@@ -1691,10 +1596,10 @@ class Workbench:
                 continue
             if sub not in writable:
                 continue
-            steps = [" ".join(str(x).split()) for x in sub.get("steps") or [] if str(x).strip()]
+            its_steps = [" ".join(str(x).split()) for x in sub.get("steps") or [] if str(x).strip()]
             text = (sub["description"].strip()
                     + ("\n\n## Its steps, as the parent sees them (refine them as you need)\n\n"
-                       + "\n".join(f"- {x}" for x in steps) if steps else "")
+                       + "\n".join(f"- {x}" for x in its_steps) if its_steps else "")
                     + spec.section(node, sub.get("covers") or [])
                     + splits.parent_format(node, shared.get(sub["name"], {}), splits.meanings_section(sub))
                     + (splits.applied_section(node, sub["name"], answer["code"]) if code_required() else ""))
@@ -2272,51 +2177,6 @@ ALIKE = 0.5  # the share of words two texts have in common, at least, to say the
 FIX_IT = ("If it is wrong (an input where it gives what its text forbids), fix it instead of writing another: call "
           "subproblem with its name and a note that gives that input and what its text expects there: its session "
           "adds it as an example and corrects it.")
-
-
-def _step(part: dict) -> dict:
-    """A part of a plan as a step: its name, what it does, the predicates it defines, its template ("" for none)."""
-    defines = part.get("defines") or []
-    defines = [defines] if isinstance(defines, str) else defines
-    template = " ".join(str(part.get("template") or "").split()).strip('"')
-    return {"name": " ".join(str(part["name"]).split()), "does": " ".join(str(part.get("does", "")).split()),
-            "defines": [" ".join(str(d).split()) for d in defines if str(d).strip()],
-            "template": "" if template.lower() in ("", "none", "no", "-") or template.lower().startswith("none")
-            else template}
-
-
-def _step_template(st: dict) -> str:
-    """The name of the template of the program a step with no planned template is written as: the step's name."""
-    return " ".join(str(st["name"]).replace('"', "").replace("\\", "").split()).lower() or "step"
-
-
-def _step_skeleton(st: dict) -> str:
-    """How a step with no planned template is written: a template of the program, with its interface, applied once
-    (dumbo-asp's syntax); its predicates stay global, the helpers only it uses start with __."""
-    name = _step_template(st)
-    outputs = []
-    for sig in st["defines"]:
-        pred, arity = _signature_of(sig)
-        outputs.append(f'    __output__({pred}, {arity if arity is not None else "N"}, "what it holds").')
-    doc = " ".join(str(st["does"]).replace('"', "'").split())
-    return ("Write the step as a template of the program, with its interface, and apply it right after:\n"
-            f'__template__("{name}").\n'
-            f'    __doc__("{doc}").\n'
-            '    __input__(p, N, "what it reads: an input of the problem, or what another step defines").\n'
-            + "\n".join(outputs or ['    __output__(q, N, "what it defines").']) + "\n"
-            "    % its rules\n"
-            "__end__.\n"
-            f'__apply_template__("{name}").\n'
-            "What it declares (__input__, __output__) is shared with the rest of the program, under the same names; "
-            "every other predicate in it is its own, as in a subproblem. What it reads from another step, earlier "
-            "or later, is an __input__. (A template that does the step instead: apply it, and no template of your "
-            "own is needed.)")
-
-
-def _signature_of(text: str) -> tuple[str, int | None]:
-    """name/arity, or a bare name (any arity)."""
-    name, _, arity = text.strip().partition("/")
-    return name.strip(), int(arity) if arity.strip().isdigit() else None
 
 
 def head_of(written: list[str]) -> str:
