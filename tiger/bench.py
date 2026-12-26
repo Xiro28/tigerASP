@@ -708,11 +708,14 @@ def kilo_command() -> str:
     return found
 
 
-def kilo_config(settings, work: Path, output: int, bare: bool = False) -> dict:
+def kilo_config(settings, work: Path, output: int, bare: bool = False, tools: str | None = None) -> dict:
     """Kilo on the LLM server of settings (its OpenAI-compatible API), with tiger's MCP server on work, its own
     editing tools denied (solution.lp is written through tiger's, which answer with the results) and a shell that
     runs clingo and commands that only read. bare: no MCP server, its own editing tools, and the shell of bare Claude
-    Code (CLAUDE_BASH: clingo, tiger check and run, commands that only read)."""
+    Code (CLAUDE_BASH: clingo, tiger check and run, commands that only read). tools: the MCP server's toolset ('' the
+    default, v2: mcp_server.Toolsets; None: as TIGER_MCP_TOOLS says, which tiger bench --mcp-tools sets)."""
+    from tiger import mcp_server
+    tools = mcp_server.toolset(tools)
     base = settings.url.rstrip("/")
     if not base.endswith("/v1"):
         base += "/v1"
@@ -723,7 +726,8 @@ def kilo_config(settings, work: Path, output: int, bare: bool = False) -> dict:
                                                                "limit": {"context": settings.num_ctx,
                                                                          "output": output}}}}},
             "model": f"tiger/{settings.model}", "small_model": f"tiger/{settings.model}",
-            **({} if bare else {"mcp": {"tiger": {"type": "local", "command": ["tiger", "mcp", str(work)],
+            **({} if bare else {"mcp": {"tiger": {"type": "local", "command": ["tiger", "mcp", str(work)]
+                                                  + (["--tools", tools] if tools else []),
                                                   "enabled": True}}}),
             "permission": {"edit": "allow" if bare else "deny", "webfetch": "deny", "external_directory": "deny",
                            "bash": {"*": "deny", **{c: "allow" for c in

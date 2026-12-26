@@ -102,6 +102,17 @@ def test_each_new_description_is_one_plain_sentence(tmp_path):
         assert text.endswith(".") and text.count(". ") == 0 and "e.g." not in text, t["name"]
 
 
+def test_kilo_gets_the_switch_from_tiger_bench(tmp_path, monkeypatch):
+    settings = SimpleNamespace(url="http://server:11434", model="m", num_ctx=8192)
+    monkeypatch.delenv(mcp_server.Toolsets.ENV, raising=False)
+    command = lambda **kw: bench.kilo_config(settings, tmp_path, 1000, **kw)["mcp"]["tiger"]["command"]  # noqa
+    assert command() == ["tiger", "mcp", str(tmp_path)]  # the default, as it was
+    assert command(tools="v2") == ["tiger", "mcp", str(tmp_path), "--tools", "v2"]
+    monkeypatch.setenv(mcp_server.Toolsets.ENV, "v2")  # as tiger bench --mcp-tools v2 sets it
+    assert command() == ["tiger", "mcp", str(tmp_path), "--tools", "v2"]
+    assert "mcp" not in bench.kilo_config(settings, tmp_path, 1000, bare=True)
+
+
 def test_tiger_mcp_refuses_an_unknown_toolset(tmp_path):
     from typer.testing import CliRunner
     from tiger.cli import app

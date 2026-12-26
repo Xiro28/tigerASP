@@ -1226,6 +1226,10 @@ def bench_command(
         generated_templates: Annotated[bool, typer.Option("--generated-templates", help="tiger's generated templates "
                                                           "visible (TIGER_GENERATED_TEMPLATES=1; hidden by default): "
                                                           "whether they help")] = False,
+        mcp_tools: Annotated[str, typer.Option("--mcp-tools", help="the toolset of tiger's MCP server for kilo "
+                                               "and kilo-template: v2 adds compare, add_example, step, check_step "
+                                               "and apply_template (TIGER_MCP_TOOLS; default: the seven tools)")]
+        = "",
         claude_login: Annotated[bool, typer.Option("--claude-login", help="claude-code and claude-asp on Claude "
                                                    "Code's own login and models (TIGER_CLAUDE_MODEL), not on the LLM "
                                                    "server; tiger itself on Claude Code: TIGER_PROVIDER=claude-code")]
@@ -1259,6 +1263,12 @@ def bench_command(
     folders = [f for f in folders if not wanted or f.name in wanted]
     if claude_login:
         os.environ[bench.CLAUDE_LOGIN_ENV] = "1"
+    from tiger import mcp_server
+    try:
+        mcp_tools = mcp_server.toolset(mcp_tools or None)
+    except ValueError as e:
+        console.print(f"[red]--mcp-tools: {e}[/red]")
+        raise typer.Exit(2)
     chosen = [a.strip() for a in agents.split(",") if a.strip()]
     if not chosen or set(chosen) - {"tiger", "claude-code", bench.CLAUDE_ASP, "kilo", bench.KILO_BARE,
                                     bench.KILO_TEMPLATE}:
@@ -1278,7 +1288,8 @@ def bench_command(
     out.mkdir(parents=True)
     env = {"TIGER_PROMPTS": str(prompts.resolve()) if prompts else "",
            "TIGER_LIBRARY": str(shared.resolve()) if shared else "", "TIGER_DECOMPOSE": mode,
-           "TIGER_GENERATED_TEMPLATES": "1" if generated_templates else os.environ.get("TIGER_GENERATED_TEMPLATES", "")}
+           "TIGER_GENERATED_TEMPLATES": "1" if generated_templates else os.environ.get("TIGER_GENERATED_TEMPLATES", ""),
+           mcp_server.Toolsets.ENV: mcp_tools}
     with bench.environment(env):
         settings = Settings.from_env(model)
         info = {"model": settings.model, "provider": settings.provider, "think": settings.think,
@@ -1286,6 +1297,7 @@ def bench_command(
                 "prompts": env["TIGER_PROMPTS"], "library": env["TIGER_LIBRARY"], "agents": ", ".join(chosen),
                 "decompose": mode, "clingo": os.environ.get(asp.CLINGO_ENV, ""),
                 "generated templates": "visible" if env["TIGER_GENERATED_TEMPLATES"] == "1" else "",
+                "mcp tools": mcp_tools,
                 "claude": ("login " + (os.environ.get("TIGER_CLAUDE_MODEL") or "default")) if claude_login else ""}
         done = []
         console.print(f"[bold]tiger bench[/bold] → {out}")
