@@ -301,3 +301,21 @@ def write_counterexamples(node: Node) -> list[str]:
 def example_name(name) -> str:
     """A name as examples have them (lowercase letters, digits and _): "Empty-2x2" is empty_2x2."""
     return re.sub(r"_+", "_", re.sub(r"[^a-z0-9_]", "_", str(name).strip().lower())).strip("_") or str(name)
+
+
+def add(node: Node, given: list[dict]) -> tuple[list[str], list[str]]:
+    """Examples of the agent's own (name, input, expect), written into node as tiger's agent writes them (write: the
+    human's are never replaced): the names of those written, and a line for each one that is not (too big, not well
+    formed, its name taken)."""
+    given = [dict(e, name=example_name(e.get("name", ""))) for e in given if isinstance(e, dict)]
+    big = too_big(given) + (by_hand(given) if node.parent is not None else [])
+    given = [e for e in given if not any(b.startswith(f"example {e['name']}:") for b in big)]
+    lines = big + problems(given, node.inputs, node.outputs)
+    before = {e.name: (e.input.read_text(), e.expect.read_text() if e.expect else "") for e in node.examples}
+    write(node, given)
+    lines += [line.removeprefix("- ") for line in kept(node, given)]
+    folder = node.path / EXAMPLES
+    names = [e["name"] for e in given if (folder / f"{e['name']}.in.lp").exists()
+             and before.get(e["name"]) != ((folder / f"{e['name']}.in.lp").read_text(),
+                                          (folder / f"{e['name']}.expect.yaml").read_text())]
+    return names, lines

@@ -80,15 +80,47 @@ def run_written(node: Node, code: str | None = None, timeout: float | None = Non
     except Exception as e:  # a template that does not expand, a syntax error
         reason = (str(e) or type(e).__name__).splitlines()[0]
         return [checks.Outcome(f"test {b.name}", checks.ERROR, reason) for b in blocks]
-    outcomes = []
-    for r in results:
-        if r.template:
-            continue
-        lines = [line for line in r.failure.split("--- program ---")[0].splitlines() if line.strip()]
-        reason = lines[0].split(": ", 1)[-1] if lines else ""
-        outcomes.append(checks.Outcome(f"test {r.test}", checks.PASS if r.passed else _status(r.kind), reason,
-                                       lines[1:]))
-    return outcomes
+    return [_outcome(r) for r in results if not r.template]
+
+
+def _outcome(r):
+    """A test's outcome in dumbo-asp (its TestOutcome) as one of tiger's, named `test NAME`."""
+    from tiger import checks
+    lines = [line for line in r.failure.split("--- program ---")[0].splitlines() if line.strip()]
+    reason = lines[0].split(": ", 1)[-1] if lines else ""
+    return checks.Outcome(f"test {r.test}", checks.PASS if r.passed else _status(r.kind), reason, lines[1:])
+
+
+def run_template(node: Node, code: str, name: str, timeout: float | None = None) -> list:
+    """The outcomes of the test blocks inside the template name of code (a template of the program), each run as
+    dumbo-asp runs a template's tests: the template applied alone to the test's facts, with the other templates of
+    code and those they apply known. A template that is not in code: no outcome."""
+    from dumbo_asp.primitives.programs import SymbolicProgram
+    from tiger import checks, templates
+    from tiger.templates import OWN_TEMPLATE
+    code = templates.current_names(code)
+    own = [m for m in OWN_TEMPLATE.finditer(code)]
+    block = next((m for m in own if m.group(2) == name), None)
+    if block is None:
+        return []
+    tests = list(BLOCK.finditer(block.group(3)))
+    if not tests:
+        return []
+    names = [m.group(1) or f"#{i}" for i, m in enumerate(tests, start=1)]
+    definitions = "\n".join(templates.localized(m.group(0)) for m in own)
+    try:
+        library = templates.definitions(node, strip(definitions)) if templates.APPLY in definitions else ""
+        program = library + "\n" + definitions
+        if said := asp.outside_said(program):  # a test block reads no file, as the program's
+            return [checks.Outcome(f"test {n}", checks.ERROR, said) for n in names]
+        with asp._STARTING, asp._no_main():  # dumbo-asp's workers are spawned: see asp._no_main
+            results = templates.Template.test_program(SymbolicProgram.parse(program), lint=False,
+                                                      timeout=timeout or asp.TIMEOUT, base_path=node.path,
+                                                      jobs=min(JOBS, len(tests)))
+    except Exception as e:  # a template that does not parse, a library template that does not expand
+        reason = (str(e) or type(e).__name__).splitlines()[0]
+        return [checks.Outcome(f"test {n}", checks.ERROR, reason) for n in names]
+    return [_outcome(r) for r in results if r.template == name and r.test != "example"]
 
 
 # ------------------------------------------------------------------------------------------------- exporting
@@ -118,13 +150,23 @@ def blocks_of(node: Node, example: Example, apply: str | None, inline: int | Non
     if spec.judge is not None and not judged:
         return [], "a script judges it"
     facts = example.input.read_text()
-    if len(facts) > (MAX_INPUT if inline is None else inline):
-        head = f'    __input_file__("{example.input.relative_to(node.path).as_posix()}").\n'
+    big = len(facts) > (MAX_INPUT if inline is None else inline)
+    return block_text(example.name, facts, spec, apply, node.outputs, judged,
+                      example.input.relative_to(node.path).as_posix() if big else "")
+
+
+def block_text(name: str, facts: str, spec, apply: str | None, outputs: list[str], judged: str = "",
+               input_file: str = "") -> tuple[list[str], str]:
+    """The test block named name of an input (facts, or input_file: its path, read with `__input_file__`) and its
+    expectations (a checks.Spec): applying apply (None: a test of the program), projected on outputs (signatures);
+    and why there is none ('' when there is one): see blocks_of."""
+    if input_file:
+        head = f'    __input_file__("{input_file}").\n'
     else:
         head = _indent(facts, "    ") + ("\n" if facts.strip() else "")
     if apply:
         head += f'    __apply_template__("{apply}").\n'
-    names = sorted({asp.signature(o)[0] for o in node.outputs})
+    names = sorted({asp.signature(o)[0] for o in outputs})
     if names:
         head += f"    __project__({', '.join(names)}).\n"
     if spec.timeout != asp.TIMEOUT:
@@ -158,7 +200,7 @@ def blocks_of(node: Node, example: Example, apply: str | None, inline: int | Non
         main.append(f"__expect_possible__({_atoms(spec.brave)}).")
     if not main:
         return [], "it has no expectation"
-    return [f'__test__("{example.name}").\n{head}' + "".join(f"    {m}\n" for m in main) + "__end_test__."], ""
+    return [f'__test__("{name}").\n{head}' + "".join(f"    {m}\n" for m in main) + "__end_test__."], ""
 
 
 def exported(node: Node, apply: str | None, inline: int | None = None, judged: str = "") -> str:

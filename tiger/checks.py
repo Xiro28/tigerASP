@@ -523,19 +523,13 @@ class _Run:
         if not found:
             self.fail("the judge needs an answer set: there is none", self.why_not(None))
             return
-        root = Path(os.environ.get(JUDGE_ROOT_ENV) or root)  # bench.agent_copy: out of the agent's reach
-        script = (root / command[0]).resolve()
         for output in sorted(sorted(o) for o in found):
-            try:
-                done = subprocess.run([sys.executable, "-W", "ignore", str(script), *command[1:]], cwd=root,
-                                      input="".join(f"{a}\n" for a in output), capture_output=True, text=True,
-                                      timeout=JUDGE_TIMEOUT)
-            except subprocess.TimeoutExpired:
+            verdict = judge_output(command, root, output)
+            if verdict is None:
                 self.fail(f"the judge did not finish in {JUDGE_TIMEOUT}s")
                 return
-            if done.returncode != 0:
-                said = judge_said(done.stdout + done.stderr)
-                self.fail(f"the judge rejects an answer set: {said or f'exit code {done.returncode}'}",
+            if not verdict[0]:
+                self.fail(f"the judge rejects an answer set: {verdict[1]}",
                           [f"the answer set: {_facts_text(output)[:1500]}"])
                 return
             if self.accepted is None:
@@ -1007,6 +1001,20 @@ MESSAGE = re.compile(r"^<(block|string)>:(\d+):(\d+)[\d:-]*: (error|info|warning
 BARE_VARIABLE = re.compile(r"(?:^|:-|,|;)\s*([A-Z]\w*)\s*$")  # a variable alone, as if it were a literal
 NOTE = re.compile(r"^<(?:block|string)>:\d+:[\d:-]+: note: '([^']+)' is unsafe")
 AGGREGATE_WITHOUT_HEAD = re.compile(r"^\s*([a-z]\w*)\s*\(([^()]*)\)\s*=\s*#(count|sum|min|max)\b")
+
+
+def judge_output(command: list[str], root, output: list[str]) -> tuple[bool, str] | None:
+    """The verdict of an example's judge (command: its script, under root, and arguments) on the output of an answer
+    set (its atoms on stdin, one per line): whether it accepts it, and what it said; None when it did not finish."""
+    root = Path(os.environ.get(JUDGE_ROOT_ENV) or root)  # bench.agent_copy: out of the agent's reach
+    script = (root / command[0]).resolve()
+    try:
+        done = subprocess.run([sys.executable, "-W", "ignore", str(script), *command[1:]], cwd=root,
+                              input="".join(f"{a}\n" for a in output), capture_output=True, text=True,
+                              timeout=JUDGE_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        return None
+    return done.returncode == 0, judge_said(done.stdout + done.stderr) or f"exit code {done.returncode}"
 
 
 def judge_of_facts(node: Node, facts: str, atoms: list[str]) -> tuple[bool, str] | None:

@@ -122,3 +122,70 @@ def run_errors(node: Node, code: str, outcomes: list[checks.Outcome]) -> list[st
                     + [h for h in checks.hints(messages, lines, code) if not h.startswith("hint: safety")])
         found = clingo + found + lines + checks.hints(messages, lines, code)
     return found
+
+
+def roles(node: Node, code: str, name: str) -> dict[str, tuple[str, int]] | None:
+    """The predicates of the template name, by name: ("input" or "output", arity): a template of the program in code
+    (what it declares), one of dumbo-asp or of a subproblem (template_roles), or of the shared library (what its
+    definition declares). {} for a template whose predicates are not known; None when there is no such template."""
+    for m in templates.OWN_TEMPLATE.finditer(code):
+        if m.group(2) == name:
+            declared = templates.declared(m.group(3))
+            return ({p: ("input", a) for p, a in declared["input"]}
+                    | {p: ("output", a) for p, a in declared["output"]})
+    if found := template_roles(node, name):
+        return found
+    if (text := templates.library_templates(node).get(name)) is not None:
+        declared = templates.declared(text)
+        return {p: ("input", a) for p, a in declared["input"]} | {p: ("output", a) for p, a in declared["output"]}
+    if name in templates.all_names(node):
+        return {}
+    return None
+
+
+def apply_call(node: Node, code: str, name: str, mapping: list[tuple[str, str]]) -> tuple[str, list[str]]:
+    """The call of the template name with mapping (the template's predicate, code's predicate: "name" or
+    "name/arity"), for code: its text, and what is wrong with it (a predicate the template does not have, an arity
+    that is not the template's, an input that nothing defines with its arity: not code, not the node's input, not
+    another call). Pairs that map a predicate to itself are left out of the call."""
+    from tiger import testblocks
+    role = roles(node, code, name) or {}
+    wrong, pairs, refused = [], [], set()
+    for a, b in mapping:
+        b_name, _, b_arity = b.partition("/")
+        a, b_name = a.strip(), b_name.strip()
+        refused.add(a)
+        if role and a not in role:
+            wrong.append(f"`{name}` has no predicate {a}: its predicates are "
+                         + ", ".join(f"{p}/{role[p][1]} ({role[p][0]})" for p in sorted(role)))
+            continue
+        if role and b_arity.strip() and b_arity.strip() != str(role[a][1]):
+            wrong.append(f"{a} is {a}/{role[a][1]} in `{name}`, and {b.strip()} has another arity")
+            continue
+        refused.discard(a)
+        if a != b_name:
+            pairs.append((a, b_name))
+    try:
+        program = templates.localized(testblocks.strip(code))
+        heads = lint.defined_and_used(program)[0]
+        calls = templates.calls(program)
+    except Exception:  # code that does not parse: said by its results
+        heads, calls = set(), []
+    defined = set(heads) | {(n, int(k)) for n, _, k in (s.partition("/") for s in node.inputs) if k.isdigit()}
+    for called, called_pairs in calls:
+        if called == name:
+            continue
+        r = roles(node, code, called or "") or {}
+        given = dict(called_pairs)
+        defined |= {(given.get(p) or p, r[p][1]) for p in r if r[p][0] == "output"}
+    mapped = dict(pairs)
+    for p in sorted(p for p in role if role[p][0] == "input" and p not in refused):
+        target, arity = mapped.get(p, p), role[p][1]
+        if (target, arity) in defined:
+            continue
+        other = sorted(k for n, k in defined if n == target)
+        wrong.append(f"`{name}` reads {p}/{arity} from {target}/{arity}, which "
+                     + (f"the program defines with arity {', '.join(map(str, other))} only" if other else
+                        "nothing defines (not the program, not the input, not another template call)"))
+    text = f'__apply_template__("{name}"' + "".join(f", ({a}, {b})" for a, b in pairs) + ")."
+    return text, wrong

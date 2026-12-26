@@ -166,3 +166,78 @@ def template_doubts(draft: str, st: dict, step_calls: set) -> list[tuple[str, st
         doubts.append(("outputs", f'the template "{name}" declares no `__output__` for {", ".join(missing)}, '
                                   f"which the step defines"))
     return doubts
+
+
+# ------------------------------------------------------------------------------------------------- a step declared
+# A step declared whole, as the MCP server's step tool does: a template of the program with its interface, its rules
+# and its tests (dumbo-asp's test blocks inside the template, each applying it alone), applied once.
+NAME = re.compile(r'^[^"\\\n]+$')
+SIGNATURE = re.compile(r"^\s*([a-z][A-Za-z0-9_']*)\s*/\s*(\d+)\s*(?::\s*(.*))?$", re.DOTALL)
+
+
+def interface_of(items: list[str], role: str) -> tuple[list[tuple[str, int, str]], list[str]]:
+    """The predicates of a step's interface, each "name/arity" with an optional ": what it holds": (name, arity,
+    description) each, and what is wrong with those that are not so written (role: inputs or outputs)."""
+    found, wrong = [], []
+    for item in items:
+        m = SIGNATURE.match(str(item))
+        if m is None:
+            wrong.append(f"{role}: {str(item)!r} is not name/arity (e.g. edge/2)")
+        else:
+            found.append((m.group(1), int(m.group(2)), " ".join((m.group(3) or "").split()).replace('"', "'")))
+    return found, wrong
+
+
+def test_of(item, number: int) -> dict:
+    """A test of a step as given, as an example is given (name, input, expect); the expectations also taken from the
+    test itself when it has no expect (contains: ..., never: ...)."""
+    from tiger.checks import KEYS
+    item = dict(item) if isinstance(item, dict) else {"input": str(item)}
+    expect = item.get("expect")
+    if not isinstance(expect, dict):
+        expect = {k: v for k, v in item.items() if k in KEYS}
+    name = re.sub(r"_+", "_", re.sub(r"[^a-z0-9_]", "_", str(item.get("name") or "").strip().lower())).strip("_")
+    return {"name": name if name and name[0].isalpha() else f"t{number}", "input": str(item.get("input") or ""),
+            "expect": expect}
+
+
+def step_block(name: str, doc: str, inputs: list[tuple[str, int, str]], outputs: list[tuple[str, int, str]],
+               rules: str, tests: list[dict]) -> str:
+    """The template of the program a step is (dumbo-asp's syntax): its doc, interface, rules and tests (as test_of
+    gives them, well formed), each test applying the template alone, on the step's outputs."""
+    from tiger import checks, examples, testblocks
+
+    def declared(role: str, name_: str, arity: int, text: str) -> str:
+        return f'    __{role}__({name_}, {arity}' + (f', "{text}"' if text else "") + ")."
+
+    lines = [f'__template__("{name}").']
+    if doc.strip():
+        lines.append(f'    __doc__("{" ".join(doc.split()).replace(chr(34), chr(39))}").')
+    lines += [declared("input", *i) for i in inputs] + [declared("output", *o) for o in outputs]
+    lines += ["    " + line if line.strip() else "" for line in rules.strip("\n").splitlines()]
+    shown = [f"{n}/{a}" for n, a, _ in outputs]
+    for t in tests:
+        spec = checks.spec_of_data(examples.expectations(t["expect"]))
+        blocks, _ = testblocks.block_text(t["name"], t["input"], spec, name, shown)
+        lines += ["    " + line if line.strip() else "" for block in blocks for line in block.splitlines()]
+    return "\n".join(lines) + "\n__end__.\n"
+
+
+def own_block(code: str, name: str) -> "re.Match | None":
+    """The template of the program named name in code."""
+    return next((m for m in templates.OWN_TEMPLATE.finditer(code) if m.group(2) == name), None)
+
+
+def put_step(code: str, name: str, block: str) -> str:
+    """code with block (a step's template) in place of the template of the program named name, or after the rest
+    when there is none; and applied once (a call with no mapping after it, unless code applies it already)."""
+    from tiger import testblocks
+    m = own_block(code, name)
+    if m is not None:
+        code = code[:m.start()] + block.rstrip("\n") + code[m.end():]
+    else:
+        code = (code.rstrip("\n") + "\n\n" if code.strip() else "") + block
+    if name not in templates.CALLED.findall(testblocks.strip(code)):
+        at = own_block(code, name).end()
+        code = code[:at] + f'\n__apply_template__("{name}").' + code[at:]
+    return code.rstrip("\n") + "\n"
