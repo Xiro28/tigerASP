@@ -46,7 +46,7 @@ def run_encoding(folder: Folder, k: int) -> dict:
             instances[name] = on_instance(program, facts, folder.expected(name), origins, rules, own, form)
             progress.step("instance", f"encoding {k} on {name}: {'wrong' if instances[name]['errors'] else 'right'}", instance=name,
                           status="wrong" if instances[name]["errors"] else "right")
-        result = {"encoding": k, "status": outcome(instances), "error": first_error(instances), "instances": instances,
+        result = {"encoding": k, "status": outcome(instances), "error": first_error(instances), "instances": instances, "optimum": optimum_note(program),
                   "causes": next((i["causes"] for i in instances.values() if i["status"] == "ERROR"), []),
                   "by_origin": dict(sum((Counter(i["by_origin"]) for i in instances.values()), Counter()).most_common())}
         if HINTS:
@@ -103,8 +103,15 @@ def answer_errors(program: str, facts: str, expected, result: dict, form: list[s
 
 
 UNSAT_SECONDS = 10  # seconds of grounding and of solving of each of those runs
+OPTIMIZES = ("this program optimizes (#minimize, #maximize or :~). Keep that only when the problem asks for the least or the most: when any "
+             "solution is accepted, take it out, because clingo must also prove that no other solution is better.")
 UNSAT_TRACED = 3  # constraints found by unsat_causes whose violation is traced (missing)
 SHOWN = 6  # atoms shown of a predicate in the trace of a violation
+
+
+def optimum_note(program: str) -> str:
+    """What the model reads when its program (templates expanded) optimizes; "" when it does not."""
+    return OPTIMIZES if re.search(r"#minimi[sz]e|#maximi[sz]e|:~", re.sub(r"%.*", "", program)) else ""
 
 
 def first_unsat(instances: dict[str, dict], facts: dict[str, str]) -> str | None:
@@ -485,6 +492,25 @@ def right(result: dict | None) -> int:
     return sum(not i["errors"] for i in result.get("instances", {}).values())
 
 
+SLOWER_SECONDS, SLOWER_TIMES = 1, 2  # a run is slower than another by at least these seconds and at least this many times
+
+
+def slower(result: dict, than: dict) -> bool:
+    """Whether a run took clearly more seconds of clingo than another (seconds_of_both): a few hundredths on small instances are no
+    reason to go back to an older encoding."""
+    mine, other = seconds_of_both(result, than)
+    return mine - other >= SLOWER_SECONDS and mine >= SLOWER_TIMES * other
+
+
+def seconds_of_both(result: dict, other: dict) -> tuple[float, float]:
+    """The seconds of clingo of two runs, in all, on the instances both got right."""
+    def seconds(i: dict) -> float:
+        return (i["ground_s"] or 0) + (i["solve_s"] or 0)
+    both = [(seconds(i), seconds(other["instances"][n])) for n, i in result["instances"].items()
+            if not i["errors"] and n in other["instances"] and not other["instances"][n]["errors"]]
+    return sum(a for a, _ in both), sum(b for _, b in both)
+
+
 def outcome(instances: dict[str, dict]) -> str:
     """error (clingo cannot run it), wrong (an instance with errors), correct."""
     if any(i["status"] == "ERROR" for i in instances.values()):
@@ -514,7 +540,7 @@ def report(result: dict, statistics: bool = True) -> str:
     rules by origin."""
     if result["status"] == "error":
         return f"The encoding does not run: {re.sub(NUMBERED, '', result['error'])}" + "".join(f"\nwhy: {c}" for c in result.get("causes", []))
-    lines = [f"Outcome: {summary(result)}"] + ([unsat_text(result["unsat"])] if result.get("unsat") else []) \
+    lines = [f"Outcome: {summary(result)}"] + ([f"note: {result['optimum']}"] if result.get("optimum") else []) + ([unsat_text(result["unsat"])] if result.get("unsat") else []) \
         + ([rejection_text(result["rejection"])] if result.get("rejection", {}).get("kind") else []) \
         + ([admission_text(result["admission"])] if result.get("admission", {}).get("kind") else [])
     told = set()  # causes already said of an instance before

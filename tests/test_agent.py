@@ -509,6 +509,16 @@ def test_the_clingo_tool_and_the_report_say_why(folder):
     assert "why: X: only in comparisons" in runner.report(runner.run_encoding(folder, 2)) and "why: X:" in agent.subject("direct", "WRITE")
 
 
+def test_a_program_that_optimizes_is_told_so(folder):
+    agent, note = Agent(folder, FakeLLM()), "note: this program optimizes"
+    assert note in agent.tool_clingo(RIGHT + "\n#minimize{ 1,X : reach(X) }.", instance="i1")
+    assert note not in agent.tool_clingo(RIGHT + "\n% no #minimize here", instance="i1")
+    folder.add_encoding(WRONG + "\n:~ reach(X). [1,X]", {"phase": "direct", "strategy": "x", "state": "WRITE", "templates": []})
+    assert runner.report(runner.run_encoding(folder, 1)).count(note) == 1
+    folder.add_encoding(WRONG, {"phase": "direct", "strategy": "x", "state": "WRITE", "templates": []})
+    assert note not in runner.report(runner.run_encoding(folder, 2))
+
+
 def test_an_output_in_another_form_is_a_wrong_run(folder):
     folder.path.joinpath("problem.md").write_text("Reach the nodes.\n## Output\n`reach(X,N)`: node X is reached, in N steps.")
     folder.path.joinpath("instances", "i1.expected").unlink(missing_ok=True)
@@ -1167,6 +1177,68 @@ def test_after_a_worse_change_the_next_step_works_on_the_best_encoding(folder):
     assert folder.kept() == 3
 
 
+def timed(k, **seconds):
+    """The run of encoding k: on each instance the seconds of its solving when it is right, None when it is wrong."""
+    return {"encoding": k, "status": "wrong", "error": "", "by_origin": {}, "instances": {
+        n: {"status": "SAT", "errors": [] if t is not None else ["wrong"], "ground_s": 0.5, "solve_s": t, "rules": 1} for n, t in seconds.items()}}
+
+
+def test_with_as_many_right_instances_the_newer_encoding_is_kept_unless_clearly_slower(folder):
+    agent = Agent(folder, FakeLLM())
+    runs = [(timed(1, a=2, b=None), 1), (timed(2, a=5, b=None), 1), (timed(3, a=2, b=None), 3), (timed(4, a=2.9, b=None), 4),
+            (timed(5, a=9, b=9), 5), (timed(6, a=1, b=None), 5), (timed(7, a=9, b=15), 7)]
+    for k, (run, kept) in enumerate(runs, start=1):  # more right instances come first
+        folder.add_encoding(WRONG, {"phase": "direct", "state": "WRITE"})
+        folder.save_run(k, run)
+        agent.keep_best(k, run)
+        assert folder.kept() == kept
+        if k == 2:
+            assert agent.last_fields("direct")["no_better"] == "right on as many instances but slower than"
+    said = [e["text"] for e in events(folder, "decision")]
+    assert "encoding 2 is right on as many instances but slower than encoding 1: the next step works on encoding 1" in said
+
+
+def test_a_round_that_stops_ends_with_the_fastest_of_the_best(folder):
+    agent = Agent(folder, FakeLLM())
+    runs = [timed(1, a=0.3, b=None), timed(2, a=0.2, b=1), timed(3, a=0.1, b=1), timed(4, a=0.4, b=1), timed(5, a=0.01, b=None)]
+    for k, run in enumerate(runs, start=1):
+        folder.add_encoding(WRONG, {"phase": "direct", "state": "WRITE"})
+        folder.save_run(k, run)
+        agent.keep_best(k, run)
+    assert folder.kept() == 4  # the steps go on from the newest
+    agent.keep_fastest()
+    assert folder.kept() == 3 and "the round ends with encoding 3" in events(folder, "decision")[-1]["text"]
+
+
+def test_the_fastest_is_not_looked_for_when_no_instance_is_right(folder, one_attempt):
+    assert Agent(folder, FakeLLM([WRONG])).solve() == 1 and folder.kept() == 1
+    assert not any("the round ends with" in e["text"] for e in events(folder, "decision"))
+
+
+def test_some_hundredths_of_a_second_do_not_make_an_encoding_slower():
+    def run(ground, solve):
+        return {"instances": {"a": {"errors": [], "ground_s": ground, "solve_s": solve}}}
+    assert not runner.slower(run(0.01, 0.4), run(0.01, 0.01))  # many times, not a second
+    assert not runner.slower(run(1, 11), run(1, 9)) and runner.slower(run(1, 1.1), run(0.5, 0.5))
+
+
+def test_a_program_with_the_facts_of_an_instance_is_not_an_encoding(folder, monkeypatch):
+    monkeypatch.setattr(loop, "output_asked", lambda problem: {"reach/1": "reach(X)"})
+    agent = Agent(folder, FakeLLM())
+    assert "checked" not in agent.tool_clingo(RIGHT + "\nedge(a,b).", instance="i1") and not agent.trials and not agent.ready
+    agent.tool_clingo(RIGHT + "\nstep(1..3).", instance="i1")  # facts of its own
+    assert agent.ready
+
+
+def test_encodings_with_no_right_instance_are_not_compared_by_their_seconds(folder):
+    agent = Agent(folder, FakeLLM())
+    for k in (1, 2):
+        folder.add_encoding(WRONG, {"phase": "direct", "state": "WRITE"})
+        folder.save_run(k, run := timed(k, a=None))
+        agent.keep_best(k, run)
+        assert folder.kept() == k
+
+
 def test_an_error_shows_its_rule_in_place_of_the_number_of_the_line():
     code = "a(1).\nb(X) :- a(X),  % a comment\n   Y = 1 + #count{ Z : a(Z) }.\nc(1)."
     assert on_code("line 3: error: syntax error, unexpected #count", code) == \
@@ -1313,6 +1385,16 @@ def test_a_program_that_does_better_starts_the_count_again(folder):
     assert not agent.useless  # right, if not better
 
 
+@pytest.mark.parametrize("given", ["reach(a). reach(b). reach(c).", RIGHT + " :- not reach(a). :- not reach(b). :- not reach(c)."])
+def test_a_test_on_the_known_solution_is_not_an_encoding(folder, monkeypatch, given):
+    monkeypatch.setattr(loop, "output_asked", lambda problem: {"reach/1": "reach(X)"})
+    agent = Agent(folder, FakeLLM())
+    result = agent.tool_clingo(given, instance="i1")
+    assert "status: SAT" in result and "checked" not in result
+    assert not agent.trials and not agent.ready and not agent.useless
+    assert "it is right" in agent.tool_clingo(RIGHT, instance="i1") and agent.ready
+
+
 def test_the_check_of_a_run_of_clingo(folder, monkeypatch):
     agent = Agent(folder, FakeLLM())
     assert "it is right; this program is right on i1, all the instances: answer now" in agent.tool_clingo(RIGHT, instance="i1.lp")
@@ -1377,6 +1459,23 @@ def test_the_result_of_a_run_that_ended_meanwhile_comes_with_the_next_tool(folde
     agent.running[0].wait(30)
     said = agent.execute(loop.Cat(tool="cat", path="problem.md", next_step="WRITE"), agent.llm)
     assert "Given edge" in said and "The run of clingo on i1 ended.\nstatus: UNKNOWN" in said and agent.running is None
+
+
+def test_a_run_that_ended_at_the_limits_gives_its_result_to_the_next_run_and_to_stop(folder, looking, monkeypatch):
+    agent = Agent(folder, FakeLLM())
+    monkeypatch.setattr(loop, "TOOL_SOLVE", 3)
+    slow = SLOW + "\n#show reach/1."
+    for then in (lambda: agent.tool_clingo("a.", instance="i1"), lambda: agent.tool_stop("too hard")):
+        assert agent.tool_clingo(slow, instance="i1").startswith("clingo is still running on i1")
+        agent.running[0].wait(30)
+        said = then()
+        assert said.startswith("The run of clingo on i1 ended.\nstatus: UNKNOWN") and "STOPPED" not in said and agent.running is None
+    assert not (folder.path / "history.jsonl").exists()  # nothing was stopped
+    agent.ready = ""
+    agent.tool_clingo(slow, instance="i1")
+    agent.running[0].wait(30)
+    agent.tool_clingo("a.", instance="i1")
+    assert agent.ready == ""  # the model went on to another program: the slow one does not end the step
 
 
 def test_another_run_or_the_end_of_the_step_stops_a_run(folder, looking):

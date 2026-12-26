@@ -1,2 +1,2 @@
-Encoding {worse}, your last change, was right on fewer instances than encoding {kept}: this step starts again from
-encoding {kept}.
+Encoding {worse}, your last change, was {no_better} encoding {kept}: this step
+starts again from encoding {kept}.

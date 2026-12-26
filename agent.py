@@ -44,7 +44,7 @@ from core.library import TEMPLATES, hidden_error, hidden_patterns, is_hidden, lo
 from core.llm import LLM, PROMPTS, ROOT, env, prompt
 from core.template_search import DESCRIPTION as SEARCH, PARTS, PLAN_TOP, Search, catalogue, in_plain_words
 from core.templater import applied_templates, expand, located, on_code, own_part
-from core.validate import output_asked, output_errors
+from core.validate import gives_output, holds_input, output_asked, output_errors
 
 TOOL_CALLS = int(env("TOOL_CALLS", "24"))  # tool calls in one step; then only the answer
 RULES_SHOWN, RULE_SHOWN = 3, 160  # new rules of a clingo run shown in the history of the code steps, characters of each
@@ -498,7 +498,10 @@ class Agent:
             self.folder.event("decision", f"{MAX_ATTEMPTS} attempts failed: stop")
             return "STOP"
 
-        return self.coding("direct", attempted, None if self.plan("direct") or not PLANNING else plan)[1]
+        end, last = self.coding("direct", attempted, None if self.plan("direct") or not PLANNING else plan)
+        if end == "STOP":
+            self.keep_fastest()
+        return last
 
     def coding(self, where: str, attempted, plan=None) -> tuple[str, int | None]:
         """The steps on the encoding on the state machine, from PLAN (when plan is given) or from the step after its
@@ -616,14 +619,39 @@ class Agent:
         return self.heavy[k]
 
     def keep_best(self, k: int, result: dict) -> None:
-        """Keep k when it is right on as many instances as the encoding kept, or more; else the steps after it work on
-        the encoding kept (restored)."""
+        """Keep k when it is right on more instances than the encoding kept, or on as many and not clearly slower (runner.slower);
+        else the steps after it work on the encoding kept (restored)."""
         kept = self.folder.kept()
-        if kept is None or kept == k or runner.right(result) >= runner.right(self.folder.run(kept)):
+        if kept is None or kept == k:
+            self.folder.keep(k)
+            return
+        best = self.folder.run(kept)
+        more = runner.right(result) - runner.right(best)
+        if more > 0 or more == 0 and not (runner.right(result) > 0 and runner.slower(result, best)):
             self.folder.keep(k)
         elif result["status"] != "error":
-            self.folder.event("decision", f"encoding {k} is right on fewer instances than encoding {kept}: the next step "
+            self.folder.event("decision", f"encoding {k} is {self.no_better(k, kept)} encoding {kept}: the next step "
                                           f"works on encoding {kept}", encoding=k, kept=kept)
+
+    def keep_fastest(self) -> None:
+        """At the end of a round without a right encoding: of those right on as many instances as the one kept, at least one, the
+        fastest is the one it ends with. The steps went on from the newest (keep_best), which is where the work was."""
+        kept = best = self.folder.kept()
+        count = runner.right(self.folder.run(kept)) if kept else 0
+        for k in reversed(self.folder.encodings()) if count > 0 else []:
+            run = self.folder.run(k)
+            if run and runner.right(run) == count:
+                mine, other = runner.seconds_of_both(run, self.folder.run(best))
+                best = k if mine < other else best
+        if best != kept:
+            self.folder.keep(best)
+            self.folder.event("decision", f"the round ends with encoding {best}: right on as many instances as encoding {kept}, and faster",
+                              encoding=best, kept=best)
+
+    def no_better(self, k: int, kept: int) -> str:
+        """Why encoding k does not take the place of the one kept."""
+        fewer = runner.right(self.folder.run(k)) < runner.right(self.folder.run(kept))
+        return "right on fewer instances than" if fewer else "right on as many instances but slower than"
 
     def corrected(self, where: str, proposed: str, k: int | None, result: dict | None) -> tuple[str, bool]:
         """The step after an answer, corrected by its run, and whether it is a failed attempt: right, DONE; a clingo
@@ -830,7 +858,7 @@ class Agent:
 
     def restored(self, where: str) -> tuple[int, int] | None:
         """(the last encoding of a phase, the one kept) when the last, a failed attempt, is right on fewer instances
-        than the one kept: the next step works on the one kept, not on a worse change. Not while a clingo error of the
+        than the one kept, or on as many and slower: the next step works on the one kept, not on a worse change. Not while a clingo error of the
         last is being fixed."""
         mine, kept = self.written(where), self.folder.kept()
         if not mine or kept not in mine or kept == mine[-1] or self.errors.get(where, 0):
@@ -845,7 +873,8 @@ class Agent:
         k, back = run["encoding"], self.restored(where)
         slow = "ground" in run_procedures(run)  # the statistics only when an instance takes too long
         return {"last_wrong": True, "path": f"encodings/encoding_{k}.lp", "run_path": f"runs/encoding_{k}.json", "report": runner.report(run, statistics=slow), "run_statistics": slow, "wrong_code": self.folder.encoding(k).strip(),
-                "went_back": bool(back), "worse": str(back[0]) if back else "", "kept": str(k)}
+                "went_back": bool(back), "worse": str(back[0]) if back else "", "kept": str(k),
+                "no_better": self.no_better(*back) if back else ""}
 
     def searched(self, where: str) -> list[str]:
         """The keywords searched in a phase, when none of its encodings applies a library template."""
@@ -1195,6 +1224,8 @@ class Agent:
         if instance.strip() and not path.strip():
             code = self.composed(code)
         before = self.end_running()
+        if not any(self.trials.get(self.ready, {}).values()):  # the run before was too slow: this one takes its place
+            self.ready = ""
         result = self.clingo_run(code, instance)
         if isinstance(result, str):
             return before + result
@@ -1214,14 +1245,16 @@ class Agent:
         return (f"{ENDED}{f' on {instance}' if instance else ''} ended.\n" if late else "") + self.outcome(code, instance, result)
 
     def end_running(self) -> str:
-        """Stop the run of clingo that goes on, if any; what is said of it."""
+        """Stop the run of clingo that goes on, if any; what is said of it. One that ended meanwhile, at its end or at the limits,
+        gives its result."""
         if not self.running:
             return ""
+        if ended := self.look(0):
+            return f"{ended}\n\n"
         run, code, instance = self.running
         self.running = None
         where = run.where()
-        if run.wait(0) is None:  # stopped, not at its end
-            self.tried(code, instance, False)
+        self.tried(code, instance, False)
         run.stop()
         self.folder.event("step", f"clingo stopped{f' on {instance}' if instance else ''}: {where}")
         return f"{ENDED}{f' on {instance}' if instance else ''} was stopped.\nstatus: STOPPED ({where})\n\n"
@@ -1239,16 +1272,17 @@ class Agent:
         lines += [f"why: {c}" for c in result.get("causes", [])]
         lines += [f"clingo says: {on_code(located(m, code)[0], code)}" for m in result["messages"][:10]] if not result["error"] else []  # an error has them all
         lines += [f"answer sets (at most {MODELS}, the optimal ones when it optimizes):\n{shorten(result['answers'][-MODELS:], ATOMS)}"] if result["answers"] else []
+        lines += [f"note: {note}"] if not result["error"] and (note := runner.optimum_note(expand(code)[0])) else []
         return "\n".join(lines + self.checked(code, instance, result))
 
     def checked(self, code: str, instance: str, result: dict) -> list[str]:
         """A run of the tool clingo on an instance checked as an answer, as the run of an encoding is, and remembered (trials);
-        what the model reads of it: nothing when the program does not show the output (a piece of it), or nothing is known of
-        what the instance must give."""
+        what the model reads of it: nothing when the program is not an encoding (whole), or nothing is known of what the
+        instance must give."""
         name = instance.strip().removesuffix(".lp")
         if result["status"] == "UNKNOWN" and self.tried(code, instance, False):  # a whole program, too slow
             self.ready = code.strip()
-        if not TRIALS or not name or result["status"] not in ("SAT", "UNSAT") or output_errors(program := expand(code)[0], output_asked(self.folder.problem())):
+        if not TRIALS or not name or result["status"] not in ("SAT", "UNSAT") or not (program := self.whole(code, name)):
             return []
         expected = self.folder.expected(name)
         errors, _ = runner.answer_errors(program, self.folder.instances()[name], expected, result)
@@ -1263,11 +1297,19 @@ class Agent:
         return [f"checked as an answer, it is right; this program is right on {', '.join(right)}" +
                 (", all the instances: answer now" if every else " (it is kept, in case your answer does worse)")]
 
+    def whole(self, code: str, name: str) -> str:
+        """A program run on an instance, its templates expanded, when it can be an encoding; "" for a piece, which does not show the
+        output, for a test of the rules on a known solution, which is given the output (gives_output), and for one that holds
+        facts of the instance (holds_input)."""
+        program, asked = expand(code)[0], output_asked(self.folder.problem())
+        test = gives_output(program, asked, self.folder.expected(name)) or holds_input(program, self.folder.instances().get(name, ""))
+        return "" if test or output_errors(program, asked) else program
+
     def tried(self, code: str, instance: str, right: bool) -> dict:
         """Remember a whole program run on an instance (trials), and count it when it is wrong or too slow and no better than
-        the best so far (useless); the instances it was run on. A piece, which does not show the output, is not remembered."""
+        the best so far (useless); the instances it was run on. What is not an encoding (whole) is not remembered."""
         name = instance.strip().removesuffix(".lp")
-        if not TRIALS or not name or output_errors(expand(code)[0], output_asked(self.folder.problem())):
+        if not TRIALS or not name or not self.whole(code, name):
             return {}
         kept = self.folder.kept()
         best = max([sum(t.values()) for t in self.trials.values()] + [0, runner.right(self.folder.run(kept)) if kept else 0])

@@ -2,7 +2,9 @@
 
 read_test: a test of a library template (dumbo-asp's) in the form the library keeps.
 example_errors: what is wrong in a run of an encoding on an instance, against what the instance must give.
-output_errors: the atoms the problem asks for that an encoding does not show, from the text of the problem."""
+output_errors: the atoms the problem asks for that an encoding does not show, from the text of the problem.
+gives_output: whether a program is given its output, in place of finding it: a test of the rules, not an encoding.
+holds_input: whether it holds facts the instance gives: right on that instance alone."""
 
 import re
 
@@ -75,6 +77,33 @@ def output_errors(program: str, asked: dict[str, str]) -> list[str]:
                       + (f"shows {', '.join(same)}: another number of arguments is another predicate, and a pair (X,Y) counts as one argument" if same else "does not show it")
                       + f". Show it in that form: #show {asked[wanted]} : ..., with the conditions that give its arguments")
     return errors
+
+
+_VARIABLE = re.compile(r"(?<![\w'])_*(?:[A-Z]|(?<=_)(?!\w))")
+
+
+def gives_output(program: str, asked: dict[str, str], expected=None) -> bool:
+    """Whether a program writes down atoms of the output, in place of finding them, as to test its rules on a known solution: as
+    facts, or each one required by a constraint (:- not reach(c).). One constraint alone may only choose among equal
+    solutions: it counts when it requires the whole expected output."""
+    facts, required = set(), set()
+    for s in statements(program)[0]:
+        if s.ast_type != ast.ASTType.Rule or s.head.ast_type != ast.ASTType.Literal or len(s.body) > 1:
+            continue
+        literal, found = (s.body[0], required) if s.body else (s.head, facts)
+        sign = ast.Sign.Negation if s.body else ast.Sign.NoSign
+        if s.body and str(s.head) != "#false" or literal.ast_type != ast.ASTType.Literal or literal.sign != sign:
+            continue
+        if literal.atom.ast_type == ast.ASTType.SymbolicAtom and signature(literal.atom.symbol) in asked and not _VARIABLE.search(str(literal.atom)):
+            found.add(re.sub(r"\s+", "", str(literal.atom)))
+    whole = {a for a in _ATOM.findall(re.sub(r"\s+", "", expected))} if isinstance(expected, str) else set()
+    return bool(facts) or len(required) > 1 or bool(required and whole and whole <= required)
+
+
+def holds_input(program: str, facts: str) -> bool:
+    """Whether a program has facts of a predicate the instance gives, as when an instance is copied into it: on the other
+    instances they would mix with theirs."""
+    return bool(analyze(program).facts & analyze(facts).facts)
 
 
 def is_unsat(expected: str) -> bool:
