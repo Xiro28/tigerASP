@@ -161,7 +161,12 @@ def _indent(text: str) -> str:
 def _template(node: Node, code: str) -> str:
     doc = " ".join(node.title.split()).replace('"', "'")
     body = "\n".join("    " + line if line.strip() else line for line in template_body(node, code).splitlines())
-    return f'__template__("{node.template_name}").\n    __doc__("{doc}").\n{body}\n__end__.\n'
+    # its interface declared (dumbo-asp 0.28 takes the predicates of a template that declares none from its rules: an
+    # input the solution does not read, mapped by a call, was an error there)
+    interface = "".join(f"    __{role}__({name}, {arity}).\n" for role, sigs in (("input", node.inputs),
+                                                                                  ("output", node.outputs))
+                        for name, arity in dict.fromkeys(signature(s) for s in sigs))
+    return f'__template__("{node.template_name}").\n    __doc__("{doc}").\n{interface}{body}\n__end__.\n'
 
 
 def template_body(node: Node, code: str) -> str:
