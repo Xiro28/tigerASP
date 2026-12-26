@@ -17,6 +17,11 @@ EXAMPLE_CHARS = 1500  # an input or an expectation longer than this is cut
 PROMPTS_ENV = "TIGER_PROMPTS"  # a folder of prompts that replace tiger's, file by file (an ablation, a variant)
 
 
+def reminder(text: str) -> str:
+    """tiger's own finding, set apart from a tool's result, as Claude Code's system reminders are."""
+    return f"<system-reminder>\n{text.strip()}\n</system-reminder>"
+
+
 def prompt_file(name: str) -> Path:
     """The file of a prompt: in TIGER_PROMPTS when it has one, else tiger's own."""
     if (folder := os.environ.get(PROMPTS_ENV, "").strip()) and (Path(folder) / f"{name}.md").exists():

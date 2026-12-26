@@ -24,7 +24,9 @@ from pathlib import Path
 
 import yaml
 
-from tiger import attempts, checks, context, mutants, skills
+from tiger import attempts, checks, context, mistakes, mutants, skills
+from tiger.context import reminder
+from tiger.mistakes import run_errors
 from tiger.node import Node
 
 PLUGIN = "tiger-asp"
@@ -178,7 +180,6 @@ def node_of(file: Path) -> Node | None:
 def results(node: Node, pushed: set[str], words=as_commands, **made) -> str:
     """The solution on every example, said as tiger says a draft's results; pushed: the skills said already; words:
     how a pushed skill names tiger's tools; made: what wrote solution.lp, for its attempt (attempts.sync)."""
-    from tiger.tools import empty_template_inputs, endless, reminder, run_errors
     code = node.solution or ""
     if not code.strip():
         return "solution.lp is empty."
@@ -192,7 +193,7 @@ def results(node: Node, pushed: set[str], words=as_commands, **made) -> str:
     passed = sum(o.ok for o in outcomes)
     head = (f"tiger ran solution.lp: all {passed} examples pass." if passed == len(outcomes)
             else f"tiger ran solution.lp: {passed} of {len(outcomes)} examples pass.")
-    notes = empty_template_inputs(node, code) + endless(code)
+    notes = mistakes.notes(node, code)
     untested, cuts = mutants._split(node) if passed == len(outcomes) else ([], {})
     if cuts:
         notes.append("The examples pass also without these constraints, but each cuts the search (implied by the "

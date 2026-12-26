@@ -1,0 +1,124 @@
+"""What keeps a program from running, or makes it read nothing, beyond what its examples say: clingo's errors
+explained with the lines they point at, template calls that map a predicate to nothing, recursion whose numbers
+grow without bound. The same for every agent: tiger's own (tiger/tools.py), the MCP server's and Claude Code's hook
+(tiger/claude_code.py)."""
+
+from tiger import checks, lint, templates
+from tiger.node import Node
+
+
+def notes(node: Node, program: str) -> list[str]:
+    """What tiger says with the results of a program that runs: template calls that read nothing, recursion that may
+    never end."""
+    return empty_template_inputs(node, program) + endless(program)
+
+
+def template_roles(node: Node, name: str) -> dict[str, tuple[str, int]]:
+    """The predicates of a template, by name: ("input" or "output", arity); {} when unknown (a template of the
+    shared library)."""
+    if name.startswith("@dumbo/"):
+        try:
+            from tiger.templates import Template  # with tiger's generated templates
+            return {i.name: (i.role, i.arity) for i in Template.core_template(name).metadata.interface}
+        except Exception:
+            return {}
+    sub = next((d for d in node.root.descendants() if d.template_name == name), None)
+    if sub is None:
+        return {}
+    def split(s: str) -> tuple[str, int]:
+        n, _, a = s.partition("/")
+        return n, int(a or 0)
+    return ({split(s)[0]: ("input", split(s)[1]) for s in sub.inputs}
+            | {split(s)[0]: ("output", split(s)[1]) for s in sub.outputs})
+
+
+def endless(program: str) -> list[str]:
+    """Recursive rules whose numbers grow with nothing in the rule to bound them: grounding never ends if the
+    recursion can go round a cycle (lint cannot tell; one that cannot, as a walk to the edge of a grid, ends). Of an
+    incremental program, its base part only (a step's rules are grounded once per horizon)."""
+    found = lint.unbounded_recursion(program)
+    if not found:
+        return []
+    return ["Grounding may never end: " + "; ".join(found) + ". It ends only if the recursion can never go round "
+            "a cycle; if it can, bound the number in the rule (`L <= D`, with D given), or derive it from a finite "
+            "domain (`step(N)`); for a shortest distance, compute it with a bound, or reach the targets with a "
+            "recursion that carries no number."]
+
+
+def empty_template_inputs(node: Node, program: str) -> list[str]:
+    """Template calls that map a predicate the template reads to one that nothing defines with that arity (not the
+    program, not the node's input, not another call): the template then reads nothing there. Two common mistakes:
+    a mapping (A, B) read backwards, and a tuple written with one pair of parentheses too many (p(((R,C),V)) is
+    p/1, not p/2)."""
+    try:
+        found = templates.calls(program)
+        heads = lint.defined_and_used(program)[0]
+    except Exception:
+        return []
+    given = {(n, int(a)) for n, _, a in (s.partition("/") for s in node.inputs) if a.isdigit()}
+    roles = [(name, pairs, template_roles(node, name or "")) for name, pairs in found]
+    made = {(b, role[a][1]) for _, pairs, role in roles for a, b in pairs if a and b and a in role
+            and role[a][0] == "output"}
+    defined = set(heads) | given | made
+    said = []
+    for name, pairs, role in roles:
+        if not role:
+            continue
+        def signature(p: str) -> str:
+            return f"{p}/{role[p][1]}"
+        if unknown := sorted({a for a, _ in pairs if a and a not in role}):
+            backwards = [(a, b) for a, b in pairs if a in unknown and b in role]  # in strawberry_vanilla, written
+            # backwards four times after the rule alone was said
+            said.append(f"`{name}` has no predicate {', '.join(unknown)}: its predicates are "
+                        + ", ".join(f"{signature(p)} ({role[p][0]})" for p in sorted(role))
+                        + ". In a mapping (A, B), A is the template's predicate and B the program's"
+                        + (": " + "; ".join(f"write ({b}, {a}), not ({a}, {b})" for a, b in backwards)
+                           if backwards else "") + ".")
+        mapped = {a for a, _ in pairs if a}
+        for a in sorted(p for p in role if role[p][0] == "input" and p not in mapped
+                        and (p, role[p][1]) not in defined):
+            said.append(f"`{name}` reads {signature(a)}, which the call does not map and nothing defines: the "
+                        f"template gets no {a}. Map it, ({a}, your_predicate).")
+        for a, b in pairs:
+            if not (a and b and a in role and role[a][0] == "input"):
+                continue
+            arity = role[a][1]
+            if (b, arity) in defined:
+                continue
+            other = sorted(n for p, n in defined if p == b)
+            if other:
+                said.append(f"`{name}` reads its {a}/{arity} from {b}/{arity}, but the program defines {b} with arity "
+                            f"{', '.join(map(str, other))}: the template gets no {a}. A tuple is one argument: "
+                            f"p((R,C),V) is p/2, p(((R,C),V)) is p/1.")
+            else:
+                said.append(f"`{name}` reads its {a} from {b}, which nothing defines: the template gets no {a}. In a "
+                            f"mapping (A, B), A is the template's predicate and B the program's that gives it"
+                            + (f"; the program defines {a} itself: map ({a}, {a}), or leave {a} out of the call"
+                               if any(p == a for p, _ in heads) else "") + ".")
+    return said
+
+
+def run_errors(node: Node, code: str, outcomes: list[checks.Outcome]) -> list[str]:
+    """What keeps code from running: clingo's errors (once each), template errors, lint errors of a solution, with
+    the lines they point at and advice for a known mistake."""
+    clingo = []
+    for o in outcomes:
+        if o.status == checks.ERROR:
+            text = "\n".join([o.reason, *o.details])
+            if text not in clingo:
+                clingo.append(text)
+    found = [i.text for i in lint.solution_errors(node, code)]
+    if clingo or found:
+        try:
+            expanded = templates.expand(node, code)
+        except Exception:
+            expanded = None
+        messages = "\n".join(clingo + found)
+        lines = checks.quoted(messages, code, expanded)
+        explained = checks.explain(messages, code, expanded)
+        if explained:  # one item per line, the error in plain words: not clingo's messages as they are
+            unlocated = [m for m in clingo if not checks.ERROR_LINE.search(m)]
+            return (unlocated + [f for f in found if not checks.ERROR_LINE.search(f)] + explained
+                    + [h for h in checks.hints(messages, lines, code) if not h.startswith("hint: safety")])
+        found = clingo + found + lines + checks.hints(messages, lines, code)
+    return found

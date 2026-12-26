@@ -25,14 +25,13 @@ with). The server does not see the agent's own text, only its calls.
 """
 
 import os
-import re
 from datetime import datetime
 from pathlib import Path
 
 from mcp.server.mcpserver import Context, MCPServer
 from pydantic_ai.messages import ModelRequest, ModelResponse, ToolCallPart, ToolReturnPart
 
-from tiger import claude_code, context, problem_lp, skills
+from tiger import claude_code, context, problem_lp, running, skills
 from tiger.llm import Conversation
 from tiger.node import CONVERSATIONS, Node
 from tiger.templates import Template
@@ -130,16 +129,12 @@ def server(path: Path) -> MCPServer:
         rules are added to solution.lp (solution_too: false runs them alone, e.g. a scratch encoding or one template
         call). show: the predicates to show, comma-separated (default: all but __helpers). On facts and no rules: also
         whether the problem's judge, when its examples have one, accepts each answer set of solution.lp."""
-        from tiger.tools import empty_template_inputs, endless, reminder, run_program
         arguments = {"input": input, "rules": rules, "show": show, "solution_too": solution_too}
         code = (solution.read_text() if solution.exists() else "") if solution_too else ""
         program = "\n".join(p for p in (code, rules) if p.strip())
         if not program.strip():
             return log.add(ctx, "run", arguments, "Nothing to run: solution.lp is empty and no rules were given.")
-        shown = [s for s in re.split(r"[,\s]+", show) if s] or None
-        said = run_program(node, program, input, shown, judge=solution_too and not rules.strip())
-        if notes := empty_template_inputs(node, program) + endless(program):
-            said += "\n" + reminder("\n".join(notes))
+        said = running.run(node, program, input, show, judge=solution_too and not rules.strip())
         return log.add(ctx, "run", arguments, said)
 
     @mcp.tool()

@@ -43,7 +43,6 @@ import json
 import os
 import re
 import shutil
-import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Awaitable, Callable
@@ -54,20 +53,22 @@ from pydantic_core import SchemaValidator, core_schema
 from pydantic_ai.tools import ToolDefinition
 from pydantic_ai.toolsets import AbstractToolset, FunctionToolset
 
-from tiger import (arguments, asp, attempts, checks, context, lint, memory, mutants, skills, spec, splits, state,
-                   templates, tree)
+from tiger import (arguments, asp, attempts, checks, context, lint, memory, mistakes, mutants, running, skills, spec,
+                   splits, state, templates, tree)
 from tiger import compare as comparing  # "compare" is a tool
-from tiger import debug as debugging
 from tiger import delegate as delegating  # "delegate" is a tool
 from tiger import review
 from tiger import examples as ex  # "examples" is the argument of add_examples
 from tiger.checks import clean_code
+from tiger.context import reminder
+from tiger.lint import uncommented
+from tiger.mistakes import empty_template_inputs, endless, run_errors, template_roles
+from tiger.running import HAS_ANSWER, REJECTING_SECONDS, RUN_MODELS, RUN_TIMEOUT, run_program
 from tiger.node import BRIEF, CONVERSATIONS, EXAMPLES, QUESTION, REPORT, SUB, Node, init, set_interface
 
-RUN_MODELS = 3  # answer sets shown by run
-RUN_CHARS = 1500  # of each one
-RUN_TIMEOUT = 10.0
-REJECTING_SECONDS = 30.0  # the search for the constraints that reject every answer, at most
+# the tools' work usable alone moved to core modules (running, mistakes, lint, context): importable from here too
+MOVED = (HAS_ANSWER, RUN_MODELS, empty_template_inputs, endless, run_program, template_roles)
+
 TOOL_CHARS = 6000  # a tool's answer, at most
 SCRATCH = CONVERSATIONS  # in a node's folder, out of git: the conversations and the draft
 DRAFT = f"{SCRATCH}/draft.lp"  # the draft, saved at each change: a session stopped loses nothing
@@ -76,7 +77,6 @@ TODO_STATES = ("pending", "in_progress", "done")
 BLOCKERS = ["example", "text", "interface", "part", "other"]  # what an ask is about
 RUNS = 6  # run calls in a row (no change to the draft or the examples) after which tiger says so, again every RUNS
 SPLIT_LEVELS = 2  # the root and its subproblems may be split; a subproblem of a subproblem never is (TIGER_SPLIT_LEVELS)
-HAS_ANSWER = re.compile(r"\d+\+? answer sets?\b")  # what run_program says when there is one
 RAN_KEPT = 8  # the inputs of run kept, to find one that tells an untested constraint apart
 TESTS_A_CONSTRAINT = (
     "an example tests a constraint when the solution without it fails the example: usually sat false (the input "
@@ -544,11 +544,6 @@ ARGUMENTS = SchemaValidator(core_schema.no_info_before_validator_function(_objec
 def example_name(name) -> str:
     """A name as examples have them (lowercase letters, digits and _): "Empty-2x2" is empty_2x2."""
     return re.sub(r"_+", "_", re.sub(r"[^a-z0-9_]", "_", str(name).strip().lower())).strip("_") or str(name)
-
-
-def reminder(text: str) -> str:
-    """tiger's own finding, set apart from a tool's result, as Claude Code's system reminders are."""
-    return f"<system-reminder>\n{text.strip()}\n</system-reminder>"
 
 
 PLAN_FOUND = 2  # templates suggested for each part of a plan, at most
@@ -1230,7 +1225,7 @@ class Workbench:
                 return (head + "\n" + context.outcome_lines(outcomes) + "\n" + reminder(
                     f"The round ends: {self.ending}. The next round starts from the best attempt, with a fresh "
                     f"look at the failures."))
-        if empty := empty_template_inputs(self.node, self.draft) + endless(self.draft):
+        if empty := mistakes.notes(self.node, self.draft):
             head += "\n" + reminder("\n".join(empty))
         if recorded is None:
             return (head + "\n" + context.outcome_lines(outcomes) + self._pushed(outcomes)
@@ -1385,13 +1380,9 @@ class Workbench:
         program = "\n".join(p for p in ("" if alone else self.draft, clean_code(str(rules or ""))) if p.strip())
         if not program.strip():
             return "Nothing to run: the draft is empty and no rules were given."
-        if isinstance(show, str):
-            show = [s for s in re.split(r"[,\s]+", show) if s]
-        said = run_program(self.node, program, str(input), show or None, judge=not alone and not str(rules or "").strip())
+        said = running.run(self.node, program, str(input), show, judge=not alone and not str(rules or "").strip())
         if "(" in str(input) and str(input).strip() not in self.ran:
             self.ran = [*self.ran, str(input).strip()][-RAN_KEPT:]
-        if empty := empty_template_inputs(self.node, program) + endless(program):
-            said += "\n" + reminder("\n".join(empty))
         if said.startswith("No answer set"):
             if not alone and self.draft.strip() and str(rules or "").strip():
                 said += "\n" + self._draft_rejects(str(input), clean_code(str(rules)))
@@ -1410,24 +1401,7 @@ class Workbench:
         without the constraint it has some), each with the latest such input. In nono, a session found that a
         line with a clue and nothing filled was accepted, put back the constraint that rejects it, and kept no
         example of it: the constraint stayed untested."""
-        code = self.node.solution
-        if not untested or not self.ran or code is None:
-            return []
-        try:
-            statements = templates.statements(code)
-        except ValueError:
-            return []
-        found = []
-        for constraint in untested:
-            rest = [str(s) for s in statements if str(s) != constraint]
-            if len(rest) == len(statements):
-                continue
-            for given in reversed(self.ran):
-                if (run_program(self.node, code, given, None).startswith("No answer set")
-                        and HAS_ANSWER.match(run_program(self.node, "\n".join(rest) + "\n", given, None))):
-                    found.append((constraint, given))
-                    break
-        return found
+        return running.told_apart(self.node, untested, self.ran)
 
     def _told_apart_text(self, pairs: list[tuple[str, str]]) -> str:
         return "\n".join(f"- `{c}`: the input you ran `{' '.join(i.split())[:300]}` has no answer set with it, and "
@@ -1445,20 +1419,7 @@ class Workbench:
     def _rejecting(self, input: str, rules: str = "", seconds: float = REJECTING_SECONDS) -> list[str]:
         """The constraints of the draft whose removal gives an answer set on input (with rules), up to a few, tried
         for at most seconds in all (one clingo run each)."""
-        try:
-            statements = templates.statements(self.draft)
-        except ValueError:
-            return []
-        found, start = [], time.monotonic()
-        for i, s in enumerate(statements):
-            if not mutants.removable(s) or len(found) >= 3:
-                continue
-            if time.monotonic() - start > seconds:
-                break
-            rest = "\n".join(str(t) for j, t in enumerate(statements) if j != i)
-            if not run_program(self.node, rest + "\n" + rules, input, None).startswith("No answer set"):
-                found.append(f"`{s}`")
-        return found
+        return running.rejecting(self.node, self.draft, input, rules, seconds)
 
     def template(self, name: str = "") -> str:
         return context.template_doc(self.node, str(name).strip().strip('"'))
@@ -2302,26 +2263,7 @@ class Workbench:
         return f"Not done: {why}. Fix the draft or the examples, or ask a human."
 
 
-# -------------------------------------------------------------------- the tools' work, usable alone (tiger run, ...)
-def template_roles(node: Node, name: str) -> dict[str, tuple[str, int]]:
-    """The predicates of a template, by name: ("input" or "output", arity); {} when unknown (a template of the
-    shared library)."""
-    if name.startswith("@dumbo/"):
-        try:
-            from tiger.templates import Template  # with tiger's generated templates
-            return {i.name: (i.role, i.arity) for i in Template.core_template(name).metadata.interface}
-        except Exception:
-            return {}
-    sub = next((d for d in node.root.descendants() if d.template_name == name), None)
-    if sub is None:
-        return {}
-    def split(s: str) -> tuple[str, int]:
-        n, _, a = s.partition("/")
-        return n, int(a or 0)
-    return ({split(s)[0]: ("input", split(s)[1]) for s in sub.inputs}
-            | {split(s)[0]: ("output", split(s)[1]) for s in sub.outputs})
-
-
+# -------------------------------------------------------------------- helpers of the tools
 STOP_WORDS = {"the", "a", "an", "of", "in", "and", "or", "to", "is", "are", "be", "each", "every", "that", "it",
               "its", "for", "on", "with", "by", "as", "this", "must", "once", "exactly", "one"}
 ALIKE = 0.5  # the share of words two texts have in common, at least, to say the same thing
@@ -2404,19 +2346,6 @@ def alike(a: str, b: str) -> bool:
     return bool(wa and wb) and len(wa & wb) / min(len(wa), len(wb)) >= ALIKE
 
 
-def endless(program: str) -> list[str]:
-    """Recursive rules whose numbers grow with nothing in the rule to bound them: grounding never ends if the
-    recursion can go round a cycle (lint cannot tell; one that cannot, as a walk to the edge of a grid, ends). Of an
-    incremental program, its base part only (a step's rules are grounded once per horizon)."""
-    found = lint.unbounded_recursion(program)
-    if not found:
-        return []
-    return ["Grounding may never end: " + "; ".join(found) + ". It ends only if the recursion can never go round "
-            "a cycle; if it can, bound the number in the rule (`L <= D`, with D given), or derive it from a finite "
-            "domain (`step(N)`); for a shortest distance, compute it with a bound, or reach the targets with a "
-            "recursion that carries no number."]
-
-
 def code_required() -> bool:
     """Whether decompose requires this node's program applying the subproblems (TIGER_DECOMPOSE_CODE=1; off by
     default: in 10 runs with decompose always it did worse than no decomposition)."""
@@ -2429,210 +2358,12 @@ def meanings_required() -> bool:
     return os.environ.get("TIGER_MEANINGS", "1") != "0"
 
 
-def empty_template_inputs(node: Node, program: str) -> list[str]:
-    """Template calls that map a predicate the template reads to one that nothing defines with that arity (not the
-    program, not the node's input, not another call): the template then reads nothing there. Two common mistakes:
-    a mapping (A, B) read backwards, and a tuple written with one pair of parentheses too many (p(((R,C),V)) is
-    p/1, not p/2)."""
-    try:
-        found = templates.calls(program)
-        heads = lint.defined_and_used(program)[0]
-    except Exception:
-        return []
-    given = {(n, int(a)) for n, _, a in (s.partition("/") for s in node.inputs) if a.isdigit()}
-    roles = [(name, pairs, template_roles(node, name or "")) for name, pairs in found]
-    made = {(b, role[a][1]) for _, pairs, role in roles for a, b in pairs if a and b and a in role
-            and role[a][0] == "output"}
-    defined = set(heads) | given | made
-    said = []
-    for name, pairs, role in roles:
-        if not role:
-            continue
-        def signature(p: str) -> str:
-            return f"{p}/{role[p][1]}"
-        if unknown := sorted({a for a, _ in pairs if a and a not in role}):
-            backwards = [(a, b) for a, b in pairs if a in unknown and b in role]  # in strawberry_vanilla, written
-            # backwards four times after the rule alone was said
-            said.append(f"`{name}` has no predicate {', '.join(unknown)}: its predicates are "
-                        + ", ".join(f"{signature(p)} ({role[p][0]})" for p in sorted(role))
-                        + ". In a mapping (A, B), A is the template's predicate and B the program's"
-                        + (": " + "; ".join(f"write ({b}, {a}), not ({a}, {b})" for a, b in backwards)
-                           if backwards else "") + ".")
-        mapped = {a for a, _ in pairs if a}
-        for a in sorted(p for p in role if role[p][0] == "input" and p not in mapped
-                        and (p, role[p][1]) not in defined):
-            said.append(f"`{name}` reads {signature(a)}, which the call does not map and nothing defines: the "
-                        f"template gets no {a}. Map it, ({a}, your_predicate).")
-        for a, b in pairs:
-            if not (a and b and a in role and role[a][0] == "input"):
-                continue
-            arity = role[a][1]
-            if (b, arity) in defined:
-                continue
-            other = sorted(n for p, n in defined if p == b)
-            if other:
-                said.append(f"`{name}` reads its {a}/{arity} from {b}/{arity}, but the program defines {b} with arity "
-                            f"{', '.join(map(str, other))}: the template gets no {a}. A tuple is one argument: "
-                            f"p((R,C),V) is p/2, p(((R,C),V)) is p/1.")
-            else:
-                said.append(f"`{name}` reads its {a} from {b}, which nothing defines: the template gets no {a}. In a "
-                            f"mapping (A, B), A is the template's predicate and B the program's that gives it"
-                            + (f"; the program defines {a} itself: map ({a}, {a}), or leave {a} out of the call"
-                               if any(p == a for p, _ in heads) else "") + ".")
-    return said
-
-
-def uncommented(code: str) -> str:
-    """The code without its comments and blank lines (a `%` in a string is no comment)."""
-    code = re.sub(r"%\*.*?\*%", "", code, flags=re.S)
-    kept = []
-    for line in code.splitlines():
-        out, quoted = [], False
-        for ch in line:
-            if ch == '"':
-                quoted = not quoted
-            elif ch == "%" and not quoted:
-                break
-            out.append(ch)
-        if "".join(out).strip():
-            kept.append(" ".join("".join(out).split()))
-    return "\n".join(kept)
-
-
-def run_errors(node: Node, code: str, outcomes: list[checks.Outcome]) -> list[str]:
-    """What keeps code from running: clingo's errors (once each), template errors, lint errors of a solution, with
-    the lines they point at and advice for a known mistake."""
-    clingo = []
-    for o in outcomes:
-        if o.status == checks.ERROR:
-            text = "\n".join([o.reason, *o.details])
-            if text not in clingo:
-                clingo.append(text)
-    found = [i.text for i in lint.solution_errors(node, code)]
-    if clingo or found:
-        try:
-            expanded = templates.expand(node, code)
-        except Exception:
-            expanded = None
-        messages = "\n".join(clingo + found)
-        lines = checks.quoted(messages, code, expanded)
-        explained = checks.explain(messages, code, expanded)
-        if explained:  # one item per line, the error in plain words: not clingo's messages as they are
-            unlocated = [m for m in clingo if not checks.ERROR_LINE.search(m)]
-            return (unlocated + [f for f in found if not checks.ERROR_LINE.search(f)] + explained
-                    + [h for h in checks.hints(messages, lines, code) if not h.startswith("hint: safety")])
-        found = clingo + found + lines + checks.hints(messages, lines, code)
-    return found
-
-
-def _relaxed_debug(expanded: str, facts: str) -> str:
-    """With no answer set: the debug messages of the rules without their constraints, on the same input."""
-    try:
-        rules, constraints = checks._constraints(expanded)
-    except RuntimeError:
-        return ""
-    if not constraints:
-        return ""
-    result = asp.solve("\n".join(rules) + "\n" + facts + "\n", 1, RUN_TIMEOUT)
-    said = debugging.messages(result.models[0].atoms) if result.status == "SAT" and result.models else []
-    return ("\nWithout the constraints there is one, and its debug messages say:\n"
-            + "\n".join(f"  debug: {d}" for d in said[:debugging.SHOWN])) if said else ""
-
-
 def _said(item) -> str:
     """An item of a list the model was asked to give as strings, as one line: models send objects too (in sudoku,
     {"logic": ..., "how": ...})."""
     if isinstance(item, dict):
         return "; ".join(f"{k}: {' '.join(str(v).split())}" for k, v in item.items() if str(v).strip())
     return " ".join(str(item).split())
-
-
-def is_shown(atom: str, show: list[str] | None) -> bool:
-    """Whether run shows atom: one of the predicates asked for (name or name/arity), else any not named __x."""
-    if not show:
-        return not atom.startswith("__")
-    name, _, rest = atom.partition("(")
-    arity = _arity(atom) if rest else 0
-    return any(s == name or s == f"{name}/{arity}" for s in (str(x).strip() for x in show))
-
-
-def _arity(atom: str) -> int:
-    """The number of arguments of a ground atom as clingo prints it."""
-    depth, count = 0, 1
-    for ch in atom[atom.index("(") + 1:-1]:
-        if ch in "([{":
-            depth += 1
-        elif ch in ")]}":
-            depth -= 1
-        elif ch == "," and depth == 0:
-            count += 1
-    return count
-
-
-def run_program(node: Node, program: str, given: str, show: list[str] | None = None, judge: bool = False) -> str:
-    """The first answer sets of program on an example of node or on facts (the predicates asked for, or all but
-    those named __x), or the error, with the lines it points at. judge: program is the solution (no rules added),
-    and on facts the problem's judge, when it has one, says whether its answer sets are right."""
-    example = next((e for e in node.examples if e.name == given.strip()), None)
-    if example is None and re.fullmatch(r"[A-Za-z_][\w-]*", given.strip()) and given.strip() not in node.inputs:
-        return (f"There is no example {given.strip()!r}: the examples are "
-                f"{', '.join(e.name for e in node.examples) or '(none)'}; or give facts.")
-    facts = example.input.read_text() if example else given
-    note = ""
-    try:
-        pasted = {f"{n}/{a}" for n, a in lint.defined_and_used(program)[0]} & set(node.inputs)
-    except Exception:
-        pasted = set()
-    if pasted:
-        note = (f"\n(The program defines {', '.join(sorted(pasted))}, input of this node: give an example's name as "
-                f"input instead of copying its facts, and keep them out of the program you check.)")
-    try:
-        expanded = templates.expand(node, program)
-    except ValueError as e:
-        what = checks.expansion_error(program)
-        hint = " (does every rule end with a period?)" if "unexpected EOF" in str(e) else ""
-        return (f"It does not run: {what}: {e}{hint}" if what != "template expansion"
-                else f"It does not expand: {e}{hint}")
-    result = asp.solve(expanded + "\n" + facts + "\n", RUN_MODELS + 1, RUN_TIMEOUT)  # one more: are there more?
-    if result.status in ("ERROR", "TIMEOUT"):
-        error = f"{result.status.lower()}: {result.error}"
-        if result.status == "TIMEOUT" and not lint.unbounded_recursion(program):  # else lint says why already
-            error = "\n".join([error, *asp.profile(expanded + "\n" + facts + "\n", RUN_TIMEOUT, program,
-                                                    templates.origins(node, program)).lines()])
-        if result.status == "ERROR":
-            explained = checks.error_lines(result.error, program, expanded + "\n" + facts)  # clingo ran both
-            error = ("error:\n" + "\n".join(f"- {e}" if e.startswith("line ") else e for e in explained)
-                     if explained[0] != result.error else "\n".join([error, *explained[1:]]))
-        return error + note
-    if result.status == "UNSAT":
-        return (f"No answer set (on {'example ' + example.name if example else 'the facts given'})."
-                + _relaxed_debug(expanded, facts) + note)
-    shown, seen = [], {}
-    for i, m in enumerate(result.models[:RUN_MODELS], 1):
-        text = checks.facts_text([a for a in m.atoms if is_shown(a, show)])
-        cost = f" (cost {m.cost})" if m.cost else ""
-        if text in seen:  # in graeco_latin, two answer sets alike on the predicates shown read as one
-            shown.append(f"answer set {i}{cost}: the same as answer set {seen[text]} on the predicates shown (they "
-                         f"differ in others)")
-            continue
-        seen[text] = i
-        shown.append(f"answer set {i}{cost}: " + (text if len(text) <= RUN_CHARS else text[:RUN_CHARS] + " ..."))
-        if said := debugging.messages(m.atoms):  # shown whatever show says: an assertion of the program broke
-            shown += [f"  debug: {d}" for d in said[:debugging.SHOWN]]
-    if judge and example is None:  # facts of the agent's own: is the solution right on them?
-        for i, m in enumerate(result.models[:checks.JUDGED], 1):
-            if (verdict := checks.judge_of_facts(node, facts, m.atoms)) is None:
-                break
-            accepted, said = verdict
-            shown.append(f"the problem's judge accepts answer set {i}" if accepted
-                         else f"the problem's judge rejects answer set {i}: {said}")
-    count = len(result.models)
-    head = (f"{RUN_MODELS + 1}+ answer sets (more than {RUN_MODELS}: the first {RUN_MODELS} shown; check counts "
-            f"them on the output predicates)" if count > RUN_MODELS  # in graeco_latin, "3 (the first ones)" was
-            # read as exactly 3 for two sessions, against check's "4 or more"
-            else f"{count} answer set{'s' if count != 1 else ''} (all of them)" if count > 1
-            else "1 answer set")
-    return head + ":\n" + "\n".join(shown) + note
 
 
 def _texts(value) -> list[str]:

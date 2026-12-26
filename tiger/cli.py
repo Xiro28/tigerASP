@@ -1045,10 +1045,10 @@ def run(path: PathArg,
         given: Annotated[str, typer.Argument(help="the name of an example of the node, or a file of facts")],
         show: Annotated[str, typer.Option(help="the predicates to show, comma-separated (default: all but __x)")] = ""):
     """Run some rules on one input of the node, as the agent's run tool does: the first answer sets (no LLM)."""
-    from tiger.tools import run_program
+    from tiger.running import predicates, run_program
     node = node_at(path)
     facts = Path(given).read_text() if Path(given).is_file() else given
-    shown = [s for s in re.split(r"[,\s]+", show) if s] or None
+    shown = predicates(show)
     judged = program.resolve() == (node.path / "solution.lp").resolve()  # the solution itself, not a scratch encoding
     console.print(run_program(node, program.read_text(), facts, shown, judge=judged), markup=False, highlight=False, soft_wrap=True)
 
