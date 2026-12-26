@@ -17,6 +17,20 @@ nothing, untested constraints once all pass).
     template(name)                        a template's documentation
     skill(name)                           a note on ASP for a kind of problem
 
+With the switch on (TIGER_MCP_TOOLS=v2, Toolsets.ENV, or `tiger mcp PATH --tools v2`; tiger bench --mcp-tools v2
+gives it to Kilo's server), five more tools carry tiger's own way of writing a program a step at a time, each step a
+tested template, over to any agent (Toolsets.V2):
+
+    compare(example, answer_set)          an answer set (or those of solution.lp) against an example's expectations
+    add_example(name, input, expect)      an example of the agent's own, in examples/ (as tiger's add_examples)
+    step(name, inputs, outputs, rules, tests, doc)
+                                          a step as a template of solution.lp, with its interface and its tests
+                                          inside (dumbo-asp's test blocks), applied once; its tests' results
+    check_step(name)                      a step's tests, the step applied alone
+    apply_template(name, mapping)         a template call appended to solution.lp, checked first; its results
+
+Off (the default), the tools are the seven above, as they were.
+
 The server keeps what a tiger session keeps in the folder, so that tiger's commands and screens show an MCP agent's
 work too: each solution.lp written is an attempt (_tiger/.trace/attempts/, attempts.md), its action the tool that
 wrote it and its model the client (e.g. "kilo 7.10.0"); every call and its answer go in a conversation file of its own,
@@ -24,17 +38,36 @@ _tiger/.trace/conversations/mcp-TIME-PID.yaml (tiger's format; not NNN-session.y
 with). The server does not see the agent's own text, only its calls.
 """
 
+import json
 import os
+import re
 from datetime import datetime
 from pathlib import Path
 
 from mcp.server.mcpserver import Context, MCPServer
 from pydantic_ai.messages import ModelRequest, ModelResponse, ToolCallPart, ToolReturnPart
 
-from tiger import claude_code, context, problem_lp, running, skills
+from tiger import claude_code, context, examples, expected, mistakes, problem_lp, running, skills, steps, testblocks
 from tiger.llm import Conversation
 from tiger.node import CONVERSATIONS, Node
 from tiger.templates import Template
+
+class Toolsets:
+    """The switch of the toolset (a class, so that its names are no text constant of the module: the frozen texts
+    of tiger/tests/test_agent_text_frozen.py stay as they were)."""
+    ENV = "TIGER_MCP_TOOLS"  # v2: the tools of V2 too; '' (the default): the seven tools only
+    NAMES = ("", "v2")
+    V2 = ("compare", "add_example", "step", "check_step", "apply_template")
+
+
+def toolset(value: str | None = None) -> str:
+    """The toolset value names ('' or v2; None: as Toolsets.ENV says); ValueError naming the known ones for anything
+    else."""
+    value = (os.environ.get(Toolsets.ENV, "") if value is None else value).strip().lower()
+    if value not in Toolsets.NAMES:
+        raise ValueError(f"toolset {value!r}: the toolsets are v2, or none for the default ({Toolsets.ENV})")
+    return value
+
 
 INSTRUCTIONS = """tiger checks answer set programs (clingo 5.8) for the problem in this folder: problem.md (the text and its \
 interface), examples/ (NAME.in.lp the input facts, NAME.expect.yaml what the answer sets must be), solution.lp (the \
@@ -85,7 +118,10 @@ def client_of(ctx: Context | None) -> str:
         return ""
 
 
-def server(path: Path) -> MCPServer:
+def server(path: Path, tools: str | None = None) -> MCPServer:
+    """The server on the problem folder path; tools: the toolset ('' the default, v2 with Toolsets.V2; None: as
+    Toolsets.ENV says)."""
+    tools = toolset(tools)
     node = Node(path.resolve())
     pushed: set[str] = set()  # the skills a result pushed already, in this server's life
     mcp = MCPServer("tiger", instructions=problem_lp.instructions(INSTRUCTIONS, node.path), log_level="WARNING")
@@ -154,7 +190,218 @@ def server(path: Path) -> MCPServer:
     def skill(name: str, ctx: Context) -> str:
         return log.add(ctx, "skill", {"name": name}, claude_code.as_commands_mcp(skills.text(name)))
 
+    if tools == "v2":
+        v2_tools(mcp, node, log, results)
     return mcp
+
+def _decoded(value):
+    """A list or an object given as its JSON text (some models' tool calls send `"[...]"`), as the list or the
+    object; anything else as it is."""
+    if isinstance(value, str) and value.strip()[:1] in ("[", "{"):
+        try:
+            return json.loads(value)
+        except ValueError:
+            return value
+    return value
+
+
+def _items(value) -> list[str]:
+    """A list of texts, given as a list, as its JSON text, or as one text: one per line, or comma-separated when
+    no item has a description (name/arity: what it holds)."""
+    value = _decoded(value)
+    if isinstance(value, (list, tuple)):
+        return [" ".join(str(v).split()) for v in value if str(v).strip()]
+    text = str(value or "")
+    parts = re.split(r"[\n;]" if ":" in text else r"[\n;,]", text)
+    return [" ".join(p.split()) for p in parts if p.strip()]
+
+
+def _objects(value) -> tuple[list[dict], list[str]]:
+    """A list of objects, given as a list (its items objects or their JSON texts), as its JSON text, or as one
+    object; and what is no object."""
+    value = _decoded(value)
+    if value in (None, "", []):
+        return [], []
+    value = value if isinstance(value, list) else [value]
+    found, wrong = [], []
+    for item in value:
+        item = _decoded(item)
+        (found if isinstance(item, dict) else wrong).append(item if isinstance(item, dict) else repr(item)[:80])
+    return found, wrong
+
+
+PAIR = re.compile(r"^\s*\(?\s*([A-Za-z_][\w']*)\s*(?:,|=|:|->)\s*([A-Za-z_][\w']*(?:\s*/\s*\d+)?)\s*\)?\s*$")
+
+
+def _pairs(value) -> tuple[list[tuple[str, str]], list[str]]:
+    """A mapping of a template's predicates to the program's, given as an object, as a list of pairs (each a list,
+    an object of one entry or a text "a=b", "(a, b)"), as the JSON text of either, or as one text of such pairs;
+    and what is no pair."""
+    value = _decoded(value)
+    if value in (None, "", [], {}):
+        return [], []
+    if isinstance(value, dict):
+        return [(str(a), str(b)) for a, b in value.items()], []
+    if isinstance(value, str):
+        value = re.findall(r"\([^()]*\)", value) or re.split(r"[,;\n]", value)
+    found, wrong = [], []
+    for item in value:
+        item = _decoded(item)
+        if isinstance(item, (list, tuple)) and len(item) == 2:
+            found.append((str(item[0]), str(item[1])))
+        elif isinstance(item, dict) and len(item) == 1:
+            found += [(str(a), str(b)) for a, b in item.items()]
+        elif isinstance(item, str) and (m := PAIR.match(item)):
+            found.append((m.group(1), re.sub(r"\s", "", m.group(2))))
+        elif str(item).strip():
+            wrong.append(repr(item)[:80])
+    return found, wrong
+
+
+def v2_tools(mcp: MCPServer, node: Node, log: Log, results) -> None:
+    """The tools of Toolsets.V2 on mcp: a program written a step at a time, each step a tested template (the core:
+    tiger/steps.py, testblocks.py, expected.py, examples.py, mistakes.py)."""
+    solution = node.path / claude_code.SOLUTION
+
+    def code() -> str:
+        return solution.read_text() if solution.exists() else ""
+
+    def example_names() -> str:
+        return ", ".join(e.name for e in node.examples) or "none"
+
+    @mcp.tool(description="Compare an answer set, or the answer sets of solution.lp when none is given, with "
+                          "what an example expects.")
+    def compare(example: str, ctx: Context, answer_set: str = "") -> str:
+        arguments = {"example": example, "answer_set": answer_set}
+        found = expected.example_named(node, example)
+        if found is None:
+            return log.add(ctx, "compare", arguments, f"There is no example {example!r}: the examples are "
+                                                      f"{example_names()}.")
+        if not str(answer_set).strip():
+            return log.add(ctx, "compare", arguments, expected.compared_solution(node, found))
+        from tiger import asp
+        try:
+            atoms = asp.parse_atoms(str(answer_set))
+        except ValueError as e:
+            return log.add(ctx, "compare", arguments, f"answer_set is not a set of facts: {e}")
+        return log.add(ctx, "compare", arguments, expected.compared(node, found, atoms))
+
+    @mcp.tool()
+    def add_example(name: str, input: str, expect: dict | str, ctx: Context) -> str:
+        """Add a small example of your own to examples/: its input facts and what its answer sets must be."""
+        arguments = {"name": name, "input": input, "expect": expect}
+        given = _decoded(expect)
+        if isinstance(given, str):
+            import yaml
+            try:
+                given = yaml.safe_load(given)
+            except yaml.YAMLError:
+                pass
+        if not isinstance(given, dict):
+            return log.add(ctx, "add_example", arguments,
+                           "expect is no object of expectations (contains, rejects, all, sat, models, optimum, brave, "
+                           "cautious, never): nothing written.")
+        written, lines = examples.add(node, [{"name": name, "input": input, "expect": given}])
+        if written:
+            said = [f"Example {written[0]} written in examples/."]
+        else:
+            said = ["Not written:"] if lines else [f"Example {examples.example_name(name)} is in examples/ as given."]
+        said += [f"- {line}" for line in lines]
+        stored = expected.example_named(node, examples.example_name(name))
+        if stored is not None and solution.exists() and code().strip():
+            from tiger import checks
+            said.append("solution.lp on " + checks.check(Node(node.path), stored).text())
+        return log.add(ctx, "add_example", arguments, "\n".join(said))
+
+    @mcp.tool(description="Write a step of the program in solution.lp as a template with its inputs, outputs, "
+                          "rules and tests, applied once, and run its tests.")
+    def step(name: str, inputs: list[str] | str, outputs: list[str] | str, rules: str, ctx: Context,
+             tests: list[dict | str] | str = "", doc: str = "") -> str:
+        arguments = {"name": name, "inputs": inputs, "outputs": outputs, "rules": rules, "tests": tests, "doc": doc}
+        from tiger import checks
+        name = " ".join(str(name).split()).strip('"')
+        wrong = []
+        if not steps.NAME.match(name) or name.startswith("@"):
+            wrong.append(f"name: {name!r} is no name for a template of the program (no quotes, not starting with @)")
+        ins, bad_ins = steps.interface_of(_items(inputs), "inputs")
+        outs, bad_outs = steps.interface_of(_items(outputs), "outputs")
+        wrong += bad_ins + bad_outs
+        if not outs and not bad_outs:
+            wrong.append("outputs: none given (name/arity, e.g. reach/2)")
+        rules = checks.clean_code(str(rules))
+        if re.search(r"__(template|end)__", rules):
+            wrong.append("rules: the rules of the step alone, without __template__ and __end__ (the tool writes them)")
+        given, not_objects = _objects(tests)
+        wrong += [f"tests: {t} is no test (an object: name, input, expect)" for t in not_objects]
+        cases = [steps.test_of(t, i) for i, t in enumerate(given, 1)]
+        signatures = [f"{n}/{a}" for n, a, _ in ins], [f"{n}/{a}" for n, a, _ in outs]
+        wrong += [f"tests: {p}".replace(" of this node", " of this step")
+                  for p in examples.too_big(cases) + examples.problems(cases, *signatures)]
+        if wrong:
+            return log.add(ctx, "step", arguments, "Not written:\n" + "\n".join(f"- {w}" for w in wrong))
+        before = code()
+        replaced = steps.own_block(before, name) is not None
+        program = steps.put_step(before, name, steps.step_block(name, str(doc), ins, outs, rules, cases))
+        solution.write_text(program)
+        said = [f"Step {name} {'replaced' if replaced else 'written'} in solution.lp."]
+        said.append(_step_tests(node, program, name))
+        said.append(results(ctx, "step"))
+        return log.add(ctx, "step", arguments, "\n".join(said))
+
+    @mcp.tool()
+    def check_step(name: str, ctx: Context) -> str:
+        """Run the tests of one step of solution.lp, the step applied alone."""
+        name = " ".join(str(name).split()).strip('"')
+        program = code()
+        if steps.own_block(program, name) is None:
+            from tiger.templates import OWN_TEMPLATE
+            own = ", ".join(m.group(2) for m in OWN_TEMPLATE.finditer(program)) or "none"
+            return log.add(ctx, "check_step", {"name": name},
+                           f"There is no step {name!r} in solution.lp: its templates are {own}.")
+        return log.add(ctx, "check_step", {"name": name}, _step_tests(node, program, name))
+
+    @mcp.tool(description="Append to solution.lp a call of a template that maps its predicates to the "
+                          "program's, checked first, and run solution.lp on every example.")
+    def apply_template(name: str, ctx: Context, mapping: dict | list | str = "") -> str:
+        arguments = {"name": name, "mapping": mapping}
+        from tiger import templates
+        name = " ".join(str(name).split()).strip('"')
+        program = code()
+        if templates.is_hidden(node, name):
+            return log.add(ctx, "apply_template", arguments, f"Not written: {templates.hidden_error(name)}")
+        role = mistakes.roles(node, program, name)
+        if role is None:
+            import difflib
+            own = [m.group(2) for m in templates.OWN_TEMPLATE.finditer(program)]
+            close = difflib.get_close_matches(name, own + templates.all_names(node), 5, 0.5)
+            return log.add(ctx, "apply_template", arguments,
+                           f"Not written: there is no template {name!r} (in dumbo-asp, the library or solution.lp)."
+                           + (f" Close names: {', '.join(close)}." if close else ""))
+        pairs, not_pairs = _pairs(mapping)
+        call, wrong = mistakes.apply_call(node, program, name, pairs)
+        wrong = [f"mapping: {p} is no pair (the template's predicate, the program's)" for p in not_pairs] + wrong
+        if wrong:
+            return log.add(ctx, "apply_template", arguments,
+                           f"Not written: {call}\n" + "\n".join(f"- {w}" for w in wrong))
+        said = [] if role else [f"The predicates of {name} are not known: the call is written unchecked."]
+        if " ".join(call.split()) in " ".join(testblocks.strip(program).split()):
+            said.append(f"solution.lp has {call} already: not written again.")
+        else:
+            solution.write_text((program.rstrip("\n") + "\n" if program.strip() else "") + call + "\n")
+            said.append(f"Written: {call}")
+        said.append(results(ctx, "apply_template"))
+        return log.add(ctx, "apply_template", arguments, "\n".join(said))
+
+
+def _step_tests(node: Node, program: str, name: str) -> str:
+    """The outcomes of the tests of step name in program, one line each with what failed."""
+    outcomes = testblocks.run_template(node, program, name)
+    if not outcomes:
+        return f"The step {name} has no tests."
+    passed = sum(o.ok for o in outcomes)
+    head = (f"Its tests (the step alone): all {passed} pass." if passed == len(outcomes)
+            else f"Its tests (the step alone): {passed} of {len(outcomes)} pass.")
+    return "\n".join([head] + [o.text() for o in outcomes])
 
 
 def warm() -> None:
@@ -168,8 +415,8 @@ def warm() -> None:
         pass
 
 
-def main(path: Path) -> None:
-    mcp = server(path)
+def main(path: Path, tools: str | None = None) -> None:
+    mcp = server(path, tools)
     warm()
     try:
         mcp.run("stdio")

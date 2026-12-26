@@ -1065,11 +1065,20 @@ def hook(name: Annotated[str, typer.Argument(help="post-edit or stop")]):
 
 
 @app.command("mcp", rich_help_panel="Other")
-def mcp_command(path: PathArg = Path(".")):
+def mcp_command(path: PathArg = Path("."),
+                tools: Annotated[Optional[str], typer.Option("--tools", help="the toolset: v2 adds compare, "
+                                                             "add_example, step, check_step and apply_template "
+                                                             "(default: TIGER_MCP_TOOLS, else the seven tools)")]
+                = None):
     """tiger as an MCP server on stdio, for the problem folder PATH: its checks as tools of any agent (Kilo, OpenCode,
     Claude Code, ...): write_solution and edit_solution answer with the results on every example (tiger/mcp_server.py)."""
     from tiger import mcp_server
-    mcp_server.main(node_at(path).path)
+    try:
+        tools = mcp_server.toolset(tools)
+    except ValueError as e:
+        console.print(f"[red]--tools: {e}[/red]")
+        raise typer.Exit(2)
+    mcp_server.main(node_at(path).path, tools)
 
 
 claude_app = typer.Typer(no_args_is_help=True, help="tiger for Claude Code: its plugin (skills and hooks) and "
