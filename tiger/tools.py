@@ -54,7 +54,7 @@ from pydantic_ai.tools import ToolDefinition
 from pydantic_ai.toolsets import AbstractToolset, FunctionToolset
 
 from tiger import (arguments, asp, attempts, checks, context, lint, memory, mistakes, mutants, running, skills, spec,
-                   splits, state, steps, templates, tree)
+                   splits, state, steps, templates, tree, workspace)
 from tiger import compare as comparing  # "compare" is a tool
 from tiger import delegate as delegating  # "delegate" is a tool
 from tiger import review
@@ -64,17 +64,15 @@ from tiger.context import reminder
 from tiger.lint import uncommented
 from tiger.mistakes import empty_template_inputs, endless, run_errors, template_roles
 from tiger.running import HAS_ANSWER, REJECTING_SECONDS, RUN_MODELS, run_program
-from tiger.node import BRIEF, CONVERSATIONS, EXAMPLES, QUESTION, REPORT, SUB, Node, init, set_interface
+from tiger.workspace import DRAFT, SCRATCH, TODO, TODO_STATES, saved_draft, scratch, todo_items, todo_text
+from tiger.node import BRIEF, EXAMPLES, QUESTION, REPORT, SUB, Node, init, set_interface
 
 # the tools' work usable alone moved to core modules (running, mistakes, lint, context): importable from here too
-MOVED = (HAS_ANSWER, RUN_MODELS, empty_template_inputs, endless, run_program, template_roles)
+MOVED = (DRAFT, SCRATCH, TODO, HAS_ANSWER, RUN_MODELS, scratch, todo_text, empty_template_inputs, endless, run_program, template_roles)
 _step = steps.step_of
+example_name = ex.example_name
 
 TOOL_CHARS = 6000  # a tool's answer, at most
-SCRATCH = CONVERSATIONS  # in a node's folder, out of git: the conversations and the draft
-DRAFT = f"{SCRATCH}/draft.lp"  # the draft, saved at each change: a session stopped loses nothing
-TODO = f"{SCRATCH}/todo.yaml"  # the to-do list, kept as the draft is (a later session sees it)
-TODO_STATES = ("pending", "in_progress", "done")
 BLOCKERS = ["example", "text", "interface", "part", "other"]  # what an ask is about
 RUNS = 6  # run calls in a row (no change to the draft or the examples) after which tiger says so, again every RUNS
 SPLIT_LEVELS = 2  # the root and its subproblems may be split; a subproblem of a subproblem never is (TIGER_SPLIT_LEVELS)
@@ -150,31 +148,6 @@ def own_rules(code: str) -> int | None:
         return lint.size(code)[0]
     except ValueError:
         return None
-
-
-def scratch(node: Node):
-    """The node's folder for what is not to keep in git (made, with its .gitignore, when missing)."""
-    folder = node.path / SCRATCH
-    folder.mkdir(parents=True, exist_ok=True)
-    if not (folder / ".gitignore").exists():
-        (folder / ".gitignore").write_text("*\n")  # out of git, also outside this repository
-    return folder
-
-
-def todo_items(node: Node) -> list[dict]:
-    file = node.path / TODO
-    return (yaml.safe_load(file.read_text()) or []) if file.exists() else []
-
-
-def todo_text(items: list[dict]) -> str:
-    marks = {"pending": "[ ]", "in_progress": "[>]", "done": "[x]"}
-    return "\n".join(f"{marks.get(i.get('status'), '[ ]')} {i.get('text', '')}" for i in items)
-
-
-def saved_draft(node: Node) -> str:
-    """The draft an earlier session left ('' when none)."""
-    file = node.path / DRAFT
-    return file.read_text() if file.exists() else ""
 
 
 def _string(description: str) -> dict:
@@ -540,11 +513,6 @@ def _object(arguments):
 ARGUMENTS = SchemaValidator(core_schema.no_info_before_validator_function(_object, core_schema.dict_schema()))
 
 
-def example_name(name) -> str:
-    """A name as examples have them (lowercase letters, digits and _): "Empty-2x2" is empty_2x2."""
-    return re.sub(r"_+", "_", re.sub(r"[^a-z0-9_]", "_", str(name).strip().lower())).strip("_") or str(name)
-
-
 PLAN_FOUND = 2  # templates suggested for each part of a plan, at most
 
 
@@ -721,8 +689,7 @@ class Workbench:
 
     def _set_draft(self, code: str) -> None:
         self.draft = code
-        scratch(self.node)
-        (self.node.path / DRAFT).write_text(code)
+        workspace.save_draft(self.node, code)
 
     def call(self, name: str, arguments: dict) -> str:
         """A tool called by name, out of a session (tiger draft, tests)."""
@@ -1335,8 +1302,7 @@ class Workbench:
         wrong = sorted({i["status"] for i in items} - set(TODO_STATES))
         if wrong:
             return f"Not saved: a status is one of {', '.join(TODO_STATES)} (not {', '.join(wrong)})."
-        scratch(self.node)
-        (self.node.path / TODO).write_text(yaml.safe_dump(items, sort_keys=False, allow_unicode=True))
+        workspace.save_todo(self.node, items)
         if not items:
             return "The to-do list is empty."
         doing = sum(i["status"] == "in_progress" for i in items)
@@ -1415,7 +1381,7 @@ class Workbench:
         return found + skills.pushed(seen, self.skills_given)
 
     def add_examples(self, examples: list | None = None, reason: str = "") -> str:
-        given = [dict(e, name=example_name(e.get("name", ""))) for e in examples or [] if isinstance(e, dict)]
+        given = [dict(e, name=ex.example_name(e.get("name", ""))) for e in examples or [] if isinstance(e, dict)]
         if not given:
             return "No examples given."
         self.runs = 0
@@ -1528,7 +1494,7 @@ class Workbench:
             return "There is no program to split (split_program): write a draft first, or leave it out."
         given, wrong = arguments.validate(arguments.Subproblem, subproblems or [], "subproblem")
         for sub in given:  # names as examples have them: "two-cycle" is two_cycle
-            sub["examples"] = [dict(e, name=example_name(e.get("name", ""))) if isinstance(e, dict) else e
+            sub["examples"] = [dict(e, name=ex.example_name(e.get("name", ""))) if isinstance(e, dict) else e
                                for e in sub["examples"]]
         if not given and not wrong:
             return "No subproblems given."

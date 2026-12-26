@@ -196,3 +196,26 @@ def restore(node: Node, number: int) -> Attempt:
     node.write_solution(attempt.code)
     node.log(f"## Restored attempt {number} as the solution, {datetime.now().isoformat(timespec='seconds').replace('T', ' ')}")
     return attempt
+
+
+def timeouts_only(node: Node) -> list[checks.Outcome]:
+    """The failing examples of the best attempt, when it fails only by timeouts (else [])."""
+    top = best(node)
+    failing = [o for o in top.outcomes if not o.ok and o.status != checks.SKIP] if top is not None else []
+    return failing if failing and all(o.status == checks.TIMEOUT for o in failing) else []
+
+
+def summary(node: Node, at_most: int = 6) -> str:
+    """The attempts on node, the latest at_most, one line each, and which is the best (the solution)."""
+    found = all_of(node)
+    if not found:
+        return ""
+    now = current(node)
+    lines = []
+    for a in found[-at_most:]:
+        reason = " ".join(a.reason.split())[:160]
+        lines.append(f"- attempt {a.number} ({a.info.get('action', '?')}): {a.passed} of {a.total} pass"
+                     + (" (the solution, the best so far)" if now is not None and a.number == now.number else "")
+                     + (f"; {reason}" if reason else ""))
+    return (f"Attempts so far ({len(found)}" + (f", the latest {at_most}" if len(found) > at_most else "") + "):\n"
+            + "\n".join(lines))

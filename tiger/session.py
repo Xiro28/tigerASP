@@ -22,13 +22,13 @@ from pydantic_ai.messages import (ModelRequest, RetryPromptPart, TextPart, ToolC
                                   UserPromptPart)
 
 from tiger import attempts, checks, context, memory, review, skills, spec, tree
+from tiger.attempts import summary as attempts_summary, timeouts_only
 from tiger.display import Display, fork
 from tiger.llm import CONVERSATION_SUFFIXES, Client, Conversation, Cut, LLMError, TimeUp, as_message, load_conversation
 from tiger.node import CONVERSATIONS, REPORT, Node, node_of_conversation
-from tiger.tools import (DRAFT, EXAMPLE_TOOLS, TODO, Workbench, plan_from_env, reminder, review_from_env, saved_draft, scratch,
-                         split_levels_from_env,
-                         subagents_from_env,
-                         todo_items, todo_text, toolset)
+from tiger.tools import (EXAMPLE_TOOLS, Workbench, plan_from_env, reminder, review_from_env, split_levels_from_env,
+                         subagents_from_env, toolset)
+from tiger.workspace import DRAFT, TODO, saved_draft, scratch, todo_items, todo_text
 
 TURNS = 40  # answers of the model in one session, at most
 DEPTH = 4  # sessions inside sessions (subproblems of subproblems), at most
@@ -46,32 +46,9 @@ def turns_from_env() -> int:
     return int(value) if value.isdigit() and int(value) > 0 else TURNS
 
 
-def timeouts_only(node: Node) -> list[checks.Outcome]:
-    """The failing examples of the best attempt, when it fails only by timeouts (else [])."""
-    best = attempts.best(node)
-    failing = [o for o in best.outcomes if not o.ok and o.status != checks.SKIP] if best is not None else []
-    return failing if failing and all(o.status == checks.TIMEOUT for o in failing) else []
-
-
 def rounds_from_env() -> int:
     value = os.environ.get("TIGER_ROUNDS", "").strip()
     return max(int(value), 1) if value.isdigit() else ROUNDS
-
-
-def attempts_summary(node: Node, at_most: int = 6) -> str:
-    """The attempts on node, the latest at_most, one line each, and which is the best (the solution)."""
-    found = attempts.all_of(node)
-    if not found:
-        return ""
-    now = attempts.current(node)
-    lines = []
-    for a in found[-at_most:]:
-        reason = " ".join(a.reason.split())[:160]
-        lines.append(f"- attempt {a.number} ({a.info.get('action', '?')}): {a.passed} of {a.total} pass"
-                     + (" (the solution, the best so far)" if now is not None and a.number == now.number else "")
-                     + (f"; {reason}" if reason else ""))
-    return (f"Attempts so far ({len(found)}" + (f", the latest {at_most}" if len(found) > at_most else "") + "):\n"
-            + "\n".join(lines))
 
 
 def decompose_mode(value: str = "") -> str:

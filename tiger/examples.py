@@ -296,3 +296,8 @@ def write_counterexamples(node: Node) -> list[str]:
             state.update(node, lambda s: s.counterexamples.setdefault(f.child, []).append(name))
             lines.append(f"{child.template_name}: example {name} ({f.example} of this node)")
     return lines
+
+
+def example_name(name) -> str:
+    """A name as examples have them (lowercase letters, digits and _): "Empty-2x2" is empty_2x2."""
+    return re.sub(r"_+", "_", re.sub(r"[^a-z0-9_]", "_", str(name).strip().lower())).strip("_") or str(name)

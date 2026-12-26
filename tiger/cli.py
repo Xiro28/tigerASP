@@ -157,7 +157,7 @@ def show(path: PathArg = Path("."),
         parts.append(Panel(highlight.syntax(code, line_numbers=True, word_wrap=True), title=title))
     if node.children:
         parts.append("subproblems: " + ", ".join(c.path.name for c in node.children))
-    from tiger.tools import todo_items, todo_text
+    from tiger.workspace import todo_items, todo_text
     if items := todo_items(node):
         parts.append(Panel(todo_text(items), title="to-do ([ ] pending, [>] in progress, [x] done)"))
     if node.attempts:
@@ -926,7 +926,7 @@ COMMAND_OUTPUT = threading.Lock()  # one command's output captured at a time
 
 def _print_todo(path: Path) -> None:
     """The to-do list the agent keeps for the node (its todo tool): [ ] pending, [>] in progress, [x] done."""
-    from tiger.tools import todo_items, todo_text
+    from tiger.workspace import todo_items, todo_text
     items = todo_items(node_at(path))
     console.print(todo_text(items) if items else "[dim]no to-do list[/dim]", markup=False, highlight=False)
 

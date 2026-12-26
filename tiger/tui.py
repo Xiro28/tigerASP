@@ -668,7 +668,7 @@ class ExamplesPanel(ModalScreen):
 
     def render_program(self) -> tuple[Text, str]:
         """The line over the program, and the program: the solution or the draft of the node shown."""
-        from tiger.tools import DRAFT
+        from tiger.workspace import DRAFT
         name = self.node_shown()
         if name is None:
             return Text(""), ""
@@ -748,7 +748,7 @@ class PlanPanel(ModalScreen):
             self.app.pop_screen()
 
     def todo(self) -> list[dict]:
-        from tiger.tools import todo_items
+        from tiger.workspace import todo_items
         try:
             return [i for i in todo_items(self.tiger.root) if isinstance(i, dict)] if self.tiger.root else []
         except Exception:  # noqa: BLE001 - the panel never stops the work
@@ -758,7 +758,7 @@ class PlanPanel(ModalScreen):
 
     def draft(self) -> str:
         """The program the root's session works on (its draft, else its solution): which templates it applies."""
-        from tiger.tools import DRAFT
+        from tiger.workspace import DRAFT
         root = self.tiger.root
         try:
             file = root.path / DRAFT
@@ -866,7 +866,7 @@ def _artifacts(node) -> list[tuple[str, Path]]:
     """The files and folders of a node worth reading, in the order of its work, with what each is: only those that
     exist. A folder is listed whole under it (TreePanel)."""
     from tiger import node as layout
-    from tiger.tools import DRAFT, TODO
+    from tiger.workspace import DRAFT, TODO
     found = [("problem.md", layout.PROBLEM), ("spec.md, the model's specification", layout.SPEC),
              ("solution.lp, the best attempt", layout.SOLUTION), ("the draft", DRAFT), ("the to-do list", TODO),
              ("examples", "examples"), ("holdout", "holdout"),
@@ -889,7 +889,7 @@ def _applications(parent, child) -> tuple[str, list[str]]:
     """How parent's program (its solution, else its draft) applies child's template: (which program, the calls,
     each mapping its predicates: "at → state, next → state"); ("", []) when it has no program."""
     from tiger import templates
-    from tiger.tools import DRAFT
+    from tiger.workspace import DRAFT
     for which, code in (("solution", parent.solution or ""),
                         ("draft", (parent.path / DRAFT).read_text() if (parent.path / DRAFT).exists() else "")):
         if not code.strip():
