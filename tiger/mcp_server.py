@@ -326,9 +326,10 @@ def v2_tools(mcp: MCPServer, node: Node, log: Log, results) -> None:
         ins, bad_ins = steps.interface_of(_items(inputs), "inputs")
         outs, bad_outs = steps.interface_of(_items(outputs), "outputs")
         wrong += bad_ins + bad_outs
-        if not outs and not bad_outs:
-            wrong.append("outputs: none given (name/arity, e.g. reach/2)")
         rules = checks.clean_code(str(rules))
+        if not outs and not bad_outs and not steps.only_constraints(rules):
+            wrong.append("outputs: none given (name/arity, e.g. reach/2); a step with no outputs has only "
+                         "constraints")
         if re.search(r"__(template|end)__", rules):
             wrong.append("rules: the rules of the step alone, without __template__ and __end__ (the tool writes them)")
         given, not_objects = _objects(tests)

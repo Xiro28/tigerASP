@@ -295,3 +295,18 @@ def test_apply_template_of_the_program_and_inputs_given_by_another_call(tmp_path
     assert said.startswith("Written:") and "all 1 examples pass" in said  # step/2: the output of forward's call
     assert "reads link/2 from hop/2, which nothing defines" in call("apply_template", name="forward",
                                                                     mapping={"link": "hop"})
+
+
+def test_a_step_of_constraints_needs_no_outputs(tmp_path):
+    n = colouring(tmp_path)
+    call = caller(n)
+    call("step", **ADJACENT)
+    call("step", **dict(GUESS, rules="{ color(X,C) : col(C) } = 1 :- node(X)."))
+    said = call("step", name="no clash", inputs="adj/2, color/2", outputs=[],
+                rules=":- adj(X,Y), color(X,C), color(Y,C).",
+                tests=[{"name": "clash", "input": "adj(1,2). color(1,r). color(2,r).", "expect": {"models": 0}},
+                       {"name": "fine", "input": "adj(1,2). color(1,r). color(2,g).", "expect": {"models": 1}}])
+    assert "Step no clash written" in said and "all 2 pass" in said, said
+    assert "tri: pass" in said or "all 1 examples pass" in said or "examples pass" in said, said
+    refused = call("step", name="half", inputs="node/1", outputs="", rules="p(X) :- node(X).")
+    assert "Not written" in refused and "outputs: none given" in refused

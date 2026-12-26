@@ -188,6 +188,16 @@ def interface_of(items: list[str], role: str) -> tuple[list[tuple[str, int, str]
     return found, wrong
 
 
+def only_constraints(rules: str) -> bool:
+    """Whether rules are constraints only (a step that checks, with no outputs: its tests say whether answer sets
+    remain); False when they do not parse or are none."""
+    try:
+        statements = templates.statements(rules)
+    except ValueError:
+        return False
+    return bool(statements) and all(str(s).lstrip().startswith((":-", "#false :-")) for s in statements)
+
+
 def test_of(item, number: int) -> dict:
     """A test of a step as given, as an example is given (name, input, expect); the expectations also taken from the
     test itself when it has no expect (contains: ..., never: ...)."""
