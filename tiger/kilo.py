@@ -2,7 +2,7 @@
 
 Kilo (`kilo run`, headless, configured as tiger bench configures it: the LLM server of tiger's settings, tiger's tools
 through tiger's MCP server, Kilo's own editing tools denied, a shell for clingo and commands that only read) works in
-the node's folder, and its events (JSON lines) are shown as a tiger session shows its own: a turn per step, its text as
+the node's folder, with the v2 toolset unless TIGER_MCP_TOOLS says otherwise (TOOLS; the toolset round crk1 measured), and its events (JSON lines) are shown as a tiger session shows its own: a turn per step, its text as
 answers, each tool call with its result. tiger's guide (claude_code.guide, MCP variant) reaches it as an instruction
 file of its configuration, not as AGENTS.md: nothing is written in the folder but what the tools write.
 
@@ -24,6 +24,7 @@ from pathlib import Path
 
 from tiger.node import CONVERSATIONS, Node
 
+TOOLS = "v2"  # the MCP server's toolset when TIGER_MCP_TOOLS is not set (set empty: the seven tools only)
 PREFIX = "tiger_"  # Kilo's name of an MCP tool: the server's name, then the tool's
 
 
@@ -72,7 +73,7 @@ def follow(log: Path, seen: int, display, report) -> int:
 def solve(node: Node, settings, display, message: str = "", minutes: float = 0.0):
     """Kilo on node until every example passes (or it was asked again KILO_NUDGES times, stopped, out of minutes):
     a session.Report, as a tiger session's. message: what to say after the task (a hint)."""
-    from tiger import bench, claude_code
+    from tiger import bench, claude_code, mcp_server
     from tiger.session import Report
     report = Report(node)
     folder = node.path / CONVERSATIONS
@@ -87,7 +88,8 @@ def solve(node: Node, settings, display, message: str = "", minutes: float = 0.0
         (home / "config" / "kilo").mkdir(parents=True)
         guide = Path(temporary) / "AGENTS.md"
         guide.write_text(claude_code.guide(node, "mcp"))
-        config = bench.kilo_config(settings, node.path, output) | {"instructions": [str(guide)]}
+        tools = mcp_server.toolset(os.environ.get(mcp_server.Toolsets.ENV, TOOLS))
+        config = bench.kilo_config(settings, node.path, output, tools=tools) | {"instructions": [str(guide)]}
         (home / "config" / "kilo" / "kilo.jsonc").write_text(json.dumps(config, indent=2))
         env = bench.kilo_environment(settings, home, node.path, node.root.path)
         errors = Path(temporary) / "stderr"

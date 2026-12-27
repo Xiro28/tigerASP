@@ -650,7 +650,8 @@ def solve(path: PathArg = Path("."), hint: HintOpt = "", model: ModelOpt = None,
     on a node with a program or subproblems: a session that splits it (solved or not), then writes its program
     applying the parts; --split: its current program split as it is. A hint answers the question a node waits on.
     A session stopped keeps its draft (the next one starts from it), and --resume goes on with its conversation.
-    --agent kilo: Kilo works on the node instead (tiger/kilo.py), with tiger's tools through MCP."""
+    --agent kilo: Kilo works on the node instead (tiger/kilo.py), with tiger's tools through MCP (the v2
+    toolset; TIGER_MCP_TOOLS= for the seven tools only)."""
     if agent_name not in ("tiger", "kilo"):
         console.print(f"[red]--agent: tiger or kilo (got {agent_name})[/red]")
         raise typer.Exit(2)

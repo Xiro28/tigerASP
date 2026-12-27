@@ -91,6 +91,7 @@ def settings():
 def test_kilo_is_shown_as_a_session_and_asked_again_until_the_examples_pass(tmp_path, monkeypatch):
     n = problem(tmp_path)
     calls = fake(tmp_path, monkeypatch)
+    monkeypatch.delenv("TIGER_MCP_TOOLS", raising=False)
     display = Recorder()
     report = kilo.solve(n, settings(), display)
     assert report.ended == "done" and report.turns == 2 and report.tools == {"write_solution": 2}
@@ -103,11 +104,19 @@ def test_kilo_is_shown_as_a_session_and_asked_again_until_the_examples_pass(tmp_
     made = calls()
     assert len(made) == 2 and "--session" not in made[0]["args"] and made[1]["args"][-3:-1] == ["--session", "ses_1"]
     config = made[0]["config"]
-    assert config["mcp"]["tiger"]["command"] == ["tiger", "mcp", str(n.path)]  # tiger's tools on this folder
+    assert config["mcp"]["tiger"]["command"] == ["tiger", "mcp", str(n.path), "--tools", "v2"]  # on this folder, v2
     assert len(config["instructions"]) == 1  # tiger's guide, from a file out of the folder
     assert not (n.path / "AGENTS.md").exists()
     [log] = (n.path / CONVERSATIONS).glob("kilo-*.jsonl")
     assert sum(1 for line in log.read_text().splitlines() if '"tool_use"' in line) == 2
+
+
+def test_the_toolset_is_v2_unless_the_switch_says_otherwise(tmp_path, monkeypatch):
+    n = problem(tmp_path)
+    calls = fake(tmp_path, monkeypatch)
+    monkeypatch.setenv("TIGER_MCP_TOOLS", "")
+    kilo.solve(n, settings(), Recorder())
+    assert calls()[0]["config"]["mcp"]["tiger"]["command"] == ["tiger", "mcp", str(n.path)]  # the seven tools
 
 
 def test_what_the_user_writes_stops_the_step_and_goes_on_in_the_session(tmp_path, monkeypatch):
