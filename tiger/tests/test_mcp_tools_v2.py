@@ -341,3 +341,16 @@ def test_a_step_of_constraints_needs_no_outputs(tmp_path):
     assert "tri: pass" in said or "all 1 examples pass" in said or "examples pass" in said, said
     refused = call("step", name="half", inputs="node/1", outputs="", rules="p(X) :- node(X).")
     assert "Not written" in refused and "outputs: none given" in refused
+
+
+def test_a_template_of_the_program_declared_with_names_for_its_arguments(tmp_path):
+    from tiger import templates
+    n = colouring(tmp_path)
+    own = ('__template__("pairs").\n    __input__(edge(From,To), "the edges").\n'
+           '    __output__(adj(A,B), "both ways").\n    mine(X,Y) :- edge(X,Y).\n    adj(X,Y) :- mine(X,Y).\n'
+           '    adj(Y,X) :- mine(X,Y).\n__end__.\n')
+    assert templates.declared(own) == {"input": {("edge", 2)}, "output": {("adj", 2)}}
+    assert "__mine(" in templates.localized(own) and " mine(" not in templates.localized(own)  # its own, not shared
+    n.write_solution(own)
+    said = caller(n)("apply_template", name="pairs", mapping={"edges": "edge"})
+    assert said.startswith("Not written:") and "has no predicate edges" in said  # checked, not written unchecked

@@ -185,11 +185,37 @@ OWN_TEMPLATE = re.compile(r'(__template__\s*\(\s*"((?:[^"\\]|\\.)*)"\s*\)\s*\.)(
 DECLARED = re.compile(r'__(input|output)__\s*\(\s*"?([a-z_][A-Za-z0-9_\']*)"?\s*,\s*(\d+)')
 
 
+# the form with names for the arguments (dumbo-asp 0.27): __input__(link(From,To), "..."), a tuple one argument
+NAMED = re.compile(r'__(input|output)__\s*\(\s*([a-z_][A-Za-z0-9_\']*)\s*\(')
+
+
+def _arity(text: str, start: int) -> int | None:
+    """The number of arguments in text from start (just after the opening parenthesis) to its closing one, those in
+    nested parentheses (a tuple) counted as one; None when it does not close."""
+    depth, count, empty = 0, 1, True
+    for c in text[start:]:
+        if c == "(":
+            depth += 1
+        elif c == ")":
+            if depth == 0:
+                return 0 if empty else count
+            depth -= 1
+        elif c == "," and depth == 0:
+            count += 1
+        if not c.isspace() and c != ")":
+            empty = False
+    return None
+
+
 def declared(body: str) -> dict[str, set[tuple[str, int]]]:
-    """The interface a template of the program declares: {"input": {(name, arity)}, "output": {...}}."""
+    """The interface a template of the program declares: {"input": {(name, arity)}, "output": {...}}, from
+    `__input__(link, 2, ...)` and from `__input__(link(From,To), ...)`."""
     found: dict[str, set[tuple[str, int]]] = {"input": set(), "output": set()}
     for role, name, arity in DECLARED.findall(body):
         found[role].add((name, int(arity)))
+    for m in NAMED.finditer(body):
+        if (arity := _arity(body, m.end())) is not None:
+            found[m.group(1)].add((m.group(2), arity))
     return found
 
 
