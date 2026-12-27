@@ -109,7 +109,7 @@ def test_a_problem_of_a_known_kind_is_matched_clearly_or_not_at_all(monkeypatch)
     monkeypatch.setattr(semantic, "rank", lambda q, texts, **kw: scores)
     scores[first] = 0.62
     assert skills.kind_of("a text").name == "planning"
-    scores[(first + 1) % len(kinds)] = 0.6  # another kind as close: neither
+    scores[(first + 1) % len(kinds)] = 0.615  # another kind as close (within KIND_MARGIN): neither
     assert skills.kind_of("a text") is None
     monkeypatch.setattr(semantic, "rank", lambda q, texts, **kw: None)  # no semantic search: no kind
     assert skills.kind_of("a text") is None
