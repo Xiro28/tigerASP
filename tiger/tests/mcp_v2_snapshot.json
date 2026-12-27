@@ -1,7 +1,7 @@
 {
  "tools": [
   {
-   "description": "Add a small example of your own to examples/: its input facts and what its answer sets must be.",
+   "description": "Keep a small case that you worked out from the text as an example, run from now on at every change.",
    "input": {
     "properties": {
      "expect": {
@@ -13,12 +13,15 @@
        {
         "type": "string"
        }
-      ]
+      ],
+      "description": "an object with any of sat (true or false), models (how many), contains, rejects, all (lists of whole outputs, each a text of facts), optimum, brave, cautious, never (texts of facts), e.g. {\"models\": 2, \"rejects\": [\"at(a,1). at(b,1).\"]}"
      },
      "input": {
+      "description": "a few input facts",
       "type": "string"
      },
      "name": {
+      "description": "lowercase letters, digits and _",
       "type": "string"
      }
     },
@@ -32,7 +35,7 @@
    "name": "add_example"
   },
   {
-   "description": "Append to solution.lp a call of a template that maps its predicates to the program's, checked first, and run solution.lp on every example.",
+   "description": "Add to solution.lp a call of a template, from the library or your own, after checking that its inputs are defined with the right number of arguments, and run every example.",
    "input": {
     "properties": {
      "mapping": {
@@ -49,9 +52,11 @@
         "type": "string"
        }
       ],
-      "default": ""
+      "default": "",
+      "description": "an object from each predicate of the template to the one of the program, e.g. {\"start\": \"depot\", \"link\": \"road\", \"reach\": \"served\"}; a predicate left out keeps its name"
      },
      "name": {
+      "description": "the template's name, e.g. @dumbo/reachable nodes",
       "type": "string"
      }
     },
@@ -63,10 +68,11 @@
    "name": "apply_template"
   },
   {
-   "description": "Run the tests of one step of solution.lp, the step applied alone.",
+   "description": "Run the tests of one step again, on the step alone, to tell a wrong step from a wrong connection.",
    "input": {
     "properties": {
      "name": {
+      "description": "the name given to step",
       "type": "string"
      }
     },
@@ -78,14 +84,16 @@
    "name": "check_step"
   },
   {
-   "description": "Compare an answer set, or the answer sets of solution.lp when none is given, with what an example expects.",
+   "description": "Say how an answer set, or those of solution.lp when none is given, differ from what an example expects: the atoms missing and the atoms too many.",
    "input": {
     "properties": {
      "answer_set": {
       "default": "",
+      "description": "facts of the output predicates; empty for the answer sets of solution.lp",
       "type": "string"
      },
      "example": {
+      "description": "the name of an example",
       "type": "string"
      }
     },
@@ -97,11 +105,12 @@
    "name": "compare"
   },
   {
-   "description": "Write a step of the program in solution.lp as a template with its inputs, outputs, rules and tests, applied once, and run its tests.",
+   "description": "Write one step of the program that no library template does as a template of its own in solution.lp, apply it, and run its tests alone and then every example; the same name again replaces the step.",
    "input": {
     "properties": {
      "doc": {
       "default": "",
+      "description": "what the step does, in one sentence",
       "type": "string"
      },
      "inputs": {
@@ -115,9 +124,11 @@
        {
         "type": "string"
        }
-      ]
+      ],
+      "description": "every predicate the rules read from outside, as name/arity: (Argument,Names): what it holds, e.g. at/2: (Exam,Slot): the slots given; begin what follows the arity with optional if the rules work without it"
      },
      "name": {
+      "description": "a few words, without @",
       "type": "string"
      },
      "outputs": {
@@ -131,9 +142,11 @@
        {
         "type": "string"
        }
-      ]
+      ],
+      "description": "the predicates the rules define for the rest of the program, in the same form; none for constraints only"
      },
      "rules": {
+      "description": "the rules alone; predicates that are no input or output are private to the step",
       "type": "string"
      },
      "tests": {
@@ -156,7 +169,8 @@
         "type": "string"
        }
       ],
-      "default": ""
+      "default": "",
+      "description": "objects with name, input (facts of the inputs) and expect: an object with any of sat (true or false), models (how many), contains, rejects, all (lists of whole outputs, each a text of facts), optimum, brave, cautious, never (texts of facts), e.g. {\"models\": 2, \"rejects\": [\"at(a,1). at(b,1).\"]}"
      }
     },
     "required": [

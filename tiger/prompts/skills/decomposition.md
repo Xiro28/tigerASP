@@ -1,43 +1,56 @@
 ---
-description: "When a problem is worth splitting into subproblems, and how: the same logic applied several times, a general problem inside a specific one, a transition applied at every step, a feasible solution then its cost; and when not."
+description: How to cut a problem into parts that are written and tested alone (what is a part, its interface, when not to split). Before planning a program with more than a few concerns.
 ---
 # Decomposition
 
-A subproblem pays off when it is a concern that can be stated alone, in predicates of its own, and tested on small
-inputs of its own; best of all when the node applies it more than once. The node keeps what puts the parts together:
-the domains, the output, the calls with their mappings.
+A part is something you can say in one sentence and test on two or three facts, without the rest of the problem.
 
-## Worth splitting
+## Where to cut
 
-- **The same rule on several views of the data.** A roster where each employee's sequence of shifts and each day's
-  sequence of shifts obey the same kind of limit (at most K nights in a row, no one twice): one subproblem on a
-  sequence, `seq_item(S,P,V)` with `length(N)`, applied twice; the node derives the employees' weeks as sequences
-  and the days as sequences (`seq_item((day,D),P,E) :- shift(E,D,P).`). The same for several copies of a
-  structure (each of K teams is a valid team) and for every pair of copies (any two teams share at most one
-  member): one subproblem on one, or on two, applied per copy or per pair.
-- **A general problem inside a specific one.** A hiking map whose chosen trails must connect every hut without a
-  loop; a lecture plan where each topic comes after those it needs: connectivity, acyclicity, a path, an order,
-  distances within a bound are each a subproblem (or a template) on a graph of its own (`node/1`, `link/2`), and
-  the node maps its own relation onto it.
-- **A transition, applied at every step.** A process over time (a bank of lifts, a vending machine, a cache): the
-  effect of one action on a state (`before/2`, `action/1` → `after/2`) is a subproblem, tested on single actions;
-  the node chains it over the steps, with the guess of the actions and the goal.
-- **A feasible solution, then its cost.** A roster: the hard constraints (every shift covered, rest between two
-  shifts, no one over their hours) are one subproblem; the preferences (requested days off) are another, weak
-  constraints only, whose examples test a cost.
+- The usual parts, in this order: shape the input; the guess; what follows from it; one constraint or one family of
+  constraints; the objective.
+- Cut where few predicates cross. A part that needs six inputs is not a part yet.
+- Logic needed twice (rows and columns, two teams, each day) is one part applied twice, never two copies.
+- A part that a library template does is a call, not a part to write.
+- Do not cut a rule or two that are clear as they are, nor a pair of parts that can only be tested together.
 
-## Not worth splitting
+## The interface
 
-- One concern, a few rules: a selection with a guess and two or three kinds of conflict (meetings that may not
-  overlap, people who may not sit together) is one program of the node.
-- A part that a template does, with a rule or two around it: apply the template.
-- The glue: the calls of the parts and the rules that connect them are never a subproblem. The guess may be one
-  (a choice with the rules that restrict it, tested alone), or stay in the node.
+State a part in its own words, as general as it is: "two events of a group are at least D apart", not "the exams of a
+student". Its input is all the data it reads, bounds included; its output is what it defines. A part made only of
+constraints has no output: its tests say whether an answer set remains.
 
-## How
+```asp
+exam(a;b;c;d). slot(1..4).
+attends(x,a). attends(x,b). watches(kim,b). watches(kim,c). watches(kim,d).
+{ at(E,S) : slot(S) } = 1 :- exam(E).
 
-- Give each subproblem an interface in its own terms: what it reads (all the data it needs, the extent too: a size,
-  the positions) and what it computes (nothing, for a check). Not the node's names: `seq_item/3`, not `night_shift/3`.
-- Two parts that differ only in names (the employees' weeks and the days) are one subproblem, applied twice.
-- The node's own part lists its steps: the domains, the reshaping of its data for each call, the calls (and the
-  guess, unless it is a subproblem).
+__template__("events of a group apart").
+    __input__(in_group, 2, "(Event,Group)").
+    __input__(at, 2, "(Event,Time)").
+    __input__(gap, 1, "optional (Distance): the least between two events of a group (default 1)").
+    distance(D) :- gap(D).
+    distance(1) :- not gap(_).
+    :- in_group(E,G), in_group(F,G), E < F, at(E,S), at(F,T), distance(D), |S-T| < D.
+    __test__("too close").
+        in_group(e,g). in_group(f,g). at(e,1). at(f,2). gap(2).
+        __apply_template__("events of a group apart").
+        __expect__(unsat).
+    __end_test__.
+__end__.
+
+by_student(E,P) :- attends(P,E).    student_gap(2).
+by_teacher(E,T) :- watches(T,E).
+__apply_template__("events of a group apart", (in_group, by_student), (gap, student_gap)).
+__apply_template__("events of a group apart", (in_group, by_teacher)).
+% => 36 answer sets
+```
+
+`at` has the same name inside and outside, so it is not mapped; the second call leaves out the optional `gap`.
+
+## Putting it together
+
+- Write the parts in the order above and look at each before the next: `run` with `show` on what it defines.
+- Every part right alone and the whole wrong: a mapping, or the shape of the data between two parts. Look at the
+  predicates that cross.
+- Decide a shared shape once (cells as `(R,C)`, times from 0 or from 1) and keep it in every part.

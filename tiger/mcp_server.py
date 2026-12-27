@@ -43,8 +43,10 @@ import os
 import re
 from datetime import datetime
 from pathlib import Path
+from typing import Annotated
 
 from mcp.server.mcpserver import Context, MCPServer
+from pydantic import Field
 from pydantic_ai.messages import ModelRequest, ModelResponse, ToolCallPart, ToolReturnPart
 
 from tiger import claude_code, context, examples, expected, mistakes, problem_lp, running, skills, steps, testblocks
@@ -69,11 +71,16 @@ def toolset(value: str | None = None) -> str:
     return value
 
 
-INSTRUCTIONS = """tiger checks answer set programs (clingo 5.8) for the problem in this folder: problem.md (the text and its \
-interface), examples/ (NAME.in.lp the input facts, NAME.expect.yaml what the answer sets must be), solution.lp (the \
-program). Write and edit solution.lp with write_solution and edit_solution: each answers with the results on every \
-example. Use run to try a part, a scratch encoding or a template call on one input; find_templates and template for \
-the templates (__apply_template__); skill for notes on ASP. Run, never simulate: clingo computes every output."""
+INSTRUCTIONS = """tiger helps to write one answer set program (clingo 5.8), solution.lp, for the problem in this folder: \
+problem.md (the text and its interface), examples/ (NAME.in.lp the input facts, NAME.expect.yaml what the answer sets \
+must be). Work one step of the program at a time. For each step, find_templates with what the step computes or \
+requires, read the best match with template, and apply it (__apply_template__) if it does the step; else write the \
+rules. Change solution.lp only with these tools: each change answers with the results on every example. Use run to see \
+what rules, a template call or the program derive on a small input, instead of working it out by hand; skill for a note \
+on a kind of problem. Done when every example passes and inputs of your own come out right and fast."""
+V2_INSTRUCTIONS = """ To apply a template use apply_template, which checks the mapping; to write a step that no template \
+does use step, with its inputs, outputs and tests; add_example keeps a case of your own, compare says how an answer set \
+differs from what an example expects."""
 
 
 class Log:
@@ -124,7 +131,8 @@ def server(path: Path, tools: str | None = None) -> MCPServer:
     tools = toolset(tools)
     node = Node(path.resolve())
     pushed: set[str] = set()  # the skills a result pushed already, in this server's life
-    mcp = MCPServer("tiger", instructions=problem_lp.instructions(INSTRUCTIONS, node.path), log_level="WARNING")
+    said = INSTRUCTIONS + (V2_INSTRUCTIONS if tools == "v2" else "")
+    mcp = MCPServer("tiger", instructions=problem_lp.instructions(said, node.path), log_level="WARNING")
     solution = node.path / claude_code.SOLUTION
     log = Log(node)
     mcp.tiger_log = log  # closed by main when the client goes away
@@ -135,15 +143,20 @@ def server(path: Path, tools: str | None = None) -> MCPServer:
                                    model=log.client or "mcp", conversation=log.open())
 
     @mcp.tool()
-    def write_solution(program: str, ctx: Context) -> str:
-        """Write solution.lp (the whole program) and run it on every example: the results come back."""
+    def write_solution(program: Annotated[str, Field(description="the whole program; no facts of an instance in it")],
+                       ctx: Context) -> str:
+        """Write the whole of solution.lp, replacing what is there, and run it on every example. Answers with the
+        results: which examples pass, and for each other one what is wrong. To change a part, use edit_solution."""
         solution.write_text(program.rstrip() + "\n")
         return log.add(ctx, "write_solution", {"program": program}, results(ctx, "write_solution"))
 
     @mcp.tool()
-    def edit_solution(old_text: str, new_text: str, ctx: Context) -> str:
-        """Replace old_text, which must occur exactly once in solution.lp, with new_text; then run it on every
-        example: the results come back."""
+    def edit_solution(old_text: Annotated[str, Field(description="text of solution.lp, copied exactly, that occurs "
+                                                                 "once in it")],
+                      new_text: Annotated[str, Field(description="what replaces it; empty to delete it")],
+                      ctx: Context) -> str:
+        """Replace one piece of solution.lp and run it on every example. Answers with the results. To add rules, replace
+        a line with itself and the new rules."""
         arguments = {"old_text": old_text, "new_text": new_text}
         code = solution.read_text() if solution.exists() else ""
         count = code.count(old_text) if old_text else 0
@@ -156,15 +169,23 @@ def server(path: Path, tools: str | None = None) -> MCPServer:
 
     @mcp.tool()
     def check(ctx: Context) -> str:
-        """The results of solution.lp on every example."""
+        """Run solution.lp as it is on every example and give the results. Not needed after a change: each one gives
+        them."""
         return log.add(ctx, "check", {}, results(ctx, "check"))
 
     @mcp.tool()
-    def run(input: str, ctx: Context, rules: str = "", show: str = "", solution_too: bool = True) -> str:
-        """The first answer sets of some rules on one input: input is the name of an example (e.g. "c1") or facts.
-        rules are added to solution.lp (solution_too: false runs them alone, e.g. a scratch encoding or one template
-        call). show: the predicates to show, comma-separated (default: all but __helpers). On facts and no rules: also
-        whether the problem's judge, when its examples have one, accepts each answer set of solution.lp."""
+    def run(input: Annotated[str, Field(description="the name of an example (e.g. c1), or facts of your own")],
+            ctx: Context,
+            rules: Annotated[str, Field(description="rules to add for this run only; they may apply templates")] = "",
+            show: Annotated[str, Field(description="the predicates to show, comma-separated; empty for all but "
+                                                   "__helpers")] = "",
+            solution_too: Annotated[bool, Field(description="false: run the rules alone, without solution.lp")] = True
+            ) -> str:
+        """See the first answer sets of solution.lp on one input, without changing any file. Use it to see what a step
+        derives (show its predicates), to try rules or a template call alone on two or three facts (rules, with
+        solution_too false), and to test the finished program on inputs that no example has: then, where the problem has a
+        judge, it also says whether the judge accepts the answer sets (facts as input, no rules). A run stops after 10
+        seconds, saying whether grounding or search did not end."""
         arguments = {"input": input, "rules": rules, "show": show, "solution_too": solution_too}
         code = (solution.read_text() if solution.exists() else "") if solution_too else ""
         program = "\n".join(p for p in (code, rules) if p.strip())
@@ -174,20 +195,25 @@ def server(path: Path, tools: str | None = None) -> MCPServer:
         return log.add(ctx, "run", arguments, said)
 
     @mcp.tool()
-    def find_templates(query: str, ctx: Context) -> str:
-        """The templates that do a step described in your words (e.g. "connected cells of a grid"), best first. One
-        step at a time, in words of what it computes or checks: call it once for each step of the program."""
+    def find_templates(query: Annotated[str, Field(description="what one step computes or requires, in general "
+                                                               "words")], ctx: Context) -> str:
+        """Search the library of tested templates for one step of the program, best match first. Say what the step
+        computes or requires ("nodes reachable from a start", "at most k chosen in each group", "tasks on one machine
+        do not overlap"), not the story of the problem. Call it once for each step, before writing its rules."""
         return log.add(ctx, "find_templates", {"query": query}, context.find_templates(node, query))
 
     @mcp.tool()
-    def template(name: str, ctx: Context) -> str:
-        """A template's documentation: what it does, the predicates it reads and defines, an example call."""
+    def template(name: Annotated[str, Field(description="the name as find_templates gives it, with @dumbo/")],
+                 ctx: Context) -> str:
+        """Read how a template is used: what it guesses, computes or requires, the predicates it reads and defines with
+        the names of their arguments in order, which inputs are optional, and an example call. Read it before applying the template."""
         return log.add(ctx, "template", {"name": name}, context.template_doc(node, name.strip().strip('"')))
 
-    names = ", ".join(f"{s.name} ({s.description})" for s in skills.available().values())
+    names = "; ".join(f"{s.name}: {s.description}" for s in skills.available().values())
 
-    @mcp.tool(description=f"A note on ASP for a kind of problem. The skills: {names}")
-    def skill(name: str, ctx: Context) -> str:
+    @mcp.tool(description="Read a short note, with small programs that work, on a kind of problem or a symptom: "
+                          f"before writing that part, or when a result shows it. The notes: {names}")
+    def skill(name: Annotated[str, Field(description="the name of a note")], ctx: Context) -> str:
         return log.add(ctx, "skill", {"name": name}, claude_code.as_commands_mcp(skills.text(name)))
 
     if tools == "v2":
@@ -258,6 +284,13 @@ def _pairs(value) -> tuple[list[tuple[str, str]], list[str]]:
     return found, wrong
 
 
+EXPECT = ('an object with any of sat (true or false), models (how many), contains, rejects, all (lists of whole outputs, '
+          'each a text of facts), optimum, brave, cautious, never (texts of facts), e.g. '
+          '{"models": 2, "rejects": ["at(a,1). at(b,1)."]}')
+MAPPING = ('an object from each predicate of the template to the one of the program, e.g. {"start": "depot", "link": '
+           '"road", "reach": "served"}; a predicate left out keeps its name')
+
+
 def v2_tools(mcp: MCPServer, node: Node, log: Log, results) -> None:
     """The tools of Toolsets.V2 on mcp: a program written a step at a time, each step a tested template (the core:
     tiger/steps.py, testblocks.py, expected.py, examples.py, mistakes.py)."""
@@ -269,9 +302,11 @@ def v2_tools(mcp: MCPServer, node: Node, log: Log, results) -> None:
     def example_names() -> str:
         return ", ".join(e.name for e in node.examples) or "none"
 
-    @mcp.tool(description="Compare an answer set, or the answer sets of solution.lp when none is given, with "
-                          "what an example expects.")
-    def compare(example: str, ctx: Context, answer_set: str = "") -> str:
+    @mcp.tool(description="Say how an answer set, or those of solution.lp when none is given, differ from what an "
+                          "example expects: the atoms missing and the atoms too many.")
+    def compare(example: Annotated[str, Field(description="the name of an example")], ctx: Context,
+                answer_set: Annotated[str, Field(description="facts of the output predicates; empty for the answer sets "
+                                                             "of solution.lp")] = "") -> str:
         arguments = {"example": example, "answer_set": answer_set}
         found = expected.example_named(node, example)
         if found is None:
@@ -287,8 +322,10 @@ def v2_tools(mcp: MCPServer, node: Node, log: Log, results) -> None:
         return log.add(ctx, "compare", arguments, expected.compared(node, found, atoms))
 
     @mcp.tool()
-    def add_example(name: str, input: str, expect: dict | str, ctx: Context) -> str:
-        """Add a small example of your own to examples/: its input facts and what its answer sets must be."""
+    def add_example(name: Annotated[str, Field(description="lowercase letters, digits and _")],
+                    input: Annotated[str, Field(description="a few input facts")],
+                    expect: Annotated[dict | str, Field(description=EXPECT)], ctx: Context) -> str:
+        """Keep a small case that you worked out from the text as an example, run from now on at every change."""
         arguments = {"name": name, "input": input, "expect": expect}
         given = _decoded(expect)
         if isinstance(given, str):
@@ -313,10 +350,23 @@ def v2_tools(mcp: MCPServer, node: Node, log: Log, results) -> None:
             said.append("solution.lp on " + checks.check(Node(node.path), stored).text())
         return log.add(ctx, "add_example", arguments, "\n".join(said))
 
-    @mcp.tool(description="Write a step of the program in solution.lp as a template with its inputs, outputs, "
-                          "rules and tests, applied once, and run its tests.")
-    def step(name: str, inputs: list[str] | str, outputs: list[str] | str, rules: str, ctx: Context,
-             tests: list[dict | str] | str = "", doc: str = "") -> str:
+    @mcp.tool(description="Write one step of the program that no library template does as a template of its own in "
+                          "solution.lp, apply it, and run its tests alone and then every example; the same name "
+                          "again replaces the step.")
+    def step(name: Annotated[str, Field(description="a few words, without @")],
+             inputs: Annotated[list[str] | str, Field(description="every predicate the rules read from outside, as "
+                                                                  "name/arity: (Argument,Names): what it holds, e.g. "
+                                                                  "at/2: (Exam,Slot): the slots given; begin what "
+                                                                  "follows the arity with optional if the rules work "
+                                                                  "without it")],
+             outputs: Annotated[list[str] | str, Field(description="the predicates the rules define for the rest of the "
+                                                                   "program, in the same form; none for constraints "
+                                                                   "only")],
+             rules: Annotated[str, Field(description="the rules alone; predicates that are no input or output are "
+                                                     "private to the step")], ctx: Context,
+             tests: Annotated[list[dict | str] | str, Field(
+                 description="objects with name, input (facts of the inputs) and expect: " + EXPECT)] = "",
+             doc: Annotated[str, Field(description="what the step does, in one sentence")] = "") -> str:
         arguments = {"name": name, "inputs": inputs, "outputs": outputs, "rules": rules, "tests": tests, "doc": doc}
         from tiger import checks
         name = " ".join(str(name).split()).strip('"')
@@ -350,8 +400,8 @@ def v2_tools(mcp: MCPServer, node: Node, log: Log, results) -> None:
         return log.add(ctx, "step", arguments, "\n".join(said))
 
     @mcp.tool()
-    def check_step(name: str, ctx: Context) -> str:
-        """Run the tests of one step of solution.lp, the step applied alone."""
+    def check_step(name: Annotated[str, Field(description="the name given to step")], ctx: Context) -> str:
+        """Run the tests of one step again, on the step alone, to tell a wrong step from a wrong connection."""
         name = " ".join(str(name).split()).strip('"')
         program = code()
         if steps.own_block(program, name) is None:
@@ -361,9 +411,11 @@ def v2_tools(mcp: MCPServer, node: Node, log: Log, results) -> None:
                            f"There is no step {name!r} in solution.lp: its templates are {own}.")
         return log.add(ctx, "check_step", {"name": name}, _step_tests(node, program, name))
 
-    @mcp.tool(description="Append to solution.lp a call of a template that maps its predicates to the "
-                          "program's, checked first, and run solution.lp on every example.")
-    def apply_template(name: str, ctx: Context, mapping: dict | list | str = "") -> str:
+    @mcp.tool(description="Add to solution.lp a call of a template, from the library or your own, after checking that "
+                          "its inputs are defined with the right number of arguments, and run every example.")
+    def apply_template(name: Annotated[str, Field(description="the template's name, e.g. @dumbo/reachable nodes")],
+                       ctx: Context,
+                       mapping: Annotated[dict | list | str, Field(description=MAPPING)] = "") -> str:
         arguments = {"name": name, "mapping": mapping}
         from tiger import templates
         name = " ".join(str(name).split()).strip('"')

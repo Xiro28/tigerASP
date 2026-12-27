@@ -29,7 +29,7 @@ def test_an_examples_session_writes_examples_and_nothing_else(tmp_path):
     assert report.ended == "done" and report.examples == ["pair"]
     assert llm.offered[0] == list(EXAMPLE_TOOLS)  # no write, submit, decompose
     first = llm.questions[0]
-    assert first.startswith("Write examples for this node, not its program") and "Write at most 2 new examples." in first
+    assert first.startswith("Write examples for this node with `add_examples`, and nothing else") and "Write at most 2 new examples." in first
     assert "Hint from the user: small graphs" in first and "# Node guess (the root of the tree)" in first
     assert (node.path / "examples" / "pair.in.lp").exists() and "pair" in {e.name for e in node.examples}
 

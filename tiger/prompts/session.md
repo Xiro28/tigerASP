@@ -1,7 +1,8 @@
 $task
 
 $context
-$templates
-$skills
 $memory
+$templates
+
+$skills
 $hint

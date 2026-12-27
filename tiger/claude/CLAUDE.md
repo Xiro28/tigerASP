@@ -1,172 +1,142 @@
-# Answer set programming in this folder
+# An answer set program, step by step
 
 This folder is an ASP problem: write `solution.lp`, a program for clingo 5.8 that solves the problem of
 `problem.md` and passes its examples. Its front matter gives the interface: the input predicates (facts given by
 each instance) and the output predicates (the program defines them).
 
-- `examples/NAME.in.lp`: the input facts of an instance; `examples/NAME.expect.yaml`: what the answer sets,
-  projected on the output predicates, must be (sat, models, contains, rejects, all, optimum, brave, cautious,
-  never; judge: the problem's own checker accepts every answer set).
-- The program is scored also on instances you do not see: it must be right in general, not only on the examples.
-- Do not change `problem.md` or the examples. Files of your own (scratch encodings, small inputs) go in `scratch/`.
+The program is judged on other instances too, often larger than the examples: it must follow the text, not only the
+examples, and finish in time. Do not change `problem.md` or the examples. Never put an instance's facts in
+`solution.lp`.
 
-## Two rules above all
+## How to work
 
-1. **Run, never simulate.** You cannot execute ASP in your head, and you need not: clingo computes every output.
-   Never list ground atoms, trace rules, solve the puzzle or count answer sets in your reasoning: run a command
-   and read its answer. Thinking about a puzzle for long is the most common way to fail here: a run costs a
-   second, a page of reasoning costs minutes and proves nothing.
-   - Work as a programmer at a terminal: one or two sentences (what you will try, or what the last result
-     shows), then the command. Most turns are: write or edit → read the results → run the part that surprises
-     you → edit.
-   - To know what an output should be, write a **scratch encoding** in `scratch/` (the text said as directly as
-     you can, brute force is fine) and run it alone on a small input.
-2. **Write a first draft soon.** As soon as you know the interface, write `solution.lp`, even if incomplete, and
-   let the results find its mistakes. Do not design the whole program first.
+1. **Read** `problem.md` and the examples. Note the order of the arguments, whether counting starts from 0 or 1,
+   what is given, what is to be found, each rule of the text, and what is optimized. If an example and your reading
+   disagree, read the text again.
+2. **Cut the program into steps**, each one sentence on what it computes or requires:
+   shape the input; guess; define what follows; each constraint; the objective.
+3. **For each step, look for a template first** (`find_templates`, in the words of that sentence, one step at a
+   time), read its documentation (`template`), and apply it if it does the step. If none does after two wordings:
+   - logic you need twice, or a step you can get wrong: a template of your own, with tests;
+   - one or two clear rules: just the rules.
+4. **Add one step at a time** and read the result before the next. Examples fail until the last step: what matters
+   on the way is that the program runs, that the step's own tests pass, and that `run` with `show` gives the atoms
+   you expect from it.
+5. **When every example passes, look for what they miss**: `run` the program on inputs of your own: the smallest
+   one, a bound met exactly, no solution, several solutions, and one two or three times as large as the examples.
+   Fix what is wrong or slow.
+6. **Stop** when the examples pass, your own inputs come out right, and the large one ends in a few seconds.
+
+Run, never simulate: do not work out answer sets in your head when a call gives them.
 
 ## tiger checks your work
 
-Every time you write or edit `solution.lp`, tiger runs it on every example and its result comes back with the
-tool's answer: which examples pass, for a failure the constraints that reject the expected answer set (or what
-the rules force instead), for an error the line and its fix, for a timeout whether grounding or search did not
-end. `<system-reminder>` blocks in it come from tiger: act on them. You cannot stop while an example fails.
+tiger's tools (an MCP server) write and check `solution.lp`: use them, never another editing tool, to change it. Each
+change answers with the results on every example: which pass; for a failure, the constraints that reject the expected
+answer set or what the rules force instead; for an error, its line; for a timeout, whether grounding or search did not
+end. A `<system-reminder>` in a result is tiger's own finding: consider it before the next change.
 
-Commands (the shell runs these and commands that only read):
+| Tool | Use it to |
+|---|---|
+| `find_templates`, `template` | find the template for a step; read what it reads, defines and requires |
+| `apply_template` | add a call of a template, its mapping checked first |
+| `step` | write one step as a template with inputs, outputs, rules and tests; the same name again replaces it |
+| `check_step` | run one step's tests again |
+| `write_solution`, `edit_solution` | write the whole program; replace a piece of it (plain rules, a call to fix) |
+| `run` | see the answer sets on an example or on facts of your own; with `rules`, try rules without writing them |
+| `compare` | see how an answer set, or those of the program, differ from what an example expects |
+| `add_example` | keep a case of your own that you worked out from the text; every change then runs it |
+| `check`, `skill` | the results again; a note on a kind of problem or a symptom |
 
-- `tiger check .`: the examples on `solution.lp`, in a table.
-- `tiger run . FILE INPUT [--show p,q]`: the rules of FILE (they may apply templates) on INPUT, the name of an
-  example (`example`, `c1`) or a file of facts; the first answer sets. Use it to try a part, a scratch encoding,
-  or a template call alone. `tiger run . solution.lp FILE` on facts of your own also says whether the problem's
-  judge (when its examples have one) accepts each answer set.
-- Once every example passes, run `solution.lp` on a few inputs of your own (files of facts in `scratch/`), of
-  other shapes and sizes than the examples: no answer set on an input that has a solution, or an answer set the
-  judge rejects, is a mistake the examples miss.
-- `tiger templates . --search WORDS`: the templates that do a step, found by meaning; `tiger templates . NAME`:
-  one's documentation (what it reads, what it defines, an example call).
-- `clingo FILE ... 0`: plain clingo, for a program that applies no template.
+**No `step`, `apply_template`, `compare` or `add_example` among your tools?** Work in the same way with the others:
+write the calls and your own templates into the program as shown below, with `write_solution` and `edit_solution`; try
+a call or a template alone with `run` (`solution_too: false`, the template and its call in `rules`, facts in
+`input`); and keep your own cases as inputs that you `run` again after a change.
 
 ## Templates
 
-**Before the first draft**, list the steps of the program (3 to 6, each a guess, a check, something computed or an
-objective) and search the templates once for each step, in words of what it does (`tiger templates . --search
-WORDS`). Then write the draft with a line above each step's rules: `% step: what it does -> TEMPLATE`, or `-> own
-rule: why no template found does it`. Every step of `solution.lp` has its line.
+A call maps the template's predicates to yours, **the template's name first**; a predicate you leave out keeps its own
+name:
 
-A template is a tested piece of ASP, applied with
+    __apply_template__("@dumbo/reachable nodes", (start, depot), (link, road), (reach, served)).
 
-    __apply_template__("NAME", (template_predicate, your_predicate), ...).
+Example: give each exam a slot; no student has exams in the same slot or in consecutive ones; use few slots. Steps:
+guess (a template), rest between a student's exams (no template: a step of one's own), slots in use (a rule),
+objective (a template).
 
-The call copies its rules into the program, each template predicate renamed as mapped. NAME is "@dumbo/<name>"
-(dumbo-asp) or "@tiger/<path>" (a solved subproblem). Only `tiger run` and `tiger check` expand templates: plain
-clingo does not.
+    apply_template(name="@dumbo/guess total function",
+                   mapping={"domain": "exam", "codomain": "slot", "function": "at"})
+    step(name="students rest", inputs=["attends/2: (Student,Exam)", "at/2: (Exam,Slot)"], outputs=[],
+         rules=":- attends(P,E), attends(P,F), E < F, at(E,S), at(F,T), |S-T| < 2.",
+         tests=[{"name": "next slot", "input": "attends(p,a). attends(p,b). at(a,1). at(b,2).",
+                 "expect": {"sat": false}},
+                {"name": "a slot between", "input": "attends(p,a). attends(p,b). at(a,1). at(b,3).",
+                 "expect": {"sat": true}}])
 
-- A template is a step, not a whole solution: apply it for the step it does, with your own rules around it.
-- Logic needed twice (rows and columns, two days) is written once, as a template of solution.lp
-  (`__template__("NAME").` its rules `__end__.`), and applied once per use with different mappings; decide it before
-  the first draft (the skill `templates`). Never a block, then a copy of it with other names.
-  Before the call, rules that put your data in the shape it reads; after, rules that read its output back:
+The program they make, with the last two steps, and with the facts of a small instance on top to run it:
 
-      link(X,Y) :- track(X,Y), not closed(X,Y).
-      __apply_template__("@dumbo/reachable nodes", (start, hub), (link, link), (reach, reached)).
-      :- station(S), not reached(S).
+```asp
+exam(a;b;c). slot(1..4). attends(x,a). attends(x,b).
 
-- Map every predicate of the template that you give or read, with the arity documented, and define its inputs.
-- Write the rules yourself when no template does a step as the text means it, or fitting one costs more rules
-  than it saves. The skill `templates` says more.
+__apply_template__("@dumbo/guess total function", (domain, exam), (codomain, slot), (function, at)).
 
-Three small programs, each written as its steps. Every `% step:` line says which template does the step, or why
-none does. A print shop schedules its jobs:
+__template__("students rest").
+    __input__(attends, 2, "(Student,Exam)").
+    __input__(at, 2, "(Exam,Slot)").
+    :- attends(P,E), attends(P,F), E < F, at(E,S), at(F,T), |S-T| < 2.
+    __test__("next_slot").
+        attends(p,a). attends(p,b). at(a,1). at(b,2).
+        __apply_template__("students rest").
+        __expect__(unsat).
+    __end_test__.
+__end__.
+__apply_template__("students rest").
 
-    slot(0..H) :- horizon(H).
-    % step: each job starts at one slot -> @dumbo/guess start times
-    __apply_template__("@dumbo/guess start times", (task, job), (time, slot), (start, begins)).
-    % step: a press does one job at a time -> @dumbo/no overlapping tasks
-    __apply_template__("@dumbo/no overlapping tasks", (start, begins), (duration, lasts), (uses, on_press)).
-    % step: a job waits for those it needs -> @dumbo/task precedences
-    __apply_template__("@dumbo/task precedences", (start, begins), (duration, lasts), (before, needed_by)).
-    % step: no job starts while its press is cleaned -> own rule: a single constraint
-    :- begins(J,S), on_press(J,P), cleaning(P,S).
-    % step: the last job ends as early as possible -> @dumbo/task end times, @dumbo/minimize the maximum
-    __apply_template__("@dumbo/task end times", (start, begins), (duration, lasts), (end, finishes)).
-    __apply_template__("@dumbo/minimize the maximum", (value, finishes), (maximum, last_end)).
+used(S) :- at(_,S).
+__apply_template__("@dumbo/minimize selected", (selected, used)).
+% => optimum 2
+```
 
-Helpers go to the stalls of a fair: first the fewest unhappy helpers, then the least walking:
+- **Order.** `apply_template` refuses an input that nothing defines yet: write the rules that shape the data first.
+- **Shape.** The documentation names the arguments of each predicate, in order: `link/3 ((From,To,Weight): ...)`. Match
+  them, order and number; if yours differ, add a rule: `in_group(E,P) :- attends(P,E).` A cell or a pair as one element
+  is a tuple: `node((R,C)) :- cell(R,C).`
+- **Optional inputs.** One described as `optional ...` may be left out of the call, as `weight` and `level` above. Any
+  other must be defined by the program or given by the instance, under its own name or the one you map it to.
+- **Guess or check.** A template that says "Guess" makes the choice; one that says "Require" checks what you guessed.
+  Do not guess the same predicate twice.
+- **Your own.** Declare all that a template reads and defines, in the form above, with the names of the arguments first in
+  the description; start it with `optional` when the rules work without that input. Every other predicate is private to
+  the template. No outputs: constraints only.
+- **Tests.** One case that must be accepted, one that must be rejected, two or three facts each.
+- **Twice.** Rows and columns, two teams, each day: one template, applied twice with two mappings, never two copies.
+- A template that does nearly the step is still useful: reshape its input, or add a constraint on its output. One that
+  computes far more than you need is not: write the rules.
 
-    % step: each helper gets one stall -> @dumbo/guess total function
-    __apply_template__("@dumbo/guess total function", (domain, helper), (codomain, stall), (function, helps_at)).
-    % step: at most K helpers at a stall -> @dumbo/at most k per group (its elements: the pairs)
-    placed((H,S)) :- helps_at(H,S).
-    at_stall((H,S),S) :- helper(H), stall(S).
-    __apply_template__("@dumbo/at most k per group", (quota, room_for), (in_group, at_stall), (selected, placed)).
-    % step: the two criteria, the more important at the higher level -> @dumbo/minimize selected, twice
-    first(2). second(1).
-    unhappy(H) :- helps_at(H,S), dislikes(H,S).
-    walk((H,S),M) :- metres(H,S,M).
-    __apply_template__("@dumbo/minimize selected", (selected, unhappy), (level, first)).
-    __apply_template__("@dumbo/minimize selected", (selected, placed), (weight, walk), (level, second)).
+## Keep it correct
 
-Two rotas of a shared house with the same rules, said once in a template of the program and applied twice:
+- Guess only what is open; define the rest. A helper that is guessed gives the same output several times.
+- Sums need the element after the weight: `#sum { W,X : chosen(X), weight(X,W) }`, or equal weights count once.
+- Compare two things with `X < Y`, never without: a rule that meets X with itself rejects everything.
+- When an objective ranks answer sets, its levels and what it counts are those of the text.
+- Break symmetries only when one answer set or an optimum is asked, not when answer sets are listed or counted.
 
-    __template__("rota").
-        { duty(D,P) : able(P) } = 1 :- day(D).
-        :- duty(D,P), duty(D+1,P).
-        :- able(P), most(K), #count { D : duty(D,P) } > K.
-    __end__.
-    % step: who cooks and who cleans each day -> own template "rota", applied twice: no template has these rules
-    __apply_template__("rota", (duty, cooks), (able, can_cook)).
-    __apply_template__("rota", (duty, cleans), (able, can_clean)).
-    % step: nobody cooks and cleans on the same day -> own rule: a single constraint
-    :- cooks(D,P), cleans(D,P).
+## Keep it fast
 
-## Skills
+- Count the variables of each rule: its instances are the product of their domains. Four over a grid, or two times and
+  two tasks, are already many. Join less, count with `#count` instead of comparing pairs, relate only neighbours.
+- A number that grows in a recursion needs a bound in the rule.
+- Put what is impossible in the condition of the choice (`{ at(E,S) : free(E,S) } = 1 :- exam(E).`), so that it is never
+  made.
+- On a timeout, cure what the result names: grounding (fewer instances) or search (a smaller guess, implied constraints,
+  symmetry). The skill `grounding` has both.
 
-Notes on ASP for kinds of problems (choices, grids, reachability, planning, optimization, grounding, debugging,
-examples, templates, decomposition): load the one that fits the problem, or the one a result calls for.
+## When it does not work
 
-## Predicates
+- Change one thing at a time, and undo what did not help.
+- After two changes with the same failure, stop editing: take the smallest failing input, `run` with `show` on the
+  predicates of the rule in doubt, or test that step alone. The skill `debugging` says how.
+- Do not remove a constraint of the text, or fit an example with a special case, to make it pass.
 
-- The input predicates are given as facts by each example: the program reads them and never defines them. It
-  defines every output predicate. Every other predicate is a helper: name it for what it means.
-- A solution passes an example when its answer sets, restricted to the output predicates, meet the expectation
-  (with weak constraints, only the optimal answer sets count).
-- Plain clingo: no #include, no #script, no Python or Lua; #show is not needed.
-
-## From the text to rules
-
-A requirement ("must", "no", "every ... has") is a constraint (`:- ...`): it rejects the answer sets that break
-it. A definition ("is called", "holds when") is a rule: it derives. A choice is a choice rule.
-
-- "each X gets exactly one Y" → `{ assign(X,Y) : y(Y) } = 1 :- x(X).`
-- "some Xs are selected" → `{ sel(X) : x(X) }.`
-- "no two Xs get the same Y" → `:- assign(X1,Y), assign(X2,Y), X1 < X2.`
-- "each Y is used by at most K Xs" → `:- y(Y), max(K), #count { X : assign(X,Y) } > K.`
-- "if X is P, then X is Q" (a requirement) → `:- p(X), not q(X).`
-- "every X has some Y with P" → `has(X) :- p(X,Y). :- x(X), not has(X).`
-- "Z is reachable from X" → `reach(X,X) :- node(X). reach(X,Z) :- reach(X,Y), edge(Y,Z).`
-- "neighbouring cells" → `adj(R,C,R+DR,C+DC) :- cell(R,C), cell(R+DR,C+DC), DR = -1..1, DC = -1..1, |DR|+|DC| = 1.`
-- "minimize the total cost" → `:~ assign(X,Y), cost(X,Y,C). [C@1,X,Y]`
-
-Traps:
-- The higher `@N` is the more important criterion: it is minimized first, and a lower level only breaks its ties.
-      % first the fewest cancelled lessons, then the fewest moved ones
-      :~ cancelled(L). [1@2,L]
-      :~ moved(L). [1@1,L]
-- A requirement written as a rule (`q(X) :- p(X).`) makes it true instead of checking it.
-- `{ a ; b }` allows none and both: "exactly one" is `{ a ; b } = 1`; `1 { ... }` is "at least one".
-- A count with no variable bound outside counts over everything: `:- y(Y), #count { X : assign(X,Y) } > 1.` is one
-  count per Y.
-- `#sum { W,I : ... }` adds W once per distinct tuple: give each weight an identifier.
-- A constraint removes the whole answer set, not a tuple.
-
-## Mistakes clingo rejects
-
-- `X =< Y` → `X <= Y`; `X <> Y` → `X != Y`; `X mod 2` → `X \ 2`.
-- unsafe: a variable only in the head, under `not`, or in a comparison: bind it with a positive atom
-  (`big(X) :- num(X), X > 5.`); a range is `X = 1..N`, not `1 <= X, X <= N`.
-- `not` on a conjunction, a disjunction in a body: name it with a helper rule.
-- every statement ends with a period, a template call too.
-
-## Writing for a reader
-
-Group the rules by what they do, each group under a one-line comment. Say each thing once: rules that repeat
-for rows and columns can often be one rule with an argument that tells them apart.
+Skills: `choices`, `grids`, `reachability`, `planning`, `optimization`, `grounding`, `debugging`, `examples`,
+`templates`, `decomposition`. Read the one for your kind of problem before you write.

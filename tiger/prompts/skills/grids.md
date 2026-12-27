@@ -1,26 +1,68 @@
 ---
-description: "Grids: cells, neighbours, rows, columns and diagonals as lines, cells in order along a line, points between cells."
-kind: "A puzzle or layout on a rectangular grid of cells: fill the cells, place things in cells, or draw regions and lines, with rules on rows, columns, neighbouring cells and areas."
+description: Cells, rows, columns, neighbours, lines, areas and connected regions on a board, floor or map. For problems on a rectangular grid of cells.
+kind: a puzzle or a placement on a grid of cells, with rules on rows, columns, neighbouring cells and regions
 topics: [grids, Latin squares]
 ---
 # Grids
 
-Templates first (dumbo-asp, grids): `@dumbo/generate grid`, `@dumbo/adjacent grid cells`, `@dumbo/lines of grid`,
-`@dumbo/transpose grid`, `@dumbo/connected grid cells`, `@dumbo/cells between in line`; `find_templates` finds the
-others. Write by hand what none does, or what fitting one costs more rules than it saves.
+Fix one shape for cells and keep it: `cell(R,C)` where rules do arithmetic on R and C; `(R,C)` as one term where a
+template wants an element, a node or a group member. Check in the examples which argument is the row, and whether
+counting starts from 0 or 1.
 
-- Cells from the input (`cell(R,C) :- size(N), R = 1..N, C = 1..N.`) or from its facts. A cell is one term when a
-  relation needs it: `(R,C)`.
-- Neighbours, computed once and reused:
+## Neighbours
 
-      adj(R,C,R+DR,C+DC) :- cell(R,C), cell(R+DR,C+DC), DR = -1..1, DC = -1..1, |DR| + |DC| = 1.
+Neighbours come from the cells that exist, so nothing special happens at the border:
 
-  `|DR| = 1, |DC| = 1` for the diagonal neighbours, `(DR,DC) != (0,0)` for all eight.
-- Rows and columns obey the same rule: give both as lines, then check lines once,
-  `in_line(row(R),C,V) :- val(R,C,V).` and `in_line(col(C),R,V) :- val(R,C,V).` Along a diagonal `R-C` is
-  constant, along an anti-diagonal `R+C`.
-- Order along a line: the next cell is `C+1`. A run of marked cells starts where the previous cell is not marked:
-  `start(R,C) :- mark(R,C), not mark(R,C-1).`
-- Regions (connected cells): the skill `reachability`.
-- Points between cells (corners, the lines of the grid): number them `(R,C)` with R and C in 0..N, and derive
-  which cell touches which point: cell `(R,C)` has corners `(R-1,C-1)`, `(R-1,C)`, `(R,C-1)`, `(R,C)`.
+```asp
+rows(2). cols(3). blocked(1,2). crop(bean;corn).
+plot(R,C) :- rows(M), cols(N), R = 1..M, C = 1..N, not blocked(R,C).
+{ planted(R,C,K) : crop(K) } = 1 :- plot(R,C).
+step(0,1;1,0).
+:- planted(R,C,K), step(DR,DC), planted(R+DR,C+DC,K).
+% => 2 answer sets
+```
+
+Two directions are enough for a symmetric constraint. For "next to" in both orders use the four of them, or
+`@dumbo/adjacent grid cells` (`adjacent(R1,C1,R2,C2)`); with diagonals, `@dumbo/king adjacent grid cells`.
+
+## Rows, columns and areas are groups
+
+Say once that a cell is in a group, then one rule covers rows, columns and any other area:
+
+```asp
+size(3). area(1,1,p). area(1,2,p). area(2,1,p).
+cell(R,C) :- size(N), R = 1..N, C = 1..N.
+{ lamp((R,C)) : cell(R,C) }.
+in_line((R,C),(row,R)) :- cell(R,C).
+in_line((R,C),(col,C)) :- cell(R,C).
+in_line((R,C),(area,A)) :- area(R,C,A).
+wanted(L,1) :- in_line(_,L).
+__apply_template__("@dumbo/exactly k per group", (quota, wanted), (in_group, in_line), (selected, lamp)).
+% => 4 answer sets
+```
+
+With values in the cells: `@dumbo/all different per group`, `@dumbo/sum per group equals target`. A whole square with
+rows and columns all different: `@dumbo/Latin Square`. Blocks of consecutive cells in a line: `@dumbo/runs in line`.
+
+## Connected cells
+
+"The cells form one area" needs a recursion from one of them (skill `reachability`). On a grid it is a call:
+
+```asp
+floor(1..3,1..3). door(1,1). door(3,3).
+{ paved(R,C) : floor(R,C) }.
+:- door(R,C), not paved(R,C).
+__apply_template__("@dumbo/connected grid cells", (cell, paved)).
+#minimize { 1,R,C : paved(R,C) }.
+% => optimum 5
+```
+
+`@dumbo/regions of grid cells` names every region and gives its size, when there may be several; it costs more, as each
+cell may belong to many regions while the choice is open. If only some sizes matter, give them in its optional input
+`wanted_size`: the others are then not computed. `@dumbo/no 2x2 block` and `@dumbo/no adjacent grid cells` are the
+usual local restrictions; `@dumbo/single loop in grid` guesses a closed loop.
+
+## Size
+
+A rule over two cells has four variables: on 30 x 30 cells that is 810,000 pairs. Relate only neighbours, or cells of
+the same line, and compute relations of the board alone (adjacency, lines) in rules that do not read the guess.

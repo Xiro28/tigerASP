@@ -1,11 +1,10 @@
-The conversation is too long for the context window: it is about to be compacted. Write the summary that the
-session goes on from, instead of the conversation, in at most 400 words:
+The conversation is close to the end of the context window. Write a summary from which the work goes on; the node, its
+examples, the draft with its results and the to-do list will be shown again, so do not repeat them. Say, in short points:
 
-- what the node requires, as you understand it now: what the examples and the results taught that the text does
-  not say;
-- what you tried, and what each try showed (which examples failed, and why);
-- what the draft does now, and what is still wrong with it;
-- what you were about to do next.
+- how you read the text where it could be read in two ways, and why;
+- the steps of the program: which are right (and how you know), which are in doubt;
+- the templates applied or considered, with the mapping that works, and those that do not fit;
+- what you tried that failed, and what it showed;
+- the failure you are on now, and the next thing to do.
 
-Leave out the program (the draft is kept), the text, the examples and the to-do list (they come again). Call no
-tool: answer with the summary only.
+Only what you saw in results, not guesses. No tool calls: answer with the summary alone.

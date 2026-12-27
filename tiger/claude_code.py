@@ -101,46 +101,57 @@ def write_plugin(folder: Path) -> Path:
     return folder
 
 
-MCP_TOOLS = """## tiger checks your work
+CLI_TOOLS = """## tiger checks your work
 
-tiger's tools (an MCP server) write and check `solution.lp`. Write it with `write_solution` and change it with
-`edit_solution` (never with another editing tool): each answers with the results on every example: which pass,
-for a failure the constraints that reject the expected answer set (or what the rules force instead), for an error
-the line and its fix, for a timeout whether grounding or search did not end. `<system-reminder>` blocks in them
-come from tiger: act on them. The work is done when every example passes.
+Write and change `solution.lp` with your editing tools. After each change a hook runs it and gives you the results on
+every example: which pass; for a failure, the constraints that reject the expected answer set or what the rules force
+instead; for an error, its line; for a timeout, whether grounding or search did not end. A `<system-reminder>` in them is
+tiger's own finding: consider it before the next change.
 
-- `check`: the results of `solution.lp` again.
-- `run`: the first answer sets of some `rules` on one `input` (the name of an example, or facts), added to
-  `solution.lp` or alone (`solution_too: false`); `show` the predicates in question. Use it to try a part, a
-  scratch encoding, or a template call alone. On facts of your own and no `rules`, it also says whether the
-  problem's judge (when its examples have one) accepts each answer set of `solution.lp`.
-- Once every example passes, `run` `solution.lp` on a few inputs of your own (facts), of other shapes and sizes
-  than the examples: no answer set on an input that has a solution, or an answer set the judge rejects, is a
-  mistake the examples miss.
-- `find_templates`: the templates that do a step, found by meaning; `template`: one's documentation.
-- `skill`: a note on ASP for a kind of problem (choices, grids, reachability, planning, optimization, grounding,
-  debugging, examples, templates, decomposition).
+| Command | Use it to |
+|---|---|
+| `tiger templates . --search "WORDS"` | find the template for a step |
+| `tiger templates . "NAME"` | read what a template reads, defines and requires |
+| `tiger check .` | see the results on every example again |
+| `tiger run . FILE INPUT --show PREDICATES` | see the answer sets of FILE on INPUT (a file of facts) |
+
+Only tiger's commands expand templates: plain clingo does not. Files of your own (scratch encodings, small inputs) go
+in `scratch/`. Try a step alone there: its rules, or a template and its call, in one file, two or three facts in
+another. Write the calls and your own templates into `solution.lp` as shown below.
 
 """
+CLI_WORDS = [  # the rest of CLAUDE.md, which names the MCP server's tools, for commands
+    (r"\(`find_templates`, in the words", "(`tiger templates . --search`, in the words"),
+    (r"\(`template`\)", "(`tiger templates . NAME`)"),
+    (r"`run` the program", "`tiger run` the program"),
+    (r"`run` with `show`", "`tiger run` with `--show`"),
+]
+CLI_CUTS = [  # what it says of tools that Claude Code does not have: (from, up to)
+    ("    apply_template(name=", "```asp"),
+    ("- **Order.**", "- **Shape.**"),
+]
+CLI_PROGRAM = "The program, with the facts of a small instance on top to run it:\n\n"
+
+
+def _without(text: str, start: str, end: str, instead: str = "") -> str:
+    """text with what is from start up to end replaced; ValueError when CLAUDE.md no longer has them."""
+    a = text.index(start)
+    return text[:a] + instead + text[text.index(end, a):]
 
 
 def guide(node: Node, tools: str = "cli") -> str:
-    """CLAUDE.md for a problem folder; with tools "mcp", AGENTS.md for an agent that has tiger's tools through its MCP
-    server (tiger/mcp_server.py) and no hooks."""
+    """CLAUDE.md for a problem folder. The file is written for an agent that has tiger's tools through its MCP server
+    (tools "mcp": AGENTS.md, as it is; it says what to do with the default toolset too); for Claude Code with the
+    plugin ("cli": hooks and tiger's commands), its section on the tools is CLI_TOOLS, and what it says of tools that
+    are not there is left out or said as commands."""
     text = GUIDE.read_text()
     if tools == "mcp":
-        start, end = text.index("## tiger checks your work"), text.index("## Templates")
-        text = text[:start] + MCP_TOOLS + text[end:]
-        text = text.replace("Only `tiger run` and `tiger check` expand templates: plain\nclingo does not.",
-                            "Only tiger's tools expand templates: plain clingo does not.")
-        text = text.replace("(`tiger templates . --search\nWORDS`)", "(`find_templates`)")
-        text = text.replace("Files of your own (scratch encodings, small inputs) go in `scratch/`.",
-                            "Try scratch encodings and small inputs with `run`.")
-        text = text.replace("write a **scratch encoding** in `scratch/`", "write a **scratch encoding**")
-        text = text.replace("and run it alone on a small input.", "and `run` it alone on a small input.")
-        text = text.replace("## Skills\n\nNotes on ASP for kinds of problems (choices, grids, reachability, planning, "
-                            "optimization, grounding,\ndebugging, examples, templates, decomposition): load the one "
-                            "that fits the problem, or the one a result calls for.\n\n", "")
+        return text
+    text = _without(text, "## tiger checks your work", "## Templates", CLI_TOOLS)
+    for (start, end), instead in zip(CLI_CUTS, (CLI_PROGRAM, "")):
+        text = _without(text, start, end, instead)
+    for pattern, replacement in CLI_WORDS:
+        text = re.sub(pattern, replacement, text)
     return text
 
 

@@ -1,33 +1,54 @@
 ---
-description: "Writing examples: what each expectation tests, and an input on which only one constraint rejects an answer set."
+description: How to write small examples that test each constraint, and what the expectations mean (contains, rejects, all, models, optimum, brave, cautious, never). When a constraint is tested by no example.
 push: untested
 ---
 # Examples
 
-- Keep examples small and basic: one thing each, on the smallest input that shows it (2 or 3 items), its
-  expected output read at a glance. A wrong example costs more than a missing one; tiger leaves out one of more
-  than 15 input facts, or of more than 4 answer sets. Large inputs are the human's.
-- An example tests a constraint only when its expectation fails without it. `contains` never does (a program
-  with fewer constraints has more answer sets, including those); `sat: false`, `rejects`, `all`, `models`,
-  `never` and `cautious` do.
-- For a constraint no example tests: find the smallest input where some candidate answer set breaks only that
-  requirement of the text, then say it, with `rejects` (that answer set) or `all` / `models` (the exact answer sets).
-- The expectation comes from the text, never from what the draft outputs, and never from atoms listed in your
-  head: write a scratch encoding (the text said as directly as you can, brute force is fine), `run` it alone
-  (`draft: false`) on a small input, and check its answer sets against the text.
-- Counting is where expectations go wrong: give `models` or `all` from the scratch encoding's run, on an input
-  small enough that its answer sets can be read one by one. On a larger input say what you are sure of: `sat`, a
-  whole output that `contains` or `rejects`, an atom the text forces (`cautious`) or forbids (`never`).
-- The edge cases: for each input predicate, an input where it has no facts while the others have some (orders
-  and no trucks, trucks and no orders). A rule written for the usual case often accepts these, because nothing
-  is derived there for a constraint to reject.
-- An output is facts, `"a(1). b(2)."`, on the output predicates only.
-- A constraint that no input can break follows from the others: no example is needed; say so and call done.
-- A quick check of the program itself can also sit in solution.lp, as a dumbo-asp test block: facts, then what
-  to expect (`__expect__(sat)` or `(unsat)`, `__expect_model__(...)`, `__expect_models__(N)` or `(MIN, MAX)`,
-  `__expect_answer_set__(...)`, `__expect_no_answer_set__(...)`, `__expect_true__(...)`, `__expect_false__(...)`,
-  `__expect_possible__(...)`, `__expect_cost__(...)`, `__expect_horizon__(N)` for an incremental program: its
-  first answer set at N steps; `__timeout__(SECONDS)` to give it more time, `__project__(p, ...)` to compare
-  only those predicates, `__const__(name, value)` for a `#const`, `__max_steps__(N)` for the largest horizon), between
-  `__test__("name").` and `__end_test__.`. `check` runs it with the program's rules, as `test NAME`; it is never
-  part of the program clingo runs on an input. The examples stay the human's contract: a test block adds to them.
+An example is a few input facts and what the answer sets must be. Work out the expected answer by hand from the text,
+never by copying what the program prints: that only tests that the program does what it does.
+
+## A constraint that no example tests
+
+The program passes also without it. Decide which case it is:
+
+- The text requires it: write an example where only this constraint decides. Take an answer that is right except for
+  this one rule, and expect it in `rejects` (or `sat: false`, when the input leaves nothing else).
+- The text does not require it, and the other rules imply it: remove it, unless it makes the search shorter.
+- The text does not require it, and it cuts right answers: it is a mistake.
+
+## Expectations
+
+Each is about the output predicates only; when the program optimizes, about its optimal answer sets only.
+
+| Key | Meaning |
+|---|---|
+| `sat: false` | there is no answer set |
+| `models: 4` | exactly 4 different outputs |
+| `contains: ["at(a,1). at(b,3)."]` | each of these is the whole output of an answer set |
+| `rejects: ["at(a,1). at(b,1)."]` | none of these is |
+| `all: ["at(a,1). at(b,3).", "at(a,3). at(b,1)."]` | the outputs are exactly these |
+| `optimum: 2`, `optimum: [2, 7]` | the best cost, one number for each level, highest level first |
+| `brave: "at(a,1)."` | each atom is true in some answer set |
+| `cautious: "at(c,2)."` | each atom is true in all of them |
+| `never: "at(b,2)."` | each atom is true in none |
+
+`contains` and `rejects` take whole outputs. For a part of an output use `brave`, `cautious` and `never`.
+
+## Small and sharp
+
+For "a student never has two exams in the same slot", with the input
+`exam(a). exam(b). slot(1..2). attends(x,a). attends(x,b).` expect `models: 2` and
+`rejects: ["at(a,1). at(b,1)."]`. The program:
+
+```asp
+exam(a). exam(b). slot(1..2). attends(x,a). attends(x,b).
+{ at(E,S) : slot(S) } = 1 :- exam(E).
+:- attends(P,E), attends(P,F), E < F, at(E,S), at(F,S).
+% => 2 answer sets
+```
+
+Without the constraint there are 4: the example notices. If nobody attended both exams it would not.
+
+Write one example for each rule of the text, then the edge cases: nothing to do (no exam), one item, a bound met
+exactly and missed by one, equal weights in a sum, an input with no solution, data in another order. Give an input of a
+few facts: one you can solve by hand.

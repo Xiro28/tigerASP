@@ -115,11 +115,15 @@ GUIDE_TO = ("This folder is an ASP problem, stated in `problem.lp` as a template
             "the program\ndefines), its test blocks the examples. Its body is `solution.lp` (`__include_file__`): "
             "write it, a program\nfor clingo 5.8 that solves the problem and passes the examples.")
 KEEP_FROM, KEEP_TO = "Do not change `problem.md` or the examples.", "Do not change `problem.lp`, `problem.md` or the examples."
-PROMPT = """Write solution.lp, an answer set program for clingo 5.8: the body of the template in problem.lp, which \
-states the problem, its interface and its examples as tests (AGENTS.md says how to work). Write and change solution.lp \
-only with tiger's tools write_solution and edit_solution: each answers with the results on every example. The program \
-is scored on other instances too, which you do not see: it must be correct in general. Stop when every example passes \
-and it is right on inputs of your own too (AGENTS.md says how to try them)."""
+PROMPT = """Write solution.lp, an answer set program for clingo 5.8: the body of the template in problem.lp, which states \
+the problem, its interface and its examples as tests. AGENTS.md says how to work: read it and problem.lp first.
+
+Go step by step: for each step of the program look for a template and apply it; write what no template does as rules, or \
+as a template of your own with tests when it is used twice or easy to get wrong. Change solution.lp only with tiger's \
+tools: each change answers with the results on every example.
+
+The program is scored on other instances, which you do not see and which may be larger: follow the text, not only the \
+examples, and keep it fast. Stop when every example passes and inputs of your own, one of them larger, come out right."""
 INSTRUCTIONS_FROM = "problem.md (the text and its interface)"
 INSTRUCTIONS_TO = "problem.lp (the problem as a template whose body is solution.lp: its text, interface and examples)"
 

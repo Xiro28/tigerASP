@@ -95,7 +95,7 @@ def test_a_conversation_near_the_window_is_compacted(guess):
     assert second["system"] and "# Node guess (the root of the tree)" in opening
     assert "was compacted: the earlier one is _tiger/.trace/conversations/001-session.yaml" in opening
     assert "Your summary of it:\n\nTried a free choice: too loose." in opening and "1 of 2 examples pass" in opening
-    assert "The conversation is too long for the context window" in llm.questions[1]
+    assert "The conversation is close to the end of the context window" in llm.questions[1]
 
 
 def test_an_answer_cut_by_the_window_compacts_and_goes_on(guess):

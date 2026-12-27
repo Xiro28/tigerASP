@@ -457,21 +457,24 @@ def _chain(report, indent: str = "") -> list[str]:
 
 # ---------------------------------------------------------------- Claude Code on the same tree, as a baseline
 CLAUDE_ENV = "TIGER_CLAUDE"  # the claude command (default: claude on the PATH, else ~/.local/bin/claude)
-CLAUDE_PROMPT = """Write an answer set program for clingo 5.8, in the file solution.lp of this folder, that solves the \
-problem described in problem.md. Its front matter gives the interface: the input predicates, given as facts by \
-each instance, and the output predicates, which the program must define.
+CLAUDE_PROMPT = """Write solution.lp in this folder: an answer set program for clingo 5.8 that solves the problem in \
+problem.md and passes its examples. If the folder has a CLAUDE.md, work as it says.
 
-The examples are in examples/: NAME.in.lp holds the input facts of an instance, NAME.expect.yaml what the answer \
-sets of the program, projected on the output predicates, must be: sat (there is an answer set, or none), models \
-(how many), contains (outputs that must be answer sets), rejects (outputs that must not), all (exactly these \
-outputs), optimum (the optimal cost, when the program optimizes), brave / cautious / never (atoms true in some / \
-every / no answer set), judge (the problem's own checker must accept every answer set). The program is scored on \
-other instances too, which you do not see: it must be correct in general, not only on the examples.
+The front matter of problem.md gives the interface: the input predicates, which each instance gives as facts, and the \
+output predicates, which the program defines. In examples/, NAME.in.lp has the facts of an instance and \
+NAME.expect.yaml says what the answer sets must be, looking at the output predicates only: sat (whether there is an \
+answer set), models (how many), contains (outputs that must be there), rejects (outputs that must not), all (exactly \
+these outputs), optimum (the best cost, one number per priority, highest first), brave, cautious and never (atoms true \
+in some, in every, in no answer set), judge (a checker of the problem must accept each answer set). When the program \
+optimizes, only its optimal answer sets count.
 
-Run `tiger check .` to test solution.lp on every example (it says which expectation fails and why); you can also \
-run `clingo` directly. Put files of your own (test instances, other encodings) in scratch/: only this folder can \
-be written, and the shell runs clingo, tiger check and commands that only read (cat, ls, head, grep, diff, ...). Do not change \
-problem.md or the examples. Stop when every example passes."""
+Run `tiger check .` after each change: it tests solution.lp on every example and says what fails and why. `clingo` runs \
+a program directly. Only this folder can be written: keep files of your own (small instances, trials) in scratch/. The \
+shell has clingo, tiger check, tiger run, tiger templates and commands that only read (cat, ls, head, grep, diff). Do \
+not change problem.md or the examples.
+
+The program is scored on other instances, which you do not see and which may be larger: follow the text, not only the \
+examples, and keep it fast. Stop when every example passes and small instances of your own come out right."""
 
 # Told to Claude Code on the LLM server (not on its own login): a small model there wrote its tool calls as text
 # (Read[ARGS]{...}), which ends its turn; with this, bare Claude Code on mistral called its tools (round of 22 Dec)
@@ -685,11 +688,15 @@ def claude_code(root: Node, settings, minutes: float, say: Callable[[str], None]
 
 # ---------------------------------------------------------------- Kilo, with tiger's MCP server
 KILO_ENV = "TIGER_KILO"  # the kilo command (default: kilo on the PATH, else ~/.local/bin/kilo)
-KILO_PROMPT = """Write solution.lp, an answer set program for clingo 5.8 that solves the problem in problem.md and \
-passes the examples in examples/ (AGENTS.md says how to work). Write and change solution.lp only with tiger's tools \
-write_solution and edit_solution: each answers with the results on every example. The program is scored on other \
-instances too, which you do not see: it must be correct in general. Stop when every example passes and it is right \
-on inputs of your own too (AGENTS.md says how to try them)."""
+KILO_PROMPT = """Write solution.lp: an answer set program for clingo 5.8 that solves the problem in problem.md and passes \
+its examples. AGENTS.md says how to work: read it, problem.md and examples/ first.
+
+Go step by step: for each step of the program look for a template and apply it; write what no template does as rules, or \
+as a template of your own with tests when it is used twice or easy to get wrong. Change solution.lp only with tiger's \
+tools: each change answers with the results on every example.
+
+The program is scored on other instances, which you do not see and which may be larger: follow the text, not only the \
+examples, and keep it fast. Stop when every example passes and inputs of your own, one of them larger, come out right."""
 KILO_TOOLS_OFF = (  # Kilo's tools of no use here, left out of its prompt (question would wait for a human)
     "question", "task", "suggest", "goal_report", "goal", "board_read", "board_post", "kilo_local_recall",
     "background_process", "schedule_wakeup", "cancel_wakeup", "cron_create", "cron_list", "cron_delete",
