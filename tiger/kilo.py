@@ -12,6 +12,11 @@ session; Ctrl-C stops it. A run that stops with examples failing (or an answer c
 
 Kilo's events are kept with the node's conversations, kilo-TIME.jsonl; tiger's MCP server keeps its record next to
 them (mcp-TIME-PID.yaml, and the attempts).
+
+Kilo's cache (its catalog of models, 7 MB fetched from the network, and the caches of what it runs, dumbo-asp's
+templates) is kept between sessions in cache_folder(); its configuration, data and state are the session's own. Until
+Kilo's first answer the screen says what it waits for: Kilo starting, then the model's first answer (a model the
+server has to load first takes tens of seconds; 28 Dec 2026: Ollama loaded it again after 5 minutes unused, 27 s).
 """
 
 import json
@@ -25,6 +30,22 @@ from pathlib import Path
 from tiger.node import CONVERSATIONS, Node
 
 PREFIX = "tiger_"  # Kilo's name of an MCP tool: the server's name, then the tool's
+
+
+def cache_folder() -> Path:
+    """Kilo's cache, kept between sessions: kilo/ in tiger's cache (TIGER_CACHE, default ~/.cache/tiger)."""
+    return Path(os.environ.get("TIGER_CACHE") or Path.home() / ".cache" / "tiger") / "kilo"
+
+
+def asked_model(home: Path) -> int:
+    """How many requests Kilo has sent to the model so far, as its log (in its data folder) says."""
+    count = 0
+    for log in (home / "data" / "kilo" / "log").glob("*.log"):
+        try:
+            count += log.read_text(errors="replace").count("message=stream ")
+        except OSError:
+            pass
+    return count
 
 
 def tool_name(name: str) -> str:
@@ -91,6 +112,9 @@ def solve(node: Node, settings, display, message: str = "", minutes: float = 0.0
         config = bench.kilo_config(settings, node.path, output, tools=tools) | {"instructions": [str(guide)]}
         (home / "config" / "kilo" / "kilo.jsonc").write_text(json.dumps(config, indent=2))
         env = bench.kilo_environment(settings, home, node.path, node.root.path)
+        cache = cache_folder()
+        cache.mkdir(parents=True, exist_ok=True)
+        env["XDG_CACHE_HOME"] = str(cache)  # not the session's own: no catalog fetched again at each start
         errors = Path(temporary) / "stderr"
         text = bench.KILO_PROMPT + (f"\n\n{message}" if message.strip() else "")
         session, nudges, seen = None, 0, 0
@@ -103,9 +127,16 @@ def solve(node: Node, settings, display, message: str = "", minutes: float = 0.0
             with log.open("a") as out, errors.open("w") as err:
                 process = subprocess.Popen([*args, text], cwd=node.path, env=env, stdout=out, stderr=err,
                                            stdin=subprocess.DEVNULL, text=True, start_new_session=True)
+                before, waiting, asked = seen, "", asked_model(home)  # until Kilo's first event: what it waits for
                 while process.poll() is None:
                     time.sleep(0.5)
                     seen = follow(log, seen, display, report)
+                    if seen == before:
+                        now = ("waiting for the model's first answer (a server loading the model takes a while)"
+                               if asked_model(home) > asked else "starting Kilo and tiger's tools")
+                        if now != waiting:
+                            waiting = now
+                            display.preparing(now)
                     if display.stop_wanted():
                         report.ended = "stopped"
                     elif minutes and time.monotonic() - start > minutes * 60:

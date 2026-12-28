@@ -101,6 +101,9 @@ class Status(Display):
     def call(self, name, arguments):
         self._show(name)
 
+    def preparing(self, text):
+        self._show(text)
+
     def note(self, text):
         self._show(text)
 

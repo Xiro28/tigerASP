@@ -19,7 +19,15 @@ here = Path(args[args.index("--dir") + 1])
 config = Path(os.environ["XDG_CONFIG_HOME"]) / "kilo" / "kilo.jsonc"
 with open(os.environ["CALLS"], "a") as calls:
     seen = {f: (here / f).read_text() for f in ("problem.md", "problem.lp", "AGENTS.md") if (here / f).exists()}
-    calls.write(json.dumps({"args": args, "config": json.loads(config.read_text()), "seen": seen}) + "\\n")
+    calls.write(json.dumps({"args": args, "config": json.loads(config.read_text()), "seen": seen,
+                            "cache": os.environ.get("XDG_CACHE_HOME")}) + "\\n")
+if os.environ.get("LOADING"):  # a slow start, then a model the server loads: Kilo's own log says it asked
+    time.sleep(1.5)
+    log = Path(os.environ["XDG_DATA_HOME"]) / "kilo" / "log"
+    log.mkdir(parents=True, exist_ok=True)
+    with open(log / "opencode.log", "a") as f:
+        f.write("level=INFO message=stream providerID=tiger\\n")
+    time.sleep(1.5)
 def say(kind, **part):
     print(json.dumps({"type": kind, "sessionID": "ses_1", "part": part}), flush=True)
 again = "--session" in args
@@ -56,6 +64,9 @@ class Recorder(Display):
 
     def note(self, text):
         self.events.append(("note", text))
+
+    def preparing(self, text):
+        self.events.append(("preparing", text))
 
     def end(self, report):
         self.events.append(("end", report.ended))
@@ -180,3 +191,20 @@ def test_kilo_template_finds_the_problem_in_problem_lp(tmp_path, monkeypatch):
     assert seen["problem.lp"].startswith("% N\n\n__template__(\"N\").") and '__test__("e")' in seen["problem.lp"]
     assert seen["problem.md"].endswith(problem_lp.POINTER) and problem_lp.GUIDE_TO in seen["AGENTS.md"]
     assert (n.path / "problem.md").read_text() == before and not (n.path / "problem.lp").exists()
+
+
+def test_kilo_keeps_its_cache_and_the_screen_says_what_it_waits_for(tmp_path, monkeypatch):
+    """Kilo's cache (its catalog of models) is kept between sessions in tiger's cache; until its first event the
+    screen says what it waits for: Kilo starting, then (its log says it asked) the model's first answer."""
+    n = problem(tmp_path)
+    calls = fake(tmp_path, monkeypatch)
+    monkeypatch.setenv("TIGER_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setenv("LOADING", "1")
+    display = Recorder()
+    kilo.solve(n, settings(), display)
+    assert {c["cache"] for c in calls()} == {str(tmp_path / "cache" / "kilo")}
+    said = [e[1] for e in display.events if e[0] == "preparing"]
+    assert said[:2] == ["starting Kilo and tiger's tools",
+                        "waiting for the model's first answer (a server loading the model takes a while)"]
+    first_turn = next(i for i, e in enumerate(display.events) if e[0] == "turn")
+    assert all(e[0] != "preparing" for e in display.events[first_turn:first_turn + 3])
