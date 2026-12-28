@@ -250,6 +250,7 @@ first, then all examples. A `solution.lp` edited by hand is recorded as `manual`
 
 ```bash
 tiger init PATH --input node/1,edge/2 --output cycle/2   # a problem
+tiger init PATH --text TEXT.md --examples DIR [--output ...]   # a problem from its text and examples (checked first)
 tiger sub PATH NAME --input ... --output ...              # a subproblem
 tiger migrate PATH [--dry-run]                            # a tree of the layout before _tiger/, moved into it
 tiger status PATH | show PATH | solution PATH [--expand | --tests [--template]] | attempts PATH [--restore N] | draft PATH [--submit]

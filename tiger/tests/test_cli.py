@@ -40,6 +40,35 @@ def test_init_and_sub(tmp_path):
     run("status", tmp_path / "nowhere", code=1)
 
 
+def test_init_from_text_and_examples(tmp_path):
+    given = tmp_path / "given"
+    given.mkdir()
+    (given / "small.in.lp").write_text("node(1..3). edge(1,2). edge(2,3).\n")
+    (given / "small.expect.yaml").write_text("sat: true\n")
+    (given / "none.in.lp").write_text("node(1).\n")
+    (given / "notes.txt").write_text("not an example\n")
+    (tmp_path / "text.md").write_text("# Coloring\n\nColor the nodes so that no edge joins two of a color.\n")
+    out = run("init", tmp_path / "p", "--text", tmp_path / "text.md", "--examples", given, "--output", "color/2")
+    node = Node(tmp_path / "p")
+    assert node.title == "Coloring" and "no edge joins" in node.description and node.description.count("# Coloring") == 1
+    assert node.inputs == ["node/1", "edge/2"] and node.outputs == ["color/2"]  # the input from the examples' facts
+    assert [e.name for e in node.examples] == ["none", "small"] and node.examples[1].expect is not None
+    assert "notes.txt" in out and "2 examples" in out
+
+    (tmp_path / "front.md").write_text("---\ninput: [cell/2]\noutput: [black/2]\n---\n# Grid\n\nBlacken cells.\n")
+    run("init", tmp_path / "q", "--text", tmp_path / "front.md", "--examples", given)
+    assert Node(tmp_path / "q").inputs == ["cell/2"] and Node(tmp_path / "q").outputs == ["black/2"]  # the text's wins
+
+    (given / "bad.in.lp").write_text("node(1.\n")  # nothing is created when an example is not ASP
+    assert "not ASP" in run("init", tmp_path / "r", "--examples", given, code=1) and not (tmp_path / "r").exists()
+    (given / "bad.in.lp").unlink()
+    (given / "small.expect.yaml").write_text("sat: maybe\n")
+    assert "sat" in run("init", tmp_path / "r", "--examples", given, code=1) and not (tmp_path / "r").exists()
+    (given / "small.expect.yaml").unlink()
+    (given / "lonely.expect.yaml").write_text("sat: true\n")
+    assert "lonely.in.lp" in run("init", tmp_path / "r", "--examples", given, code=1)
+
+
 def test_status_show_lint(demo):
     out = run("status", demo)
     assert "hamiltonian" in out and "solved" in out and "holdout 1/1" in out and "guess" in out

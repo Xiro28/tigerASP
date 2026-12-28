@@ -7,13 +7,16 @@ is easy to encode. See tiger/node.py for the layout of a problem folder.
 import os
 import subprocess
 import re
+import shutil
 import sys
 import threading
 import time
 from pathlib import Path
 from typing import Annotated, Optional
 
+import clingo
 import typer
+import yaml
 from rich.console import Console, Group
 from rich.markdown import Markdown
 from rich.panel import Panel
@@ -21,7 +24,7 @@ from rich.table import Table
 from rich.tree import Tree
 
 from tiger import asp, attempts, checks, highlight, lint as linting, mutants, state as node_state, templates, tree
-from tiger.node import CONVERSATIONS, SUB, Node, init as init_node
+from tiger.node import CONVERSATIONS, SUB, Example, Node, init as init_node
 
 app = typer.Typer(no_args_is_help=True, add_completion=False, help=__doc__.split("\n\n")[0])
 console = Console()
@@ -61,19 +64,114 @@ OutputOpt = Annotated[str, typer.Option("--output", help="output predicates, e.g
 TitleOpt = Annotated[Optional[str], typer.Option(help="default: the folder name")]
 
 
-def create(path: Path, inputs: str, outputs: str, title: str | None) -> None:
+def create(path: Path, inputs: str, outputs: str, title: str | None, text: str = "",
+           examples: list[tuple[Path, Path | None]] = ()) -> None:
     if (path / "problem.md").exists():
         console.print(f"[red]{path} already has a problem.md[/red]")
         raise typer.Exit(1)
-    node = init_node(path, title or path.name, signatures(inputs), signatures(outputs))
+    node = init_node(path, title or path.name, signatures(inputs), signatures(outputs), text)
+    for instance, expect in examples:
+        shutil.copyfile(instance, node.path / "examples" / instance.name)
+        if expect is not None:
+            shutil.copyfile(expect, node.path / "examples" / expect.name)
     where = f"subproblem {node.template_name}" if node.parent else "problem"
-    console.print(f"[green]created[/green] {where} in {node.path}: edit problem.md, add examples/NAME.in.lp and NAME.expect.yaml")
+    if examples:
+        console.print(f"[green]created[/green] {where} in {node.path} with {len(examples)} example"
+                      f"{'' if len(examples) == 1 else 's'}")
+    else:
+        console.print(f"[green]created[/green] {where} in {node.path}: edit problem.md, add examples/NAME.in.lp and NAME.expect.yaml")
+
+
+def text_file(file: Path) -> tuple[dict, str | None, str]:
+    """A problem's text from a file: its front matter (as problem.md's: input, output), its title (a first line
+    "# Title") and the rest."""
+    text = file.read_text()
+    front: dict = {}
+    if text.startswith("---"):
+        try:
+            _, head, text = text.split("---", 2)
+            front = yaml.safe_load(head) or {}
+        except (ValueError, yaml.YAMLError) as error:
+            raise ValueError(f"{file}: its front matter is not YAML ({error})")
+        if not isinstance(front, dict):
+            raise ValueError(f"{file}: its front matter is not a mapping")
+    lines = text.strip().splitlines()
+    title = None
+    if lines and re.match(r"#\s", lines[0]):
+        title, lines = lines[0].lstrip("#").strip(), lines[1:]
+    return front, title, "\n".join(lines).strip()
+
+
+def example_files(folder: Path) -> tuple[list[tuple[Path, Path | None]], list[str]]:
+    """The examples of a folder (NAME.in.lp, with NAME.expect.yaml when it has one), each checked: its facts parse,
+    its expectations are well formed. ValueError for the first that is not; the files that are not examples too."""
+    if not folder.is_dir():
+        raise ValueError(f"{folder} is not a folder")
+    found, other = [], []
+    for file in sorted(folder.iterdir()):
+        if file.name.endswith(".in.lp"):
+            expect = folder / (file.name.removesuffix(".in.lp") + ".expect.yaml")
+            try:
+                clingo.Control(["--warn=none"]).add("base", [], file.read_text())
+            except RuntimeError as error:
+                raise ValueError(f"{file}: not ASP ({str(error).strip() or 'a syntax error'})")
+            try:
+                checks.spec_of(Example(file.name.removesuffix(".in.lp"), file, expect if expect.exists() else None))
+            except (ValueError, yaml.YAMLError) as error:
+                raise ValueError(f"{expect}: {error}")
+            found.append((file, expect if expect.exists() else None))
+        elif file.name.endswith(".expect.yaml"):
+            if not (folder / (file.name.removesuffix(".expect.yaml") + ".in.lp")).exists():
+                raise ValueError(f"{file}: no {file.name.removesuffix('.expect.yaml')}.in.lp beside it")
+        else:
+            other.append(file.name)
+    if not found:
+        raise ValueError(f"{folder}: no NAME.in.lp")
+    return found, other
+
+
+def instance_predicates(examples: list[tuple[Path, Path | None]]) -> list[str]:
+    """The predicates the examples' facts use (name/arity), in their order of first use: the input of the problem."""
+    seen: dict[str, None] = {}
+    for instance, _ in examples:
+        control = clingo.Control(["--warn=none"])
+        control.add("base", [], instance.read_text())
+        control.ground([("base", [])])
+        for atom in control.symbolic_atoms:
+            seen.setdefault(f"{atom.symbol.name}/{len(atom.symbol.arguments)}", None)
+    return list(seen)
 
 
 @app.command(rich_help_panel="Create")
-def init(path: PathArg, inputs: InputOpt = "", outputs: OutputOpt = "", title: TitleOpt = None):
-    """Create a problem folder: problem.md and examples/."""
-    create(path, inputs, outputs, title)
+def init(path: PathArg, inputs: InputOpt = "", outputs: OutputOpt = "", title: TitleOpt = None,
+         text: Annotated[Optional[Path], typer.Option(
+             "--text", help="a file with the problem's text: problem.md's body (a first line '# Title' is its title; "
+                            "front matter with input/output, as problem.md's, is its interface)")] = None,
+         examples: Annotated[Optional[Path], typer.Option(
+             "--examples", help="a folder of examples to copy (NAME.in.lp, NAME.expect.yaml), each checked first; "
+                                "without --input, the predicates of their facts are the input")] = None):
+    """Create a problem folder: problem.md and examples/ (from --text and --examples, when given)."""
+    body, found, inferred = "", [], False
+    try:
+        if text is not None:
+            front, text_title, body = text_file(text)
+            title = title or text_title
+            inputs = inputs or ",".join(front.get("input") or [])
+            outputs = outputs or ",".join(front.get("output") or [])
+        if examples is not None:
+            found, other = example_files(examples)
+            if other:
+                console.print(f"[yellow]not examples, left out:[/yellow] {', '.join(other)}")
+            if not inputs:
+                inputs, inferred = ",".join(instance_predicates(found)), True
+    except (OSError, ValueError) as error:
+        console.print(f"[red]{error}[/red]")
+        raise typer.Exit(1)
+    create(path, inputs, outputs, title, body, found)
+    if inferred:
+        console.print(f"input (from the examples' facts): {inputs or 'none'}")
+    if not signatures(outputs):
+        console.print("[yellow]no output predicates: give them in problem.md's front matter (output: [...])[/yellow]")
 
 
 @app.command(rich_help_panel="Create")
