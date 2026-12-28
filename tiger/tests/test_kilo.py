@@ -208,3 +208,22 @@ def test_kilo_keeps_its_cache_and_the_screen_says_what_it_waits_for(tmp_path, mo
                         "waiting for the model's first answer (a server loading the model takes a while)"]
     first_turn = next(i for i, e in enumerate(display.events) if e[0] == "turn")
     assert all(e[0] != "preparing" for e in display.events[first_turn:first_turn + 3])
+
+
+def test_a_draft_already_there_is_checked_and_kilo_is_told(tmp_path, monkeypatch):
+    """A folder with a solution.lp already: checked first (the screen shows it), and Kilo's first message says how it
+    does and to start from it, not to write it again."""
+    calls = fake(tmp_path, monkeypatch)
+    n = problem(tmp_path)
+    n.write_solution("a(X) :- p(X).\n")  # passes the example
+    display = Recorder()
+    kilo.solve(n, settings(), display)
+    first = calls()[0]["args"][-1]
+    assert "solution.lp is already written: it passes every example" in first
+    assert ("preparing", "checking the draft on the examples") in display.events
+    m = problem(tmp_path / "m")
+    m.write_solution("a(1).\n")  # fails it
+    kilo.solve(m, settings(), Recorder())
+    first = calls()[-2]["args"][-1] if "--session" in calls()[-1]["args"] else calls()[-1]["args"][-1]
+    assert "0 of 1 examples pass (failing: e). Start from it" in first
+    assert kilo.draft_note([]) == ""

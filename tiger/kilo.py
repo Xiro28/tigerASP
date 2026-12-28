@@ -13,6 +13,10 @@ session; Ctrl-C stops it. A run that stops with examples failing (or an answer c
 Kilo's events are kept with the node's conversations, kilo-TIME.jsonl; tiger's MCP server keeps its record next to
 them (mcp-TIME-PID.yaml, and the attempts).
 
+A folder with a solution.lp already (a session started again, a draft of the user's) is checked first, as tiger's
+own sessions check their draft: Kilo's first message says how it does and to start from it (28 Dec 2026: told nothing,
+Kilo wrote a program from scratch over one that passed every example).
+
 Kilo's cache (its catalog of models, 7 MB fetched from the network, and the caches of what it runs, dumbo-asp's
 templates) is kept between sessions in cache_folder(); its configuration, data and state are the session's own. Until
 Kilo's first answer the screen says what it waits for: Kilo starting, then the model's first answer (a model the
@@ -46,6 +50,18 @@ def asked_model(home: Path) -> int:
         except OSError:
             pass
     return count
+
+
+def draft_note(outcomes: list) -> str:
+    """What Kilo's first message says of the solution.lp already there, by its outcomes on the examples."""
+    if not outcomes:
+        return ""
+    failing = [o.example for o in outcomes if not o.ok]
+    if not failing:
+        return ("solution.lp is already written: it passes every example. Check it on inputs of your own, one of them "
+                "larger; change it only where one comes out wrong.")
+    return (f"solution.lp is already written: {len(outcomes) - len(failing)} of {len(outcomes)} examples pass "
+            f"(failing: {', '.join(sorted(failing))}). Start from it: fix what fails, do not write it again.")
 
 
 def tool_name(name: str) -> str:
@@ -116,7 +132,14 @@ def solve(node: Node, settings, display, message: str = "", minutes: float = 0.0
         cache.mkdir(parents=True, exist_ok=True)
         env["XDG_CACHE_HOME"] = str(cache)  # not the session's own: no catalog fetched again at each start
         errors = Path(temporary) / "stderr"
-        text = bench.KILO_PROMPT + (f"\n\n{message}" if message.strip() else "")
+        note = ""
+        if node.solution is not None and node.solution.strip():  # a draft already: checked, and Kilo told so
+            display.preparing("checking the draft on the examples")
+            from tiger import checks
+            outcomes = checks.check_all(node)
+            display.examples(node, outcomes)
+            note = draft_note(outcomes)
+        text = bench.KILO_PROMPT + "".join(f"\n\n{t}" for t in (note, message) if t.strip())
         session, nudges, seen = None, 0, 0
         log.write_text("")
         while True:
