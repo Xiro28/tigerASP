@@ -363,3 +363,24 @@ def test_arguments_given_as_the_json_text_of_an_object_are_the_object(tmp_path):
     result = bench.solve(root, Session(llm, turns=10), sessions=1, minutes=5)
     bench.measure(result, root)
     assert result.stopped == "done" and result.holdout_correct and result.tools.get("write") == 2  # the first refused
+
+
+def test_bare_agents_without_tiger(tmp_path, monkeypatch):
+    """TIGER_BARE_SHELL=clingo (the ablation without tiger): no tiger command in the bare agents' shell or prompt, and
+    the nudge names the failing examples only; the default is the shell, prompt and nudge as before."""
+    import pytest
+    from tiger.llm import Settings
+    assert bench.bare_shell() == bench.CLAUDE_BASH and bench.bare_prompt() == bench.CLAUDE_PROMPT
+    monkeypatch.setenv(bench.BareShell.ENV, "clingo")
+    assert "clingo" in bench.bare_shell() and not any("tiger" in c for c in bench.bare_shell())
+    assert "tiger" not in bench.bare_prompt() and "clingo" in bench.bare_prompt()
+    allowed = bench.kilo_config(Settings(model="m", url="http://server"), tmp_path, 8000, bare=True)["permission"]["bash"]
+    assert allowed["clingo *"] == "allow" and not any("tiger" in c for c in allowed)
+    root = bench.make_tree(SUDOKU, tmp_path / "sudoku")
+    node = root
+    (node.path / "solution.lp").write_text("a.\n")
+    told = bench.claude_nudge(node, node.root.path, plain=True)
+    assert "examples fail" in told and "tiger" not in told and told.endswith("Fix the program and go on.")
+    monkeypatch.setenv(bench.BareShell.ENV, "nothing")
+    with pytest.raises(ValueError):
+        bench.clingo_only()

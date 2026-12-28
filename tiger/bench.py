@@ -488,6 +488,42 @@ when the work is done."""
 CLAUDE_BASH = ("clingo", "time clingo", "tiger check", "tiger run", "tiger templates", "cat", "ls", "head", "tail",
                "wc", "grep", "sort", "uniq", "diff", "which", "pwd", "cd")
 
+# The ablation without tiger (28 Dec 2026): with TIGER_BARE_SHELL=clingo the bare agents (claude-code, kilo-bare) have
+# no tiger command in their shell nor in their prompt, and when they stop with examples failing they are asked again
+# with the failing examples' names only, not tiger's account of what fails and why. Default (or tiger): as before.
+class BareShell:
+    """The switch (a class, so that its names are no text constant of the module: the frozen texts of
+    tiger/tests/test_agent_text_frozen.py stay as they were)."""
+    ENV = "TIGER_BARE_SHELL"
+    CLINGO = "clingo"
+
+
+def clingo_only() -> bool:
+    """Whether the bare agents run without tiger's commands (BareShell.ENV); ValueError for an unknown value."""
+    value = os.environ.get(BareShell.ENV, "").strip().lower()
+    if value not in ("", "tiger", BareShell.CLINGO):
+        raise ValueError(f"{BareShell.ENV}={value!r}: tiger (the default) or {BareShell.CLINGO}")
+    return value == BareShell.CLINGO
+
+
+def bare_shell() -> tuple[str, ...]:
+    """The commands of a bare agent's shell: CLAUDE_BASH, without tiger's when clingo_only()."""
+    return tuple(c for c in CLAUDE_BASH if not c.startswith("tiger ")) if clingo_only() else CLAUDE_BASH
+
+
+def bare_prompt() -> str:
+    """A bare agent's prompt: CLAUDE_PROMPT, without tiger's commands when clingo_only()."""
+    if not clingo_only():
+        return CLAUDE_PROMPT
+    text = CLAUDE_PROMPT.replace(
+        "Run `tiger check .` after each change: it tests solution.lp on every example and says what fails and why. "
+        "`clingo` runs a program directly.",
+        "After each change run solution.lp with clingo on every example and compare what it gives with what the "
+        "example expects.").replace(
+        "The shell has clingo, tiger check, tiger run, tiger templates and commands", "The shell has clingo and commands")
+    assert "tiger" not in text and text != CLAUDE_PROMPT
+    return text
+
 
 def claude_command() -> str:
     found = os.environ.get(CLAUDE_ENV) or shutil.which("claude")
@@ -587,7 +623,8 @@ def claude_code(root: Node, settings, minutes: float, say: Callable[[str], None]
     from tiger.proxy import Recorder, anthropic_conversation
     login = claude_login()  # Claude Code's own login and models (option of the bench): no server, no proxy
     run = Run(problem="", run=0, folder=str(root.path),
-              agent=(CLAUDE_ASP if asp else "claude-code") + ("@login" if login else ""),
+              agent=(CLAUDE_ASP if asp else "claude-code" + ("+clingo" if clingo_only() else ""))
+              + ("@login" if login else ""),
               started=datetime.now().isoformat(timespec="seconds"))
     command = claude_command()
     with tempfile.TemporaryDirectory(prefix="tiger-cc-") as temporary:
@@ -596,9 +633,9 @@ def claude_code(root: Node, settings, minutes: float, say: Callable[[str], None]
         config.mkdir()
         (work / "scratch").mkdir(exist_ok=True)
         allowed = [f"Read(/{work}/**)", f"Edit(/{work}/**)", f"Write(/{work}/**)", "Glob", "Grep", "TodoWrite",
-                   *(f"Bash({c}:*)" for c in CLAUDE_BASH)]
+                   *(f"Bash({c}:*)" for c in (CLAUDE_BASH if asp else bare_shell()))]
         model = os.environ.get("TIGER_CLAUDE_MODEL", "").strip() if login else settings.model
-        args = [command, "-p", CLAUDE_PROMPT, *(["--model", model] if model else []), "--output-format", "stream-json",
+        args = [command, "-p", CLAUDE_PROMPT if asp else bare_prompt(), *(["--model", model] if model else []), "--output-format", "stream-json",
                 "--verbose", "--permission-mode", "dontAsk", "--strict-mcp-config", "--allowedTools", *allowed]
         if login:  # the user's login, none of their settings, hooks or plugins
             args += ["--setting-sources", "project"]
@@ -644,7 +681,7 @@ def claude_code(root: Node, settings, minutes: float, say: Callable[[str], None]
                 if asp or run.stopped == "minutes" or nudges >= KILO_NUDGES or time.monotonic() - start > minutes * 60:
                     break
                 session = stream_session(log)
-                message = claude_nudge(Node(work), judging) if session else ""
+                message = claude_nudge(Node(work), judging, plain=not asp and clingo_only()) if session else ""
                 if not message:
                     break
                 nudges += 1
@@ -719,7 +756,7 @@ def kilo_config(settings, work: Path, output: int, bare: bool = False, tools: st
     """Kilo on the LLM server of settings (its OpenAI-compatible API), with tiger's MCP server on work, its own
     editing tools denied (solution.lp is written through tiger's, which answer with the results) and a shell that
     runs clingo and commands that only read. bare: no MCP server, its own editing tools, and the shell of bare Claude
-    Code (CLAUDE_BASH: clingo, tiger check and run, commands that only read). tools: the MCP server's toolset ('' the
+    Code (bare_shell(): clingo, tiger check and run unless clingo_only(), commands that only read). tools: the MCP server's toolset ('' the
     default, v2: mcp_server.Toolsets; None: as TIGER_MCP_TOOLS says, which tiger bench --mcp-tools sets)."""
     from tiger import mcp_server
     tools = mcp_server.toolset(tools)
@@ -738,7 +775,7 @@ def kilo_config(settings, work: Path, output: int, bare: bool = False, tools: st
                                                   "enabled": True}}}),
             "permission": {"edit": "allow" if bare else "deny", "webfetch": "deny", "external_directory": "deny",
                            "bash": {"*": "deny", **{c: "allow" for c in
-                                                    ([f"{c} *" for c in CLAUDE_BASH] + [*CLAUDE_BASH] if bare
+                                                    ([f"{c} *" for c in bare_shell()] + [*bare_shell()] if bare
                                                      else KILO_BASH)}}},
             "tools": {t: False for t in KILO_TOOLS_OFF}, "autoupdate": False, "share": "disabled"}
 
@@ -764,7 +801,7 @@ def kilo(root: Node, settings, minutes: float, say: Callable[[str], None] = lamb
     guide and prompt saying so; problem.md has the front matter only."""
     from tiger import claude_code as guides, problem_lp
     run = Run(problem="", run=0, folder=str(root.path),
-              agent=KILO_BARE if bare else KILO_TEMPLATE if template else "kilo",
+              agent=(KILO_BARE + ("+clingo" if clingo_only() else "")) if bare else KILO_TEMPLATE if template else "kilo",
               started=datetime.now().isoformat(timespec="seconds"))
     command = kilo_command()
     output = int(os.environ.get(CLAUDE_OUTPUT_ENV, "8000") or 0) or 32000
@@ -786,7 +823,7 @@ def kilo(root: Node, settings, minutes: float, say: Callable[[str], None] = lamb
         say(f"Kilo ({command}) with {settings.model} on {settings.url}, in {work}; its events: {log}")
         start = time.monotonic()
         snapshots: list[tuple[float, str]] = []
-        message = CLAUDE_PROMPT if bare else problem_lp.PROMPT if template else KILO_PROMPT
+        message = bare_prompt() if bare else problem_lp.PROMPT if template else KILO_PROMPT
         session, nudges, seen = None, 0, 0
         log.write_text("")
         while True:
@@ -885,12 +922,12 @@ def kilo_nudge(log: Path, node: Node, judging: Path, bare: bool = False) -> str:
         return KILO_CUT
     if not bare and (node.solution is None or not node.solution.strip()):
         return "solution.lp is not written yet: write it with write_solution and make the examples pass."
-    return claude_nudge(node, judging)
+    return claude_nudge(node, judging, plain=bare and clingo_only())
 
 
-def claude_nudge(node: Node, judging: Path) -> str:
+def claude_nudge(node: Node, judging: Path, plain: bool = False) -> str:
     """What to tell Claude Code (or bare Kilo) when it stopped with time left and examples fail; '' when every
-    example passes."""
+    example passes. plain (clingo_only()): the failing examples' names only, no word of tiger's."""
     if node.solution is None or not node.solution.strip():
         return "solution.lp is not written yet: write it and make the examples pass."
     with judge_root(judging):  # the judge is out of the folder, as for the agent's own checks
@@ -898,6 +935,9 @@ def claude_nudge(node: Node, judging: Path) -> str:
     failing = [o for o in outcomes if not o.ok]
     if not failing:
         return ""
+    if plain:
+        return (f"{len(failing)} of {len(outcomes)} examples fail on solution.lp, so the work is not done: "
+                + ", ".join(sorted(o.example for o in failing)) + ". Fix the program and go on.")
     from tiger import context
     return (f"{len(failing)} of {len(outcomes)} examples fail on solution.lp, so the work is not done:\n"
             + context.outcome_lines(failing) + "\nRun the parts in question, fix the program, and go on.")
