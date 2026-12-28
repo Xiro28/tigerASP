@@ -71,7 +71,8 @@ DIFF_LINES = 10  # lines of an edit's change, shown under its call before it is 
 STEP = re.compile(r"\bStep (\d+) of (\d+): ([^.\n]+)")  # in a result: the step of the plan written now
 STEP_VIEW = re.compile(r"\bStep \d+ of \d+ \([^)\n]*\), on the smallest example")  # what the step derives
 ALL_STEPS = re.compile(r"\bAll (\d+) steps are written")
-PASSING = re.compile(r"\b(?:(\d+) of (\d+)|All (\d+)) examples pass")  # in a result: how the draft does
+PASSING = re.compile(r"\b(?:(\d+) of (\d+)|[Aa]ll (\d+)) examples pass")  # in a result: how the draft does (tiger's MCP
+# server writes "all N examples pass", tiger's own tools "All N")
 OUTCOME_COLOUR = {"done": "green", "ask": "yellow", "waiting": "yellow"}  # any other end: red
 TITLE_CHARS = 110  # of a call's line
 CHARS_PER_TOKEN = 3.5  # of the tool results sent: to guess how many new tokens the model reads

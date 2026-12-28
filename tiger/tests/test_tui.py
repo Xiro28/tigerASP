@@ -1347,3 +1347,13 @@ def test_s_shows_each_subproblem_with_what_its_predicates_mean_and_how_its_paren
     assert "link/2  link(X,Y): a road from X to Y." in text
     assert "start/1  no meaning given" in text and "seen/1  no meaning given" in text
     assert "in its draft: link → edge, seen → path" in text
+
+
+def test_the_bar_reads_the_examples_count_of_every_tool():
+    """tiger's own tools say "All N examples pass", its MCP server (Kilo, Claude Code) "all N examples pass": the bar's
+    count reads both (28 Dec 2026: a Kilo session that passed everything showed the last "0 of 4")."""
+    from tiger.tui import PASSING
+    for text, count in (("tiger ran solution.lp: all 4 examples pass.", (None, None, "4")),
+                        ("All 3 examples pass.", (None, None, "3")),
+                        ("tiger ran solution.lp: 1 of 4 examples pass.", ("1", "4", None))):
+        assert PASSING.search(text).groups() == count
