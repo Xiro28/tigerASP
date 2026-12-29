@@ -818,6 +818,61 @@ def project(atoms: list[str], signatures: list[str]) -> list[str]:
     return sorted(a for a in atoms if predicate(a) in wanted)
 
 
+def shown_as_rules(code: str, signatures: list[str]) -> str:
+    """code with every `#show p(X) : body.` that writes an output predicate (signatures) as the rule it stands for,
+    `p(X) :- body.`: tiger reads the atoms of an answer set, and a term shown is no atom (29 Dec 2026: a right program
+    written so was rejected on every instance, its answer read as empty). Only for a predicate that occurs nowhere else
+    in code, else the rule could change the program. The lines keep their numbers; a code clingo cannot parse is left."""
+    if "#show" not in code:
+        return code
+    from clingo import ast
+    used, named, shows = set(), set(), []
+
+    def look(node, template: bool = False) -> None:
+        kind = getattr(node, "ast_type", None)
+        if kind == ast.ASTType.SymbolicAtom:
+            f = node.symbol
+            while f.ast_type == ast.ASTType.UnaryOperation:
+                f = f.argument
+            if f.ast_type == ast.ASTType.Function:
+                used.add((f.name, len(f.arguments)))
+                template = template or f.name == "__apply_template__"
+        elif kind == ast.ASTType.Function and template:
+            named.add(node.name)  # a predicate given to a template: with no arity
+        elif kind == ast.ASTType.SymbolicTerm and template:
+            named.add(str(node.symbol))
+        for key in (node.child_keys if kind is not None else ()):
+            child = getattr(node, key)
+            for c in (child if isinstance(child, ast.ASTSequence) else [child]):
+                if c is not None:
+                    look(c, template)
+
+    def visit(statement) -> None:
+        look(statement)
+        if statement.ast_type == ast.ASTType.ShowTerm and statement.term.ast_type == ast.ASTType.Function:
+            shows.append(statement)
+
+    try:
+        wanted = {signature(s) for s in signatures}
+        ast.parse_string(code, visit, logger=lambda c, m: None)
+    except (RuntimeError, ValueError):  # said where the program or the signatures are checked
+        return code
+    lines = code.encode().splitlines(keepends=True)  # clingo's columns count bytes
+    starts = [0]
+    for line in lines:
+        starts.append(starts[-1] + len(line))
+    data = b"".join(lines)
+    for s in reversed(shows):
+        sig = (s.term.name, len(s.term.arguments))
+        if sig not in wanted or sig in used or s.term.name in named:
+            continue
+        begin, end = (starts[at.line - 1] + at.column - 1 for at in (s.location.begin, s.location.end))
+        body = "; ".join(map(str, s.body))
+        rule = f"{s.term}{' :- ' if body else ''}{body}." + "\n" * data[begin:end].count(b"\n")
+        data = data[:begin] + rule.encode() + data[end:]
+    return data.decode()
+
+
 def signature_of_atom(atom: str) -> tuple[str, int]:
     """'p(1,(2,3))' -> ('p', 2): the predicate of a ground atom, as parse_atoms gives it."""
     symbol = clingo.parse_term(atom)

@@ -360,6 +360,7 @@ def expand(node: Node, code: str | None = None) -> str:
     from tiger import testblocks
     code = testblocks.strip(code)  # tests of the program: run by tiger check, not part of the program
     code = localized(code)  # a template of the program with an interface: its other predicates its own
+    code = asp.shown_as_rules(code, node.outputs)  # an output written as a term shown: read as an atom
     if APPLY not in code and CLINGO_OPTION not in code:
         return asp.closed(clingo_head(node, code) + code)
     statements(code)  # a syntax error of the solution itself, said as clingo says it

@@ -3,7 +3,7 @@
 import pytest
 import yaml
 
-from tiger import checks, templates
+from tiger import asp, checks, templates
 from tiger.node import Node, init
 
 CHOICE = "{ a(1..3) }.\n"  # 8 answer sets on a/1
@@ -431,3 +431,23 @@ def test_the_answer_the_judge_accepted_is_kept_and_used_after_a_timeout(tmp_path
     example = n.examples[0]
     spec = checks.spec_of(example)
     assert checks.expected_output(n, example, spec)[1] == "an answer set the judge accepted for this example before"
+
+
+def test_an_output_shown_as_a_term_is_read(tmp_path):
+    n = node(tmp_path, "{ b(X) : p(X) } = 1.\n#show a(Y) : b(X),\n  Y = X+1.\n")
+    example(n, "right", "p(1).", all=["a(2)."])
+    example(n, "wrong", "p(1).", contains=["a(1)."])
+    assert outcome(n, "right").ok and not outcome(n, "wrong").ok
+    assert templates.expand(n).count("\n") == templates.expand(n, "b(1).\n\n\n").count("\n")  # lines keep their numbers
+
+
+@pytest.mark.parametrize("code", [
+    "a(1). #show a(X+1) : a(X).",  # an atom too: which of the two is the output is the program's
+    "{ a(1..2) }. #show a(3).",
+    "#show X : X = 1..2.",
+    "#show other(X) : X = 1.",
+    '__apply_template__("@dumbo/x", (b, a)). #show a(1).',
+    "#show a(1) : ",  # a syntax error: said elsewhere
+])
+def test_a_term_shown_left_as_it_is(code):
+    assert asp.shown_as_rules(code, ["a/1"]) == code

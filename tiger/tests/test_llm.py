@@ -240,7 +240,8 @@ def test_an_answer_too_slow_is_an_error():
         turn(Streamed([("text", "a")], timeout=-1))
 
 
-def test_a_server_error_is_an_llm_error():
+def test_a_server_error_is_an_llm_error(monkeypatch):
+    monkeypatch.setattr(llm, "SERVER_WAITS", (0,) * len(llm.SERVER_WAITS))  # minutes, else
     class Failing(Streamed):
         async def _stream(self, messages, info):
             from pydantic_ai.exceptions import ModelHTTPError
