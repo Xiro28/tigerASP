@@ -386,11 +386,12 @@ p(@g(4,6)).
 
 
 def test_a_script_whose_functions_keep_state_between_calls_is_refused(tmp_path):
+    from tiger import script_rule
     """A full3r4 centered_door filled a list through @add(...) = 0 and solved the problem in @cable(): an
     @-function makes a term from its arguments, nothing kept between calls."""
     from tiger import asp
     said = asp.outside_said(IMPURE)
-    assert said.startswith(asp.IMPURE_SAID) and "`seen = []` at the top of the script" in said
+    assert said.startswith(script_rule.IMPURE_SAID) and "`seen = []` at the top of the script" in said
     assert asp.outside_said(PURE) is None and asp.solve(PURE, 1, 10).models[0].atoms == ["p(4)"]
     for impure in ("def f(a, cache=[]):\n    return a", "def f(a):\n    global N\n    return a",
                    "import math\ndef f(a):\n    math.x = a\n    return a"):

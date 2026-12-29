@@ -44,7 +44,7 @@ from typing import Callable
 
 import yaml
 
-from tiger import asp, attempts, checks, template_use
+from tiger import asp, attempts, checks, isolated, template_use
 from tiger.node import ATTEMPT_FOLDER, ATTEMPTS, CONVERSATIONS, EXAMPLES, HOLDOUT, Node
 
 PROBLEMS = Path(__file__).resolve().parent.parent / "benchmarks" / "problems"
@@ -508,13 +508,15 @@ def clingo_only() -> bool:
 
 def bare_shell() -> tuple[str, ...]:
     """The commands of a bare agent's shell: CLAUDE_BASH, without tiger's when clingo_only()."""
-    return tuple(c for c in CLAUDE_BASH if not c.startswith("tiger ")) if clingo_only() else CLAUDE_BASH
+    shell = tuple(c for c in CLAUDE_BASH if not c.startswith("tiger ")) if clingo_only() else CLAUDE_BASH
+    return shell + isolated.Isolated.PYTHON if isolated.on() else shell
 
 
 def bare_prompt() -> str:
     """A bare agent's prompt: CLAUDE_PROMPT, without tiger's commands when clingo_only()."""
+    note = isolated.Isolated.NOTE if isolated.on() else ""
     if not clingo_only():
-        return CLAUDE_PROMPT
+        return CLAUDE_PROMPT + note
     text = CLAUDE_PROMPT.replace(
         "Run `tiger check .` after each change: it tests solution.lp on every example and says what fails and why. "
         "`clingo` runs a program directly.",
@@ -522,7 +524,7 @@ def bare_prompt() -> str:
         "example expects.").replace(
         "The shell has clingo, tiger check, tiger run, tiger templates and commands", "The shell has clingo and commands")
     assert "tiger" not in text and text != CLAUDE_PROMPT
-    return text
+    return text + note
 
 
 def claude_command() -> str:
@@ -579,7 +581,8 @@ def agent_copy(root: Node, temporary: Path) -> tuple[Path, Path]:
     if (root.path / JUDGE_FOLDER).is_dir():
         shutil.copytree(root.path / JUDGE_FOLDER, judging / JUDGE_FOLDER)
         for e in root.holdout:
-            (judging / JUDGE_FOLDER / "instances" / f"{e.name}.in").unlink(missing_ok=True)
+            for f in (judging / JUDGE_FOLDER / "instances").glob(f"{e.name}.*"):  # its input, its best known cost
+                f.unlink()
     return work, judging
 
 
@@ -635,7 +638,7 @@ def claude_code(root: Node, settings, minutes: float, say: Callable[[str], None]
         allowed = [f"Read(/{work}/**)", f"Edit(/{work}/**)", f"Write(/{work}/**)", "Glob", "Grep", "TodoWrite",
                    *(f"Bash({c}:*)" for c in (CLAUDE_BASH if asp else bare_shell()))]
         model = os.environ.get("TIGER_CLAUDE_MODEL", "").strip() if login else settings.model
-        args = [command, "-p", CLAUDE_PROMPT if asp else bare_prompt(), *(["--model", model] if model else []), "--output-format", "stream-json",
+        args = [command, "-p", CLAUDE_PROMPT + (isolated.Isolated.NOTE if isolated.on() else "") if asp else bare_prompt(), *(["--model", model] if model else []), "--output-format", "stream-json",
                 "--verbose", "--permission-mode", "dontAsk", "--strict-mcp-config", "--allowedTools", *allowed]
         if login:  # the user's login, none of their settings, hooks or plugins
             args += ["--setting-sources", "project"]
@@ -659,11 +662,12 @@ def claude_code(root: Node, settings, minutes: float, say: Callable[[str], None]
                     "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ.get('PATH', '')}"}
             else:
                 env = claude_environment(settings, config) | extra | {"ANTHROPIC_BASE_URL": proxy.url}
+            before = isolated.wrap(command, Path(temporary), env, tiger=asp or not clingo_only()) if isolated.on() else []
             seen = 0  # the lines of the stream said so far: its tool calls are said while it runs
             snapshots: list[tuple[float, str]] = []  # solution.lp each time it changed, with the seconds since start
             nudges, first = 0, args
             while True:
-                process = subprocess.Popen(args, cwd=work, env=env, stdout=out, stderr=subprocess.STDOUT,
+                process = subprocess.Popen([*before, *args], cwd=work, env=env, stdout=out, stderr=subprocess.STDOUT,
                                            stdin=subprocess.DEVNULL, text=True, start_new_session=True)
                 run.stopped = "done"
                 while process.poll() is None:
@@ -777,7 +781,8 @@ def kilo_config(settings, work: Path, output: int, bare: bool = False, tools: st
             "permission": {"edit": "allow" if bare else "deny", "webfetch": "deny", "external_directory": "deny",
                            "bash": {"*": "deny", **{c: "allow" for c in
                                                     ([f"{c} *" for c in bare_shell()] + [*bare_shell()] if bare
-                                                     else KILO_BASH)}}},
+                                                     else KILO_BASH + (tuple(f"{c} *" for c in isolated.Isolated.PYTHON)
+                                                                       if isolated.on() else ()))}}},
             "tools": {t: False for t in KILO_TOOLS_OFF}, "autoupdate": False, "share": "disabled"}
 
 
@@ -824,7 +829,9 @@ def kilo(root: Node, settings, minutes: float, say: Callable[[str], None] = lamb
         say(f"Kilo ({command}) with {settings.model} on {settings.url}, in {work}; its events: {log}")
         start = time.monotonic()
         snapshots: list[tuple[float, str]] = []
-        message = bare_prompt() if bare else problem_lp.PROMPT if template else KILO_PROMPT
+        message = bare_prompt() if bare else ((problem_lp.PROMPT if template else KILO_PROMPT)
+                                              + (isolated.Isolated.NOTE if isolated.on() else ""))
+        before = isolated.wrap(command, Path(temporary), env, tiger=not (bare and clingo_only())) if isolated.on() else []
         session, nudges, seen = None, 0, 0
         log.write_text("")
         while True:
@@ -832,7 +839,7 @@ def kilo(root: Node, settings, minutes: float, say: Callable[[str], None] = lamb
             if session:
                 args += ["--session", session]
             with log.open("a") as out:
-                process = subprocess.Popen([*args, message], cwd=work, env=env, stdout=out,
+                process = subprocess.Popen([*before, *args, message], cwd=work, env=env, stdout=out,
                                            stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, text=True,
                                            start_new_session=True)  # its own group: kilo is a launcher of the
                 # binary, which starts tiger's MCP server; killing the launcher alone leaves them running
