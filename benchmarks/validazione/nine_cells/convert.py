@@ -9,6 +9,16 @@ def facts(text: str) -> str:
     return "\n".join(" ".join(f"cell({r},{c},{values[(r - 1) * 3 + c - 1]})." for c in (1, 2, 3)) for r in (1, 2, 3)) + "\n"
 
 
+def input_text(facts: str) -> str:
+    """The contest's input of facts (as facts() writes them): the inverse of facts()."""
+    cells = _cells(_atoms(facts, "cell", 3), "cell", 3, 3)
+    if len(cells) != 9:
+        raise ValueError(f"nine cells are needed, there are {len(cells)}")
+    for v in cells.values():
+        _within("a digit", v, 0, 8)
+    return "".join(f"{cells[r, c]}\n" for r in (1, 2, 3) for c in (1, 2, 3))
+
+
 def answer(atoms: list[str], given: str) -> str:
     """Nine lines, one per cell (left-to-right, top-to-bottom): its increments, each amount A repeated N times for
     increments(R,C,A,N), then 0."""
@@ -27,3 +37,30 @@ def answer(atoms: list[str], given: str) -> str:
         seen.add((r, c, amount))
         amounts[r, c] += [amount] * n
     return "".join(" ".join(map(str, sorted(amounts[r, c]) + [0])) + "\n" for r in (1, 2, 3) for c in (1, 2, 3))
+
+
+def _atoms(facts: str, name: str, arity: int) -> list[tuple[int, ...]]:
+    """The arguments, integers, of every name/arity atom of facts, in their order; ValueError for a repeated atom."""
+    found = [tuple(a.strip() for a in f.split(",")) for f in re.findall(rf"(?<!\w){name}\(([^()]*)\)", facts)]
+    if any(len(f) != arity or not all(re.fullmatch(r"-?\d+", a) for a in f) for f in found):
+        raise ValueError(f"{name} takes {arity} integers")
+    if len(set(found)) != len(found):
+        raise ValueError(f"a {name}/{arity} fact is given twice")
+    return [tuple(map(int, f)) for f in found]
+
+
+def _within(what: str, value: int, low: int, high: int | None = None) -> None:
+    if value < low or high is not None and value > high:
+        raise ValueError(f"{what} is {value}: it must be {f'at least {low}' if high is None else f'from {low} to {high}'}")
+
+
+def _cells(found: list[tuple[int, ...]], name: str, rows: int, cols: int) -> dict[tuple[int, int], int]:
+    """The value of each cell (its first two arguments) of the atoms found: in the grid, one value each."""
+    cells = {}
+    for r, c, *v in found:
+        if not (1 <= r <= rows and 1 <= c <= cols):
+            raise ValueError(f"{name}: the cell ({r},{c}) is outside the grid")
+        if (r, c) in cells:
+            raise ValueError(f"{name}: two values for the cell ({r},{c})")
+        cells[r, c] = v[0] if v else 1
+    return cells

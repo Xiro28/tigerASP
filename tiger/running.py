@@ -164,7 +164,7 @@ def _judge_facts(node: Node, facts: str) -> tuple[str, str]:
         if not accepted:
             return checks.FAIL, f"the judge rejects an answer set: {said}"
     accepts = "the judge accepts " + ("the answer set" if len(found) == 1 else f"the {len(found)} answer sets tried")
-    return checks.PASS, accepts + (f": {VALID_ONLY}" if checks.optimization(node, program) else "")
+    return checks.PASS, accepts + (f": {VALID_ONLY}" if checks.best_known(node) else "")
 
 
 def run_program(node: Node, program: str, given: str, show: list[str] | None = None, judge: bool = False) -> str:

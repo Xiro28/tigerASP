@@ -311,14 +311,28 @@ def test_every_converter_writes_the_contests_input_of_its_facts():
     """input_text(facts(x)) is x, line by line (the checkers read lines): the judge reads the contest's input, and
     an agent's own input comes as facts."""
     import importlib.util
-    for convert in sorted(bench.PROBLEMS.glob("*/convert.py")):
+    for convert in sorted(bench.PROBLEMS.parent.glob("*/*/convert.py")):
+        if "def input_text" not in convert.read_text():
+            assert "score: checker" not in (convert.parent / "meta.yaml").read_text(), convert  # a judge needs it
+            continue
         spec = importlib.util.spec_from_file_location("convert", convert)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         for given in sorted((convert.parent / "instances").glob("*.in")):
             text = given.read_text()
             lines = lambda t: [line.split() for line in t.splitlines() if line.strip()]
-            assert lines(module.input_text(module.facts(text))) == lines(text), given
+            mine = module.input_text(module.facts(text)).replace(getattr(module, "OWN", "%"), "")
+            assert lines(mine) == [line for line in lines(text) if line[0] != "%"], given
+
+
+def test_an_input_of_the_agents_own_without_a_known_optimum_is_judged_for_validity_only(tmp_path):
+    root = bench.make_tree(bench.PROBLEMS.parent / "validazione" / "city_lifelines", tmp_path / "c")
+    mine = "intersections(4). street(1,2). street(2,3). street(3,4). request(1,1,2). request(2,3,4)."
+    judge = lambda atoms: checks.judge_of_facts(root, mine, atoms)
+    assert judge(["route(1,1,2)", "route(2,3,4)"])[0] and judge(["route(1,1,2)"])[0]  # not the maximum: not known
+    assert not judge(["route(1,1,3)"])[0]
+    assert checks.judge_of_facts(root, mine.replace("intersections(4)", "intersections(3)"), []) is None  # no input
+    assert checks.best_known(root)
 
 
 def test_run_says_what_the_judge_thinks_of_an_input_of_the_agents_own(tmp_path):

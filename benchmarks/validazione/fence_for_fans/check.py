@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 OPTIMUM = {}  # from optimum.txt: "<SHA-1 of the instance, stripped> <optimal quality> <instance>" per line
+OWN = "% an input of the agent's own"  # convert.input_text's line: no optimum is known, a valid answer is accepted
 
 
 def check(given: str, output: str) -> list[str]:
@@ -18,7 +19,7 @@ def check(given: str, output: str) -> list[str]:
     cost = {(int(x), int(y)): int(c) for x, y, c in re.findall(r"^cost\((\d+),(\d+),(-?\d+)\)\.", given, re.M)}
     reward = {(int(x), int(y)): int(r) for x, y, r in re.findall(r"^reward\((\d+),(\d+),(-?\d+)\)\.", given, re.M)}
     optimum = OPTIMUM.get(hashlib.sha1(given.strip().encode()).hexdigest())
-    if optimum is None:
+    if optimum is None and OWN not in given:
         return ["the optimum of this instance is not known (optimum.txt)"]
     edges = set()
     for line in output.split("\n"):
@@ -65,7 +66,7 @@ def check(given: str, output: str) -> list[str]:
     if spent > budget:
         return [f"the cycle costs {spent}, more than the budget {budget}"]
     profit = sum(reward[c] - cost[c] for c in cells)
-    if profit != optimum:
+    if optimum is not None and profit != optimum:
         return [f"the quality of the cycle is {profit}: it is not optimal"]
     return []
 
