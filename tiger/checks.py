@@ -93,6 +93,7 @@ class Outcome:
     details: list[str] = field(default_factory=list)  # every problem, with what was found
     debug: list[str] = field(default_factory=list)  # the debug messages of its answer set (tiger/debug.py)
     seconds: float = 0.0  # how long its check took (every clingo call of it)
+    proven: bool = True  # False: the search did not finish, the best answer set found by then was the one judged
 
     @property
     def ok(self) -> bool:
@@ -643,7 +644,7 @@ def check(node: Node, example: Example, program: str | None = None, timeout: flo
         return Outcome(example.name, e.status, str(e).splitlines()[0] if str(e) else e.status, details)
     if run.problems:
         return Outcome(example.name, FAIL, run.problems[0], run.problems[1:] + run.details, run.debug)
-    return Outcome(example.name, PASS, debug=run.debug)
+    return Outcome(example.name, PASS, debug=run.debug, proven=not run.unproven)
 
 
 def judged_answer(node: Node, example: Example, codes: list[str]) -> list[str] | None:
@@ -752,7 +753,8 @@ def _kept(node: Node, code: str, key: str, holdout: bool = True) -> list["Outcom
         return None
     try:
         return [Outcome(**o) for o in found] if not holdout else \
-            [Outcome(o["example"], o["status"], seconds=o.get("seconds", 0.0)) for o in found]
+            [Outcome(o["example"], o["status"], seconds=o.get("seconds", 0.0),
+                     proven=o.get("proven", True)) for o in found]
     except TypeError:  # kept by a version whose outcomes had other fields
         return None
 
@@ -770,7 +772,8 @@ def _keep(node: Node, code: str, key: str, outcomes: list["Outcome"], holdout: b
     except (OSError, ValueError):
         data = {}
     data = {k: v for k, v in data.items() if k == key or len(data) < 8}  # a few keys: the latest kept
-    data[key] = [{"example": o.example, "status": o.status, "seconds": round(o.seconds, 3)} if holdout else asdict(o)
+    data[key] = [{"example": o.example, "status": o.status, "seconds": round(o.seconds, 3),
+                  "proven": o.proven} if holdout else asdict(o)
                  for o in outcomes]
     temporary = file.with_name(f".{file.name}.{os.getpid()}.{threading.get_ident()}")
     temporary.write_text(json.dumps(data))

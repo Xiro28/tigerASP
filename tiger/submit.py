@@ -26,6 +26,7 @@ class Submit:
     ON = "TIGER_SUBMIT"  # 1: tiger bench gives the agents submissions
     SECONDS = 180  # for one instance, as in the scoring (bench.HOLDOUT_TIMEOUT)
     AT_ONCE = 4
+    UNFINISHED = f"right, but the search did not finish in {SECONDS} seconds, so it does not count"
     NOTE = """
 
 The command `submit` has solution.lp judged on hidden instances, like those that score it, with 180 seconds for each, as in the \
@@ -95,8 +96,9 @@ def verdicts(root, program: str) -> list[dict]:
         number, example = numbered
         start = time.monotonic()
         o = checks.check(node, example, timeout=Submit.SECONDS, diagnose=False)
-        return {"instance": number, "name": example.name, "status": o.status, "ok": o.ok,
-                "seconds": round(time.monotonic() - start, 1), "said": "" if o.ok else _said(o)}
+        return {"instance": number, "name": example.name, "status": o.status if o.proven else "not finished",
+                "ok": o.ok and o.proven, "right": o.ok,
+                "seconds": round(time.monotonic() - start, 1), "said": Submit.UNFINISHED if o.ok and not o.proven else "" if o.ok else _said(o)}
 
     with ThreadPoolExecutor(Submit.AT_ONCE) as pool:
         return list(pool.map(one, enumerate(node.holdout, 1)))

@@ -320,6 +320,8 @@ class Run:
     examples: str = ""  # passed/total
     holdout_passed: int = 0
     holdout_total: int = 0
+    holdout_finished: int = 0  # of those passed, where clingo finished in time: the best answer proven
+    unfinished: list = field(default_factory=list)  # the hidden instances passed without that
     holdout_times: dict = field(default_factory=dict)  # instance -> [status, seconds of its check]
     submitted: list = field(default_factory=list)  # the hidden instances it could submit on: not in the score
     submissions: int = 0
@@ -354,6 +356,8 @@ def measure(run: Run, root: Node) -> None:
     holdout = checks.check_all(root, holdout=True, fresh=True)  # a timeout kept from the session is checked again
     scoring = [o for o in holdout if o.example not in run.submitted]
     run.holdout_passed, run.holdout_total = sum(o.ok for o in scoring), len(scoring)
+    run.holdout_finished = sum(o.ok and o.proven for o in scoring)
+    run.unfinished = [o.example for o in holdout if o.ok and not o.proven]
     run.holdout_times = {o.example: [o.status, round(o.seconds, 1)] for o in holdout}
     run.templates = template_use.in_programs([root.solution] if root.solution else [])
     for a in attempts.all_of(root):
@@ -398,7 +402,8 @@ Only this folder can be written: keep files of your own (small instances, trials
 commands that only read (cat, ls, head, grep, diff). Do not change problem.md or the examples.
 
 The program is scored on other instances, which you do not see and which may be larger: follow the text, not only the \
-examples, and keep it fast. Stop when every example passes and small instances of your own come out right."""
+examples, and keep it fast. An instance counts when clingo gives a best answer and finishes within 180 seconds. \
+Stop when every example passes and small instances of your own come out right."""
 
 # The baseline's shell: clingo, and commands that only read (each part of a command with && ; | is checked on its own).
 # Not find, timeout, loops, echo or an interpreter: they can run or write anything.
@@ -481,7 +486,8 @@ Go step by step. Change solution.lp only with tiger's tools: each change answers
 <!-- end -->
 
 The program is scored on other instances, which you do not see and which may be larger: follow the text, not only the \
-examples, and keep it fast. Stop when every example passes, inputs of your own, one of them larger, come out right, \
+examples, and keep it fast. An instance counts when clingo gives a best answer and finishes within 180 seconds. \
+Stop when every example passes, inputs of your own, one of them larger, come out right, \
 and, if there is a submit tool, a submission is right."""
 KILO_BARE = "kilo-bare"  # Kilo with clingo only: its own tools and a shell, nothing of tiger
 
@@ -797,7 +803,8 @@ def summary(runs: list[Run], settings: dict) -> str:
         first = (f"passed every example in {len(passes)} of {len(mine)} runs, after {passes[len(passes) // 2] / 60:.1f} "
                  f"min (median); " if passes else "never passed every example; ")
         lines += ["", f"{agent}: {first}holdout all correct in {correct} of {len(scored)} runs; holdout instances: "
-                      f"{instances[0]} of {instances[1]}. Runs that decomposed: {decomposed} of {len(mine)}. Tokens "
+                      f"{instances[0]} of {instances[1]}, finished in time: "
+                      f"{sum(r.holdout_finished for r in scored)}. Runs that decomposed: {decomposed} of {len(mine)}. Tokens "
                       f"generated: {sum(r.tokens for r in mine)}; read: {sum(r.prompt_tokens for r in mine)}; minutes: "
                       f"{sum(r.seconds for r in mine) / 60:.1f}. "
                       + template_use.total([r.templates for r in mine], [r.template_tools for r in mine])]

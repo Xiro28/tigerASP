@@ -40,3 +40,19 @@ def test_the_tool_is_there_only_with_an_address(tmp_path, monkeypatch):
     monkeypatch.setenv(submit.Submit.ENV, "http://127.0.0.1:9/")
     assert names() - before == {"submit"}
     assert "got no answer" in submit.send("a.")
+
+
+def test_a_right_answer_of_an_unfinished_search_does_not_count(root, monkeypatch):
+    """The best answer found when the time ended: right (the judge has the best one), but not proven."""
+    from tiger import bench, checks
+
+    def check(node, example, **options):
+        return checks.Outcome(example.name, checks.PASS, seconds=180.2, proven=example.name != "h2")
+    monkeypatch.setattr(checks, "check", check)
+    said = submit.text(1, submit.verdicts(root, "a(X) :- p(X)."))
+    assert "right on 1 of 2 hidden instances" in said and "instance 2: not finished in" in said
+    assert "right, but the search did not finish in 180 seconds, so it does not count" in said
+    monkeypatch.setattr(checks, "check_all", lambda node, **options: [check(node, e) for e in node.holdout])
+    run = bench.Run(problem="n", run=1, folder="")
+    bench.measure(run, root)
+    assert (run.holdout_passed, run.holdout_finished, run.unfinished) == (2, 1, ["h2"])
