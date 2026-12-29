@@ -15,6 +15,7 @@ This file is also the launcher, run on its own: isolated.py SPEC.json COMMAND...
 import ctypes
 import json
 import os
+import resource
 import shutil
 import struct
 import sys
@@ -22,6 +23,7 @@ from pathlib import Path
 
 CREATE, ADD, RESTRICT = 444, 445, 446  # Landlock's system calls (the same numbers on x86-64 and arm64)
 READ = 1 << 0 | 1 << 2 | 1 << 3  # run a file, read a file, list a folder
+MOST = 1 << 30  # bytes in one file: a run wrote its ground program, 5 GB (29 Dec 2026)
 ALL = (1 << 13) - 1  # every right of ABI 1
 FILE = 1 << 0 | 1 << 1 | 1 << 2 | 1 << 14 | 1 << 15  # those a rule on a file (not a folder) may give
 
@@ -146,7 +148,8 @@ def wrap(command: str, temporary: Path, env: dict, tiger: bool) -> list[str]:
     bin_ = commands(temporary / "commands")
     tmp = temporary / "tmp"
     tmp.mkdir()
-    env |= {"TMPDIR": str(tmp), "CLAUDE_CODE_TMPDIR": str(tmp), "PATH": f"{bin_}{os.pathsep}{env.get('PATH', '')}"}
+    # HOME: the run's own, or bash says at every command that it cannot read the user's .bashrc
+    env |= {"HOME": str(temporary / "home"), "TMPDIR": str(tmp), "CLAUDE_CODE_TMPDIR": str(tmp), "PATH": f"{bin_}{os.pathsep}{env.get('PATH', '')}"}
     read = [*_system, *_program(command), str(Path(os.path.realpath(sys.executable)).parent.parent), sys.base_prefix,
             *(str(temporary / f) for f in ("commands", "plugin"))]
     if tiger:
@@ -167,5 +170,6 @@ def wrap(command: str, temporary: Path, env: dict, tiger: bool) -> list[str]:
 
 if __name__ == "__main__":
     given = json.loads(Path(sys.argv[1]).read_text())
+    resource.setrlimit(resource.RLIMIT_FSIZE, (MOST, MOST))
     restrict(given["read"], given["write"])
     os.execvp(sys.argv[2], sys.argv[2:])

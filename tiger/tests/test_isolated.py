@@ -39,12 +39,19 @@ def run(tmp_path):
 
 def test_an_agent_reads_and_writes_its_own_folder_only(run):
     assert run(False, "sh", "-c", "echo a. > x.lp && cat x.lp && rm x.lp").stdout == "a.\n"
-    for command in (f"cat {run.outside}", f"echo x > {run.outside}", "ls ~", f"cat {bench.__file__}",
+    for command in (f"cat {run.outside}", f"echo x > {run.outside}", f"ls {Path.home()}", f"cat {bench.__file__}",
                     f"cat {Path(bench.__file__).parent.parent}/pyproject.toml", "cat ../judge/judge.py",
                     f"python3 -c 'open(\"{run.outside}\")'", "ls ../.."):
         done = run(False, "sh", "-c", command)
         assert done.returncode and "ermission denied" in done.stderr, command
     assert run.outside.read_text() == "secret"
+
+
+def test_a_file_has_a_most_and_bash_starts_quietly(run):
+    done = run(False, "sh", "-c", "head -c 1200000000 /dev/zero > big; ls -l big | cut -d' ' -f5; rm big")
+    assert int(done.stdout) <= isolated.MOST
+    done = run(False, "bash", "-ic", "echo ok")
+    assert "ok" in done.stdout and "bashrc" not in done.stderr
 
 
 def test_tigers_tools_read_its_code_and_the_judge_not_the_benchmarks(run):

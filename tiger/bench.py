@@ -390,8 +390,8 @@ output predicates, which the program defines. In examples/, NAME.in.lp has the f
 NAME.expect.yaml says what the answer sets must be, looking at the output predicates only: sat (whether there is an \
 answer set), models (how many), contains (outputs that must be there), rejects (outputs that must not), all (exactly \
 these outputs), optimum (the best cost, one number per priority, highest first), brave, cautious and never (atoms true \
-in some, in every, in no answer set), judge (a checker of the problem must accept each answer set). When the program \
-optimizes, only its optimal answer sets count.
+in some, in every, in no answer set), judge (a checker of the problem must accept each answer set; the checker is \
+not in this folder). When the program optimizes, only its optimal answer sets count.
 
 After each change run solution.lp with clingo on every example and compare what it gives with what the example expects. \
 Only this folder can be written: keep files of your own (small instances, trials) in scratch/. The shell has clingo and \
