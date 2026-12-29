@@ -31,7 +31,7 @@ class Submit:
 The command `submit` has solution.lp judged on hidden instances, like those that score it, with 180 seconds for each, as in the \
 scoring. It answers with the verdict and the seconds on each, and what the judge says of a wrong answer, but not with the \
 instance. Submit as soon as the examples and one or two small inputs of your own come out right, before you work on speed, \
-and again after a change that matters."""
+and again after a change that matters. It can take more than 3 minutes: give the command a time limit of 600 seconds."""
 
 
 def on() -> bool:
