@@ -132,15 +132,16 @@ def server(path: Path) -> MCPServer:
                                                                     "of them, or the name of an example; empty for "
                                                                     "every example")] = "") -> str:
         """Judge solution.lp on an input of your own or on the examples: pass, fail with what the judge says, or timeout,
-        and the seconds it took."""
+        and the seconds it took. An input of your own has at most 60 seconds."""
         return log.add(ctx, "judge", {"input": input}, running.judge(Node(node.path), input))
 
     if os.environ.get(submit.Submit.ENV):
         @mcp.tool(name="submit")
         def submit_solution(ctx: Context) -> str:
-            """Submit solution.lp: it is judged on hidden instances, like those that score it, with 60 seconds for each.
-            Answers with the verdict and the seconds on each, and what the judge says of a wrong answer, but not with the
-            instance. Good once the examples and inputs of your own come out right; you can submit again after a change."""
+            """Submit solution.lp: it is judged on hidden instances, like those that score it, with 180 seconds for each,
+            as in the scoring. Answers with the verdict and the seconds on each, and what the judge says of a wrong answer,
+            but not with the instance. Submit as soon as the examples and one or two small inputs of your own come out
+            right, before you work on speed, and again after a change that matters."""
             return log.add(ctx, "submit", {}, submit.send(code()))
 
     if texts.templates_on():

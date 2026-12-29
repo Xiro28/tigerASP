@@ -18,6 +18,7 @@ and keep it fast. Do not change `problem.md` or the examples, and never put an i
    documentation of what looks close (`template`). A step may be one template, several together, or templates and rules:
    rules that prepare a template's input, or that add what it leaves out. If nothing does the whole step, search for its
    parts. Prefer templates for what they cover, as they are already tested, and write rules for the rest.
+   Templates are a help, not a duty: a step that is clear in one or two rules needs none.
 <!-- without templates -->
 3. **Write the rules of each step**, a few at a time.
 <!-- end -->
@@ -26,9 +27,10 @@ and keep it fast. Do not change `problem.md` or the examples, and never put an i
    to come back to it.
 5. **When every example passes, look for what they miss.** `judge` the program on inputs of your own: the smallest one, a
    bound met exactly, and one two or three times as large as the examples.
-6. **Submit**, if there is a `submit` tool: it judges the program on hidden instances and says what went wrong, not on
-   which input. For a failure, look for the rule of the text it points at, and for a small input of your own that
-   shows it.
+6. **Submit early**, if there is a `submit` tool: as soon as the examples and one or two small inputs of your own come out
+   right, before you work on speed, and again after a change that matters. It judges the program on hidden instances and
+   says what went wrong, not on which input. For a failure, look for the rule of the text it points at, and for a small
+   input of your own that shows it.
 7. **Stop** when the examples, your own inputs and a submission (if you can make one) are right. A program that is right
    and fast is finished: rewriting it to look better can only break it.
 
@@ -44,7 +46,7 @@ before the next change.
 | `write_solution`, `edit_solution` | write the whole program; replace a piece of it |
 | `run` | see the answer sets on an example or on facts of your own; with `rules`, try rules without writing them |
 | `judge` | get a verdict and the seconds on an input of your own, or on the examples |
-| `submit` | have the program judged on hidden instances, when you think it is right |
+| `submit` | have the program judged on hidden instances, as soon as it seems right |
 <!-- with templates -->
 | `find_templates`, `template` | find templates for a step or a part of it; read what one reads, defines and requires |
 <!-- end -->
@@ -91,7 +93,8 @@ __apply_template__("@dumbo/minimize selected", (selected, used)).
 - Guess only what is open; define the rest. A helper that is guessed gives the same output several times.
 - Sums need the element after the weight: `#sum { W,X : chosen(X), weight(X,W) }`, or equal weights count once.
 - Compare two things with `X < Y` (or `X != Y`): without it, a rule that meets X with itself rejects everything.
-- When an objective ranks answer sets, its levels and what it counts are those of the text.
+- When an objective ranks answer sets, its levels and what it counts are those of the text. If the text accepts any
+  solution, do not add one: finding the best can take far longer, and nobody asks for it.
 - Break symmetries only when one answer set or an optimum is asked, not when answer sets are listed or counted.
 
 ## Keep it fast

@@ -468,6 +468,7 @@ KILO_TOOLS_OFF = (  # Kilo's tools of no use here, left out of its prompt (quest
     "agent_manager_models", "link_pr", "skill")
 KILO_BASH = ("clingo *", "cat *", "ls *", "head *", "tail *", "wc *", "grep *", "sort *", "diff *", "pwd")
 KILO_MCP_TIMEOUT = 600_000  # ms for a call of tiger's tools: Kilo's own limit is 60 s, and a result past it is lost
+KILO_SHELL_TIMEOUT = 210_000  # ms for a shell command: Kilo's own limit, 120 s, cut a submission (180 s an instance)
 KILO_PROMPT = """Write solution.lp: an answer set program for clingo 5.8 that solves the problem in problem.md and passes \
 its examples. AGENTS.md says how to work: read it, problem.md and examples/ first.
 
@@ -526,7 +527,8 @@ def kilo_environment(settings, home: Path, work: Path, judging: Path) -> dict:
     env = {k: v for k, v in os.environ.items() if not k.startswith(("KILO", "OPENCODE"))}
     return env | {"XDG_CONFIG_HOME": str(home / "config"), "XDG_DATA_HOME": str(home / "data"),
                   "XDG_CACHE_HOME": str(home / "cache"), "XDG_STATE_HOME": str(home / "state"),
-                  "TIGER_KILO_KEY": settings.key or "ollama", checks.JUDGE_ROOT_ENV: str(judging),
+                  "TIGER_KILO_KEY": settings.key or "ollama",
+                  "KILO_EXPERIMENTAL_BASH_DEFAULT_TIMEOUT_MS": str(KILO_SHELL_TIMEOUT), checks.JUDGE_ROOT_ENV: str(judging),
                   "PWD": str(work),  # Kilo takes its project from PWD, not from the process's working directory
                   "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ.get('PATH', '')}"}
 

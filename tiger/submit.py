@@ -24,13 +24,14 @@ LOG = "submissions.jsonl"
 class Submit:
     ENV = "TIGER_SUBMIT_URL"
     ON = "TIGER_SUBMIT"  # 1: tiger bench gives the agents submissions
-    SECONDS = 60  # for one instance
+    SECONDS = 180  # for one instance, as in the scoring (bench.HOLDOUT_TIMEOUT)
     AT_ONCE = 4
     NOTE = """
 
-The command `submit` has solution.lp judged on hidden instances, like those that score it, with 60 seconds for each. It \
-answers with the verdict and the seconds on each, and what the judge says of a wrong answer, but not with the instance. \
-Good once the examples and inputs of your own come out right; you can submit again after a change."""
+The command `submit` has solution.lp judged on hidden instances, like those that score it, with 180 seconds for each, as in the \
+scoring. It answers with the verdict and the seconds on each, and what the judge says of a wrong answer, but not with the \
+instance. Submit as soon as the examples and one or two small inputs of your own come out right, before you work on speed, \
+and again after a change that matters."""
 
 
 def on() -> bool:
@@ -77,7 +78,7 @@ def _said(outcome) -> str:
     """Why an instance did not pass, without the answer it expects."""
     from tiger import checks
     if "not as good as the best known" in outcome.reason:  # the costs would tell the best one
-        return "valid, but not the best answer (in 60 seconds)"
+        return f"valid, but not the best answer (in {Submit.SECONDS} seconds)"
     if outcome.status == checks.TIMEOUT or outcome.status == checks.ERROR or outcome.reason.startswith("the judge "):
         return outcome.reason
     return "the answer sets are not the ones expected"
