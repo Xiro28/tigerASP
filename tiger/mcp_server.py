@@ -18,7 +18,7 @@ nothing, untested constraints once all pass).
     skill(name)                           a note on ASP for a kind of problem
 
 With the switch on (TIGER_MCP_TOOLS=v2, Toolsets.ENV, or `tiger mcp PATH --tools v2`; tiger bench --mcp-tools v2
-gives it to Kilo's server), five more tools carry tiger's own way of writing a program a step at a time, each step a
+gives it to Kilo's server), six more tools carry tiger's own way of writing a program a step at a time, each step a
 tested template, over to any agent (Toolsets.V2):
 
     compare(example, answer_set)          an answer set (or those of solution.lp) against an example's expectations
@@ -28,6 +28,8 @@ tested template, over to any agent (Toolsets.V2):
                                           inside (dumbo-asp's test blocks), applied once; its tests' results
     check_step(name)                      a step's tests, the step applied alone
     apply_template(name, mapping)         a template call appended to solution.lp, checked first; its results
+    judge(input)                          pass, fail or timeout, with the seconds, on the examples, one of them, or
+                                          facts of the agent's own (the problem's judge)
 
 Off (the default), the tools are the seven above, as they were.
 
@@ -59,7 +61,7 @@ class Toolsets:
     of tiger/tests/test_agent_text_frozen.py stay as they were)."""
     ENV = "TIGER_MCP_TOOLS"  # v2: the tools of V2 too; '' (the default): the seven tools only
     NAMES = ("", "v2")
-    V2 = ("compare", "add_example", "step", "check_step", "apply_template")
+    V2 = ("compare", "add_example", "step", "check_step", "apply_template", "judge")
 
 
 def toolset(value: str | None = None) -> str:
@@ -320,6 +322,13 @@ def v2_tools(mcp: MCPServer, node: Node, log: Log, results) -> None:
         except ValueError as e:
             return log.add(ctx, "compare", arguments, f"answer_set is not a set of facts: {e}")
         return log.add(ctx, "compare", arguments, expected.compared(node, found, atoms))
+
+    @mcp.tool()
+    def judge(ctx: Context, input: Annotated[str, Field(description="facts of your own (a whole input), or the name of an "
+                                                                    "example; empty for every example")] = "") -> str:
+        """Judge solution.lp on an input of your own or on the examples: pass, fail with what the judge says, or timeout,
+        and the seconds it took."""
+        return log.add(ctx, "judge", {"input": input}, running.judge(Node(node.path), input))
 
     @mcp.tool()
     def add_example(name: Annotated[str, Field(description="lowercase letters, digits and _")],

@@ -24,7 +24,7 @@ examples, and finish in time. Do not change `problem.md` or the examples. Never 
    you expect from it.
 5. **When every example passes, look for what they miss**: `run` the program on inputs of your own: the smallest
    one, a bound met exactly, no solution, several solutions, and one two or three times as large as the examples.
-   Fix what is wrong or slow.
+   With a `judge` tool, have it judge each of them. Fix what is wrong or slow.
 6. **Stop** when the examples pass, your own inputs come out right, and the large one ends in a few seconds.
 
 Run, never simulate: do not work out answer sets in your head when a call gives them.
@@ -44,11 +44,12 @@ end. A `<system-reminder>` in a result is tiger's own finding: consider it befor
 | `check_step` | run one step's tests again |
 | `write_solution`, `edit_solution` | write the whole program; replace a piece of it (plain rules, a call to fix) |
 | `run` | see the answer sets on an example or on facts of your own; with `rules`, try rules without writing them |
+| `judge` | get a verdict and the seconds on an input of your own, where the problem has a judge, or on the examples |
 | `compare` | see how an answer set, or those of the program, differ from what an example expects |
 | `add_example` | keep a case of your own that you worked out from the text; every change then runs it |
 | `check`, `skill` | the results again; a note on a kind of problem or a symptom |
 
-**No `step`, `apply_template`, `compare` or `add_example` among your tools?** Work in the same way with the others:
+**No `step`, `apply_template`, `judge`, `compare` or `add_example` among your tools?** Work in the same way with the others:
 write the calls and your own templates into the program as shown below, with `write_solution` and `edit_solution`; try
 a call or a template alone with `run` (`solution_too: false`, the template and its call in `rules`, facts in
 `input`); and keep your own cases as inputs that you `run` again after a change.

@@ -513,17 +513,22 @@ class _Run:
         for e in [sorted(e) for e in found - wanted][1 if more else 0:]:
             self.fail(f"an answer set not expected: {_facts_text(e)}")
 
-    def judged(self, command: list[str], root) -> None:
-        """Every (optimal) answer set, up to JUDGED, accepted by the judge: a script under root, with the atoms of the
-        output on stdin, one per line. When the optimum was not proven in time, the best answer set found."""
+    def to_judge(self) -> list[list[str]]:
+        """The outputs a judge looks at: up to JUDGED distinct ones, or the best found when the optimum was not proven."""
         if self.unproven:
             found = {frozenset(asp.project(self.first.models[0].atoms, self.outputs))}
         else:
             found, _ = self.outputs_of_all(JUDGED)
+        return sorted(sorted(o) for o in found)
+
+    def judged(self, command: list[str], root) -> None:
+        """Every (optimal) answer set, up to JUDGED, accepted by the judge: a script under root, with the atoms of the
+        output on stdin, one per line. When the optimum was not proven in time, the best answer set found."""
+        found = self.to_judge()
         if not found:
             self.fail("the judge needs an answer set: there is none", self.why_not(None))
             return
-        for output in sorted(sorted(o) for o in found):
+        for output in found:
             verdict = judge_output(command, root, output)
             if verdict is None:
                 self.fail(f"the judge did not finish in {JUDGE_TIMEOUT}s")
@@ -1021,16 +1026,35 @@ def judge_of_facts(node: Node, facts: str, atoms: list[str]) -> tuple[bool, str]
     """The verdict of the problem's judge (the one of node's judged examples) on an answer set of facts of the
     agent's own: whether it accepts the answer set, and what it said; None when no example is judged, or the judge cannot judge facts (it
     exits 2: it has no conversion of them, or they are no input of the problem)."""
-    command = None
+    accepted, said = judge_facts(node, facts, atoms)
+    return None if accepted is None else (accepted, said)
+
+
+Failed = _Failed  # what a check raises when clingo did not end or the program does not run: its status and text
+
+
+def judged_outputs(node: Node, program: str, facts: str, timeout: float) -> list[list[str]]:
+    """What the judge would look at when program (expanded) runs on facts, as check does; Failed on a timeout or error."""
+    return _Run(node, program, facts, timeout, judged=True).to_judge()
+
+
+def judge_command(node: Node) -> list[str] | None:
+    """The judge of the problem: the command of node's first judged example; None when there is none."""
     for example in node.examples:
         try:
             command = spec_of(example).judge
         except ValueError:
             continue
         if command:
-            break
+            return command
+    return None
+
+
+def judge_facts(node: Node, facts: str, atoms: list[str]) -> tuple[bool | None, str]:
+    """judge_of_facts, with the reason when there is no verdict: (None, why)."""
+    command = judge_command(node)
     if not command:
-        return None
+        return None, "this problem has no judge"
     root = Path(os.environ.get(JUDGE_ROOT_ENV) or node.root.path)
     output = sorted(asp.project(atoms, node.outputs))
     with tempfile.NamedTemporaryFile("w", suffix=".lp") as given:
@@ -1040,10 +1064,13 @@ def judge_of_facts(node: Node, facts: str, atoms: list[str]) -> tuple[bool, str]
             done = subprocess.run([sys.executable, "-W", "ignore", str((root / command[0]).resolve()), "--facts",
                                    given.name], cwd=root, input="".join(f"{a}\n" for a in output),
                                   capture_output=True, text=True, timeout=JUDGE_TIMEOUT)
-        except (subprocess.TimeoutExpired, OSError):
-            return None
+        except subprocess.TimeoutExpired:
+            return None, f"the judge did not finish in {JUDGE_TIMEOUT}s"
+        except OSError as e:
+            return None, f"the judge did not run: {e}"
     if done.returncode == 2:
-        return None
+        return None, ("the judge cannot judge these facts: " + (judge_said(done.stdout + done.stderr)
+                                                                or "are they a whole input of the problem?"))
     return done.returncode == 0, judge_said(done.stdout + done.stderr) or f"exit code {done.returncode}"
 
 

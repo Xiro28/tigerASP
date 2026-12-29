@@ -110,6 +110,61 @@ def _arity(atom: str) -> int:
     return count
 
 
+JUDGE_RUN_TIMEOUT = 60  # seconds, at most, of each clingo call of judge() on facts of the agent's own
+
+
+def judge(node: Node, given: str = "") -> str:
+    """The verdict on solution.lp, one line for each input, with the seconds it took: on every example (given empty),
+    on one (its name), or on facts of the agent's own, whose answer sets the problem's judge accepts or rejects. No
+    diagnosis: check and run give it."""
+    given = given.strip()
+    if node.solution is None or not node.solution.strip():
+        return "Nothing to judge: solution.lp is empty."
+    chosen = [e for e in node.examples if given in ("", e.name)]
+    if chosen:
+        lines = []
+        for example in chosen:
+            start = time.monotonic()
+            o = checks.check(node, example, diagnose=False)
+            lines.append(f"{o.example}: {o.status} in {time.monotonic() - start:.1f}s" + (f": {o.reason}" if o.reason else ""))
+        return "\n".join(lines)
+    if not given:
+        return "There are no examples: give facts."
+    if re.fullmatch(r"[A-Za-z_][\w-]*", given) and given not in node.inputs:
+        return (f"There is no example {given!r}: the examples are "
+                f"{', '.join(e.name for e in node.examples) or '(none)'}; or give facts.")
+    if checks.judge_command(node) is None:
+        return "This problem has no judge: only its examples have a verdict. Use run to see the answer sets on your facts."
+    start = time.monotonic()
+    status, said = _judge_facts(node, given)
+    return f"your facts: {status} in {time.monotonic() - start:.1f}s: {said}"
+
+
+def _judge_facts(node: Node, facts: str) -> tuple[str, str]:
+    try:
+        asp.parse_atoms(facts)
+    except ValueError as e:
+        return "no verdict", f"the input is not a set of facts: {e}"
+    try:
+        program = checks.expand(node)
+    except Exception as e:
+        return checks.ERROR, f"template expansion: {e}"
+    try:
+        found = checks.judged_outputs(node, program, facts, JUDGE_RUN_TIMEOUT)
+    except checks.Failed as e:
+        return e.status, str(e) or e.status
+    if not found:
+        return "no verdict", ("the program has no answer set on these facts, so there is nothing to judge: right only if "
+                              "they have no solution")
+    for output in found:
+        accepted, said = checks.judge_facts(node, facts, output)
+        if accepted is None:
+            return "no verdict", said
+        if not accepted:
+            return checks.FAIL, f"the judge rejects an answer set: {said}"
+    return checks.PASS, "the judge accepts " + ("the answer set" if len(found) == 1 else f"the {len(found)} answer sets tried")
+
+
 def run_program(node: Node, program: str, given: str, show: list[str] | None = None, judge: bool = False) -> str:
     """The first answer sets of program on an example of node or on facts (the predicates asked for, or all but
     those named __x), or the error, with the lines it points at. judge: program is the solution (no rules added),

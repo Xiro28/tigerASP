@@ -105,6 +105,20 @@
    "name": "compare"
   },
   {
+   "description": "Judge solution.lp on an input of your own or on the examples: pass, fail with what the judge says, or timeout,\nand the seconds it took.",
+   "input": {
+    "properties": {
+     "input": {
+      "default": "",
+      "description": "facts of your own (a whole input), or the name of an example; empty for every example",
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "name": "judge"
+  },
+  {
    "description": "Write one step of the program that no library template does as a template of its own in solution.lp, apply it, and run its tests alone and then every example; the same name again replaces the step.",
    "input": {
     "properties": {

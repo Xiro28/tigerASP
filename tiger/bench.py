@@ -739,6 +739,7 @@ KILO_TOOLS_OFF = (  # Kilo's tools of no use here, left out of its prompt (quest
     "background_process", "schedule_wakeup", "cancel_wakeup", "cron_create", "cron_list", "cron_delete",
     "agent_manager_models", "link_pr", "skill")
 KILO_BASH = ("clingo *", "cat *", "ls *", "head *", "tail *", "wc *", "grep *", "sort *", "diff *", "pwd")
+KILO_MCP_TIMEOUT = 600_000  # ms for a call of tiger's tools: Kilo's own limit is 60 s, and a result past it is lost
 KILO_BARE = "kilo-bare"  # Kilo as bare Claude Code runs: its own tools, Claude Code's prompt and shell, no tiger MCP
 KILO_TEMPLATE = "kilo-template"  # Kilo with tiger's tools, problem.md moved to problem.lp (tiger.problem_lp)
 
@@ -772,7 +773,7 @@ def kilo_config(settings, work: Path, output: int, bare: bool = False, tools: st
             "model": f"tiger/{settings.model}", "small_model": f"tiger/{settings.model}",
             **({} if bare else {"mcp": {"tiger": {"type": "local", "command": ["tiger", "mcp", str(work)]
                                                   + (["--tools", tools] if tools else []),
-                                                  "enabled": True}}}),
+                                                  "enabled": True, "timeout": KILO_MCP_TIMEOUT}}}),
             "permission": {"edit": "allow" if bare else "deny", "webfetch": "deny", "external_directory": "deny",
                            "bash": {"*": "deny", **{c: "allow" for c in
                                                     ([f"{c} *" for c in bare_shell()] + [*bare_shell()] if bare
