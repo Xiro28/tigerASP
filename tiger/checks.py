@@ -1055,10 +1055,14 @@ def judge_facts(node: Node, facts: str, atoms: list[str]) -> tuple[bool | None, 
     command = judge_command(node)
     if not command:
         return None, "this problem has no judge"
+    try:
+        written = asp.parse_atoms(facts)  # one ground fact each: p(1..3) is three, which a judge does not read
+    except ValueError as e:
+        return None, f"the input is not a set of facts: {e}"
     root = Path(os.environ.get(JUDGE_ROOT_ENV) or node.root.path)
     output = sorted(asp.project(atoms, node.outputs))
     with tempfile.NamedTemporaryFile("w", suffix=".lp") as given:
-        given.write(facts)
+        given.write("".join(f"{a}.\n" for a in written))
         given.flush()
         try:
             done = subprocess.run([sys.executable, "-W", "ignore", str((root / command[0]).resolve()), "--facts",

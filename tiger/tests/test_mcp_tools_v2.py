@@ -190,6 +190,12 @@ def test_judge_facts_of_the_agents_own(tmp_path):
     assert "There is no example 'k'" in call("judge", input="k")
 
 
+def test_the_judge_reads_ground_facts(tmp_path):  # an interval of the agent's facts is written out
+    n = judged(tmp_path, "color(X,r) :- node(X).\n")
+    (n.path / "judge.py").write_text("import sys\nsys.exit(2 if '..' in open(sys.argv[-1]).read() else 0)\n")
+    assert caller(n)("judge", input="node(1..3). col(r).").startswith("your facts: pass in ")
+
+
 def test_judge_the_examples(tmp_path):
     call = caller(judged(tmp_path, "color(X,r) :- node(X).\n"))
     assert call("judge", input="j").startswith("j: pass in ")
