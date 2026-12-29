@@ -51,7 +51,7 @@ from mcp.server.mcpserver import Context, MCPServer
 from pydantic import Field
 from pydantic_ai.messages import ModelRequest, ModelResponse, ToolCallPart, ToolReturnPart
 
-from tiger import claude_code, context, examples, expected, mistakes, problem_lp, running, skills, steps, testblocks
+from tiger import claude_code, context, examples, expected, mistakes, problem_lp, running, skills, steps, submit, testblocks
 from tiger.llm import Conversation
 from tiger.node import CONVERSATIONS, Node
 from tiger.templates import Template
@@ -220,7 +220,20 @@ def server(path: Path, tools: str | None = None) -> MCPServer:
 
     if tools == "v2":
         v2_tools(mcp, node, log, results)
+    if os.environ.get(submit.Submit.ENV):
+        submit_tool(mcp, node, log)
     return mcp
+
+
+def submit_tool(mcp: MCPServer, node: Node, log: Log) -> None:
+    """The tool submit (tiger/submit.py), where whoever started the agent judges submissions."""
+    @mcp.tool(name="submit")
+    def submit_solution(ctx: Context) -> str:
+        """Submit solution.lp: it is judged on hidden instances, like those that score it. Answers with the verdict and the
+        seconds on each, and what the judge says of a wrong answer, but not with the instance. Good once the examples and
+        inputs of your own come out right; you can submit again after a change."""
+        program = (node.path / claude_code.SOLUTION).read_text() if node.solution is not None else ""
+        return log.add(ctx, "submit", {}, submit.send(program))
 
 def _decoded(value):
     """A list or an object given as its JSON text (some models' tool calls send `"[...]"`), as the list or the
