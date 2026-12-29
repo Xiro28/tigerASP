@@ -28,8 +28,8 @@ INSTRUCTIONS = """tiger helps to write one answer set program (clingo 5.8), solu
 problem.md (the text and its interface), examples/ (NAME.in.lp the input facts, NAME.expect.yaml what the answer sets \
 must be). Work one step of the program at a time.
 <!-- with templates -->
-For each step, find_templates with what the step computes or requires, read the best match with template, and apply it \
-(__apply_template__) if it does the step; else write the rules.
+For each step, find_templates with what the step computes or requires, or with a part of it, and read the close matches \
+with template. Apply (__apply_template__) one or several, with rules for what they do not cover.
 <!-- end -->
 Change solution.lp only with these tools: each change answers with the results on every example. Use run to see what \
 rules or the program derive on a small input, instead of working it out by hand; judge for a verdict on inputs of your \
@@ -143,11 +143,12 @@ def server(path: Path) -> MCPServer:
 
     if texts.templates_on():
         @mcp.tool()
-        def find_templates(query: Annotated[str, Field(description="what one step computes or requires, in general "
-                                                                   "words")], ctx: Context) -> str:
+        def find_templates(query: Annotated[str, Field(description="what a step, or a part of it, computes or "
+                                                                   "requires, in general words")], ctx: Context) -> str:
             """Search the library of tested templates for one step of the program, best match first. Say what the step
             computes or requires ("nodes reachable from a start", "at most k chosen in each group", "tasks on one machine
-            do not overlap"), not the story of the problem. Call it once for each step, before writing its rules."""
+            do not overlap"), not the story of the problem. Call it for each step before writing its rules; when
+            nothing does the whole step, call it for its parts: templates can be combined, with each other and with rules."""
             return log.add(ctx, "find_templates", {"query": query}, context.find_templates(node, query))
 
         @mcp.tool()

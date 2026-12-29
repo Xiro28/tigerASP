@@ -14,9 +14,10 @@ and keep it fast. Do not change `problem.md` or the examples, and never put an i
 2. **Think in steps**, each one sentence on what it computes or requires: shape the input; guess; define what follows;
    each constraint; the objective.
 <!-- with templates -->
-3. **For each step, look for a library template first** (`find_templates`, in the words of that sentence, one step at a
-   time) and read its documentation (`template`). If it does the step, prefer it to rules of your own: it is already
-   tested. If none fits, write the rules.
+3. **For each step, look in the library first** (`find_templates`, in the words of that sentence) and read the
+   documentation of what looks close (`template`). A step may be one template, several together, or templates and rules:
+   rules that prepare a template's input, or that add what it leaves out. If nothing does the whole step, search for its
+   parts. Prefer templates for what they cover, as they are already tested, and write rules for the rest.
 <!-- without templates -->
 3. **Write the rules of each step**, a few at a time.
 <!-- end -->
@@ -45,7 +46,7 @@ before the next change.
 | `judge` | get a verdict and the seconds on an input of your own, or on the examples |
 | `submit` | have the program judged on hidden instances, when you think it is right |
 <!-- with templates -->
-| `find_templates`, `template` | find the template for a step; read what it reads, defines and requires |
+| `find_templates`, `template` | find templates for a step or a part of it; read what one reads, defines and requires |
 <!-- end -->
 | `skill` | read a note on a kind of problem or a symptom |
 
@@ -53,7 +54,8 @@ before the next change.
 ## Templates
 
 A call maps the template's predicates to yours, **the template's name first**; a predicate you leave out keeps its own
-name. Example: give each exam a slot; no student has two exams in the same slot or in consecutive ones; use few slots.
+name. Example, two templates and two rules: give each exam a slot; no student has two exams in the same slot or in
+consecutive ones; use few slots.
 
 ```asp
 exam(a;b;c). slot(1..4). attends(x,a). attends(x,b).
@@ -77,7 +79,9 @@ __apply_template__("@dumbo/minimize selected", (selected, used)).
   instance, under its own name or the one you map it to.
 - **Guess or check.** A template that says "Guess" makes the choice, so do not guess the same predicate again; one that
   says "Require" checks what you guessed.
-- A template that does nearly the step is still useful: reshape its input, or add a constraint on its output.
+- **Combine.** The output of a template can be the input of another, or of your rules: above, a rule makes `used` from
+  what the first template guesses, and the second minimizes it. A template that does nearly the step is still useful:
+  reshape its input, or add a constraint on its output.
 - A template of your own can help with a long step that is easy to get wrong, or that comes back (skill `templates`). One
   or two clear rules are usually better left as rules, even written twice.
 

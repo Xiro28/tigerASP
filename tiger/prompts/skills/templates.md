@@ -10,10 +10,12 @@ yours.
 ## Finding one
 
 Search for one step at a time, by what it computes or requires, in general words: "nodes reachable from a start", "at
-most k chosen in each group", "tasks on one machine do not overlap" (`find_templates`). Not the whole problem and not its story:
-"exam timetable" brings templates that have nothing to do with the step. Try a second wording before writing the rules yourself. Then read its documentation
-(`template`): what it guesses, what it only checks, whether links are directed, and for each predicate the names of
-its arguments: `weight/2 (optional (Element,Weight): ...)` is an input you may leave out, element first.
+most k chosen in each group", "tasks on one machine do not overlap" (`find_templates`). Not the whole problem and not
+its story: "exam timetable" brings templates that have nothing to do with the step. If nothing does the whole step, try
+a second wording, then search for its parts: a guess, what is derived from it, each requirement. Several templates, or
+templates and a few rules, often make a step that no single one does. Then read its documentation (`template`): what it
+guesses, what it only checks, whether links are directed, and for each predicate the names of its arguments: `weight/2
+(optional (Element,Weight): ...)` is an input you may leave out, element first.
 
 ## Applying it
 
@@ -35,6 +37,8 @@ __apply_template__("@dumbo/graph coloring", (node, exam), (link, clash), (color,
 - The same template twice needs different outputs: map each to a name of its own.
 - A template whose name says `guess` makes the choice: do not write a choice rule for its output too. The ones that
   say `Require` need the guess from you.
+- Templates work together through your predicates: map the output of one and the input of the next to the same name, or
+  put a rule between them when the shapes differ.
 - When a call does not do what you expect, `run` it alone (`solution_too: false`) on two or three facts.
 
 ## Writing one

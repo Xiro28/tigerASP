@@ -472,9 +472,9 @@ KILO_PROMPT = """Write solution.lp: an answer set program for clingo 5.8 that so
 its examples. AGENTS.md says how to work: read it, problem.md and examples/ first.
 
 <!-- with templates -->
-Go step by step. For each step of the program look for a library template, and prefer it when it does the step: it is \
-already tested. Write the rest as rules. Change solution.lp only with tiger's tools: each change answers with the \
-results on every example.
+Go step by step. For each step of the program look in the library first: a step may be one template, several \
+together, or templates and rules. Prefer templates for what they cover, as they are already tested, and write the rest \
+as rules. Change solution.lp only with tiger's tools: each change answers with the results on every example.
 <!-- without templates -->
 Go step by step. Change solution.lp only with tiger's tools: each change answers with the results on every example.
 <!-- end -->
