@@ -1,5 +1,7 @@
-"""tiger on the benchmark problems (benchmarks/problems): a tree made from each problem, `tiger solve` on it, the
-holdout scored at the end. It shares the problems with bench.py (v4), not its code.
+"""Kilo on the benchmark problems (benchmarks/problems): a folder made from each problem, Kilo on it, the hidden instances
+scored at the end. The arms: kilo-bare (clingo only), kilo with TIGER_TEMPLATES=off, kilo. TIGER_SUBMIT=1: the agent
+may submit on half of the hidden instances (tiger/submit.py), and the other half scores; TIGER_ISOLATED=1:
+tiger/isolated.py.
 
 A problem folder has problem.md, meta.yaml (output: [...], score: checker | derby | none), instances/*.lp (example.lp
 and the others), and for each instance what it must give: NAME.expected (the official solution: exactly one answer
@@ -22,8 +24,8 @@ answer the checker accepts fails when it costs more than that best known (an exa
 judge does not require the optimum to be proven: on a timeout, the best answer set found is judged. A problem scored
 on its derby is left out.
 
-Results in results/tiger-bench/<time>-<label>/: summary.md, runs.jsonl, and the tree of every run (the agent's
-conversations, attempts and subproblems, as `tiger status` shows them).
+Results in results/tiger-bench/<time>-<label>/: summary.md, runs.jsonl, and the folder of every run (Kilo's events,
+the attempts, the calls to tiger, the submissions).
 """
 
 import json
@@ -36,7 +38,6 @@ import sys
 import tempfile
 import time
 from datetime import datetime
-import contextlib
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -44,7 +45,7 @@ from typing import Callable
 
 import yaml
 
-from tiger import asp, attempts, checks, isolated, template_use
+from tiger import asp, attempts, checks, isolated, submit, template_use, texts
 from tiger.node import ATTEMPT_FOLDER, ATTEMPTS, CONVERSATIONS, EXAMPLES, HOLDOUT, Node
 
 PROBLEMS = Path(__file__).resolve().parent.parent / "benchmarks" / "problems"
@@ -310,7 +311,7 @@ class Run:
     problem: str
     run: int
     folder: str
-    agent: str = "tiger"  # or claude-code (claude_code)
+    agent: str = "kilo"
     status: str = ""  # of the root: solved, failing, decomposed, open
     stopped: str = ""  # done, waiting, sessions, minutes, error
     steps: int = 0  # turns of the model (tiger: in all its sessions)
@@ -320,6 +321,8 @@ class Run:
     holdout_passed: int = 0
     holdout_total: int = 0
     holdout_times: dict = field(default_factory=dict)  # instance -> [status, seconds of its check]
+    submitted: list = field(default_factory=list)  # the hidden instances it could submit on: not in the score
+    submissions: int = 0
     nodes: int = 1
     depth: int = 0
     attempts: int = 0
@@ -342,51 +345,21 @@ class Run:
         return self.holdout_total > 0 and self.holdout_passed == self.holdout_total
 
 
-def tree_nodes(root: Node) -> list[Node]:
-    return [root, *root.descendants()]
-
-
 def measure(run: Run, root: Node) -> None:
-    """What the tree holds at the end: its status, scores, size, attempts and LLM calls."""
-    from tiger import state, tree
-    from tiger.llm import CONVERSATION_SUFFIXES, load_conversation, tool_calls_in
-    run.status = "accepted" if tree.accepted(root) else checks.status(root)  # accepted: fails only examples the
-    # model kept against a solution that passes every example of the human
+    """The final program on the examples and on the hidden instances. Those the agent could submit on (run.submitted)
+    are checked and their times kept, but do not count in the score."""
+    run.status = checks.status(root)
     outcomes = checks.check_all(root)
     run.examples = f"{sum(o.ok for o in outcomes)}/{len(outcomes)}"
     holdout = checks.check_all(root, holdout=True, fresh=True)  # a timeout kept from the session is checked again
-    run.holdout_passed, run.holdout_total = sum(o.ok for o in holdout), len(holdout)
+    scoring = [o for o in holdout if o.example not in run.submitted]
+    run.holdout_passed, run.holdout_total = sum(o.ok for o in scoring), len(scoring)
     run.holdout_times = {o.example: [o.status, round(o.seconds, 1)] for o in holdout}
-    if run.agent == "tiger" and run.started:  # the first attempt of the root that passed every example
-        passing = [a for a in attempts.all_of(root) if a.info.get("total") and a.info.get("passed") == a.info["total"]]
-        if passing:
-            first = min(datetime.fromisoformat(str(a.info["time"])) for a in passing)
-            run.first_pass = max(0.0, (first - datetime.fromisoformat(run.started)).total_seconds())
-    nodes = tree_nodes(root)
-    run.templates = template_use.in_programs([n.solution for n in nodes if n.solution and
-                                              (n.parent is None or not state.unused(n))])
-    run.nodes = len(nodes)
-    run.depth = max(len(n.template_name.split("/")) - 1 for n in nodes)
-    for n in nodes:
-        for a in attempts.all_of(n):
-            run.attempts += 1
-            action = a.info.get("action", "?")
-            run.actions[action] = run.actions.get(action, 0) + 1
-        folder = n.path / CONVERSATIONS
-        for f in sorted(folder.iterdir()) if folder.is_dir() else []:
-            if f.suffix not in CONVERSATION_SUFFIXES or f.name.startswith("mcp-"):  # mcp-*.yaml: an agent's
-                continue  # calls to tiger's MCP server, counted from that agent's own log (kilo.jsonl, ...)
-            saved = load_conversation(f)
-            if not isinstance(saved, dict):  # not a conversation: the todo list (todo.yaml), ...
-                continue
-            for call in saved.get("calls", []):
-                run.llm_calls += 1
-                run.prompt_tokens += call.get("prompt_tokens") or 0
-                run.tokens += call.get("tokens") or 0
-                run.llm_seconds += call.get("seconds") or 0
-            for name in tool_calls_in(saved):  # its tool calls (write, run, done, ...)
-                run.tools[name] = run.tools.get(name, 0) + 1
-            template_use.in_conversation(run.template_tools, saved)
+    run.templates = template_use.in_programs([root.solution] if root.solution else [])
+    for a in attempts.all_of(root):
+        run.attempts += 1
+        action = a.info.get("action", "?")
+        run.actions[action] = run.actions.get(action, 0) + 1
 
 
 @contextmanager
@@ -408,57 +381,9 @@ def environment(values: dict[str, str | None]):
                 os.environ[k] = v
 
 
-def solve(root: Node, session, sessions: int, minutes: float, say: Callable[[str], None] = lambda text: None) -> Run:
-    """tiger solve on root: sessions until the root is done, a node waits for a human, or the sessions or the minutes
-    are over (a session that runs out of turns is followed by a new one, which starts from the folder)."""
-    from tiger import tree
-    run = Run(problem="", run=0, folder=str(root.path), started=datetime.now().isoformat(timespec="seconds"))
-    start = time.monotonic()
-    session.deadline = start + minutes * 60
-    run.stopped = "sessions"
-    for _ in range(sessions):
-        run.sessions += 1
-        try:
-            report = session.run(root)
-        except ValueError as e:
-            run.stopped, run.error = "error", str(e)
-            break
-        for line in _chain(report):
-            say(line)
-        run.steps += _turns(report)
-        if report.ended == "error":
-            run.stopped, run.error = "error", report.reason
-            break
-        if tree.waiting_in(root):
-            run.stopped = "waiting"
-            break
-        if report.ended == "minutes" or time.monotonic() > session.deadline:
-            run.stopped = "minutes"
-            break
-        if report.ended == "done" and tree.settled(root):
-            run.stopped = "done"
-            break
-    run.seconds = round(time.monotonic() - start, 1)
-    return run
-
-
-def _turns(report) -> int:
-    return report.turns + sum(_turns(c) for c in report.children)
-
-
-def _chain(report, indent: str = "") -> list[str]:
-    tools = ", ".join(f"{k} {v}" for k, v in report.tools.items())
-    found = [f"{indent}{report.node.template_name}: {report.ended}, {report.turns} turns" + (f" ({tools})" if tools
-                                                                                             else "")]
-    for child in report.children:
-        found += _chain(child, indent + "  ")
-    return found
-
-
-# ---------------------------------------------------------------- Claude Code on the same tree, as a baseline
-CLAUDE_ENV = "TIGER_CLAUDE"  # the claude command (default: claude on the PATH, else ~/.local/bin/claude)
-CLAUDE_PROMPT = """Write solution.lp in this folder: an answer set program for clingo 5.8 that solves the problem in \
-problem.md and passes its examples. If the folder has a CLAUDE.md, work as it says.
+# ---------------------------------------------------------------- Kilo with clingo only, the baseline
+BARE_PROMPT = """Write solution.lp in this folder: an answer set program for clingo 5.8 that solves the problem in \
+problem.md and passes its examples.
 
 The front matter of problem.md gives the interface: the input predicates, which each instance gives as facts, and the \
 output predicates, which the program defines. In examples/, NAME.in.lp has the facts of an instance and \
@@ -468,110 +393,32 @@ these outputs), optimum (the best cost, one number per priority, highest first),
 in some, in every, in no answer set), judge (a checker of the problem must accept each answer set). When the program \
 optimizes, only its optimal answer sets count.
 
-Run `tiger check .` after each change: it tests solution.lp on every example and says what fails and why. `clingo` runs \
-a program directly. Only this folder can be written: keep files of your own (small instances, trials) in scratch/. The \
-shell has clingo, tiger check, tiger run, tiger templates and commands that only read (cat, ls, head, grep, diff). Do \
-not change problem.md or the examples.
+After each change run solution.lp with clingo on every example and compare what it gives with what the example expects. \
+Only this folder can be written: keep files of your own (small instances, trials) in scratch/. The shell has clingo and \
+commands that only read (cat, ls, head, grep, diff). Do not change problem.md or the examples.
 
 The program is scored on other instances, which you do not see and which may be larger: follow the text, not only the \
 examples, and keep it fast. Stop when every example passes and small instances of your own come out right."""
 
-# Told to Claude Code on the LLM server (not on its own login): a small model there wrote its tool calls as text
-# (Read[ARGS]{...}), which ends its turn; with this, bare Claude Code on mistral called its tools (round of 22 Dec)
-CLAUDE_TOOLS_NOTE = """How to call tools: call a tool only through the tool-calling interface (a tool_use block). \
-Never write a tool call as text in your reply, such as Read[ARGS]{...}, Bash(...) or a JSON object: text is not run, \
-and a reply without a tool call ends your work. Keep calling tools until every example passes; reply with text only \
-when the work is done."""
-
-# Claude Code's shell in tiger bench: clingo, tiger check, and commands that only read (each part of a command with
-# && ; | is checked on its own). Not find, timeout, loops, echo or an interpreter: they can run or write anything.
-CLAUDE_BASH = ("clingo", "time clingo", "tiger check", "tiger run", "tiger templates", "cat", "ls", "head", "tail",
-               "wc", "grep", "sort", "uniq", "diff", "which", "pwd", "cd")
-
-# The ablation without tiger (28 Dec 2026): with TIGER_BARE_SHELL=clingo the bare agents (claude-code, kilo-bare) have
-# no tiger command in their shell nor in their prompt, and when they stop with examples failing they are asked again
-# with the failing examples' names only, not tiger's account of what fails and why. Default (or tiger): as before.
-class BareShell:
-    """The switch (a class, so that its names are no text constant of the module: the frozen texts of
-    tiger/tests/test_agent_text_frozen.py stay as they were)."""
-    ENV = "TIGER_BARE_SHELL"
-    CLINGO = "clingo"
-
-
-def clingo_only() -> bool:
-    """Whether the bare agents run without tiger's commands (BareShell.ENV); ValueError for an unknown value."""
-    value = os.environ.get(BareShell.ENV, "").strip().lower()
-    if value not in ("", "tiger", BareShell.CLINGO):
-        raise ValueError(f"{BareShell.ENV}={value!r}: tiger (the default) or {BareShell.CLINGO}")
-    return value == BareShell.CLINGO
+# The baseline's shell: clingo, and commands that only read (each part of a command with && ; | is checked on its own).
+# Not find, timeout, loops, echo or an interpreter: they can run or write anything.
+BARE_BASH = ("clingo", "time clingo", "cat", "ls", "head", "tail", "wc", "grep", "sort", "uniq", "diff", "which", "pwd",
+             "cd")
+OUTPUT_ENV = "TIGER_MAX_OUTPUT"  # tokens of one answer, reasoning included, the same for every arm (0: 32000)
+OUTPUT = "8000"
 
 
 def bare_shell() -> tuple[str, ...]:
-    """The commands of a bare agent's shell: CLAUDE_BASH, without tiger's when clingo_only()."""
-    shell = tuple(c for c in CLAUDE_BASH if not c.startswith("tiger ")) if clingo_only() else CLAUDE_BASH
-    return shell + isolated.Isolated.PYTHON if isolated.on() else shell
+    return BARE_BASH + (isolated.Isolated.PYTHON if isolated.on() else ()) + (("submit",) if submit.on() else ())
 
 
 def bare_prompt() -> str:
-    """A bare agent's prompt: CLAUDE_PROMPT, without tiger's commands when clingo_only()."""
-    note = isolated.Isolated.NOTE if isolated.on() else ""
-    if not clingo_only():
-        return CLAUDE_PROMPT + note
-    text = CLAUDE_PROMPT.replace(
-        "Run `tiger check .` after each change: it tests solution.lp on every example and says what fails and why. "
-        "`clingo` runs a program directly.",
-        "After each change run solution.lp with clingo on every example and compare what it gives with what the "
-        "example expects.").replace(
-        "The shell has clingo, tiger check, tiger run, tiger templates and commands", "The shell has clingo and commands")
-    assert "tiger" not in text and text != CLAUDE_PROMPT
-    return text + note
-
-
-def claude_command() -> str:
-    found = os.environ.get(CLAUDE_ENV) or shutil.which("claude")
-    if not found and (home := Path.home() / ".local" / "bin" / "claude").exists():
-        found = str(home)
-    if not found:
-        raise LeftOut(f"no claude command: set {CLAUDE_ENV}")
-    return found
-
-
-def anthropic_base(url: str) -> str:
-    """The base URL of the server's Anthropic API: Claude Code adds /v1/messages, so an OpenAI-style URL ending in
-    /v1 (vLLM's, say) loses it (before, Claude Code asked /v1/v1/messages and said the model had an issue)."""
-    return url.rstrip("/").removesuffix("/v1")
-
-
-def claude_environment(settings, config: Path) -> dict[str, str]:
-    """Claude Code on the LLM server of settings (its Anthropic-compatible API: Ollama 0.14 or later), with a
-    configuration of its own (no user settings, memory, CLAUDE.md, plugins or MCP servers)."""
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("ANTHROPIC_", "CLAUDE_"))}
-    env |= {"ANTHROPIC_BASE_URL": anthropic_base(settings.url), "ANTHROPIC_AUTH_TOKEN": settings.key or "ollama",
-            "ANTHROPIC_API_KEY": "", "ANTHROPIC_MODEL": settings.model, "ANTHROPIC_SMALL_FAST_MODEL": settings.model,
-            "ANTHROPIC_DEFAULT_OPUS_MODEL": settings.model, "ANTHROPIC_DEFAULT_SONNET_MODEL": settings.model,
-            "ANTHROPIC_DEFAULT_HAIKU_MODEL": settings.model, "CLAUDE_CONFIG_DIR": str(config),
-            "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "DISABLE_AUTOUPDATER": "1",
-            "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ.get('PATH', '')}"}  # tiger, clingo
-    return env
-
-
-CLAUDE_LOGIN_ENV = "TIGER_CLAUDE_LOGIN"  # 1: the Claude Code agents run on Claude Code's own login and models
-# (TIGER_CLAUDE_MODEL; default its own), not on the LLM server: no recording proxy, the totals from its stream
-
-
-def claude_login() -> bool:
-    return os.environ.get(CLAUDE_LOGIN_ENV, "").strip().lower() in ("1", "true", "yes", "on")
-
-
-CLAUDE_ASP = "claude-asp"  # Claude Code with tiger's plugin (skills, hooks) and CLAUDE.md (tiger/claude_code.py)
-CLAUDE_OUTPUT_ENV = "TIGER_CLAUDE_MAX_OUTPUT"  # tokens of an answer of claude-asp, reasoning included (default 8000;
-# 0: Claude Code's own). Ollama does not keep to a reasoning budget (thinking.budget_tokens), but it keeps to
-# max_tokens: a monologue is cut there, as TIGER_THINK_TOKENS cuts tiger's.
+    return BARE_PROMPT + (submit.Submit.NOTE if submit.on() else "") + (isolated.Isolated.NOTE if isolated.on() else "")
 
 
 def agent_copy(root: Node, temporary: Path) -> tuple[Path, Path]:
-    """The folders of an outside agent (Claude Code, Kilo) in temporary: work, a copy of root's tree without the
-    holdout, its conversations and the judge; judging, the judge (judge.py, .judge/ without the holdout's
+    """The folders of the agent in temporary: work, a copy of root's tree without the holdout, its conversations and
+    the judge; judging, the judge (judge.py, .judge/ without the holdout's
     instances), out of the agent's reach: its checks find it through checks.JUDGE_ROOT_ENV."""
     work, judging = temporary / "problem", temporary / "judge"
     shutil.copytree(root.path, work, ignore=shutil.ignore_patterns(HOLDOUT, "conversations", JUDGE_FOLDER, "judge.py"))
@@ -601,151 +448,41 @@ def judge_root(judging: Path):
 
 
 def bring_back(work: Path, root: Node) -> None:
-    """What an agent's tiger left in its copy of the tree, back to root: the attempts (`tiger check`'s, the MCP
-    server's), attempts.md, and the MCP server's conversations (mcp-*.yaml)."""
+    """What an agent's tiger left in its copy of the tree, back to root: the attempts, attempts.md, and the calls
+    to the MCP server (mcp-*.jsonl)."""
     if (work / ATTEMPT_FOLDER).is_dir():
         shutil.copytree(work / ATTEMPT_FOLDER, root.path / ATTEMPT_FOLDER, dirs_exist_ok=True)
     if (work / ATTEMPTS).exists():
         (root.path / ATTEMPTS).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(work / ATTEMPTS, root.path / ATTEMPTS)
-    for log in (work / CONVERSATIONS).glob("mcp-*.yaml"):
+    for log in (work / CONVERSATIONS).glob("mcp-*.jsonl"):
         (root.path / CONVERSATIONS).mkdir(parents=True, exist_ok=True)
         shutil.copy(log, root.path / CONVERSATIONS / log.name)
 
 
-def claude_code(root: Node, settings, minutes: float, say: Callable[[str], None] = lambda text: None,
-                asp: bool = False) -> Run:
-    """Claude Code on a copy of root's tree, outside the repository and without the holdout (nor the judge's
-    holdout inputs), in dontAsk mode: it may read and write in that folder and run clingo and `tiger check`. Its
-    solution.lp (and the attempts `tiger check` recorded) come back to root; the examples it may have changed do
-    not. Its stream (claude-code.jsonl in root, without its progress events) gives its turns, tokens and tool calls;
-    a recording proxy between it and the LLM server gives its conversation, prompts included (claude-code.yaml).
-    The judge (judge.py, .judge/) is out of its folder: `tiger check` and the hooks find it through TIGER_JUDGE_ROOT.
-    With asp (the agent claude-asp): tiger's plugin and CLAUDE.md, and answers cut at TIGER_CLAUDE_MAX_OUTPUT."""
-    from tiger.llm import to_yaml
-    from tiger.proxy import Recorder, anthropic_conversation
-    login = claude_login()  # Claude Code's own login and models (option of the bench): no server, no proxy
-    run = Run(problem="", run=0, folder=str(root.path),
-              agent=(CLAUDE_ASP if asp else "claude-code" + ("+clingo" if clingo_only() else ""))
-              + ("@login" if login else ""),
-              started=datetime.now().isoformat(timespec="seconds"))
-    command = claude_command()
-    with tempfile.TemporaryDirectory(prefix="tiger-cc-") as temporary:
-        work, judging = agent_copy(root, Path(temporary))
-        config = Path(temporary) / "config"
-        config.mkdir()
-        (work / "scratch").mkdir(exist_ok=True)
-        allowed = [f"Read(/{work}/**)", f"Edit(/{work}/**)", f"Write(/{work}/**)", "Glob", "Grep", "TodoWrite",
-                   *(f"Bash({c}:*)" for c in (CLAUDE_BASH if asp else bare_shell()))]
-        model = os.environ.get("TIGER_CLAUDE_MODEL", "").strip() if login else settings.model
-        args = [command, "-p", CLAUDE_PROMPT + (isolated.Isolated.NOTE if isolated.on() else "") if asp else bare_prompt(), *(["--model", model] if model else []), "--output-format", "stream-json",
-                "--verbose", "--permission-mode", "dontAsk", "--strict-mcp-config", "--allowedTools", *allowed]
-        if login:  # the user's login, none of their settings, hooks or plugins
-            args += ["--setting-sources", "project"]
-        else:
-            args += ["--append-system-prompt", CLAUDE_TOOLS_NOTE]
-        extra = {checks.JUDGE_ROOT_ENV: str(judging)}
-        if asp:
-            from tiger import claude_code as plugin
-            args += ["--plugin-dir", str(plugin.write_plugin(Path(temporary) / "plugin"))]
-            (work / "CLAUDE.md").write_text(plugin.guide(root))
-            if (cap := int(os.environ.get(CLAUDE_OUTPUT_ENV, "8000") or 0)) > 0:
-                extra["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] = str(cap)
-        log = root.path / "claude-code.jsonl"
-        say(f"Claude Code ({command}) with {model or 'its default model'} "
-            f"{'on its own login' if login else 'on ' + settings.url}, in {work}; its stream: {log}")
-        start = time.monotonic()
-        with log.open("w") as out, (contextlib.nullcontext() if login else Recorder(anthropic_base(settings.url))) as proxy:
-            if login:
-                from tiger import claude_backend
-                env = claude_backend.environment() | extra | {
-                    "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ.get('PATH', '')}"}
-            else:
-                env = claude_environment(settings, config) | extra | {"ANTHROPIC_BASE_URL": proxy.url}
-            before = isolated.wrap(command, Path(temporary), env, tiger=asp or not clingo_only()) if isolated.on() else []
-            seen = 0  # the lines of the stream said so far: its tool calls are said while it runs
-            snapshots: list[tuple[float, str]] = []  # solution.lp each time it changed, with the seconds since start
-            nudges, first = 0, args
-            while True:
-                process = subprocess.Popen([*before, *args], cwd=work, env=env, stdout=out, stderr=subprocess.STDOUT,
-                                           stdin=subprocess.DEVNULL, text=True, start_new_session=True)
-                run.stopped = "done"
-                while process.poll() is None:
-                    snapshot(work / "solution.lp", snapshots, start)
-                    if time.monotonic() - start > minutes * 60:
-                        kill_group(process)
-                        run.stopped = "minutes"
-                        break
-                    time.sleep(1)
-                    seen = follow(log, seen, say)
-                out.flush()
-                seen = follow(log, seen, say)
-                snapshot(work / "solution.lp", snapshots, start)
-                # stopped with time left (asked again as Kilo is; claude-asp has its Stop hook instead)
-                if asp or run.stopped == "minutes" or nudges >= KILO_NUDGES or time.monotonic() - start > minutes * 60:
-                    break
-                session = stream_session(log)
-                message = claude_nudge(Node(work), judging, plain=not asp and clingo_only()) if session else ""
-                if not message:
-                    break
-                nudges += 1
-                say(f"asked again ({nudges}): {message.splitlines()[0]}")
-                args = [*first[:2], message, "--resume", session, *first[3:]]
-        run.seconds = round(time.monotonic() - start, 1)
-        recorded = anthropic_conversation(proxy.exchanges) if proxy is not None else {}
-        if proxy is not None:
-            (root.path / "claude-code.yaml").write_text(to_yaml(recorded))
-        quiet(log)
-        end_left_in(Path(temporary))
-        if asp:  # the Stop hook's count of refused stops, kept in the system's temporary folder
-            for id in stream_sessions(log):
-                plugin.forget(id)
-        if (work / "solution.lp").exists():
-            shutil.copy(work / "solution.lp", root.path / "solution.lp")
-        bring_back(work, root)
-        changed = [e.name for e in root.examples
-                   if not (work / "examples" / e.input.name).exists()
-                   or (work / "examples" / e.input.name).read_bytes() != e.input.read_bytes()
-                   or (e.expect and (not (work / "examples" / e.expect.name).exists()
-                                     or (work / "examples" / e.expect.name).read_bytes() != e.expect.read_bytes()))]
-        if changed:
-            run.error = f"it changed the examples {', '.join(changed)} (scored on the original ones)"
-    read_stream(run, log, say=lambda text: None)  # said while it ran
-    if calls := recorded.get("calls"):  # the proxy saw every call: its totals, also when the run was cut
-        run.llm_calls = len(calls)
-        run.tokens = sum(c.get("tokens") or 0 for c in calls)
-        run.prompt_tokens = sum(c.get("prompt_tokens") or 0 for c in calls)
-        run.llm_seconds = round(sum(c.get("seconds") or 0 for c in calls), 1)
-    sessions_done(f"{root.path.name} {run.agent}")  # the GPU is free: the replay of the snapshots is clingo only
-    run.first_pass = first_passing(root, snapshots)
-    if asp:
-        keep_passing(root, snapshots, run, say)
-    if final := last_message(log):
-        say(f"its last message: {final[:300]}")
-    if run.error:
-        say(f"error: {run.error}")
-    return run
-
-
 # ---------------------------------------------------------------- Kilo, with tiger's MCP server
 KILO_ENV = "TIGER_KILO"  # the kilo command (default: kilo on the PATH, else ~/.local/bin/kilo)
-KILO_PROMPT = """Write solution.lp: an answer set program for clingo 5.8 that solves the problem in problem.md and passes \
-its examples. AGENTS.md says how to work: read it, problem.md and examples/ first.
-
-Go step by step: for each step of the program look for a template and apply it; write what no template does as rules, or \
-as a template of your own with tests when it is used twice or easy to get wrong. Change solution.lp only with tiger's \
-tools: each change answers with the results on every example.
-
-The program is scored on other instances, which you do not see and which may be larger: follow the text, not only the \
-examples, and keep it fast. Stop when every example passes and inputs of your own, one of them larger, come out right."""
 KILO_TOOLS_OFF = (  # Kilo's tools of no use here, left out of its prompt (question would wait for a human)
     "question", "task", "suggest", "goal_report", "goal", "board_read", "board_post", "kilo_local_recall",
     "background_process", "schedule_wakeup", "cancel_wakeup", "cron_create", "cron_list", "cron_delete",
     "agent_manager_models", "link_pr", "skill")
 KILO_BASH = ("clingo *", "cat *", "ls *", "head *", "tail *", "wc *", "grep *", "sort *", "diff *", "pwd")
 KILO_MCP_TIMEOUT = 600_000  # ms for a call of tiger's tools: Kilo's own limit is 60 s, and a result past it is lost
-KILO_BARE = "kilo-bare"  # Kilo as bare Claude Code runs: its own tools, Claude Code's prompt and shell, no tiger MCP
-KILO_TEMPLATE = "kilo-template"  # Kilo with tiger's tools, problem.md moved to problem.lp (tiger.problem_lp)
+KILO_PROMPT = """Write solution.lp: an answer set program for clingo 5.8 that solves the problem in problem.md and passes \
+its examples. AGENTS.md says how to work: read it, problem.md and examples/ first.
+
+<!-- with templates -->
+Go step by step. For each step of the program look for a library template, and prefer it when it does the step: it is \
+already tested. Write the rest as rules. Change solution.lp only with tiger's tools: each change answers with the \
+results on every example.
+<!-- without templates -->
+Go step by step. Change solution.lp only with tiger's tools: each change answers with the results on every example.
+<!-- end -->
+
+The program is scored on other instances, which you do not see and which may be larger: follow the text, not only the \
+examples, and keep it fast. Stop when every example passes, inputs of your own, one of them larger, come out right, \
+and, if there is a submit tool, a submission is right."""
+KILO_BARE = "kilo-bare"  # Kilo with clingo only: its own tools and a shell, nothing of tiger
 
 
 def kilo_command() -> str:
@@ -757,17 +494,15 @@ def kilo_command() -> str:
     return found
 
 
-def kilo_config(settings, work: Path, output: int, bare: bool = False, tools: str | None = None) -> dict:
+def kilo_config(settings, work: Path, output: int, bare: bool = False) -> dict:
     """Kilo on the LLM server of settings (its OpenAI-compatible API), with tiger's MCP server on work, its own
     editing tools denied (solution.lp is written through tiger's, which answer with the results) and a shell that
-    runs clingo and commands that only read. bare: no MCP server, its own editing tools, and the shell of bare Claude
-    Code (bare_shell(): clingo, tiger check and run unless clingo_only(), commands that only read). tools: the MCP server's toolset ('' the
-    default, v2: mcp_server.Toolsets; None: as TIGER_MCP_TOOLS says, which tiger bench --mcp-tools sets)."""
-    from tiger import mcp_server
-    tools = mcp_server.toolset(tools)
+    only reads. bare: no MCP server, its own editing tools, and bare_shell()."""
     base = settings.url.rstrip("/")
     if not base.endswith("/v1"):
         base += "/v1"
+    shell = ([f"{c} *" for c in bare_shell()] + [*bare_shell()] if bare else
+             KILO_BASH + (tuple(f"{c} *" for c in isolated.Isolated.PYTHON) if isolated.on() else ()))
     return {"$schema": "https://app.kilo.ai/config.json",
             "provider": {"tiger": {"npm": "@ai-sdk/openai-compatible", "name": "tiger",
                                    "options": {"baseURL": base, "apiKey": "{env:TIGER_KILO_KEY}"},
@@ -775,14 +510,10 @@ def kilo_config(settings, work: Path, output: int, bare: bool = False, tools: st
                                                                "limit": {"context": settings.num_ctx,
                                                                          "output": output}}}}},
             "model": f"tiger/{settings.model}", "small_model": f"tiger/{settings.model}",
-            **({} if bare else {"mcp": {"tiger": {"type": "local", "command": ["tiger", "mcp", str(work)]
-                                                  + (["--tools", tools] if tools else []),
+            **({} if bare else {"mcp": {"tiger": {"type": "local", "command": ["tiger", "mcp", str(work)],
                                                   "enabled": True, "timeout": KILO_MCP_TIMEOUT}}}),
             "permission": {"edit": "allow" if bare else "deny", "webfetch": "deny", "external_directory": "deny",
-                           "bash": {"*": "deny", **{c: "allow" for c in
-                                                    ([f"{c} *" for c in bare_shell()] + [*bare_shell()] if bare
-                                                     else KILO_BASH + (tuple(f"{c} *" for c in isolated.Isolated.PYTHON)
-                                                                       if isolated.on() else ()))}}},
+                           "bash": {"*": "deny", **{c: "allow" for c in shell}}},
             "tools": {t: False for t in KILO_TOOLS_OFF}, "autoupdate": False, "share": "disabled"}
 
 
@@ -798,28 +529,27 @@ def kilo_environment(settings, home: Path, work: Path, judging: Path) -> dict:
 
 
 def kilo(root: Node, settings, minutes: float, say: Callable[[str], None] = lambda text: None,
-         bare: bool = False, template: bool = False) -> Run:
-    """Kilo (an OpenCode fork) headless on a copy of root's tree, as claude_code runs Claude Code: without the
-    holdout, the judge out of its folder, its own configuration (no user settings or plugins), tiger's tools through
-    MCP and AGENTS.md (claude_code.guide). Its events (kilo.jsonl in root) give its steps, tokens and tool calls.
-    bare (KILO_BARE): as bare Claude Code, Claude Code's prompt, Kilo's own tools and a shell, no MCP or AGENTS.md.
-    template (KILO_TEMPLATE): the problem in problem.lp, a template whose body is solution.lp (tiger.problem_lp), its
-    guide and prompt saying so; problem.md has the front matter only."""
-    from tiger import claude_code as guides, problem_lp
-    run = Run(problem="", run=0, folder=str(root.path),
-              agent=(KILO_BARE + ("+clingo" if clingo_only() else "")) if bare else KILO_TEMPLATE if template else "kilo",
-              started=datetime.now().isoformat(timespec="seconds"))
+         bare: bool = False) -> Run:
+    """Kilo (an OpenCode fork) headless on a copy of root's tree: without the holdout, the judge out of its folder, a
+    configuration of its own, tiger's tools through MCP and AGENTS.md (results.guide; TIGER_TEMPLATES=off: without the
+    templates). bare (KILO_BARE): its own tools and clingo only. Its events (kilo.jsonl in root) give its steps, tokens
+    and tool calls. TIGER_SUBMIT=1: it may submit on half of the hidden instances, the other half scores."""
+    from tiger import results
+    run = Run(problem="", run=0, folder=str(root.path), started=datetime.now().isoformat(timespec="seconds"),
+              agent=KILO_BARE if bare else "kilo" if texts.templates_on() else "kilo-no-templates")
     command = kilo_command()
-    output = int(os.environ.get(CLAUDE_OUTPUT_ENV, "8000") or 0) or 32000
-    with tempfile.TemporaryDirectory(prefix="tiger-kilo-") as temporary:
+    output = int(os.environ.get(OUTPUT_ENV, OUTPUT) or 0) or 32000
+    with tempfile.TemporaryDirectory(prefix="tiger-kilo-") as temporary, \
+            tempfile.TemporaryDirectory(prefix="tiger-judged-") as apart:  # out of the agent's folder
+        address = ""
+        if submit.on():
+            run.submitted = submit.given(root)
+            address = submit.serve(submit.copy(root, Path(apart) / "tree", run.submitted), root.path / submit.LOG)
         work, judging = agent_copy(root, Path(temporary))
         if bare:
             (work / "scratch").mkdir(exist_ok=True)
-        elif template:
-            problem_lp.place(work)
-            (work / "AGENTS.md").write_text(problem_lp.guide(guides.guide(root, "mcp")))
         else:
-            (work / "AGENTS.md").write_text(guides.guide(root, "mcp"))
+            (work / "AGENTS.md").write_text(results.guide())
         home = Path(temporary) / "home"
         (home / "config" / "kilo").mkdir(parents=True)
         (home / "config" / "kilo" / "kilo.jsonc").write_text(json.dumps(kilo_config(settings, work, output, bare),
@@ -829,9 +559,12 @@ def kilo(root: Node, settings, minutes: float, say: Callable[[str], None] = lamb
         say(f"Kilo ({command}) with {settings.model} on {settings.url}, in {work}; its events: {log}")
         start = time.monotonic()
         snapshots: list[tuple[float, str]] = []
-        message = bare_prompt() if bare else ((problem_lp.PROMPT if template else KILO_PROMPT)
-                                              + (isolated.Isolated.NOTE if isolated.on() else ""))
-        before = isolated.wrap(command, Path(temporary), env, tiger=not (bare and clingo_only())) if isolated.on() else []
+        message = bare_prompt() if bare else texts.shown(KILO_PROMPT) + (isolated.Isolated.NOTE if isolated.on() else "")
+        before = isolated.wrap(command, Path(temporary), env, tiger=not bare) if isolated.on() else []
+        if address:
+            env[submit.Submit.ENV] = address
+            if bare:
+                submit.command(Path(temporary) / "commands" / "submit", env)
         session, nudges, seen = None, 0, 0
         log.write_text("")
         while True:
@@ -868,10 +601,11 @@ def kilo(root: Node, settings, minutes: float, say: Callable[[str], None] = lamb
             shutil.copy(work / "solution.lp", root.path / "solution.lp")
         bring_back(work, root)
     read_kilo(run, log)
+    if (root.path / submit.LOG).exists():
+        run.submissions = len((root.path / submit.LOG).read_text().splitlines())
     sessions_done(f"{root.path.name} {run.agent}")  # the GPU is free: the replay of the snapshots is clingo only
     run.first_pass = first_passing(root, snapshots)
-    if not bare:
-        keep_passing(root, snapshots, run, lambda text: None)
+    keep_passing(root, snapshots, run, lambda text: None)  # the same rule for every arm
     return run
 
 
@@ -892,7 +626,7 @@ def kill_group(process: subprocess.Popen) -> None:
 
 def end_left_in(folder: Path) -> list[int]:
     """Kills every process still working in folder (its current directory there), returning their ids. An agent's
-    shell starts commands outside the agent's group (Claude Code's Bash, Kilo's bash): killing the agent's group
+    shell starts commands outside the agent's group (Kilo's bash): killing the agent's group
     leaves them running, a clingo on for hours after its run. folder is a run's own temporary folder: nothing else
     works there. Linux only (/proc); elsewhere nothing is done."""
     proc, folder, killed = Path("/proc"), folder.resolve(), []
@@ -923,50 +657,24 @@ def kilo_session(log: Path) -> str | None:
 
 
 def kilo_nudge(log: Path, node: Node, judging: Path, bare: bool = False) -> str:
-    """What to tell Kilo when it stopped with time left: its answer was cut (KILO_CUT), or examples fail (as the Stop
-    hook tells Claude Code); '' when every example passes."""
+    """What to tell Kilo when it stopped with time left: its answer was cut (KILO_CUT), or examples fail; '' when every
+    example passes. bare: the failing examples' names only, nothing of tiger's."""
     finishes = [e for e in kilo_events(log) if e.get("type") == "step_finish"]
     if finishes and (finishes[-1].get("part") or {}).get("reason") == "length":
-        return KILO_CUT
-    if not bare and (node.solution is None or not node.solution.strip()):
-        return "solution.lp is not written yet: write it with write_solution and make the examples pass."
-    return claude_nudge(node, judging, plain=bare and clingo_only())
-
-
-def claude_nudge(node: Node, judging: Path, plain: bool = False) -> str:
-    """What to tell Claude Code (or bare Kilo) when it stopped with time left and examples fail; '' when every
-    example passes. plain (clingo_only()): the failing examples' names only, no word of tiger's."""
+        return KILO_CUT.replace("let tiger's results decide", "let the results decide") if bare else KILO_CUT
     if node.solution is None or not node.solution.strip():
-        return "solution.lp is not written yet: write it and make the examples pass."
+        return ("solution.lp is not written yet: write it and make the examples pass." if bare else
+                "solution.lp is not written yet: write it with write_solution and make the examples pass.")
     with judge_root(judging):  # the judge is out of the folder, as for the agent's own checks
         outcomes = checks.check_all(node)
     failing = [o for o in outcomes if not o.ok]
     if not failing:
         return ""
-    if plain:
-        return (f"{len(failing)} of {len(outcomes)} examples fail on solution.lp, so the work is not done: "
-                + ", ".join(sorted(o.example for o in failing)) + ". Fix the program and go on.")
+    said = f"{len(failing)} of {len(outcomes)} examples fail on solution.lp, so the work is not done"
+    if bare:
+        return f"{said}: {', '.join(sorted(o.example for o in failing))}. Fix the program and go on."
     from tiger import context
-    return (f"{len(failing)} of {len(outcomes)} examples fail on solution.lp, so the work is not done:\n"
-            + context.outcome_lines(failing) + "\nRun the parts in question, fix the program, and go on.")
-
-
-def stream_sessions(log: Path) -> set[str]:
-    """Every session id in a Claude Code stream."""
-    ids = set()
-    for event in kilo_events(log):
-        if event.get("session_id"):
-            ids.add(event["session_id"])
-    return ids
-
-
-def stream_session(log: Path) -> str | None:
-    """The session id of the last result in a Claude Code stream (to resume it)."""
-    session = None
-    for event in kilo_events(log):
-        if event.get("type") == "result":
-            session = event.get("session_id") or session
-    return session
+    return f"{said}:\n{context.outcome_lines(failing)}\nRun the parts in question, fix the program, and go on."
 
 
 def kilo_events(log: Path) -> list[dict]:
@@ -1031,7 +739,7 @@ def sessions_done(line: str) -> None:
 
 def keep_passing(root: Node, snapshots: list[tuple[float, str]], run: "Run",
                  say: Callable[[str], None] = lambda text: None) -> None:
-    """With tiger's tools (Kilo's, claude-asp's), as tiger keeps its own solution: when the final solution.lp of root
+    """The same rule for every arm: when the final solution.lp of root
     fails an example, the last snapshot that passed every example becomes it again (run.kept: when it was written).
     In the round of 23 Dec, Kilo made a passing solution faster until its time was up, and its last version failed
     every example."""
@@ -1058,109 +766,6 @@ def first_passing(root: Node, snapshots: list[tuple[float, str]]) -> float | Non
         if outcomes and all(o.ok for o in outcomes):
             return seconds
     return None
-
-
-NOISE = ("thinking_tokens",)  # subtypes of the stream's system events left out of the log: progress, one per token
-
-
-def quiet(log: Path) -> None:
-    """The stream without its progress events (thousands of them, one per token of reasoning)."""
-    kept = []
-    for line in log.read_text().splitlines():
-        try:
-            event = json.loads(line)
-        except json.JSONDecodeError:
-            kept.append(line)
-            continue
-        if not (event.get("type") == "system" and event.get("subtype") in NOISE):
-            kept.append(line)
-    log.write_text("\n".join(kept) + "\n")
-
-
-def tool_line(block: dict) -> str:
-    name = block.get("name", "?")
-    given = block.get("input", {})
-    detail = given.get("command") or given.get("file_path") or given.get("pattern") or ""
-    return f"{name} {' '.join(str(detail).split())[:100]}".rstrip()
-
-
-def follow(log: Path, seen: int, say: Callable[[str], None]) -> int:
-    """Says the tool calls in the lines of the stream after the first seen; returns how many lines there are."""
-    lines = log.read_text().splitlines()
-    complete = lines if log.read_text().endswith("\n") else lines[:-1]  # the last one may be half written
-    for line in complete[seen:]:
-        try:
-            event = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if event.get("type") == "assistant":
-            for block in event.get("message", {}).get("content", []):
-                if block.get("type") == "tool_use":
-                    say(tool_line(block))
-    return max(seen, len(complete))
-
-
-def last_message(log: Path) -> str:
-    for line in reversed(log.read_text().splitlines()):
-        try:
-            event = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if event.get("type") == "result":
-            return " ".join(str(event.get("result") or "").split())
-    return ""
-
-
-def read_stream(run: Run, log: Path, say: Callable[[str], None]) -> None:
-    """Turns, tokens and tool calls of a Claude Code stream (stream-json): the totals from its result event (the
-    usage of each message in the stream is partial); its error, if it ended with one. Lines that are not JSON are
-    Claude Code's notices (an unrecognized model name, for one): an error only when there is no result."""
-    notices, result, calls = [], None, set()
-    asked: dict[str, str] = {}  # the shell commands that search or read templates, by id: their results come later
-    for line in log.read_text().splitlines():
-        try:
-            event = json.loads(line)
-        except json.JSONDecodeError:
-            if line.strip():
-                notices.append(line.strip()[:200])
-            continue
-        if event.get("type") == "assistant":
-            message = event.get("message", {})
-            usage = message.get("usage") or {}
-            calls.add(message.get("id") or len(calls))  # a line per content block: one call is one message id
-            run.llm_calls = len(calls)
-            run.tokens += usage.get("output_tokens") or 0
-            run.prompt_tokens += (usage.get("input_tokens") or 0) + (usage.get("cache_read_input_tokens") or 0)
-            for block in message.get("content", []):
-                if block.get("type") == "tool_use":
-                    name = block.get("name", "?")
-                    run.tools[name] = run.tools.get(name, 0) + 1
-                    say(tool_line(block))
-                    if tool := template_use.in_shell(str((block.get("input") or {}).get("command", ""))):
-                        asked[str(block.get("id"))] = tool
-        elif event.get("type") == "user":
-            content = event.get("message", {}).get("content")
-            for block in content if isinstance(content, list) else []:
-                if isinstance(block, dict) and (tool := asked.pop(str(block.get("tool_use_id")), None)):
-                    answer = block.get("content")
-                    answer = answer if isinstance(answer, str) else " ".join(
-                        str(c.get("text", "")) for c in answer or [] if isinstance(c, dict))
-                    template_use.count_call(run.template_tools, tool, answer.strip(), bool(block.get("is_error")))
-        elif event.get("type") == "result":
-            result = event
-    for tool in asked.values():  # no result: the session ended first
-        template_use.count_call(run.template_tools, tool, "")
-    if result is None:
-        run.error = run.error or ("; ".join(notices) or "Claude Code gave no result")[:200]
-        return
-    run.steps = result.get("num_turns") or run.steps
-    run.llm_seconds = round((result.get("duration_api_ms") or 0) / 1000, 1)
-    if usage := result.get("usage"):
-        run.tokens = usage.get("output_tokens") or run.tokens
-        run.prompt_tokens = ((usage.get("input_tokens") or 0) + (usage.get("cache_read_input_tokens") or 0)
-                             + (usage.get("cache_creation_input_tokens") or 0)) or run.prompt_tokens
-    if result.get("is_error") or result.get("subtype", "success") != "success":
-        run.error = run.error or str(result.get("result") or result.get("subtype"))[:200]
 
 
 def summary(runs: list[Run], settings: dict) -> str:

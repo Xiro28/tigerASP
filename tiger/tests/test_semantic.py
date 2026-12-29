@@ -4,7 +4,7 @@ import httpx
 import pytest
 
 from tiger import context, semantic
-from tiger.tests.test_session import guess  # noqa: F401 (fixture)
+from tiger.node import init
 
 TOPICS = ("grid", "line", "cycle", "reach", "group", "colo")
 
@@ -12,6 +12,11 @@ TOPICS = ("grid", "line", "cycle", "reach", "group", "colo")
 def fake(texts: list[str]) -> list[list[float]]:
     """A vector per text: how often it says each topic word (and 0.1, so none is zero)."""
     return [[text.lower().count(t) for t in TOPICS] + [0.1] for text in texts]
+
+
+@pytest.fixture
+def guess(tmp_path):
+    return init(tmp_path / "g", "Guess", ["node/1", "edge/2"], ["color/2"])
 
 
 @pytest.fixture

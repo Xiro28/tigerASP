@@ -19,8 +19,10 @@ conflict(math,art).
 The body says *for each what* (`exam(E)`), the braces *out of what* (`slot(S)`). `{ at(E,S) } = 1 :- exam(E), slot(S).`
 is another program: one choice for each pair, each forced to hold.
 
+<!-- with templates -->
 `@dumbo/guess total function` is this rule, `@dumbo/graph coloring` this program; `@dumbo/guess one-to-one assignment`
 and `@dumbo/guess permutation` give every item a value of its own.
+<!-- end -->
 
 ## Subsets with bounds, totals
 
@@ -40,8 +42,10 @@ wage(ann,3). wage(bob,2). wage(eve,2). wage(joe,1). budget(6).
 - A variable of the aggregate that also occurs outside it is fixed from outside (`D` above); the others are local.
 - `#min` and `#max` of nothing are `#sup` and `#inf`, `#count` and `#sum` of nothing are 0: say what an empty group
   means.
+<!-- with templates -->
 - In templates: `@dumbo/at most k per group`, `@dumbo/exactly k per group`, `@dumbo/capacity per group`,
   `@dumbo/count per group` (a group with no element has no count), `@dumbo/sum per group`.
+<!-- end -->
 
 ## Given values and allowed values
 

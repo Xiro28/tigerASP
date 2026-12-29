@@ -1,29 +1,13 @@
-"""Skills: notes on ASP for kinds of problems, as Claude Code's skills are. The session prompt lists each with its
-one-line description; the `skill` tool gives the whole text. A skill may also name a symptom (`push`) that tiger
-detects itself, so that a model that does not ask still gets the note when it applies:
+"""Skills: notes on ASP for kinds of problems (tiger/prompts/skills/NAME.md). The `skill` tool lists them, one line
+each, and gives the whole text. One may name a symptom (`push`) that tiger detects itself; it is then given with the
+results, once:
 
-    optimum   an example expects an optimal cost (with the session prompt)
-    timeout   an example of the draft timed out (with the results of write and edit)
-    untested  the solution passes every example also without some constraint (when a draft is recorded)
-    stuck     the node fails the same way attempt after attempt (when a draft is recorded)
+    optimum   an example expects an optimal cost
+    timeout   an example timed out
 
-Each is given once a session, as a reminder, and not at all once the model asked for the skill.
-
-The skills are tiger/prompts/skills/NAME.md, with front matter:
-
-    ---
-    description: one line, what the skill is for and when it helps
-    push: timeout            (optional)
-    kind: the kind of problem, as a problem's text would say it  (optional: kind_of matches a problem to it)
-    topics: [planning]       (optional: dumbo-asp's topics of templates for that kind)
-    ---
-
-A skill with a kind is a family of problems: tiger matches the text of a problem with the kinds (kind_of), and a plan
-of such a problem sees that family's templates first (Workbench.plan, _step_brief).
-
-A folder of prompts in TIGER_PROMPTS replaces them file by file (its skills/NAME.md); an empty file there leaves a
-skill out (an ablation).
-"""
+Front matter: description (one line), push (optional), templates: only (a skill left out when templates are off). What a
+text says of templates is marked (tiger/texts.py). A folder in TIGER_PROMPTS replaces skills file by file (its
+skills/NAME.md); an empty file there leaves one out."""
 
 import os
 from dataclasses import dataclass
@@ -31,14 +15,13 @@ from pathlib import Path
 
 import yaml
 
-from tiger import checks
+from tiger import checks, texts
 from tiger.context import PROMPTS, PROMPTS_ENV
 from tiger.node import Node
 
 FOLDER = "skills"
-OPTIMUM, TIMEOUT, UNTESTED, STUCK = "optimum", "timeout", "untested", "stuck"
-WHY = {OPTIMUM: "The examples expect an optimal cost", TIMEOUT: "An example timed out",
-       UNTESTED: "Some constraints are tested by no example", STUCK: "The node fails the same way again"}
+OPTIMUM, TIMEOUT = "optimum", "timeout"
+WHY = {OPTIMUM: "The examples expect an optimal cost", TIMEOUT: "An example timed out"}
 
 
 @dataclass(frozen=True)
@@ -47,8 +30,6 @@ class Skill:
     description: str
     text: str
     push: str = ""
-    kind: str = ""  # the kind of problem it is for, in a problem's words: kind_of matches problems to it
-    topics: tuple[str, ...] = ()  # dumbo-asp's topics of the templates for that kind
 
 
 def _parse(name: str, source: str) -> Skill | None:
@@ -61,10 +42,10 @@ def _parse(name: str, source: str) -> Skill | None:
             front = yaml.safe_load(head) or {}
         except yaml.YAMLError as e:
             raise ValueError(f"the skill {name}: its front matter is not YAML ({e})") from e
-    topics = front.get("topics") or ()
-    return Skill(name, " ".join(str(front.get("description", "")).split()), body.strip(), str(front.get("push", "")),
-                 " ".join(str(front.get("kind", "")).split()),
-                 tuple(str(t) for t in ([topics] if isinstance(topics, str) else topics)))
+    if front.get("templates") == "only" and not texts.templates_on():
+        return None
+    return Skill(name, " ".join(str(front.get("description", "")).split()), texts.shown(body).strip(),
+                 str(front.get("push", "")))
 
 
 def available() -> dict[str, Skill]:
@@ -76,42 +57,6 @@ def available() -> dict[str, Skill]:
     return {name: skill for name, skill in found.items() if skill}
 
 
-DECOMPOSITION = "decomposition"  # the skill on splitting: not listed to a session that may not split
-
-
-def listing(without: tuple[str, ...] = ()) -> str:
-    """The skills, one line each, for the session prompt ('' when there are none), those named in without left
-    out."""
-    skills = {name: s for name, s in available().items() if name not in without}
-    if not skills:
-        return ""
-    return ("## Skills\n\nNotes on ASP for kinds of problems: call `skill` with a name for the whole note, when the "
-            "problem is of that kind or a result shows the issue.\n\n"
-            + "\n".join(f"- {s.name}: {s.description}" for s in skills.values()) + "\n")
-
-
-KIND_INSTRUCTION = "Instruct: Given the text of a problem, retrieve the kind of problem it is\nQuery: "
-KIND_SIMILAR = 0.54  # a problem's text this similar to a kind (qwen3-embedding) may be of that kind...
-KIND_MARGIN = 0.02  # ...when no other kind comes this close: a problem that fits two kinds alike is of neither
-# Both calibrated on textbook problems that no benchmark has (tests/kinds_heldout.yaml, tests/kinds_calibration.py):
-# 24 of 25 right, none wrong, for 0.53-0.55 and margins 0-0.04 (27 Dec, the clean-room skills); the middle taken.
-
-
-def kind_of(problem: str) -> Skill | None:
-    """The skill of the kind of problem the text is (its kind the most similar, clearly), or None: no kind close
-    enough, two alike, or no semantic search."""
-    from tiger import semantic
-    kinds = [s for s in available().values() if s.kind]
-    if not kinds or not problem.strip():
-        return None
-    scores = semantic.rank(problem, [s.kind for s in kinds], instruction=KIND_INSTRUCTION)
-    if not scores:
-        return None
-    ranked = sorted(zip(scores, range(len(kinds))), reverse=True)
-    best, i = ranked[0]
-    if best < KIND_SIMILAR or (len(ranked) > 1 and best - ranked[1][0] < KIND_MARGIN):
-        return None
-    return kinds[i]
 
 
 def text(name: str) -> str:

@@ -7,7 +7,7 @@ import pytest
 from tiger import asp, checks, templates
 from tiger.node import Node, init
 
-DEMO = Path(__file__).parent.parent / "demo" / "hamiltonian"
+DEMO = Path(__file__).parent / "demo" / "hamiltonian"
 
 
 @pytest.fixture
@@ -136,7 +136,7 @@ def test_expansion_is_deterministic(tree):
 
 
 def test_holdout_is_checked_but_never_shown_to_the_agent(tree):
-    from tiger import context, lint
+    from tiger import lint
     held = tree.path / "holdout"
     held.mkdir(exist_ok=True)
     for f in held.iterdir():
@@ -147,7 +147,6 @@ def test_holdout_is_checked_but_never_shown_to_the_agent(tree):
     assert [o.status for o in checks.check_all(tree, holdout=True)] == ["pass"]
     assert "special_marker_atom" in " ".join(i.text for i in lint.lint(tree, holdout=True))  # not an input
     assert "special_marker_atom" not in " ".join(i.text for i in lint.lint(tree))
-    assert "secret" not in context.describe(tree) and "special_marker_atom" not in context.describe(tree)
 
 
 @pytest.mark.parametrize("program, status, costs", [
@@ -228,15 +227,6 @@ def test_attempt_numbers_never_collide(tree, monkeypatch):
     assert attempts.Attempt(first.path).outcomes == []
 
 
-def test_the_best_attempt_is_shown_when_it_is_not_the_solution(tree):
-    from tiger import attempts, context
-    good = tree.solution
-    attempts.record(tree, good, "manual")
-    tree.write_solution("#show cycle/2.\n")  # a hand-written, worse solution
-    attempts.sync(tree)
-    assert "The best attempt so far is 1 (3/3)" in context.describe(tree)
-
-
 def test_predicates_in_comparisons_are_collected():
     from dumbo_asp.primitives.programs import SymbolicProgram
     [rule] = SymbolicProgram.parse(":- p(X), X = f(1).")
@@ -258,9 +248,10 @@ def hide(root: Node, *patterns: str) -> Node:
 def test_hidden_templates_cannot_be_applied(tree, monkeypatch):
     from tiger import context, lint
     connected = Node(tree.path / "sub" / "connected")
-    assert "@dumbo/reachable nodes" in context.catalogue(tree)
+    search = lambda n: context.find_templates(n, "reachable nodes")
+    assert "@dumbo/reachable nodes" in search(tree)
     tree = hide(tree, "@dumbo/reachable*")
-    assert "@dumbo/reachable nodes" not in context.catalogue(tree) + context.catalogue(connected)
+    assert "@dumbo/reachable nodes" not in search(tree) + search(connected)
     with pytest.raises(ValueError, match='the template "@dumbo/reachable nodes", which is hidden in this tree'):
         templates.expand(connected)
     with pytest.raises(ValueError, match='@tiger/connected applies the template "@dumbo/reachable nodes"'):
@@ -314,47 +305,15 @@ def test_a_script_without_a_main_guard_runs_once(tmp_path):
     assert log.read_text() == "run\n"
 
 
-def test_an_expectation_says_its_count():
-    from tiger.context import _meaning
-    assert _meaning('all:\n  - "a."\n  - "b."\n') == " (exactly these 2 answer sets: a fact, checked by tiger)"
-    assert _meaning("sat: false\n") == " (no answer set: a fact, checked by tiger)"
-    assert _meaning("models: 1\n") == " (exactly 1 answer set: a fact, checked by tiger)"
-    assert _meaning("contains: [a]\n") == _meaning(": [") == _meaning("- a") == ""
-
-
-def test_the_catalogue_is_an_index_by_topic_and_find_templates_searches():
+def test_find_templates_searches():
     from tiger import context
-    nonogram = Node(Path(__file__).parents[1] / "demo" / "nonogram")
-    text = context.catalogue(nonogram)
-    assert "dumbo-asp, grids:\n" in text and "@dumbo/transpose grid" in text and "@dumbo/cycle detection" in text
-    assert "@dumbo/runs in line" not in text  # hidden in the demo: it is sub/line/runs
-    assert '"@tiger/line"' in text and '"@tiger/line/runs"' in text  # the subproblems of the tree
-    assert "@dumbo/collect arguments" not in text  # utilities: not parts
-    assert "dumbo-asp, debugging:" in text  # assertions (__debug__): feedback, listed since check shows them
+    nonogram = Node(Path(__file__).parent / "demo" / "nonogram")
     found = context.find_templates(nonogram, "no cycle among the chosen edges")
     assert any(line.startswith("- @dumbo/cycle detection") for line in found.splitlines()[1:4])  # among the first
     assert "@dumbo/runs in line" not in context.find_templates(nonogram, "runs in a line")  # hidden
     assert '"@tiger/line/runs"' in context.find_templates(nonogram, "runs")
     assert "Give some words" in context.find_templates(nonogram, "  ")
     assert "No template matches" in context.find_templates(nonogram, "zzzz qqqq")
-
-
-def test_a_subproblem_is_isolated_from_the_larger_problem(tmp_path):
-    from tiger import context, memory
-    root = init(tmp_path / "r", "R", ["node/1"], ["a/1"], "The whole problem: three squares, all orthogonal.")
-    for name in ("first", "second"):
-        init(root.path / "sub" / name, name.title(), ["node/1"], ["a/1"], f"The {name} part.")
-    memory.add(root, "the squares are three", "session on tiger")
-    memory.add(root, "its rows come first", "session on @tiger/first")
-    memory.add(root, "rows from 1", "by the user")
-    first = Node(root.path / "sub" / "first")
-    text = context.describe(first)
-    assert "The first part." in text and "## Scope" in text
-    assert "three squares" not in text and "@tiger/second" not in text  # not the parent's text, nor its parts
-    shown = memory.section(first)
-    assert "its rows come first" in shown and "rows from 1" in shown and "the squares are three" not in shown
-    assert "the squares are three" in memory.section(root)
-
 
 
 def test_a_sum_of_the_weight_alone_is_a_warning():
@@ -378,21 +337,6 @@ def test_an_all_of_single_atoms_is_a_warning(tree):
     assert any("2 answer sets of one atom each" in i.text for i in lint.lint(tree))
 
 
-def test_the_prompt_gives_the_results_now_not_the_log(tree):
-    from tiger import context
-    tree.log("## Attempt 9: decompose, 0/3 passed\n- two_loops: error (it has no solution.lp yet)\n")
-    text = context.describe(tree)
-    assert "run now: these are the current ones" in text and "Attempt 9" not in text
-
-
-def test_prompts_may_be_replaced_file_by_file(tmp_path, monkeypatch):
-    from tiger import context
-    (tmp_path / "fix.md").write_text("Fix these: $errors")
-    monkeypatch.setenv("TIGER_PROMPTS", str(tmp_path))
-    assert context.prompt("fix", errors="e") == "Fix these: e\n"
-    assert context.prompt_file("system") == context.PROMPTS / "system.md"  # the others are tiger's
-
-
 def test_template_names_start_with_at_and_old_trees_are_read_as_they_are_now(tmp_path):
     from tiger import templates
     from tiger.node import init
@@ -413,39 +357,6 @@ def test_a_timeout_says_whether_grounding_or_the_search_did_not_end():
     search = asp.solve("v(1..40). {in(X)} :- v(X). :- #count{X:in(X)} = K, K\\2=1. :- #sum{X:in(X)} != 401.", 0,
                        timeout=1)
     assert search.status == "TIMEOUT" and "grounding ended in" in search.error and "the search did not" in search.error
-
-
-def test_migrate_moves_the_old_layout_into_tiger_folder(tmp_path):
-    """tiger migrate: what tiger wrote at the top of each node goes to _tiger/ (question, answer, spec) and to
-    _tiger/.trace/ (the rest); a file whose new place is taken stays, said so; a second run moves nothing."""
-    from typer.testing import CliRunner
-    from tiger import cli
-    root = init(tmp_path / "t", "T", ["a/1"], ["b/1"])
-    child = init(root.path / "sub" / "c", "C", ["a/1"], ["b/1"])
-    for name in ("attempts.md", "state.json", "spec.md", "question.md", "answers.md", "memory.md"):
-        (root.path / name).write_text(name)
-    (root.path / "attempts" / "001").mkdir(parents=True)
-    (root.path / "conversations").mkdir()
-    (root.path / "conversations" / "001-session.yaml").write_text("x")
-    (child.path / "brief.md").write_text("brief")
-    (child.path / "report.md").write_text("report")
-    (child.path / "_tiger").mkdir()
-    (child.path / "spec.md").write_text("old")
-    (child.path / "_tiger" / "spec.md").write_text("new")
-    out = CliRunner().invoke(cli.app, ["migrate", str(tmp_path), "--dry-run"]).output
-    assert "10 to move, 1 left" in out and (root.path / "state.json").exists()
-    out = CliRunner().invoke(cli.app, ["migrate", str(tmp_path)]).output
-    assert "10 moved, 1 left" in out
-    assert sorted(p.name for p in root.path.iterdir()) == ["_tiger", "examples", "problem.md", "sub"]
-    assert sorted(p.name for p in (root.path / "_tiger").iterdir()) == [".trace", "answer.md", "memory.md",
-                                                                       "question.md", "spec.md"]
-    assert sorted(p.name for p in (root.path / "_tiger" / ".trace").iterdir()) == [
-        "attempts", "attempts.md", "conversations", "state.json"]
-    assert (child.path / "_tiger" / ".trace" / "brief.md").read_text() == "brief"
-    assert (child.path / "spec.md").read_text() == "old" and (child.path / "_tiger" / "spec.md").read_text() == "new"
-    assert "nothing in the old layout" not in CliRunner().invoke(cli.app, ["migrate", str(tmp_path)]).output
-    (child.path / "spec.md").unlink()
-    assert "nothing in the old layout" in CliRunner().invoke(cli.app, ["migrate", str(tmp_path)]).output
 
 
 def test_the_profile_of_a_grounding_says_which_predicate_grows():
@@ -496,11 +407,3 @@ def test_the_rules_a_template_adds_are_shown_expanded_with_their_call(tmp_path):
     assert templates.origins(n, "a.\n") == {}
 
 
-def test_the_read_tool_shows_the_draft_expanded(tmp_path):
-    from tiger.tools import Workbench
-    n = init(tmp_path / "n", "N", [], ["reach/2"])
-    bench = Workbench(n)
-    bench.draft = CLOSURE
-    said = bench.read(expanded=True)
-    assert said.startswith("The draft as clingo gets it") and "applied at line 3" in said
-    assert bench.read().startswith("   1  node(1..40).")

@@ -9,7 +9,7 @@ from dumbo_asp.primitives.templates import Template
 from tiger import checks, templates, testblocks
 from tiger.node import Node
 
-DEMO = Path(__file__).parent.parent / "demo"
+DEMO = Path(__file__).parent / "demo"
 WRITTEN = '''
 __test__("pair").
     node(1..2). edge(1,2). edge(2,1).

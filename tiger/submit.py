@@ -7,6 +7,8 @@ instance, nor the answer expected. Every submission is kept in a log. Instances 
 what the program does on new ones: for that, others must be kept out of the submissions."""
 import json
 import os
+import shutil
+import sys
 import threading
 import time
 import urllib.error
@@ -16,15 +18,66 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 
+LOG = "submissions.jsonl"
+
+
 class Submit:
     ENV = "TIGER_SUBMIT_URL"
+    ON = "TIGER_SUBMIT"  # 1: tiger bench gives the agents submissions
     SECONDS = 60  # for one instance
-    AT_ONCE = 3
+    AT_ONCE = 4
+    NOTE = """
+
+The command `submit` has solution.lp judged on hidden instances, like those that score it, with 60 seconds for each. It \
+answers with the verdict and the seconds on each, and what the judge says of a wrong answer, but not with the instance. \
+Good once the examples and inputs of your own come out right; you can submit again after a change."""
+
+
+def on() -> bool:
+    return os.environ.get(Submit.ON, "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def given(root) -> list[str]:
+    """The hidden instances of root that submissions are judged on: every other one, from the first. The others score."""
+    return [e.name for e in root.holdout][0::2]
+
+
+def copy(root, folder: Path, names: list[str]):
+    """root's tree in folder, with only these hidden instances: the service's own."""
+    from tiger.node import HOLDOUT, Node
+    shutil.copytree(root.path, folder)
+    for f in (folder / HOLDOUT).iterdir():
+        if f.name.split(".")[0] not in names:
+            f.unlink()
+    return Node(folder)
+
+
+def command(folder: Path, env: dict) -> None:
+    """`submit` for an agent that has a shell and not tiger's tools: folder is put first on the PATH of env."""
+    folder.mkdir(parents=True)
+    (folder / "send.py").write_text(f"""import os, sys, urllib.request
+try:
+    program = open("solution.lp").read()
+except OSError:
+    sys.exit("there is no solution.lp in this folder")
+if not program.strip():
+    sys.exit("Nothing to submit: solution.lp is empty.")
+try:
+    print(urllib.request.urlopen(urllib.request.Request(os.environ["{Submit.ENV}"], program.encode()), timeout=580)
+          .read().decode())
+except OSError as e:
+    sys.exit(f"The submission got no answer: {{e}}")
+""")
+    (folder / "submit").write_text(f"#!/bin/sh\nexec '{os.path.realpath(sys.executable)}' -I '{folder / 'send.py'}'\n")
+    (folder / "submit").chmod(0o755)
+    env["PATH"] = f"{folder}{os.pathsep}{env['PATH']}"
 
 
 def _said(outcome) -> str:
     """Why an instance did not pass, without the answer it expects."""
     from tiger import checks
+    if "not as good as the best known" in outcome.reason:  # the costs would tell the best one
+        return "valid, but not the best answer (in 60 seconds)"
     if outcome.status == checks.TIMEOUT or outcome.status == checks.ERROR or outcome.reason.startswith("the judge "):
         return outcome.reason
     return "the answer sets are not the ones expected"

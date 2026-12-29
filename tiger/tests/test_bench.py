@@ -1,16 +1,12 @@
-"""tiger bench: the trees made from the benchmark problems, a run with a scripted LLM, the judge expectation."""
+"""tiger bench: the folders made from the benchmark problems, the arms with a fake Kilo, the judge expectation."""
 
-import shutil
 from pathlib import Path
 
 import pytest
 import yaml
 
 from tiger import bench, checks
-from tiger.session import Session
 from tiger.node import Node, init
-from tiger.tests.test_session import Tools
-from tiger.tests.test_cli import run
 
 SUDOKU = bench.PROBLEMS / "sudoku"
 
@@ -69,151 +65,6 @@ def test_the_judge_expectation(tmp_path):
     root.write_solution(":- n(1).\n")
     assert "needs an answer set" in checks.check_all(root)[0].reason
     assert checks.contradictions(checks.spec_of_data({"sat": False, "judge": "x.py"}))
-
-
-def test_a_run_and_its_summary(tmp_path):
-    root = bench.make_tree(SUDOKU, tmp_path / "sudoku")
-    reference = (SUDOKU / "reference.lp").read_text()
-    llm = Tools([("write", {"program": reference})], [("done", {"reason": "it passes"})])
-    result = bench.solve(root, Session(llm, turns=10), sessions=2, minutes=5)
-    result.problem, result.run = "sudoku", 1
-    bench.measure(result, root)
-    assert result.stopped == "done" and result.status == "solved" and result.holdout_correct
-    assert result.actions == {"draft": 1} and result.steps == 2 and result.sessions == 1
-    assert result.tools == {"write": 1, "done": 1}
-    text = bench.summary([result], {"model": "scripted"})
-    assert result.first_pass is not None and result.first_pass < 60  # its first attempt passed every example
-    assert "| sudoku | tiger | 1 |" in text and "✓" in text and "holdout all correct in 1 of 1 runs" in text
-    assert "tiger: passed every example in 1 of 1 runs, after 0." in text
-
-
-def test_bench_command_lists_and_prepares(tmp_path):
-    listed = run("bench", "--list")
-    assert "minizinc_derby" in listed and "left out" not in listed  # every problem is scored
-    run("bench", "-p", "sudoku", "--prepare", tmp_path / "trees")
-    assert Node(tmp_path / "trees" / "sudoku").holdout
-    run("bench", "-p", "nonexistent", code=2)
-
-
-FAKE_CLAUDE = '''#!/usr/bin/env python3
-import json, os, shutil, sys
-from pathlib import Path
-here = Path.cwd()
-seen = {"holdout": (here / "holdout").exists(), "config": os.environ["CLAUDE_CONFIG_DIR"],
-        "base": os.environ["ANTHROPIC_BASE_URL"], "model": sys.argv[sys.argv.index("--model") + 1],
-        "dontAsk": "dontAsk" in sys.argv,
-        "told": sys.argv[sys.argv.index("--append-system-prompt") + 1] if "--append-system-prompt" in sys.argv else ""}
-shutil.copy(os.environ["REFERENCE"], here / "solution.lp")
-first = sorted((here / "examples").glob("*.expect.yaml"))[0]
-first.write_text("sat: false\\n")  # an example changed: it must not count
-print(json.dumps({"type": "assistant", "message": {"id": "m1", "usage": {"input_tokens": 100, "output_tokens": 0},
-      "content": [{"type": "thinking", "thinking": "a block of the same call"}]}}))
-print(json.dumps({"type": "assistant", "message": {"id": "m1", "usage": {"input_tokens": 100, "output_tokens": 7},
-      "content": [{"type": "tool_use", "name": "Bash", "input": {"command": "tiger check ."}}]}}))
-print("[claude-code:unrecognized_model] a notice, not an error")
-print(json.dumps({"type": "result", "subtype": "success", "num_turns": 3, "duration_api_ms": 1500, "is_error": False,
-      "usage": {"input_tokens": 50, "cache_read_input_tokens": 200, "output_tokens": 70}, "result": json.dumps(seen)}))
-Path(os.environ["SEEN"]).write_text(json.dumps(seen))
-'''
-
-
-def test_claude_code_on_a_copy_of_the_tree(tmp_path, monkeypatch):
-    import json
-    from tiger.llm import Settings
-    fake = tmp_path / "claude"
-    fake.write_text(FAKE_CLAUDE)
-    fake.chmod(0o755)
-    monkeypatch.setenv(bench.CLAUDE_ENV, str(fake))
-    monkeypatch.setenv("REFERENCE", str(SUDOKU / "reference.lp"))
-    monkeypatch.setenv("SEEN", str(tmp_path / "seen.json"))
-    root = bench.make_tree(SUDOKU, tmp_path / "sudoku")
-    said = []
-    result = bench.claude_code(root, Settings(model="m", url="http://server"), 1, say=said.append)
-    seen = json.loads((tmp_path / "seen.json").read_text())
-    assert seen == {"holdout": False, "config": seen["config"], "base": seen["base"], "model": "m", "dontAsk": True,
-                    "told": bench.CLAUDE_TOOLS_NOTE}  # how to call tools: a small model wrote them as text
-    assert seen["base"].startswith("http://127.0.0.1:")  # the recording proxy, in front of http://server
-    assert "messages: []" in (root.path / "claude-code.yaml").read_text()  # it made no LLM call
-    assert not seen["config"].startswith(str(Path.home()))  # a configuration of its own
-    assert result.stopped == "done" and result.steps == 3 and result.llm_calls == 1 and result.tokens == 70
-    assert result.prompt_tokens == 250 and "notice" not in result.error
-    assert result.tools == {"Bash": 1} and "Bash tiger check ." in said
-    assert said[0].startswith("Claude Code (") and said[-2].startswith("its last message: {")
-    assert said[-1] == "error: it changed the examples example (scored on the original ones)"
-    assert "changed the examples" in result.error
-    bench.measure(result, root)
-    assert result.holdout_correct and result.status == "solved"  # scored on the original examples
-    assert (root.path / "claude-code.jsonl").exists()
-    text = bench.summary([result], {})
-    assert "| claude-code |" in text and "holdout all correct in 1 of 1" in text
-    assert result.first_pass is not None  # its solution.lp, seen by the snapshots, passed every example
-
-
-LAZY_CLAUDE = '''#!/usr/bin/env python3
-import json, os, shutil, sys
-from pathlib import Path
-with open(os.environ["ASKED"], "a") as asked:
-    asked.write(json.dumps(sys.argv[1:3] + (sys.argv[sys.argv.index("--resume"):][:2] if "--resume" in sys.argv else [])) + "\\n")
-if "--resume" in sys.argv:  # asked again: it writes the solution now
-    shutil.copy(os.environ["REFERENCE"], Path.cwd() / "solution.lp")
-print(json.dumps({"type": "result", "subtype": "success", "num_turns": 1, "is_error": False, "session_id": "s1",
-      "result": "Edit[ARGS]{...}"}))
-'''
-
-
-def test_claude_code_that_stops_early_is_asked_again(tmp_path, monkeypatch):
-    """Bare Claude Code that ends its turn with the work undone (a tool call written as text, for one) is asked
-    again in its session, as Kilo is, until the examples pass."""
-    import json
-    from tiger.llm import Settings
-    fake = tmp_path / "claude"
-    fake.write_text(LAZY_CLAUDE)
-    fake.chmod(0o755)
-    monkeypatch.setenv(bench.CLAUDE_ENV, str(fake))
-    monkeypatch.setenv("REFERENCE", str(SUDOKU / "reference.lp"))
-    monkeypatch.setenv("ASKED", str(tmp_path / "asked"))
-    marker = tmp_path / "session-done"
-    monkeypatch.setenv(bench.SESSION_DONE_ENV, str(marker))
-    replay = bench.first_passing
-    monkeypatch.setattr(bench, "first_passing", lambda *a: (marker.exists() or None) and replay(*a))  # the GPU is
-    # free before the snapshots are replayed (clingo only, minutes on a hard problem)
-    root = bench.make_tree(SUDOKU, tmp_path / "sudoku")
-    said = []
-    result = bench.claude_code(root, Settings(model="m", url="http://server"), 1, say=said.append)
-    assert result.first_pass is not None and marker.read_text() == "sudoku claude-code\n"
-    asked = [json.loads(line) for line in (tmp_path / "asked").read_text().splitlines()]
-    assert len(asked) == 2 and asked[0][1] == bench.CLAUDE_PROMPT
-    assert asked[1][1].startswith("solution.lp is not written yet") and asked[1][2:] == ["--resume", "s1"]
-    assert any(t.startswith("asked again (1)") for t in said)
-    bench.measure(result, root)
-    assert result.stopped == "done" and result.holdout_correct
-
-
-HOOKED_CLAUDE = '''#!/usr/bin/env python3
-import json, os, tempfile
-from pathlib import Path
-(Path(tempfile.gettempdir()) / "tiger-claude-s9.json").write_text(json.dumps({"stops": 1}))  # as the Stop hook does
-print(json.dumps({"type": "result", "subtype": "success", "num_turns": 1, "is_error": False, "session_id": "s9",
-      "result": "done"}))
-'''
-
-
-def test_claude_asp_leaves_no_hook_state(tmp_path, monkeypatch):
-    """What the hooks of claude-asp remember of its session (its refused stops) is removed with its run: the
-    rounds of 22-23 Dec left a file in /tmp for each."""
-    import tempfile
-    from tiger.llm import Settings
-    fake = tmp_path / "claude"
-    fake.write_text(HOOKED_CLAUDE)
-    fake.chmod(0o755)
-    temp = tmp_path / "tmp"
-    temp.mkdir()
-    monkeypatch.setenv("TMPDIR", str(temp))
-    monkeypatch.setattr(tempfile, "tempdir", str(temp))
-    monkeypatch.setenv(bench.CLAUDE_ENV, str(fake))
-    root = bench.make_tree(SUDOKU, tmp_path / "sudoku")
-    bench.claude_code(root, Settings(model="m", url="http://server"), 1, asp=True)
-    assert not list(temp.glob("tiger-claude-*"))
 
 
 FORTRESS = bench.PROBLEMS / "fortress"
@@ -295,18 +146,6 @@ def test_end_left_in_kills_what_works_in_the_folder_only(tmp_path):
         other.wait()
 
 
-def test_mcp_conversations_are_not_counted_again(tmp_path):
-    """mcp-*.yaml, brought back from an agent's copy, holds calls the agent's own log already counts."""
-    from tiger.node import CONVERSATIONS
-    root = bench.make_tree(SUDOKU, tmp_path / "sudoku")
-    llm = Tools([("write", {"program": (SUDOKU / "reference.lp").read_text()})], [("done", {"reason": "it passes"})])
-    result = bench.solve(root, Session(llm, turns=10), sessions=2, minutes=5)
-    [session] = (root.path / CONVERSATIONS).glob("*-session.yaml")
-    shutil.copy(session, root.path / CONVERSATIONS / "mcp-20261222-220314-1.yaml")
-    bench.measure(result, root)
-    assert result.tools == {"write": 1, "done": 1} and result.steps == 2
-
-
 def test_every_converter_writes_the_contests_input_of_its_facts():
     """input_text(facts(x)) is x, line by line (the checkers read lines): the judge reads the contest's input, and
     an agent's own input comes as facts."""
@@ -338,7 +177,7 @@ def test_an_input_of_the_agents_own_without_a_known_optimum_is_judged_for_validi
 def test_run_says_what_the_judge_thinks_of_an_input_of_the_agents_own(tmp_path):
     """crazy_frog: an encoding that passed its examples had no answer set on a hidden instance; on an input of its
     own, run says whether the judge accepts the solution's answer set."""
-    from tiger.tools import run_program
+    from tiger.running import run_program
     root = bench.make_tree(bench.PROBLEMS / "crazy_frog", tmp_path / "f")
     mine = "size(2). start(1,1).\n"
     right = "jump(1,1,2). jump(2,2,2). jump(3,2,1).\n"
@@ -366,35 +205,68 @@ def test_with_tigers_tools_the_last_passing_solution_is_kept(tmp_path):
     assert (root.path / "solution.lp").read_text() == good and run.kept is None
 
 
-def test_arguments_given_as_the_json_text_of_an_object_are_the_object(tmp_path):
-    """A model whose tool calls come encoded twice (qwen3.8 on vLLM: an edit's arguments as one string): the tool
-    reads the object; arguments that are no object go back to the model to fix, and the run goes on."""
+
+
+FAKE_KILO = '''#!/usr/bin/env python3
+import json, os, shutil, subprocess, sys
+from pathlib import Path
+here, asked = Path.cwd(), Path(os.environ["ASKED"])
+config = json.loads((Path(os.environ["XDG_CONFIG_HOME"]) / "kilo" / "kilo.jsonc").read_text())
+seen = {"message": sys.argv[-1], "guide": (here / "AGENTS.md").read_text() if (here / "AGENTS.md").exists() else "",
+        "holdout": (here / "holdout").exists(), "mcp": "mcp" in config, "bash": sorted(config["permission"]["bash"]),
+        "url": os.environ.get("TIGER_SUBMIT_URL", ""), "said": ""}
+if "--session" in sys.argv:  # asked again: it writes the solution now
+    shutil.copy(os.environ["REFERENCE"], here / "solution.lp")
+    if shutil.which("submit"):
+        seen["said"] = subprocess.run(["submit"], capture_output=True, text=True).stdout
+with asked.open("a") as f:
+    f.write(json.dumps(seen) + "\\n")
+print(json.dumps({"type": "step_finish", "sessionID": "s1", "part": {"reason": "stop", "tokens": {"input": 5, "output": 7}}}))
+'''
+
+
+@pytest.mark.parametrize("arm", ["bare", "no templates", "templates"])
+def test_the_arms(arm, tmp_path, monkeypatch):
+    """What each arm is given, that it is asked again when it stops early, and the score on the hidden instances it
+    could not submit on."""
     import json
+    from tiger import submit
+    from tiger.settings import Settings
+    fake = tmp_path / "kilo"
+    fake.write_text(FAKE_KILO)
+    fake.chmod(0o755)
+    for name, value in ((bench.KILO_ENV, fake), ("REFERENCE", SUDOKU / "reference.lp"), ("ASKED", tmp_path / "asked"),
+                        (submit.Submit.ON, "1"), ("TIGER_TEMPLATES", "off" if arm == "no templates" else "")):
+        monkeypatch.setenv(name, str(value))
     root = bench.make_tree(SUDOKU, tmp_path / "sudoku")
-    reference = (SUDOKU / "reference.lp").read_text()
-    llm = Tools([("write", "not an object")], [("write", json.dumps({"program": reference}))],
-                [("done", {"reason": "it passes"})])
-    result = bench.solve(root, Session(llm, turns=10), sessions=1, minutes=5)
+    result = bench.kilo(root, Settings(model="m", url="http://server"), 1, bare=arm == "bare")
+    result.problem, result.run = "sudoku", 1
+    first, second = [json.loads(line) for line in (tmp_path / "asked").read_text().splitlines()]
+    assert "not written yet" in second["message"] and not first["holdout"] and first["url"].startswith("http://127.0.0.1")
+    if arm == "bare":
+        assert not first["mcp"] and not first["guide"] and "submit" in first["bash"]
+        assert "`submit`" in first["message"] and "tiger" not in first["message"] + second["message"]
+        assert f"right on all {len(result.submitted)} hidden" in second["said"] and result.submissions == 1
+    else:
+        assert first["mcp"] and "submit" in first["guide"] and "clingo *" in first["bash"]
+        assert ("find_templates" in first["guide"]) == (arm == "templates")
+        assert ("template" in first["message"]) == (arm == "templates")
     bench.measure(result, root)
-    assert result.stopped == "done" and result.holdout_correct and result.tools.get("write") == 2  # the first refused
+    names = [e.name for e in root.holdout]
+    assert result.submitted == names[0::2] and result.holdout_total == len(names[1::2]) and result.holdout_correct
+    assert set(result.holdout_times) == set(names) and result.first_pass is not None and result.llm_calls == 2
+    text = bench.summary([result], {"model": "m"})
+    assert "holdout all correct in 1 of 1 runs" in text
 
 
-def test_bare_agents_without_tiger(tmp_path, monkeypatch):
-    """TIGER_BARE_SHELL=clingo (the ablation without tiger): no tiger command in the bare agents' shell or prompt, and
-    the nudge names the failing examples only; the default is the shell, prompt and nudge as before."""
-    import pytest
-    from tiger.llm import Settings
-    assert bench.bare_shell() == bench.CLAUDE_BASH and bench.bare_prompt() == bench.CLAUDE_PROMPT
-    monkeypatch.setenv(bench.BareShell.ENV, "clingo")
-    assert "clingo" in bench.bare_shell() and not any("tiger" in c for c in bench.bare_shell())
-    assert "tiger" not in bench.bare_prompt() and "clingo" in bench.bare_prompt()
-    allowed = bench.kilo_config(Settings(model="m", url="http://server"), tmp_path, 8000, bare=True)["permission"]["bash"]
-    assert allowed["clingo *"] == "allow" and not any("tiger" in c for c in allowed)
+def test_the_command(tmp_path):
+    from typer.testing import CliRunner
+    from tiger import cli
+    invoke = lambda *a: CliRunner().invoke(cli.app, [str(x) for x in a])
     root = bench.make_tree(SUDOKU, tmp_path / "sudoku")
-    node = root
-    (node.path / "solution.lp").write_text("a.\n")
-    told = bench.claude_nudge(node, node.root.path, plain=True)
-    assert "examples fail" in told and "tiger" not in told and told.endswith("Fix the program and go on.")
-    monkeypatch.setenv(bench.BareShell.ENV, "nothing")
-    with pytest.raises(ValueError):
-        bench.clingo_only()
+    root.write_solution((SUDOKU / "reference.lp").read_text())
+    done = invoke("check", root.path)
+    assert done.exit_code == 0 and "examples: 3/3" in done.output and "hidden: " in done.output
+    assert "assign(" in invoke("run", root.path, root.path / "solution.lp", "example").output
+    assert "@dumbo/reachable nodes" in invoke("templates", root.path, "--search", "reachable nodes").output
+    assert invoke("bench", "-p", "nonexistent").exit_code == 2 and invoke("bench", "--agent", "x").exit_code == 2

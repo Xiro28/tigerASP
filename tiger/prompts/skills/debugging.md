@@ -1,6 +1,5 @@
 ---
 description: No answer set, a rejected expected answer, a wrong answer accepted, or the same failure again and again. How to find the rule that is wrong instead of guessing.
-push: stuck
 ---
 # Debugging
 
@@ -46,10 +45,12 @@ Take the sentence of the text that it breaks. Is there a constraint for it? If s
 | pairs reported twice, or a cost doubled | `X != Y` where `X < Y` is meant, or edges in both directions |
 | nothing at the border, or at time 0 | `R+1` out of the grid, a rule for `T-1` with no rule for the first step |
 | no answer set with division or remainders | `/` drops the remainder: `5/2` is 2; `(0-1) \ 3` is -1 |
+<!-- with templates -->
 | a template that seems to do nothing | an input that is empty, or its arguments in another order than the documentation names |
+<!-- end -->
 
 ## The same failure after two or three changes
 
 Stop editing. Say in one sentence what each constraint requires and compare it with the text. Then test the part alone
-(`run` it alone (`draft: false`), on facts that stand for the other parts), or move it into a template of the program
-with a test of two or three facts: the part that fails its own small test is the wrong one.
+(`run` it with `solution_too: false`, its rules in `rules`, on facts that stand for the other parts): the part that is
+wrong on two or three facts is the wrong one.

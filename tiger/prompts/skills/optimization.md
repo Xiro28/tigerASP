@@ -23,8 +23,10 @@ used(B) :- in(_,B).
 - `#maximize { V,I : ... }` is a minimization of `-V`: clingo reports the cost with the sign changed, and an
   `optimum` in an example is that number (a best value of 15 is `optimum: -15`).
 - `:~ chosen(I), cost(I,W). [W,I]` is the same as an element of `#minimize`.
+<!-- with templates -->
 - Templates: `@dumbo/minimize selected` (with its optional `weight` and `level`), `@dumbo/maximize selected`,
   `@dumbo/knapsack`, `@dumbo/bin packing`, `@dumbo/minimize the maximum`.
+<!-- end -->
 
 ## Several objectives
 
@@ -50,17 +52,27 @@ Pay one unit for each time point that is still in use, not the total itself:
 ```asp
 task(1..4). len(1,3). len(2,2). len(3,2). len(4,1). machine(m1;m2). time(0..7).
 { on(T,M) : machine(M) } = 1 :- task(T).
+<!-- with templates -->
 __apply_template__("@dumbo/guess start times", (start, begins)).
 __apply_template__("@dumbo/no overlapping tasks", (start, begins), (duration, len), (uses, on)).
 __apply_template__("@dumbo/task end times", (start, begins), (duration, len), (end, ends)).
+<!-- without templates -->
+{ begins(T,S) : time(S) } = 1 :- task(T).
+ends(T,S+D) :- begins(T,S), len(T,D).
+:- ends(T,E), not time(E).
+busy(T,S+I) :- begins(T,S), len(T,D), I = 0..D-1.
+:- on(T,M), on(U,M), T < U, busy(T,S), busy(U,S).
+<!-- end -->
 reached(E) :- ends(_,E).
 reached(E-1) :- reached(E), E > 1.
 #minimize { 1,E : reached(E) }.
 % => optimum 4
 ```
 
+<!-- with templates -->
 `@dumbo/minimize the maximum` applied to `ends` does the last three rules.
 
+<!-- end -->
 ## Found, not proved
 
 The best cost comes quickly and the proof does not end:
@@ -71,6 +83,8 @@ The best cost comes quickly and the proof does not end:
 3. Break symmetries (skill `grounding`): the proof visits every renaming of the bins.
 4. Try the other strategy: `__clingo_option__("--opt-strategy", "usc").` helps when many small costs add up and most
    are avoidable; the default is better for a few large ones.
+<!-- with templates -->
 5. See whether the best can be computed: `@dumbo/shortest distance`, `@dumbo/computed minimum spanning tree`.
+<!-- end -->
 
 Do not answer with a cost that is only good: an answer set counts when it is optimal.

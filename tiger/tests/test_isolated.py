@@ -69,7 +69,6 @@ def test_the_agents_clingo_is_the_one_that_scores(run):
 
 
 def test_the_text_and_the_shell_only_when_asked(monkeypatch):
-    monkeypatch.setenv(bench.BareShell.ENV, "clingo")
     monkeypatch.delenv(isolated.Isolated.ENV, raising=False)
     before, shell = bench.bare_prompt(), bench.bare_shell()
     assert "python" not in before and "python3" not in shell

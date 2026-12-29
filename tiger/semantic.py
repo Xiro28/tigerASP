@@ -50,10 +50,8 @@ def model_from_env() -> str:
     if value is None and os.environ.get(EMBED_URL_ENV, "").strip():
         return EMBED_MODEL
     if value is None:
-        from tiger.llm import OPENAI_HOST, Settings
+        from tiger.settings import OPENAI_HOST, Settings
         settings = Settings.from_env()
-        if settings.provider == "claude-code":  # no embedding server: templates are found by their words
-            return ""
         return OPENAI_EMBED_MODEL if settings.provider == "openai" and OPENAI_HOST in settings.url else EMBED_MODEL
     value = value.strip()
     return "" if value.lower() in ("", "0", "off", "no", "none", "false") else value
@@ -107,7 +105,7 @@ def _save(model: str) -> None:
 def _embed(model: str, texts: list[str]) -> list[list[float]]:
     """The embeddings of texts, from the server of tiger's model: Ollama's /api/embed, or /v1/embeddings of an
     OpenAI-compatible one (TIGER_PROVIDER=openai)."""
-    from tiger.llm import Settings
+    from tiger.settings import Settings
     if own := os.environ.get(EMBED_URL_ENV, "").strip():  # a server of its own: Ollama, or OpenAI-style with /v1
         key, url, openai = os.environ.get(EMBED_KEY_ENV, "").strip(), own.rstrip("/"), own.rstrip("/").endswith("/v1")
     else:

@@ -6,7 +6,7 @@ from pathlib import Path
 from tiger import state
 from tiger.node import Node, init
 
-DEMO = Path(__file__).parent.parent / "demo" / "hamiltonian"
+DEMO = Path(__file__).parent / "demo" / "hamiltonian"
 
 
 def test_a_new_node_has_an_empty_state(tmp_path):

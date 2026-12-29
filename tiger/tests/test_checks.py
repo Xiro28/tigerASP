@@ -304,10 +304,8 @@ def test_a_missing_answer_set_says_why(tmp_path):
     assert "the other rules (choices, definitions) are contradictory" in outcome(contradictory, "one").details[0]
 
 
-
-
 def test_the_fix_prompt_quotes_the_line_and_gives_a_hint(tmp_path):
-    from tiger.tools import run_errors
+    from tiger.mistakes import run_errors
     code = CHOICE + "a(X) :- p(X), not (p(Y), Y > X).\n"
     n = node(tmp_path, code)
     example(n, "one", sat=True)
@@ -362,7 +360,7 @@ def test_an_aggregate_element_with_no_condition_and_a_backwards_mapping_are_expl
     # in slant, `#count { P,Q : e(P,R,Q) ; e(P,Q,R) }`; in slant and strawberry_vanilla, (edge, link) backwards
     from tiger import asp
     from tiger.node import init
-    from tiger.tools import empty_template_inputs
+    from tiger.mistakes import empty_template_inputs
     code = "island(1,1,2). e(1,1,2).\n:- island(R,C,B), #count { P,Q : e(P,R,Q) ; e(P,Q,R) } != B.\n"
     said = "\n".join(checks.explain(asp.solve(code).error, code, code))
     assert "`e(P,Q,R)` is a tuple with no condition" in said and "is in the tuple of an aggregate" not in said
@@ -377,17 +375,6 @@ def test_what_the_judge_says_is_kept_short_and_whole():
     assert said == "inside: 4 | POI attacked in (1, 2) (x40) | WRONG!"
     long = checks.judge_said("\n".join(f"line number {i}" for i in range(200)))
     assert long.startswith("line number 0") and long.endswith("line number 199") and " ... " in long
-
-
-def test_items_sent_as_json_text_are_read():
-    from pydantic import BaseModel
-    from tiger.arguments import validate
-
-    class Item(BaseModel):
-        name: str
-    assert validate(Item, '[{"name": "a"}, {"name": "b"}]')[0] == [{"name": "a"}, {"name": "b"}]
-    assert validate(Item, ['{"name": "a"}'])[0] == [{"name": "a"}]
-    assert validate(Item, "not json")[1] == ["items: a list of objects is expected, not text"]
 
 
 PIGEONS = "1 { in(P,H) : hole(H) } 1 :- pigeon(P).\n"

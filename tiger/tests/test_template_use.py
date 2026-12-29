@@ -46,26 +46,6 @@ def test_the_template_tools_of_a_kilo_log_with_their_errors(tmp_path):
         == text.splitlines()[6].count("|")
 
 
-def test_the_template_tools_of_claude_code_are_its_commands(tmp_path):
-    def use(i, command):
-        return {"type": "assistant", "message": {"id": f"m{i}", "content": [
-            {"type": "tool_use", "id": f"t{i}", "name": "Bash", "input": {"command": command}}]}}
-
-    def result(i, text, **more):
-        return {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": f"t{i}",
-                                                         "content": text, **more}]}}
-    log = tmp_path / "claude-code.jsonl"
-    log.write_text("\n".join(json.dumps(e) for e in [
-        use(1, "tiger templates . --search a cycle"), result(1, "The best matches"),
-        use(2, 'tiger templates . "@dumbo/x"'), result(2, [{"type": "text", "text": "There is no template"}]),
-        use(3, "tiger templates . --search b"), result(3, "killed", is_error=True),
-        use(4, "tiger check ."), {"type": "user", "message": {"content": "text"}},
-        {"type": "result", "subtype": "success", "num_turns": 4}]) + "\n")
-    run = bench.Run("p", 1, "", agent="claude-asp")
-    bench.read_stream(run, log, lambda text: None)
-    assert run.template_tools == {"find_templates": 2, "template": 1, "missing": 1, "errors": 1}
-
-
 def test_the_template_tools_of_a_conversation_of_tiger():
     counts: dict = {}
     template_use.in_conversation(counts, {"messages": [

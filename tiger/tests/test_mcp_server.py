@@ -4,7 +4,7 @@ import asyncio
 
 import yaml
 
-from tiger import claude_code, mcp_server
+from tiger import mcp_server
 from tiger.node import Node, init
 
 
@@ -18,14 +18,14 @@ def problem(tmp_path) -> Node:
 def call(n: Node, tool: str, **arguments) -> str:
     server = mcp_server.server(n.path)
     result = asyncio.run(server.call_tool(tool, arguments))
-    content = result[0] if isinstance(result, tuple) else result
+    content = result[0] if isinstance(result, tuple) else result.content
     return "\n".join(getattr(c, "text", str(c)) for c in content)
 
 
 def test_the_tools(tmp_path):
     server = mcp_server.server(problem(tmp_path).path)
     names = {t.name for t in asyncio.run(server.list_tools())}
-    assert names == {"write_solution", "edit_solution", "check", "run", "find_templates", "template", "skill"}
+    assert names == {"write_solution", "edit_solution", "run", "judge", "find_templates", "template", "skill"}
 
 
 def test_writing_and_editing_answer_with_the_results(tmp_path):
@@ -35,7 +35,7 @@ def test_writing_and_editing_answer_with_the_results(tmp_path):
     said = call(n, "edit_solution", old_text=", X > 1", new_text="")
     assert "all 1 examples pass" in said
     assert "occurs 0 times" in call(n, "edit_solution", old_text="nothing like this", new_text="x")
-    assert "all 1 examples pass" in call(n, "check")
+    assert call(n, "judge").startswith("e: pass in ")
 
 
 def test_run_with_and_without_the_solution(tmp_path):
@@ -48,13 +48,7 @@ def test_run_with_and_without_the_solution(tmp_path):
 
 def test_skills_name_the_mcp_tools(tmp_path):
     text = call(problem(tmp_path), "skill", name="debugging")
-    assert "`run`" in text and "tiger run" not in text and "the draft" not in text
-
-
-def test_the_guide_for_an_agent_with_mcp_tools():
-    text = claude_code.guide(None, "mcp")
-    assert "write_solution" in text and "tiger run" not in text and "scratch/" not in text
-    assert "tiger run" in claude_code.guide(None)
+    assert "`run`" in text and "tiger run" not in text and "draft" not in text
 
 
 def test_kilo_is_asked_again_when_it_stops_early(tmp_path):
@@ -74,59 +68,43 @@ def test_kilo_is_asked_again_when_it_stops_early(tmp_path):
     assert bench.kilo_nudge(log, n, tmp_path) == ""  # done
 
 
-def test_bare_kilo_has_its_own_tools_and_the_shell_of_bare_claude_code(tmp_path):
+def test_bare_kilo_has_its_own_tools_and_clingo(tmp_path):
     from types import SimpleNamespace
     from tiger import bench
     settings = SimpleNamespace(url="http://server:11434", model="m", num_ctx=8192)
     tied, bare = (bench.kilo_config(settings, tmp_path, 1000, b) for b in (False, True))
     assert "mcp" in tied and tied["permission"]["edit"] == "deny"
     assert "mcp" not in bare and bare["permission"]["edit"] == "allow"
-    assert bare["permission"]["bash"]["tiger check *"] == "allow" and bare["permission"]["bash"]["*"] == "deny"
+    assert bare["permission"]["bash"]["clingo *"] == "allow" and bare["permission"]["bash"]["*"] == "deny"
+    assert not any("tiger" in c for c in bare["permission"]["bash"])
 
 
-def test_an_mcp_session_is_kept_as_tiger_keeps_its_own(tmp_path):
+def test_an_mcp_session_is_kept(tmp_path):
     """Each solution.lp written is an attempt (its tool as action, the client as model); every call and its answer go in
-    a conversation file tiger reads, which --resume does not take for a tiger session."""
+    a file, made at the first call."""
+    import json
     from mcp import Client
     from mcp.types import Implementation
     from tiger import attempts
-    from tiger.llm import Conversation, load_conversation
     from tiger.node import CONVERSATIONS
-    from tiger.session import last_conversation
     n = problem(tmp_path)
     server = mcp_server.server(n.path)
+    assert not (n.path / CONVERSATIONS).exists()
 
     async def session():
         async with Client(server, client_info=Implementation(name="kilo", version="7.10.0")) as client:
             await client.call_tool("write_solution", {"program": "a(X) :- p(X), X > 1."})
             await client.call_tool("run", {"input": "e", "show": "a"})
             await client.call_tool("edit_solution", {"old_text": ", X > 1", "new_text": ""})
-            await client.call_tool("check", {})
     asyncio.run(session())
-    server.tiger_log.close()
-
     made = attempts.all_of(n)
     assert [a.info["action"] for a in made] == ["write_solution", "edit_solution"]
     assert [a.info["passed"] for a in made] == [0, 1] and made[0].info["model"] == "kilo 7.10.0"
-    [log] = (n.path / CONVERSATIONS).glob("mcp-*.yaml")
+    [log] = (n.path / CONVERSATIONS).glob("mcp-*.jsonl")
     assert made[1].info["conversation"] == log.name
-    saved = load_conversation(log)
-    assert saved["ended"] == "closed"
-    messages = Conversation.load(log).messages
-    calls = [p.tool_name for m in messages for p in m.parts if p.part_kind == "tool-call"]
-    assert calls == ["write_solution", "run", "edit_solution", "check"]
-    answers = [p.content for m in messages for p in m.parts if p.part_kind == "tool-return"]
-    assert "0 of 1 examples pass" in answers[0] and "a(2)" in answers[1] and "all 1 examples pass" in answers[3]
-    assert messages[0].model_name == "kilo 7.10.0"
-    assert last_conversation(n) is None  # not a tiger session to go on with
-
-
-def test_a_server_never_called_leaves_nothing(tmp_path):
-    from tiger.node import CONVERSATIONS
-    n = problem(tmp_path)
-    server = mcp_server.server(n.path)
-    server.tiger_log.close()
-    assert not (n.path / CONVERSATIONS).exists() or not list((n.path / CONVERSATIONS).glob("mcp-*"))
+    calls = [json.loads(line) for line in log.read_text().splitlines()]
+    assert [c["tool"] for c in calls] == ["write_solution", "run", "edit_solution"] and calls[0]["client"] == "kilo 7.10.0"
+    assert "0 of 1 examples pass" in calls[0]["answer"] and "all 1 examples pass" in calls[2]["answer"]
 
 
 PARALLEL_CALLS = """

@@ -34,7 +34,7 @@ def test_the_tool_is_there_only_with_an_address(tmp_path, monkeypatch):
     n = init(tmp_path / "n", "N", ["p/1"], ["a/1"])
 
     def names():
-        return {t.name for t in asyncio.run(mcp_server.server(n.path, "v2").list_tools())}
+        return {t.name for t in asyncio.run(mcp_server.server(n.path).list_tools())}
     monkeypatch.delenv(submit.Submit.ENV, raising=False)
     before = names()
     monkeypatch.setenv(submit.Submit.ENV, "http://127.0.0.1:9/")

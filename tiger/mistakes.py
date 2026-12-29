@@ -1,7 +1,6 @@
 """What keeps a program from running, or makes it read nothing, beyond what its examples say: clingo's errors
 explained with the lines they point at, template calls that map a predicate to nothing, recursion whose numbers
-grow without bound. The same for every agent: tiger's own (tiger/tools.py), the MCP server's and Claude Code's hook
-(tiger/claude_code.py)."""
+grow without bound. Shown with the results of tiger's tools (tiger/mcp_server.py)."""
 
 import re
 

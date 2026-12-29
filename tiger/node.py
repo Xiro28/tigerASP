@@ -8,25 +8,17 @@
     examples/NAME.in.lp         input facts
     examples/NAME.expect.yaml   what the solution must do on them (tiger/checks.py): sat, models, contains,
                                 rejects, all, optimum, brave, cautious, never, timeout
-    holdout/                the same, never shown to the agent: checked by `tiger check` and `tiger test`, to see
+    holdout/                the same, never shown to the agent: checked by `tiger check` and tiger bench, to see
                             whether a solution generalizes beyond the examples it was written for
     solution.lp         the current candidate encoding (optional); it may apply the templates of its subproblems,
                         __apply_template__("@tiger/<name>", ...), the ones of dumbo-asp ("@dumbo/...") and of the library
     sub/<name>/         a subproblem, with the same layout (its own sub/ for its subproblems)
     _tiger/             what tiger writes, apart from the solution:
-        question.md     a question of the agent for a human: the node waits until it is answered (tiger/tree.py)
-        answer.md       the human's answers to the node's questions, read by its later sessions
-        spec.md         the model's specification of the problem (tiger/spec.py)
-        memory.md       at the root only: notes read by every session of the tree (tiger/memory.py)
         .trace/         tiger's working files:
-            attempts/NNN/   every code tried, with its results (tiger/attempts.py); solution.lp is the best one
-            attempts.md     the log: one entry per attempt, decomposition, new examples
+            attempts/NNN/   every version of solution.lp, with its results (tiger/attempts.py)
+            attempts.md     the log: one entry per attempt
             state.json      what tiger remembers about the node (tiger/state.py)
-            conversations/  the LLM exchanges of the agent, the draft and the to-do list (not in git)
-            oracle/         the independent encoding and the generator of compare (tiger/compare.py)
-            brief.md        what the parent's session told the session that solves the node
-            report.md       what the node's last session reported back to whoever applies it
-    `tiger migrate PATH` moves the files of a tree written before _tiger/ into it.
+            conversations/  the calls to tiger's tools and their answers (not in git)
 
 The root of a tree is the node that is not inside the sub/ folder of another node. A node's template is named after
 the names of the subproblems from the root: @tiger/<name>/<name>.
@@ -42,22 +34,12 @@ import yaml
 PROBLEM = "problem.md"
 TIGER = "_tiger"  # what tiger writes in a node's folder, apart from solution.lp
 TRACE = f"{TIGER}/.trace"  # tiger's working files
-QUESTION = f"{TIGER}/question.md"  # what the agent asks a human; the node waits until it is answered (tree.py)
-ANSWERS = f"{TIGER}/answer.md"  # the human's answers to the node's questions, read by its later sessions (tree.py)
-SPEC = f"{TIGER}/spec.md"  # the model's specification of the problem (spec.py)
-BRIEF = f"{TRACE}/brief.md"  # what the parent's session told the session that solves the node (decompose: brief)
-REPORT = f"{TRACE}/report.md"  # what the node's last session reported back to whoever applies it (done: report)
 SOLUTION = "solution.lp"
 ATTEMPTS = f"{TRACE}/attempts.md"
 ATTEMPT_FOLDER = f"{TRACE}/attempts"  # attempts/NNN/ (attempts.py)
 STATE = f"{TRACE}/state.json"  # state.py
-CONVERSATIONS = f"{TRACE}/conversations"  # the conversations, the draft and the to-do list (out of git)
-ORACLE = f"{TRACE}/oracle"  # compare's encoding and generator (compare.py)
+CONVERSATIONS = f"{TRACE}/conversations"  # the calls to tiger's tools (out of git)
 ACCEPTED = f"{TRACE}/accepted"  # NAME.lp: the output of an answer set the judge accepted for example NAME (checks.py)
-MEMORY = f"{TIGER}/memory.md"  # at the root: notes for every session, the user's and the model's (memory.py)
-OLD_LAYOUT = {"question.md": QUESTION, "answers.md": ANSWERS, "spec.md": SPEC, "brief.md": BRIEF,
-              "report.md": REPORT, "attempts.md": ATTEMPTS, "attempts": ATTEMPT_FOLDER, "state.json": STATE,
-              "conversations": CONVERSATIONS, "oracle": ORACLE, "memory.md": MEMORY}  # tiger migrate: old -> new
 EXAMPLES = "examples"
 HOLDOUT = "holdout"
 SUB = "sub"  # subproblems: sub/<name>/, each one a node
@@ -202,32 +184,6 @@ class Node:
 
 ROOT_TEMPLATE = "@tiger"  # the template name of a root; a subproblem's is @tiger/<name>/...
 OLD_NAMES = re.compile(r'(__(?:apply_)?template__\(\s*")tiger(?=[/"])')  # "tiger/...": the names before @tiger
-
-
-def node_of_conversation(file: Path) -> "Node":
-    """The node a saved conversation (NODE/_tiger/.trace/conversations/NNN-....yaml) is of."""
-    return Node(Path(file).resolve().parents[len(Path(CONVERSATIONS).parts)])
-
-
-def migrate(path: Path, dry_run: bool = False) -> tuple[list[str], list[str]]:
-    """Move the files tiger wrote at the top of each node under path (the layout before _tiger/) into _tiger/, as
-    OLD_LAYOUT says: (what was moved, as "old -> new" relative to path; what was left, already there in both)."""
-    path = Path(path)
-    moved, left = [], []
-    nodes = sorted(p.parent for p in path.rglob(PROBLEM) if TIGER not in p.relative_to(path).parts)
-    for folder in nodes:
-        for old, new in OLD_LAYOUT.items():
-            source, target = folder / old, folder / new
-            if not source.exists() or source.is_symlink() and not source.resolve().exists():
-                continue
-            if target.exists():
-                left.append(str(source.relative_to(path)))
-                continue
-            moved.append(f"{source.relative_to(path)} -> {target.relative_to(path)}")
-            if not dry_run:
-                target.parent.mkdir(parents=True, exist_ok=True)
-                source.rename(target)
-    return moved, left
 
 
 def current_names(code: str) -> str:

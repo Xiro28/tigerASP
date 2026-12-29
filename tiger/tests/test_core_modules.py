@@ -1,33 +1,9 @@
-"""The core modules that tiger's agent and the MCP server share (HANDOFF-refactoring.md, phase 2): no agent code in
-them, and their functions on small generic programs, called directly."""
-
-import subprocess
-import sys
+"""tiger/running.py and tiger/mistakes.py on small generic programs, called directly."""
 
 import yaml
 
-from tiger import mistakes, running, steps, workspace
+from tiger import mistakes, running
 from tiger.node import init
-
-CORE = ("asp", "checks", "lint", "blame", "templates", "library", "problem_lp", "template_use", "running", "mistakes",
-        "steps", "workspace", "attempts", "examples")
-AGENT = ("tiger.tools", "tiger.session", "tiger.llm", "tiger.tui", "pydantic_ai")
-
-
-def imported_by(module: str) -> set[str]:
-    code = f"import sys, tiger.{module}; print(' '.join(sorted(sys.modules)))"
-    return set(subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout.split())
-
-
-def test_the_core_imports_no_agent():
-    for module in CORE:
-        assert not imported_by(module) & set(AGENT), module
-
-
-def test_the_mcp_server_and_the_hook_do_not_import_the_agents_tools():
-    for module in ("mcp_server", "claude_code"):
-        found = imported_by(module)
-        assert "tiger.tools" not in found and "tiger.session" not in found, module
 
 
 def colouring(tmp_path):
@@ -61,21 +37,3 @@ def test_mistakes(tmp_path):
     assert mistakes.template_roles(n, "@dumbo/reachable nodes")["start"] == ("input", 1)
 
 
-def test_steps(tmp_path):
-    n = colouring(tmp_path)
-    st = steps.step_of({"name": "Colours", "does": "the colours", "defines": "col/1", "template": "none"})
-    assert st == {"name": "Colours", "does": "the colours", "defines": ["col/1"], "template": ""}
-    assert steps.template_name(st) == "colours" and '__output__(col, 1, "what it holds").' in steps.skeleton(st)
-    assert steps.view(n, "col(1..3).\n", [st], 0).endswith("- col/1: col(1). col(2). col(3).")
-    assert [k for k, _ in steps.doubts(n, "col(1..3).\n", st, set())] == ["local template"]
-    block = '__template__("colours").\n__output__(col, 1, "c").\ncol(1..3).\n__end__.\n__apply_template__("colours").\n'
-    assert steps.doubts(n, block, st, set()) == []
-
-
-def test_workspace(tmp_path):
-    n = colouring(tmp_path)
-    assert workspace.saved_draft(n) == "" and workspace.todo_items(n) == []
-    workspace.save_draft(n, "a.\n")
-    workspace.save_todo(n, [{"text": "write it", "status": "in_progress"}])
-    assert workspace.saved_draft(n) == "a.\n" and workspace.todo_text(workspace.todo_items(n)) == "[>] write it"
-    assert (workspace.scratch(n) / ".gitignore").read_text() == "*\n"

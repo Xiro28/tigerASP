@@ -1,4 +1,5 @@
 ---
+templates: only
 description: How to find, apply and write templates (mappings, arities, tuples, local names, tests inside a template), and what goes wrong in a call.
 ---
 # Templates
@@ -34,11 +35,11 @@ __apply_template__("@dumbo/graph coloring", (node, exam), (link, clash), (color,
 - The same template twice needs different outputs: map each to a name of its own.
 - A template whose name says `guess` makes the choice: do not write a choice rule for its output too. The ones that
   say `Require` need the guess from you.
-- When a call does not do what you expect, `run` it alone (`draft: false`) on two or three facts.
+- When a call does not do what you expect, `run` it alone (`solution_too: false`) on two or three facts.
 
 ## Writing one
 
-For logic used twice, or a step worth testing alone:
+For a long step worth testing alone, or logic of several rules that comes back:
 
 ```asp
 shift(d1,mon,ann). shift(d1,tue,ann). shift(d2,mon,bob). shift(d2,wed,bob).
@@ -64,15 +65,15 @@ __apply_template__("consecutive pairs", (on, works), (pair, in_a_row)).
 ```
 
 - Declare every predicate that crosses, as `__input__(NAME, ARITY, "(Argument,Names): what it holds")` or `__output__`.
-  Begin the description with `optional` for an input the rules work without (skill `decomposition` has one).
+  Begin the description with `optional` for an input the rules work without.
 - All the others (`next`) are private to each application, so nothing clashes. One that is read, but neither declared
   nor defined inside, is empty.
 - Define it before you apply it. A template cannot be defined inside another.
 - A test holds facts, the call, and an expectation: `__expect__(sat)`, `__expect__(unsat)`, `__expect_model__(...)` (the one answer
   set, on the predicates in `__project__`), `__expect_models__(N)`.
 - Test one case that must be accepted and one that must be rejected.
-- The tool `step`, where there is one, writes the frame, the tests and the call: it takes the rules alone.
 
 ## Not every rule is a template
 
-A one-line rule that is used once is clearer as a rule. So is a copy or a projection.
+One or two clear rules are usually better left as rules, also when they are written once for rows and once for columns.
+A program that is right does not need its rules turned into templates.

@@ -6,9 +6,9 @@ from pathlib import Path
 
 from tiger import checks, debug
 from tiger.node import Node
-from tiger.tools import run_program
+from tiger.running import run_program
 
-NONOGRAM = Path(__file__).parent.parent / "demo" / "nonogram"
+NONOGRAM = Path(__file__).parent / "demo" / "nonogram"
 
 
 def nonogram(tmp_path) -> Node:
