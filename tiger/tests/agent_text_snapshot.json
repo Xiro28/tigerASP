@@ -605,6 +605,9 @@
   "V2_INSTRUCTIONS": [
    "\" To apply a template use apply_template, which checks the mapping; to write a step that no template does use step, with its inputs, outputs and tests; add_example keeps a case of your own, compare says how an answer set differs from what an example expects.\""
   ],
+  "VALID_ONLY": [
+   "\"valid; whether it is the best is not known\""
+  ],
   "WAIT": [
    "\"wait\""
   ],

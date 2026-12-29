@@ -1038,6 +1038,12 @@ def judged_outputs(node: Node, program: str, facts: str, timeout: float) -> list
     return _Run(node, program, facts, timeout, judged=True).to_judge()
 
 
+def optimization(node: Node, program: str) -> bool:
+    """Whether the best answers are asked: program optimizes, or the judge knows the best cost of its instances."""
+    root = Path(os.environ.get(JUDGE_ROOT_ENV) or node.root.path)
+    return _has_weak_constraints(program) or any((root / ".judge" / "instances").glob("*.best"))
+
+
 def judge_command(node: Node) -> list[str] | None:
     """The judge of the problem: the command of node's first judged example; None when there is none."""
     for example in node.examples:

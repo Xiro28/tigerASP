@@ -110,6 +110,7 @@ def _arity(atom: str) -> int:
     return count
 
 
+VALID_ONLY = "valid; whether it is the best is not known"  # an optimization, on facts of the agent's own
 JUDGE_RUN_TIMEOUT = 60  # seconds, at most, of each clingo call of judge() on facts of the agent's own
 
 
@@ -162,7 +163,8 @@ def _judge_facts(node: Node, facts: str) -> tuple[str, str]:
             return "no verdict", said
         if not accepted:
             return checks.FAIL, f"the judge rejects an answer set: {said}"
-    return checks.PASS, "the judge accepts " + ("the answer set" if len(found) == 1 else f"the {len(found)} answer sets tried")
+    accepts = "the judge accepts " + ("the answer set" if len(found) == 1 else f"the {len(found)} answer sets tried")
+    return checks.PASS, accepts + (f": {VALID_ONLY}" if checks.optimization(node, program) else "")
 
 
 def run_program(node: Node, program: str, given: str, show: list[str] | None = None, judge: bool = False) -> str:

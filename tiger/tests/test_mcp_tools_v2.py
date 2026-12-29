@@ -196,6 +196,19 @@ def test_the_judge_reads_ground_facts(tmp_path):  # an interval of the agent's f
     assert caller(n)("judge", input="node(1..3). col(r).").startswith("your facts: pass in ")
 
 
+def test_the_judge_says_when_the_best_is_not_known(tmp_path):
+    n = judged(tmp_path, "color(X,r) :- node(X).\n")
+    call = caller(n)
+    said = "valid; whether it is the best is not known"
+    assert said not in call("judge", input="node(1). col(r).")
+    (n.path / "solution.lp").write_text("{ color(X,C) : col(C) } = 1 :- node(X).\n:~ color(X,g). [1,X]\n")
+    assert said in call("judge", input="node(1). col(r).")
+    (n.path / "solution.lp").write_text("color(X,r) :- node(X).\n")  # it does not optimize, the problem does
+    (n.path / ".judge" / "instances").mkdir(parents=True)
+    (n.path / ".judge" / "instances" / "j.best").write_text("cost: 1\n")
+    assert said in call("judge", input="node(1). col(r).")
+
+
 def test_judge_the_examples(tmp_path):
     call = caller(judged(tmp_path, "color(X,r) :- node(X).\n"))
     assert call("judge", input="j").startswith("j: pass in ")
