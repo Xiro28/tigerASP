@@ -2,8 +2,10 @@
 first answer sets on an example or on facts, or the error with the lines it points at; the constraints that reject
 every answer there; the untested constraints that an input tells apart."""
 
+import os
 import re
 import time
+from pathlib import Path
 
 from tiger import asp, checks, lint, mistakes, mutants, templates
 from tiger import debug as debugging
@@ -24,8 +26,29 @@ def predicates(show) -> list[str] | None:
     return show or None
 
 
+def from_file(node: Node, given: str) -> str:
+    """given, or what it names when it is a file of the agent's: the facts in it, or the example's name for the input of
+    an example. Files are read in the problem's folder and in the agent's own temporary one ($TMPDIR/kilo, where Kilo
+    puts them), nowhere else: ValueError."""
+    given = given.strip()
+    if not re.fullmatch(r"[^\s()]+", given) or not (given.endswith(".lp") or "/" in given):
+        return given  # facts, or the name of an example
+    folders = [node.path] + ([Path(os.environ["TMPDIR"]).resolve() / "kilo"] if os.environ.get("TMPDIR") else [])
+    for folder in folders:
+        file = (folder / given).resolve()
+        if file.is_relative_to(folder) and file.is_file():
+            names = {e.input.resolve(): e.name for e in node.examples}
+            return names[file] if file in names else file.read_text()
+    raise ValueError(f"there is no file {given} in the problem's folder or in your temporary folder: give the path of "
+                     "a file there, or the facts")
+
+
 def run(node: Node, program: str, given: str, show=None, judge: bool = False) -> str:
     """run_program, with what tiger finds in the program (mistakes.notes) as a reminder."""
+    try:
+        given = from_file(node, given)
+    except ValueError as e:
+        return f"Nothing run: {e}."
     said = run_program(node, program, given, predicates(show), judge=judge)
     if notes := mistakes.notes(node, program):
         said += "\n" + reminder("\n".join(notes))
@@ -118,7 +141,10 @@ def judge(node: Node, given: str = "") -> str:
     """The verdict on solution.lp, one line for each input, with the seconds it took: on every example (given empty),
     on one (its name), or on facts of the agent's own, whose answer sets the problem's judge accepts or rejects. No
     diagnosis: check and run give it."""
-    given = given.strip()
+    try:
+        given = from_file(node, given)
+    except ValueError as e:
+        return f"Nothing judged: {e}."
     if node.solution is None or not node.solution.strip():
         return "Nothing to judge: solution.lp is empty."
     chosen = [e for e in node.examples if given in ("", e.name)]

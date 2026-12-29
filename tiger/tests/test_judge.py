@@ -91,3 +91,19 @@ def test_judge_when_there_is_nothing_to_judge(tmp_path, monkeypatch):
 def test_kilo_waits_for_a_long_call(tmp_path):  # its own limit, 60 s, lost the results of slow checks
     settings = SimpleNamespace(url="http://server:11434", model="m", num_ctx=8192)
     assert bench.kilo_config(settings, tmp_path, 1000)["mcp"]["tiger"]["timeout"] == 600_000
+
+
+def test_a_file_of_the_agents_own(tmp_path, monkeypatch):
+    n = judged(tmp_path, "color(X,r) :- node(X).\n")
+    call, own = caller(n), tmp_path / "tmp" / "kilo"
+    own.mkdir(parents=True)
+    monkeypatch.setenv("TMPDIR", str(tmp_path / "tmp"))
+    (own / "big.lp").write_text("node(1..30). col(r).\n")
+    (n.path / "mine.lp").write_text("node(1). col(r).\n")
+    (tmp_path / "secret.lp").write_text("node(7). col(r).\n")
+    for given in ("big.lp", str(own / "big.lp"), "mine.lp"):
+        assert call("judge", input=given).startswith("your facts: pass in "), given
+    assert "color(30,r)" in call("run", input=str(own / "big.lp"), show="color")
+    assert call("judge", input="examples/j.in.lp").startswith("j: pass in ")
+    for given in ("../secret.lp", str(tmp_path / "secret.lp"), "none.lp"):
+        assert "there is no file" in call("judge", input=given) and "there is no file" in call("run", input=given)

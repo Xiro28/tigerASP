@@ -512,7 +512,10 @@ def kilo_config(settings, work: Path, output: int, bare: bool = False) -> dict:
             "model": f"tiger/{settings.model}", "small_model": f"tiger/{settings.model}",
             **({} if bare else {"mcp": {"tiger": {"type": "local", "command": ["tiger", "mcp", str(work)],
                                                   "enabled": True, "timeout": KILO_MCP_TIMEOUT}}}),
-            "permission": {"edit": "allow" if bare else "deny", "webfetch": "deny", "external_directory": "deny",
+            "permission": {"edit": "allow" if bare else "deny", "webfetch": "deny",
+                           # isolated: its own temporary folder, where Kilo tells the model to put files
+                           "external_directory": {"*": "deny", **({f"{work.parent / 'tmp'}/*": "allow"}
+                                                                  if isolated.on() else {})},
                            "bash": {"*": "deny", **{c: "allow" for c in shell}}},
             "tools": {t: False for t in KILO_TOOLS_OFF}, "autoupdate": False, "share": "disabled"}
 

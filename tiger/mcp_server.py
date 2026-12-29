@@ -109,7 +109,8 @@ def server(path: Path) -> MCPServer:
         return log.add(ctx, "edit_solution", arguments, outcome(ctx, "edit_solution"))
 
     @mcp.tool()
-    def run(input: Annotated[str, Field(description="the name of an example (e.g. c1), or facts of your own")],
+    def run(input: Annotated[str, Field(description="the name of an example (e.g. c1), facts of your own, or "
+                                                    "the path of a file of them")],
             ctx: Context,
             rules: Annotated[str, Field(description="rules to add for this run only")] = "",
             show: Annotated[str, Field(description="the predicates to show, comma-separated; empty for all but "
@@ -127,8 +128,9 @@ def server(path: Path) -> MCPServer:
         return log.add(ctx, "run", arguments, said)
 
     @mcp.tool()
-    def judge(ctx: Context, input: Annotated[str, Field(description="facts of your own (a whole input), or the name of an "
-                                                                    "example; empty for every example")] = "") -> str:
+    def judge(ctx: Context, input: Annotated[str, Field(description="facts of your own (a whole input), the path of a file "
+                                                                    "of them, or the name of an example; empty for "
+                                                                    "every example")] = "") -> str:
         """Judge solution.lp on an input of your own or on the examples: pass, fail with what the judge says, or timeout,
         and the seconds it took."""
         return log.add(ctx, "judge", {"input": input}, running.judge(Node(node.path), input))
