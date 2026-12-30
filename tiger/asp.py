@@ -216,7 +216,7 @@ FOUND = "found"  # what the child sends with each answer set of a program that o
 
 OUTSIDE = re.compile(r'#\s*include\s*[<"]|__input_file\w*__\s*\(')  # what reads files: clingo would read any
 # file of the machine (the judge's instances, a problem's official solutions) by an absolute path, and so would
-# ... and __input_file__ of a dumbo-asp test block
+# __input_file__, of a dumbo-asp test block
 OUTSIDE_SAID = ("#include and __input_file__ are not allowed: a program and its test blocks have their own rules and "
                 "the facts tiger gives them, nothing read from files")
 def outside_said(text: str) -> str | None:
