@@ -21,11 +21,11 @@ from pathlib import Path
 class Clingo:
     WAIT = float(os.environ.get("TIGER_CLINGO_WAIT", 20))  # the variables are for the tests
     SECONDS = float(os.environ.get("TIGER_CLINGO_SECONDS", 180))
-    MOST = 200_000
+    MOST = 10_000_000
     BEHIND = 2
     GOES_ON = ("Still running after {wait:.0f} seconds. It goes on in the background, up to {seconds:.0f} seconds in all, "
                "and writes to {file}. Go on working and read that file later.")
-    TOO_MUCH = "Stopped: more than {most} KB of output. Ask for fewer answer sets, or show fewer predicates."
+    TOO_MUCH = "Stopped: more than {most} MB of output. Ask for fewer answer sets, or show fewer predicates."
     # the last line of a file in scratch/
     ENDED = "Ended after {after:.0f} seconds."
     TOO_LONG = "Stopped after {seconds:.0f} seconds."
@@ -147,7 +147,7 @@ def main(folder: Path, command: list[str]) -> int:
         return 1
     if last != Clingo.ENDED:
         stop()
-    said = "\n" + last.format(after=time.monotonic() - began, seconds=Clingo.SECONDS, most=Clingo.MOST // 1000) + "\n"
+    said = "\n" + last.format(after=time.monotonic() - began, seconds=Clingo.SECONDS, most=Clingo.MOST // 1_000_000) + "\n"
     if file:
         listing.unlink(missing_ok=True)
         file.write(said.encode())

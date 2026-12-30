@@ -77,7 +77,7 @@ def test_two_go_on_at_most(shell):
 def test_output_without_end_is_stopped(shell):
     done = shell("clingo endless.lp 0")
     assert len(done.stdout) == Clingo.MOST and done.returncode == 1
-    assert "Stopped: more than 200 KB of output. Ask for fewer answer sets, or show fewer predicates." in done.stderr
+    assert "Stopped: more than 10 MB of output. Ask for fewer answer sets, or show fewer predicates." in done.stderr
     assert shell("clingo endless.lp 0 | head -1").stdout.startswith("clingo version")
     time.sleep(0.5)
     left = subprocess.run(["pgrep", "-f", str(shell.work.parent)], capture_output=True, text=True).stdout
