@@ -1,13 +1,11 @@
 """The programs in what agents read (tiger/prompts), with the templates and without: each ```asp block runs, and does what its
-last line claims (`% => 4 answer sets`, `% => optimum 1, 3`, `% => has p(1) q(2)`: in every answer set that counts); the
-tests inside its templates pass; every @dumbo template named in the texts exists and is not hidden."""
+last line claims (`% => 4 answer sets`, `% => optimum 1, 3`, `% => has p(1) q(2)`: in every answer set that
+counts); every @dumbo template named in the texts exists and is not hidden."""
 
 import re
 from pathlib import Path
 
 import pytest
-from dumbo_asp.primitives.programs import SymbolicProgram
-from dumbo_asp.primitives.templates import Template
 
 from tiger import asp, bench, checks, mcp_server, results, skills, templates, testblocks, texts
 from tiger.node import init
@@ -34,9 +32,6 @@ def test_a_program_in_the_text_does_what_it_says(program, tmp_path):
     else:
         atoms = set(claim.removeprefix("has ").split())
         assert claim.startswith("has ") and all(atoms <= set(m.atoms) for m in result.models)
-    own = {m.group(2) for m in templates.OWN_TEMPLATE.finditer(program)}
-    tested = list(Template.test_program(SymbolicProgram.parse(program), lint=False)) if own else []
-    assert own <= {o.template for o in tested} and all(o.passed for o in tested), [str(o) for o in tested]
 
 
 def test_every_template_named_in_the_texts_exists(tmp_path):

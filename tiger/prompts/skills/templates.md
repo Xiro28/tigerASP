@@ -1,6 +1,6 @@
 ---
 templates: only
-description: How to find, apply and write templates (mappings, arities, tuples, local names, tests inside a template), and what goes wrong in a call.
+description: How to find and apply templates (arguments that differ from yours, tuples, one template used twice, several together), what goes wrong in a call, and a template of your own.
 ---
 # Templates
 
@@ -27,11 +27,11 @@ __apply_template__("@dumbo/graph coloring", (node, exam), (link, clash), (color,
 ```
 
 - A pair is (the template's predicate, yours). A predicate left out keeps its own name: here every one is mapped.
-- Arguments keep their order and number. When yours differ, write a rule that reshapes them: `clash(E,F)` above;
-  `in_group(E,P) :- attends(P,E).` for (element, group).
+- **The same number of arguments, in the same order.** This is the most common mistake: a template that reads `node/1`
+  cannot be given your `lecture/2`. Write a rule that makes the shape it wants, and map that: `clash(E,F)` above;
+  `talk(L) :- lecture(L,_).` to drop an argument; `in_group(E,P) :- attends(P,E).` for (element, group).
 - A pair or a cell where one argument is wanted is a tuple: `on((R,C)) :- lit(R,C).`
-- A name the template does not have, a pair written backwards, or a predicate your rules define only with another
-  number of arguments is an error that says what to write.
+- A name the template does not have, or a pair written backwards, is an error that says what to write.
 - An input that nothing defines, or that the instance gives with another number of arguments, is only reminded of: the
   call runs, and may restrict nothing. Leave out optional inputs only.
 - The same template twice needs different outputs: map each to a name of its own.
@@ -41,41 +41,26 @@ __apply_template__("@dumbo/graph coloring", (node, exam), (link, clash), (color,
   put a rule between them when the shapes differ.
 - When a call does not do what you expect, `run` it alone (`solution_too: false`) on two or three facts.
 
-## Writing one
+## One of your own
 
-For a long step worth testing alone, or logic of several rules that comes back:
+Only for several rules that you need more than once, on different predicates. Define it before you apply it:
 
 ```asp
-shift(d1,mon,ann). shift(d1,tue,ann). shift(d2,mon,bob). shift(d2,wed,bob).
-day_no(mon,1). day_no(tue,2). day_no(wed,3).
+plays(ann,1). plays(ann,2). plays(bob,1). plays(bob,3).
 
 __template__("consecutive pairs").
-    __doc__("Pairs of positions of a group that follow each other directly.").
-    __input__(on, 2, "(Group,Position): the positions taken, integers").
-    __output__(pair, 3, "(Group,Position,Next): both taken").
+    __input__(on, 2, "(Group,Position)").
+    __output__(pair, 3, "(Group,Position,Next)").
     next(P,P+1) :- on(_,P).
     pair(G,P,Q) :- on(G,P), next(P,Q), on(G,Q).
-    __test__("one gap").
-        on(g,1). on(g,2). on(g,4).
-        __apply_template__("consecutive pairs").
-        __project__(pair).
-        __expect_model__(pair(g,1,2)).
-    __end_test__.
 __end__.
 
-works(W,N) :- shift(_,D,W), day_no(D,N).
-__apply_template__("consecutive pairs", (on, works), (pair, in_a_row)).
+__apply_template__("consecutive pairs", (on, plays), (pair, in_a_row)).
 % => has in_a_row(ann,1,2)
 ```
 
-- Declare every predicate that crosses, as `__input__(NAME, ARITY, "(Argument,Names): what it holds")` or `__output__`.
-  Begin the description with `optional` for an input the rules work without.
-- All the others (`next`) are private to each application, so nothing clashes. One that is read, but neither declared
-  nor defined inside, is empty.
-- Define it before you apply it. A template cannot be defined inside another.
-- A test holds facts, the call, and an expectation: `__expect__(sat)`, `__expect__(unsat)`, `__expect_model__(...)` (the one answer
-  set, on the predicates in `__project__`), `__expect_models__(N)`.
-- Test one case that must be accepted and one that must be rejected.
+Declare every predicate that crosses, as input or output. The others (`next`) are private to each application: one that
+is read, but neither declared nor defined inside, is empty.
 
 ## Not every rule is a template
 
