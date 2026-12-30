@@ -77,7 +77,7 @@ def test_what_each_arm_reads_about_submit(tmp_path, monkeypatch):
     for text, late in ((tool.description, "Go on working: the others are added to the answers of your next calls."),
                        (submit.Submit.NOTE, "Go on working, and call it again without changing solution.lp to get the others.")):
         assert (f"It answers within 10 seconds, with the verdicts known by then. {late} A changed program replaces the one being "
-                "judged. Submit as soon as the examples and one or two small inputs of your own come out right, before you work "
+                "judged. Submit as soon as every example passes, before you work "
                 "on speed, and again after a change that matters.") in " ".join(text.split())
 
 
@@ -107,3 +107,43 @@ def test_a_right_answer_of_an_unfinished_search_does_not_count(root, monkeypatch
     run = bench.Run(problem="n", run=1, folder="")
     bench.measure(run, root)
     assert (run.holdout_passed, run.holdout_finished, run.unfinished) == (2, 1, ["h2"])
+
+
+def test_check_judges_the_examples_for_an_agent_without_tiger(root, tmp_path, monkeypatch):
+    import os
+    import subprocess
+    (root.path / "examples").mkdir(exist_ok=True)
+    for name, facts, spec in (("e1", "p(3).", "all: ['a(3).']\n"), ("e2", "p(4).", "judge: judge.py e2\n")):
+        (root.path / "examples" / f"{name}.in.lp").write_text(facts)
+        (root.path / "examples" / f"{name}.expect.yaml").write_text(spec)
+    (root.path / "judge.py").write_text("import sys\nif 'a(4)' not in sys.stdin.read():\n    print('a(4) is missing')\n    sys.exit(1)\n")
+    log = tmp_path / "log.jsonl"
+    service = submit.Service(root, log)
+    env = dict(os.environ) | {submit.Submit.ENV: service.address}
+    submit.command(tmp_path / "bin", env)
+    work = tmp_path / "work"
+    work.mkdir()
+
+    def run(command, program, *names):
+        (work / "solution.lp").write_text(program)
+        return subprocess.run([command, *names], cwd=work, env=env, capture_output=True, text=True, timeout=60).stdout
+    said = run("check", "a(X) :- p(X).")
+    assert said.startswith("right on all 2 examples.\n- e1: pass in ") and "- e2: pass in " in said
+    said = run("check", "a(3) :- p(_).")
+    assert said.startswith("right on 1 of 2 examples.") and "- e2: fail in " in said and "a(4) is missing" in said
+    assert run("check", "a(3) :- p(_).", "e1").startswith("right on 1 example.\n- e1: pass in ")
+    said = run("check", "a(3) :- p(_).", "examples/e2.in.lp")
+    assert said.startswith("right on 0 of 1 example.\n- e2: fail in ") and "e1" not in said
+    assert run("check", "a(3) :- p(_).", "e 9").strip() == "No example e 9. The examples: e1, e2."
+    assert not log.exists()  # not a submission
+    assert run("submit", "a(X) :- p(X).").startswith("Submission 1: right on all 2 hidden instances.")
+    service.stop()
+
+
+def test_the_prompt_of_the_arm_without_tiger(monkeypatch):
+    from tiger import bench
+    monkeypatch.delenv(submit.Submit.ON, raising=False)
+    assert submit.Check.BY_HAND in " ".join(bench.bare_prompt().split()) and "check" not in bench.bare_shell()
+    monkeypatch.setenv(submit.Submit.ON, "1")
+    assert submit.Check.NOTE in bench.bare_prompt() and submit.Check.BY_HAND not in bench.bare_prompt()
+    assert {"submit", "check"} <= set(bench.bare_shell())

@@ -25,14 +25,11 @@ and keep it fast. Do not change `problem.md` or the examples, and never put an i
 4. **Write early.** Once you have an idea that can work, write it and look at the result: that is quicker than working
    it out in your head. When it fails, fix it before you change approach; if you give an approach up, say why, so as not
    to come back to it.
-5. **When every example passes, look for what they miss.** `judge` the program on inputs of your own: the smallest one, a
-   bound met exactly, and one two or three times as large as the examples.
-6. **Submit early**, if there is a `submit` tool: as soon as the examples and one or two small inputs of your own come out
-   right, before you work on speed, and again after a change that matters. It judges the program on hidden instances and
-   says what went wrong, not on which input. For a failure, look for the rule of the text it points at, and for a small
-   input of your own that shows it.
-7. **Stop** when the examples, your own inputs and a submission (if you can make one) are right. A program that is right
-   and fast is finished: rewriting it to look better can only break it.
+5. **Submit early**, if there is a `submit` tool: as soon as every example passes, before you work on speed, and again
+   after a change that matters. It judges the program on hidden instances and says what went wrong, not on which input.
+   For a failure, look for the rule of the text it points at.
+6. **Stop** when the examples and a submission (if you can make one) are right. A program that is right and fast is
+   finished: rewriting it to look better can only break it.
 
 ## tiger's tools
 
@@ -52,7 +49,7 @@ before the next change.
 <!-- end -->
 | `skill` | read a note on a kind of problem or a symptom |
 
-Keep files of your own (drafts, small instances) in `scratch/`. The shell has clingo: use it to try a draft,
+Keep files of your own in `scratch/`. The shell has clingo: use it to try a draft,
 `clingo scratch/draft.lp examples/e1.in.lp`. `judge` takes a draft too.
 <!-- with templates -->
 Drafts can use templates.

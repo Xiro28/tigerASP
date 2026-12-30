@@ -393,13 +393,13 @@ these outputs), optimum (the best cost, one number per priority, highest first),
 in some, in every, in no answer set), judge (a checker of the problem must accept each answer set; the checker is \
 not in this folder). When the program optimizes, only its optimal answer sets count.
 
-After each change run solution.lp with clingo on every example and compare what it gives with what the example expects. \
-Only this folder can be written: keep files of your own (small instances, trials) in scratch/. The shell has clingo and \
+Running solution.lp with clingo on an example shows what it gives, to compare with what the example expects. \
+Only this folder can be written: keep files of your own in scratch/. The shell has clingo and \
 commands that only read (cat, ls, head, grep, diff). Do not change problem.md or the examples.
 
 The program is scored on other instances, which you do not see and which may be larger: follow the text, not only the \
 examples, and keep it fast. An instance counts when clingo gives a best answer and finishes within 180 seconds. \
-Stop when every example passes and small instances of your own come out right."""
+Stop when every example passes."""
 
 # The baseline's shell: clingo, and commands that only read (each part of a command with && ; | is checked on its own).
 # Not find, timeout, loops, echo or an interpreter: they can run or write anything.
@@ -410,11 +410,12 @@ OUTPUT = "8000"
 
 
 def bare_shell() -> tuple[str, ...]:
-    return BARE_BASH + (isolated.Isolated.PYTHON if isolated.on() else ()) + (("submit",) if submit.on() else ())
+    return BARE_BASH + (isolated.Isolated.PYTHON if isolated.on() else ()) + (("submit", "check") if submit.on() else ())
 
 
 def bare_prompt() -> str:
-    return BARE_PROMPT + (submit.Submit.NOTE if submit.on() else "") + (isolated.Isolated.NOTE if isolated.on() else "")
+    prompt = BARE_PROMPT.replace(submit.Check.BY_HAND, submit.Check.NOTE) + submit.Submit.NOTE if submit.on() else BARE_PROMPT
+    return prompt + (isolated.Isolated.NOTE if isolated.on() else "")
 
 
 def agent_copy(root: Node, temporary: Path) -> tuple[Path, Path]:
@@ -482,8 +483,7 @@ Go step by step. Change solution.lp only with tiger's tools: each change answers
 
 The program is scored on other instances, which you do not see and which may be larger: follow the text, not only the \
 examples, and keep it fast. An instance counts when clingo gives a best answer and finishes within 180 seconds. \
-Stop when every example passes, inputs of your own, one of them larger, come out right, \
-and, if there is a submit tool, a submission is right."""
+Stop when every example passes and, if there is a submit tool, a submission is right."""
 KILO_BARE = "kilo-bare"  # Kilo with clingo only: its own tools and a shell, nothing of tiger
 
 
@@ -503,7 +503,7 @@ def kilo_config(settings, work: Path, output: int, bare: bool = False) -> dict:
     base = settings.url.rstrip("/")
     if not base.endswith("/v1"):
         base += "/v1"
-    names = [c for c in bare_shell() if bare or c != "submit"]  # the same shell in every arm; submit is a tool of tiger's
+    names = [c for c in bare_shell() if bare or c not in ("submit", "check")]  # the same shell in every arm; tiger has tools for these
     shell = [f"{c} *" for c in names] + names
     return {"$schema": "https://app.kilo.ai/config.json",
             "provider": {"tiger": {"npm": "@ai-sdk/openai-compatible", "name": "tiger",

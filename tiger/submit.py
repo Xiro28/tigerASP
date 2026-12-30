@@ -5,7 +5,10 @@ agent, sends the program there (send) when Submit.ENV gives the address, and has
 has the verdict and the seconds for each instance and what the problem's judge says of a wrong answer: never the
 instance, nor the answer expected. It comes within Submit.WAIT seconds, with the verdicts known by then, and the judging
 goes on: the same program sent again gets the others, another one replaces it. Every submission is kept in a log. Instances used so measure the work on them, not
-what the program does on new ones: for that, others must be kept out of the submissions."""
+what the program does on new ones: for that, others must be kept out of the submissions.
+
+An agent without tiger's tools has also the command `check` (30 Dec 2026): the same on the problem's examples, by name
+and with the whole reason, for most examples name a judge that is not in its folder."""
 import json
 import os
 import shutil
@@ -19,9 +22,12 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import unquote
 
 
 LOG = "submissions.jsonl"
+CHECKS = "checks.jsonl"  # beside it, those of the examples
+EXAMPLES = "examples"  # the address of `check`, after the service's
 
 
 class Submit:
@@ -36,8 +42,17 @@ class Submit:
 The command `submit` has solution.lp judged on hidden instances, like those that score it, with 180 seconds for each, as in the \
 scoring. It answers with the verdict and the seconds on each, and what the judge says of a wrong answer, but not with the \
 instance. It answers within 10 seconds, with the verdicts known by then. Go on working, and call it again without changing \
-solution.lp to get the others. A changed program replaces the one being judged. Submit as soon as the examples and one or two small inputs of your own come out right, before you work on speed, \
-and again after a change that matters."""
+solution.lp to get the others. A changed program replaces the one being judged. Submit as soon \
+as every example passes, before you work on speed, and again after a change that matters. Stop when a submission is \
+right."""
+
+
+class Check:
+    """The command `check`: what the agent without tiger's tools reads about it, in place of comparing by hand."""
+    BY_HAND = "Running solution.lp with clingo on an example shows what it gives, to compare with what the example expects."
+    NOTE = ("The command `check` says whether solution.lp passes each example, with the seconds it took "
+            "and what is wrong, and it asks the checker where there is one. It answers within 10 seconds, with the verdicts known by "
+            "then; call it again without changing solution.lp to get the others. `check NAME` looks at that example only.")
 
 
 def on() -> bool:
@@ -52,7 +67,7 @@ def given(root) -> list[str]:
 def copy(root, folder: Path, names: list[str]):
     """root copied to folder, with only these hidden instances: the service's own."""
     from tiger.node import HOLDOUT, Node
-    shutil.copytree(root.path, folder)
+    shutil.copytree(root.path, folder, dirs_exist_ok=True)
     for f in (folder / HOLDOUT).iterdir():
         if f.name.split(".")[0] not in names:
             f.unlink()
@@ -60,23 +75,24 @@ def copy(root, folder: Path, names: list[str]):
 
 
 def command(folder: Path, env: dict) -> None:
-    """`submit` for an agent that has a shell and not tiger's tools: folder is put first on the PATH of env."""
+    """`submit` and `check` for an agent that has a shell and not tiger's tools: folder is put first on the PATH of env."""
     folder.mkdir(parents=True)
-    (folder / "send.py").write_text(f"""import os, sys, urllib.request
+    (folder / "send.py").write_text(f"""import os, sys, urllib.parse, urllib.request
 try:
     program = open("solution.lp").read()
 except OSError:
     sys.exit("there is no solution.lp in this folder")
 if not program.strip():
-    sys.exit("Nothing to submit: solution.lp is empty.")
+    sys.exit("solution.lp is empty.")
 try:
-    print(urllib.request.urlopen(urllib.request.Request(os.environ["{Submit.ENV}"], program.encode()), timeout=60)
+    print(urllib.request.urlopen(urllib.request.Request(os.environ["{Submit.ENV}"] + urllib.parse.quote("/".join(sys.argv[1:])), program.encode()), timeout=60)
           .read().decode())
 except OSError as e:
-    sys.exit(f"The submission got no answer: {{e}}")
+    sys.exit(f"no answer: {{e}}")
 """)
-    (folder / "submit").write_text(f"#!/bin/sh\nexec '{os.path.realpath(sys.executable)}' -I '{folder / 'send.py'}'\n")
-    (folder / "submit").chmod(0o755)
+    for name, where in (("submit", ""), ("check", EXAMPLES)):
+        (folder / name).write_text(f"#!/bin/sh\nexec '{os.path.realpath(sys.executable)}' -I '{folder / 'send.py'}' {where}{' "$@"' if where else ''}\n")
+        (folder / name).chmod(0o755)
     env["PATH"] = f"{folder}{os.pathsep}{env['PATH']}"
 
 
@@ -90,9 +106,9 @@ def _said(outcome) -> str:
     return "the answer sets are not the ones expected"
 
 
-def verdicts(root, program: str, tell=lambda verdict: None) -> list[dict]:
-    """program (its templates not expanded) on every hidden instance of root, a copy of its own; tell: each verdict, when
-    it is known."""
+def verdicts(root, program: str, tell=lambda verdict: None, examples: list[str] | None = None) -> list[dict]:
+    """program (its templates not expanded) on every hidden instance of root, a copy of its own, or on these examples;
+    tell: each verdict, when it is known."""
     from tiger import checks
     from tiger.node import Node
     (root.path / "solution.lp").write_text(program)
@@ -101,39 +117,43 @@ def verdicts(root, program: str, tell=lambda verdict: None) -> list[dict]:
     def one(numbered) -> dict:
         number, example = numbered
         start = time.monotonic()
-        o = checks.check(node, example, timeout=Submit.SECONDS, diagnose=False)
+        o = checks.check(node, example, timeout=None if examples else Submit.SECONDS, diagnose=False)
         found = {"instance": number, "name": example.name, "status": o.status if o.proven else "not finished",
                 "ok": o.ok and o.proven, "right": o.ok,
-                "seconds": round(time.monotonic() - start, 1), "said": Submit.UNFINISHED if o.ok and not o.proven else "" if o.ok else _said(o)}
+                "seconds": round(time.monotonic() - start, 1),
+                 "said": ("right, but the search did not finish in time" if examples else Submit.UNFINISHED) if o.ok and not o.proven
+                 else "" if o.ok else o.reason if examples else _said(o)}
         tell(found)
         return found
 
     with ThreadPoolExecutor(Submit.AT_ONCE) as pool:
-        return list(pool.map(one, enumerate(node.holdout, 1)))
+        return list(pool.map(one, enumerate([e for e in node.examples if e.name in examples] if examples else node.holdout, 1)))
 
 
-def text(number: int, found: list[dict], waiting: dict[int, float] | None = None) -> str:
-    """The answer to a submission: the verdicts found, and the instances not judged yet (waiting: the seconds so far)."""
+def text(number: int, found: list[dict], waiting: dict[int, float] | None = None, examples: list[str] | None = None) -> str:
+    """The answer to a submission: the verdicts found, and the instances not judged yet (waiting: the seconds so far).
+    examples: their names, for the answer of `check`."""
     passed, waiting = sum(v["ok"] for v in found), waiting or {}
     total = len(found) + len(waiting)
-    head = f"Submission {number}: " + (f"right on all {passed} hidden instances." if passed == total else
-                                       f"right on {passed} of {total} hidden instances" + (
-                                           f" so far, {len(waiting)} still being judged." if waiting else "."))
+    head, what = ("", "examples" if len(examples) > 1 else "example") if examples else (f"Submission {number}: ", "hidden instances")
+    head += (f"right on {'all ' if passed > 1 or not examples else ''}{passed} {what}." if passed == total else f"right on {passed} of {total} {what}" + (
+        f" so far, {len(waiting)} still being judged." if waiting else "."))
     lines = {v["instance"]: f"{v['status']} in {v['seconds']}s" + (f": {v['said']}" if v["said"] else "") for v in found}
     lines |= {i: f"no verdict yet, after {seconds:.0f}s" for i, seconds in waiting.items()}
-    return "\n".join([head] + [f"- instance {i}: {lines[i]}" for i in sorted(lines)])
+    return "\n".join([head] + [f"- {examples[i - 1] if examples else f'instance {i}'}: {lines[i]}" for i in sorted(lines)])
 
 
 class Judging:
     """One submission, judged by a process of its own (main), so that it can be stopped with its clingo processes."""
 
-    def __init__(self, number: int, root, program: str, log: Path):
+    def __init__(self, number: int, root, program: str, log: Path, examples: list[str] | None = None):
         self.number, self.program, self.log = number, program, log
-        self.instances = range(1, len(root.holdout) + 1)
+        self.examples = examples  # their names, for `check`
+        self.instances = range(1, len(self.examples if examples else root.holdout) + 1)
         self.found: list[dict] = []
         self.began, self.done, self.replaced = time.monotonic(), threading.Event(), False
         path = os.pathsep.join([str(Path(__file__).resolve().parents[1]), os.environ.get("PYTHONPATH", "")]).strip(os.pathsep)
-        self.process = subprocess.Popen([sys.executable, "-m", "tiger.submit", str(root.path)], stdin=subprocess.PIPE,
+        self.process = subprocess.Popen([sys.executable, "-m", "tiger.submit", str(root.path), *(examples or [])], stdin=subprocess.PIPE,
                                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
                                         env=os.environ | {"PYTHONPATH": path}, start_new_session=True)
         self.reader = threading.Thread(target=self._read, daemon=True)
@@ -172,9 +192,10 @@ class Judging:
         self.done.wait(wait)
         found = list(self.found)
         if self.done.is_set() and self.failed():
-            return f"Submission {self.number} was not judged."
+            return "The examples were not judged." if self.examples else f"Submission {self.number} was not judged."
         known = {v["instance"] for v in found}
-        return text(self.number, found, {i: time.monotonic() - self.began for i in self.instances if i not in known})
+        return text(self.number, found, {i: time.monotonic() - self.began for i in self.instances if i not in known},
+                    self.examples)
 
 
 class Service:
@@ -182,6 +203,7 @@ class Service:
 
     def __init__(self, root, log: Path):
         self.current: Judging | None = None
+        self.checking: Judging | None = None  # of the examples
         service, lock, count = self, threading.Lock(), 0
 
         class Handler(BaseHTTPRequestHandler):
@@ -194,9 +216,24 @@ class Service:
             def do_POST(self):
                 nonlocal count
                 program = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode()
+                if self.path.strip("/").startswith(EXAMPLES):
+                    known = [e.name for e in root.examples]
+                    asked = [n.split(".")[0] for n in unquote(self.path).strip("/").split("/") if n != EXAMPLES]  # examples/c1.in.lp: c1
+                    if unknown := [n for n in asked if n not in known]:
+                        return self._answer(f"No example {unknown[0]}. The examples: {', '.join(known)}.")
+                    names = [n for n in known if n in asked] or known
+                    with lock:
+                        if service.checking is None or (service.checking.program, service.checking.examples) != (program, names):
+                            if service.checking:
+                                service.checking.stop()
+                            own = copy(root, root.path.with_name(f"{root.path.name}-{EXAMPLES}"), [])  # solution.lp is written there
+                            service.checking = Judging(0, own, program, log.with_name(CHECKS), names)
+                        judging = service.checking
+                    return self._answer(judging.answer(Submit.WAIT))
                 with lock:
                     if service.current is None or service.current.program != program:
-                        service.stop()
+                        if service.current:
+                            service.current.stop()
                         count += 1
                         service.current = Judging(count, root, program, log)
                     judging = service.current
@@ -216,9 +253,10 @@ class Service:
         self.address = f"http://127.0.0.1:{server.server_port}/"
 
     def stop(self) -> None:
-        """Ends the judging that goes on: replaced by another program, or the run is over."""
-        if self.current is not None:
-            self.current.stop()
+        """Ends the judging that goes on: the run is over."""
+        for judging in (self.current, self.checking):
+            if judging is not None:
+                judging.stop()
 
 
 def send(program: str) -> str:
@@ -254,7 +292,7 @@ def main() -> None:
     def tell(verdict: dict) -> None:
         with lock:
             print(json.dumps(verdict), flush=True)
-    verdicts(Node(Path(sys.argv[1])), sys.stdin.read(), tell)
+    verdicts(Node(Path(sys.argv[1])), sys.stdin.read(), tell, sys.argv[2:])
 
 
 if __name__ == "__main__":

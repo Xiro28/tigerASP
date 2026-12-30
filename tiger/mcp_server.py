@@ -34,8 +34,8 @@ For each step, find_templates with what the step computes or requires, or with a
 with template. Apply (__apply_template__) one or several, with rules for what they do not cover.
 <!-- end -->
 Change solution.lp only with these tools: each change answers with the results on every example. Use run to see what \
-rules or the program derive on a small input, instead of working it out by hand; judge for a verdict on inputs of your \
-own; skill for a note on a kind of problem. Done when every example passes and inputs of your own come out right and fast."""
+rules or the program derive, instead of working it out by hand; judge for a verdict and the seconds; skill for a note on \
+a kind of problem. Done when every example passes and, if there is a submit tool, a submission is right."""
 
 
 class Log:
@@ -180,8 +180,7 @@ def server(path: Path) -> MCPServer:
             as in the scoring. Answers with the verdict and the seconds on each, and what the judge says of a wrong answer,
             but not with the instance. It answers within 10 seconds, with the verdicts known by then. Go on working:
             the others are added to the answers of your next calls. A changed program replaces the one being judged.
-            Submit as soon as the examples and one or two small inputs of your own come out right, before you work on
-            speed, and again after a change that matters."""
+            Submit as soon as every example passes, before you work on speed, and again after a change that matters."""
             answer = submit.send(code())
             log.submitted(code(), submit.missing(answer))
             return log.add(ctx, "submit", {}, answer)
