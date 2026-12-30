@@ -4,7 +4,7 @@ apply, define and apply again, and its calls of the template tools with their er
 import re
 from collections import Counter
 
-from tiger import templates, testblocks
+from tiger import templates
 
 DEFINED = re.compile(r'__template__\(\s*"([^"]+)"')
 STEP_LINE = re.compile(r"^\s*%\s*step\b[^\n]*->", re.MULTILINE | re.IGNORECASE)  # "% step: what -> TEMPLATE"
@@ -15,7 +15,7 @@ MISSING = ("There is no template", "the template \"")  # no such name; a hidden 
 
 def _code(program: str) -> str:
     """program without its test blocks and comments: a template named there is not applied."""
-    kept = testblocks.strip(program)
+    kept = templates.without_tests(program)
     kept = re.sub(r"%\*.*?\*%", "", kept, flags=re.DOTALL)
     return "\n".join(re.sub(r'^((?:[^"%]|"(?:[^"\\]|\\.)*")*)%.*$', r"\1", line) for line in kept.splitlines())
 

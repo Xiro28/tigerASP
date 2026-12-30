@@ -50,7 +50,7 @@ def given(root) -> list[str]:
 
 
 def copy(root, folder: Path, names: list[str]):
-    """root's tree in folder, with only these hidden instances: the service's own."""
+    """root copied to folder, with only these hidden instances: the service's own."""
     from tiger.node import HOLDOUT, Node
     shutil.copytree(root.path, folder)
     for f in (folder / HOLDOUT).iterdir():
@@ -91,7 +91,7 @@ def _said(outcome) -> str:
 
 
 def verdicts(root, program: str, tell=lambda verdict: None) -> list[dict]:
-    """program (its templates not expanded) on every hidden instance of root, a tree of its own; tell: each verdict, when
+    """program (its templates not expanded) on every hidden instance of root, a copy of its own; tell: each verdict, when
     it is known."""
     from tiger import checks
     from tiger.node import Node
@@ -178,7 +178,7 @@ class Judging:
 
 
 class Service:
-    """The submissions of a run: at its address; root: a tree with its hidden instances, this service's own."""
+    """The submissions of a run: at its address; root: a copy with its hidden instances, this service's own."""
 
     def __init__(self, root, log: Path):
         self.current: Judging | None = None

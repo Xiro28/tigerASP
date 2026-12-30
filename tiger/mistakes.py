@@ -139,7 +139,7 @@ def run_errors(node: Node, code: str, outcomes: list[checks.Outcome]) -> list[st
     return found
 
 
-def roles(node: Node, code: str, name: str) -> dict[str, tuple[str, int]] | None:
+def roles(code: str, name: str) -> dict[str, tuple[str, int]] | None:
     """The predicates of the template name, by name: ("input" or "output", arity): a template of the program in code
     (what it declares), or one of dumbo-asp (template_roles). {} for a template whose predicates are not known; None when there is no such template."""
     for m in templates.OWN_TEMPLATE.finditer(code):

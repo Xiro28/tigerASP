@@ -322,3 +322,15 @@ def test_the_rules_a_template_adds_are_shown_expanded_with_their_call(tmp_path):
     line = found.lines()[0]
     assert "reach/2" in line and "expanded from @dumbo/transitive closure, applied at line 3: `reach(" in line
     assert templates.origins(n, "a.\n") == {}
+
+
+def test_the_test_blocks_of_dumbo_asp_are_ignored(tree):
+    blocks = ('__test__("pair").\n    node(1..2). edge(1,2). edge(2,1).\n    __expect_model__(cycle(1,2), cycle(2,1)).\n'
+              "__end_test__.\n__test__.\n    node(1).\n    __expect__(unsat).\n__end_test__.\n")
+    assert templates.without_tests("a.\n" + blocks + "b.\n") == "a.\n" + "\n" * blocks.count("\n") + "b.\n"  # lines kept
+    code = ('__template__("closure").\n    __input__(edge, 2, "an edge").\n    __output__(far, 2, "reached").\n'
+            '    far(X,Y) :- edge(X,Y).\n    __test__("one").\n        edge(1,2).\n        __expect__(sat).\n'
+            '    __end_test__.\n__end__.\n__apply_template__("closure").\n')
+    assert "__test__" not in templates.expand(tree, code + tree.solution + blocks)
+    tree.write_solution(code + tree.solution + blocks)
+    assert {o.example: o.ok for o in checks.check_all(tree)} == {e.name: True for e in tree.examples}

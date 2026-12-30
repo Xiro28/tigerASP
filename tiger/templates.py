@@ -18,13 +18,19 @@ SymbolicProgram = Lazy("dumbo_asp.primitives.programs", "SymbolicProgram")  # im
 Template = Lazy("dumbo_asp.primitives.templates", "Template")  # imported when first used
 
 APPLY = "__apply_template__"
+TEST = re.compile(r'__test__\s*(?:\(\s*"(?:[^"\\]|\\.)*"\s*\))?\s*\..*?__end_test__\s*\.', re.DOTALL)  # dumbo-asp's test block
+
+
+def without_tests(code: str) -> str:
+    """code without test blocks, each replaced by as many empty lines (clingo's line numbers stay right): tiger's
+    tests are the examples."""
+    return TEST.sub(lambda m: "\n" * m.group(0).count("\n"), code) if "__test__" in code else code
 
 
 def statements(code: str) -> list:
     """The statements of code (clingo's AST), its test blocks aside; ValueError with clingo's message when it does
     not parse."""
-    from tiger import testblocks
-    code = testblocks.strip(code)
+    code = without_tests(code)
     found: list = []
     messages: list[str] = []
     try:
@@ -183,15 +189,7 @@ def localized(code: str) -> str:
         helpers, _ = _own_helpers(m.group(3))
         if not helpers:
             return m.group(0)
-        from tiger import testblocks
-        # renamed() reads the rules alone (statements() sets the test blocks aside): the blocks are kept after them,
-        # a helper named in one renamed there too (they were lost, and the step said it had no tests)
-        names = sorted({h[0] for h in helpers}, key=len, reverse=True)
-        word = re.compile(r'("(?:[^"\\]|\\.)*")|(?<![A-Za-z0-9_\'])(' + "|".join(map(re.escape, names))
-                          + r")(?![A-Za-z0-9_'])")  # a quoted string (a test's name) as it is
-        tests = "".join("    " + word.sub(lambda w: w.group(1) or "__" + w.group(2), t.group(0)) + "\n"
-                        for t in testblocks.BLOCK.finditer(m.group(3)))
-        return m.group(1) + "\n" + renamed(m.group(3), {h: "__" + h[0] for h in helpers}) + tests + m.group(4)
+        return m.group(1) + "\n" + renamed(m.group(3), {h: "__" + h[0] for h in helpers}) + m.group(4)
     return OWN_TEMPLATE.sub(local, code)
 
 
@@ -260,8 +258,7 @@ def expand(node: Node, code: str | None = None) -> str:
     code = node.solution if code is None else code
     if code is None:
         raise ValueError(f"{node.path} has no solution")
-    from tiger import testblocks
-    code = testblocks.strip(code)  # tests of the program: run by tiger check, not part of the program
+    code = without_tests(code)
     code = localized(code)  # a template of the program with an interface: its other predicates its own
     code = asp.shown_as_rules(code, node.outputs)  # an output written as a term shown: read as an atom
     if APPLY not in code and CLINGO_OPTION not in code:
@@ -337,18 +334,13 @@ def origins(node: Node, code: str | None = None) -> dict[int, tuple[str, int]]:
 def option_conflicts(code: str) -> tuple[str, ...]:
     """The clingo options that the program and the templates it applies suggest with equally good values (left to
     clingo's default), as dumbo-asp resolves `__clingo_option__`."""
-    code = testblocks_free(code)
+    code = localized(without_tests(code))
     if APPLY not in code and CLINGO_OPTION not in code:
         return ()
     try:
         return Template.expand(SymbolicProgram.parse(code), prefix=PREFIX).clingo_option_conflicts
     except Exception:
         return ()  # an error of the expansion: lint says it
-
-
-def testblocks_free(code: str) -> str:
-    from tiger import testblocks
-    return localized(testblocks.strip(code))
 
 
 def problem_options(node: Node) -> list[str]:

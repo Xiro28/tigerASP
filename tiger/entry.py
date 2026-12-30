@@ -1,5 +1,5 @@
 """The tiger command: the CLI (tiger/cli.py), with a stack trace only when debugging (TIGER_DEBUG=1 or --debug).
-Light on purpose: a Ctrl-C while the CLI is still importing (clingo, dumbo-asp, pydantic-ai) is caught here too."""
+Light on purpose: a Ctrl-C while the CLI is still importing (clingo, dumbo-asp) is caught here too."""
 
 import os
 import sys

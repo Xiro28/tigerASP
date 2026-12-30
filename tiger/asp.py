@@ -20,7 +20,7 @@ TIMEOUT = 20.0
 
 # clingo's options of a program: how clingo searches, never what the program means. From the least to the most
 # specific, the later one of an option replacing the earlier: TIGER_CLINGO (the environment), `clingo:` in the front
-# matter of problem.md (the node's, else the root's), and those the program and its templates suggest with dumbo-asp's
+# matter of problem.md, and those the program and its templates suggest with dumbo-asp's
 # `__clingo_option__("--opt-strategy", "usc")` (resolved by dumbo-asp; also the older `%! clingo: --opt-strategy=usc`
 # lines): templates.expand writes them all as one directive. tiger's own options (--models, --enum-mode, ...) come last.
 CLINGO_ENV = "TIGER_CLINGO"
@@ -216,7 +216,7 @@ FOUND = "found"  # what the child sends with each answer set of a program that o
 
 OUTSIDE = re.compile(r'#\s*include\s*[<"]|__input_file\w*__\s*\(')  # what reads files: clingo would read any
 # file of the machine (the judge's instances, a problem's official solutions) by an absolute path, and so would
-# dumbo-asp's test blocks (__input_file__), which tiger check runs
+# ... and __input_file__ of a dumbo-asp test block
 OUTSIDE_SAID = ("#include and __input_file__ are not allowed: a program and its test blocks have their own rules and "
                 "the facts tiger gives them, nothing read from files")
 def outside_said(text: str) -> str | None:

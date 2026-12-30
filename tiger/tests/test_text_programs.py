@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from tiger import asp, bench, checks, mcp_server, results, skills, templates, testblocks, texts
+from tiger import asp, bench, checks, mcp_server, results, skills, templates, texts
 from tiger.node import init
 
 PACKAGE = Path(__file__).parent.parent
@@ -21,7 +21,7 @@ PROGRAMS = [pytest.param(block, id=f"{f.stem}-{'with' if on else 'without'}-{i}"
 def test_a_program_in_the_text_does_what_it_says(program, tmp_path):
     node = init(tmp_path / "n", "N", [], [])
     [claim] = re.findall(r"^% => (.*)$", program, re.M)
-    expanded = templates.expand(node, testblocks.strip(program))
+    expanded = templates.expand(node, program)
     options = checks.OPTN if claim.startswith("optimum") else ()
     result = asp.solve(expanded, 0, 30, options=options)
     assert result.status == "SAT", result.error

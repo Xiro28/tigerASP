@@ -12,7 +12,7 @@ An example is examples/NAME.in.lp (input facts) with its expectations in example
         cautious: facts                      each atom is true in every answer set
         never: facts                         each atom is false in every answer set
         judge: "SCRIPT ARG ..."              an external checker accepts each answer set (up to 2): the Python
-                                             script (a path from the root of the tree) gets the args, and the atoms
+                                             script (a path from the problem's folder) gets the args, and the atoms
                                              of the output on stdin, one per line; exit code 0 accepts, else what it
                                              prints says why (tiger bench writes one for the contests' checkers)
         timeout: 60                          seconds for each clingo call of this example (default 20)
@@ -49,7 +49,7 @@ from tiger.templates import expand, origins
 PASS, FAIL, ERROR, TIMEOUT, SKIP = "pass", "fail", "error", "timeout", "skip"
 KEYS = {"sat", "models", "contains", "rejects", "all", "optimum", "brave", "cautious", "never", "judge", "timeout"}
 JUDGED = 2  # answer sets a judge looks at
-JUDGE_ROOT_ENV = "TIGER_JUDGE_ROOT"  # the folder of the judge's script, when it is not the root's
+JUDGE_ROOT_ENV = "TIGER_JUDGE_ROOT"  # the folder of the judge's script, when it is not the problem's
 JUDGE_TIMEOUT = 120
 OPTN = ("--opt-mode=optN",)
 
@@ -728,7 +728,7 @@ def _checker_version() -> str:
     from importlib.metadata import version
     digest = hashlib.sha256(f"{version('clingo')} {version('dumbo-asp')}".encode())
     here = Path(__file__).parent
-    for name in ("checks.py", "asp.py", "templates.py", "testblocks.py", "debug.py", "lint.py"):
+    for name in ("checks.py", "asp.py", "templates.py", "debug.py", "lint.py"):
         if (here / name).exists():
             digest.update((here / name).read_bytes())
     return digest.hexdigest()[:16]
@@ -785,7 +785,7 @@ def check_all(node: Node, timeout: float | None = None, code: str | None = None,
               fresh: bool = False, quick: float | None = None) -> list[Outcome]:
     """Every example (with holdout: every holdout instance), on node's solution (or on code, as if it were it).
     The same check asked again in the process is not run again; one kept
-    on disk with an attempt neither (the holdout's even with a timeout: the end of a session and tiger status need
+    on disk with an attempt neither (the holdout's even with a timeout: the score need
     not wait for it again), except with fresh, when it had a timeout (a score: maybe the machine's load then).
     quick: the seconds for the whole check of each example, for an answer the agent waits for (check)."""
     examples = node.holdout if holdout else node.examples
@@ -837,8 +837,8 @@ def check_all(node: Node, timeout: float | None = None, code: str | None = None,
 def _check_all(node: Node, examples: list[Example], program: str, code: str, timeout: float | None, holdout: bool,
                quick: float | None = None) -> list[Outcome]:
     from tiger import lint  # lint imports this module
-    # a recursion lint suspects of growing without bound: its note says why if it times out (no profile, no test
-    # blocks then), but it gets its whole time: a walk that cannot go round a cycle ends, and lint cannot tell
+    # a recursion lint suspects of growing without bound: its note says why if it times out (no profile then),
+    # but it gets its whole time: a walk that cannot go round a cycle ends, and lint cannot tell
     endless = bool(lint.unbounded_recursion(code))
     def one(e: Example) -> Outcome:
         began = time.monotonic()
@@ -861,9 +861,6 @@ def _check_all(node: Node, examples: list[Example], program: str, code: str, tim
                                     origins(node, code)).lines()
     elif not holdout and not endless:
         _warn_slow(examples, outcomes, program, timeout, code, lambda: origins(node, code))
-    if not holdout and not endless:  # the test blocks written in the solution, dumbo-asp's: checks too
-        from tiger import testblocks
-        outcomes += testblocks.run_written(node, code, timeout or quick)
     return outcomes
 
 

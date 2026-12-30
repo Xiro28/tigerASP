@@ -325,7 +325,7 @@ class Run:
     submitted: list = field(default_factory=list)  # the hidden instances it could submit on: not in the score
     submissions: int = 0
     attempts: int = 0
-    actions: dict = field(default_factory=dict)  # action of every attempt in the tree, counted
+    actions: dict = field(default_factory=dict)  # action of every attempt, counted
     llm_calls: int = 0
     prompt_tokens: int = 0
     tokens: int = 0
@@ -349,7 +349,7 @@ def measure(run: Run, root: Node) -> None:
     run.status = checks.status(root)
     outcomes = checks.check_all(root)
     run.examples = f"{sum(o.ok for o in outcomes)}/{len(outcomes)}"
-    holdout = checks.check_all(root, holdout=True, fresh=True)  # a timeout kept from the session is checked again
+    holdout = checks.check_all(root, holdout=True, fresh=True)  # a timeout kept from the run is checked again
     scoring = [o for o in holdout if o.example not in run.submitted]
     run.holdout_passed, run.holdout_total = sum(o.ok for o in scoring), len(scoring)
     run.holdout_finished = sum(o.ok and o.proven for o in scoring)
@@ -418,7 +418,7 @@ def bare_prompt() -> str:
 
 
 def agent_copy(root: Node, temporary: Path) -> tuple[Path, Path]:
-    """The folders of the agent in temporary: work, a copy of root's tree without the holdout, its conversations and
+    """The folders of the agent in temporary: work, a copy of root without the holdout, its conversations and
     the judge; judging, the judge (judge.py, .judge/ without the holdout's
     instances), out of the agent's reach: its checks find it through checks.JUDGE_ROOT_ENV."""
     work, judging = temporary / "problem", temporary / "judge"
@@ -449,7 +449,7 @@ def judge_root(judging: Path):
 
 
 def bring_back(work: Path, root: Node) -> None:
-    """What an agent's tiger left in its copy of the tree, back to root: the attempts, attempts.md, and the calls
+    """What an agent's tiger left in its copy of root, back to root: the attempts, attempts.md, and the calls
     to the MCP server (mcp-*.jsonl)."""
     if (work / ATTEMPT_FOLDER).is_dir():
         shutil.copytree(work / ATTEMPT_FOLDER, root.path / ATTEMPT_FOLDER, dirs_exist_ok=True)
@@ -537,7 +537,7 @@ def kilo_environment(settings, home: Path, work: Path, judging: Path) -> dict:
 
 def kilo(root: Node, settings, minutes: float, say: Callable[[str], None] = lambda text: None,
          bare: bool = False) -> Run:
-    """Kilo (an OpenCode fork) headless on a copy of root's tree: without the holdout, the judge out of its folder, a
+    """Kilo (an OpenCode fork) headless on a copy of root: without the holdout, the judge out of its folder, a
     configuration of its own, tiger's tools through MCP and AGENTS.md (results.guide; TIGER_TEMPLATES=off: without the
     templates). bare (KILO_BARE): its own tools and clingo only. Its events (kilo.jsonl in root) give its steps, tokens
     and tool calls. TIGER_SUBMIT=1: it may submit on half of the hidden instances, the other half scores."""
