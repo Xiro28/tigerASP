@@ -34,6 +34,9 @@ def test_writing_and_editing_answer_with_the_results(tmp_path):
     assert "0 of 1 examples pass" in said and (n.path / "solution.lp").read_text() == "a(X) :- p(X), X > 1.\n"
     said = call(n, "edit_solution", old_text=", X > 1", new_text="")
     assert "all 1 examples pass" in said
+    assert "examples pass" in call(n, "edit_solution", oldString="p(X)", newString="p(X), X > 0")  # Kilo's names for them
+    tool = next(t for t in asyncio.run(mcp_server.server(n.path).list_tools()) if t.name == "edit_solution")
+    assert set(tool.input_schema["properties"]) == {"old_text", "new_text"} == set(tool.input_schema["required"])
     assert "occurs 0 times" in call(n, "edit_solution", old_text="nothing like this", new_text="x")
     assert call(n, "judge").startswith("e: pass in ")
 

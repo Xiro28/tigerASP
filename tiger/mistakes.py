@@ -15,8 +15,7 @@ def notes(node: Node, program: str) -> list[str]:
 
 
 def template_roles(node: Node, name: str) -> dict[str, tuple[str, int]]:
-    """The predicates of a template, by name: ("input" or "output", arity); {} when unknown (a template of the
-    shared library)."""
+    """The predicates of a template, by name: ("input" or "output", arity); {} when unknown."""
     if name.startswith("@dumbo/"):
         try:
             from tiger.templates import Template
@@ -40,7 +39,7 @@ OPTIONAL = re.compile(r'__input__\s*\(\s*"?([a-z_][A-Za-z0-9_\']*)[^.]*?(?:,\s*o
 
 def optional_inputs(node: Node, name: str, code: str = "") -> set[str]:
     """The inputs of the template name that it works without (dumbo-asp's `__input__(..., optional)`): a call may
-    leave them out. Of dumbo-asp's templates, a template of the program in code, or one of the shared library."""
+    leave them out. Of dumbo-asp's templates, or a template of the program in code."""
     if name.startswith("@dumbo/"):
         try:
             from tiger.templates import Template
@@ -51,7 +50,7 @@ def optional_inputs(node: Node, name: str, code: str = "") -> set[str]:
     for m in templates.OWN_TEMPLATE.finditer(code):
         if m.group(2) == name:
             return set(OPTIONAL.findall(m.group(3)))
-    return set(OPTIONAL.findall(templates.library_templates(node).get(name) or ""))
+    return set()
 
 
 def endless(program: str) -> list[str]:
@@ -149,8 +148,7 @@ def run_errors(node: Node, code: str, outcomes: list[checks.Outcome]) -> list[st
 
 def roles(node: Node, code: str, name: str) -> dict[str, tuple[str, int]] | None:
     """The predicates of the template name, by name: ("input" or "output", arity): a template of the program in code
-    (what it declares), one of dumbo-asp or of a subproblem (template_roles), or of the shared library (what its
-    definition declares). {} for a template whose predicates are not known; None when there is no such template."""
+    (what it declares), or one of dumbo-asp or of a subproblem (template_roles). {} for a template whose predicates are not known; None when there is no such template."""
     for m in templates.OWN_TEMPLATE.finditer(code):
         if m.group(2) == name:
             declared = templates.declared(m.group(3))
@@ -158,9 +156,6 @@ def roles(node: Node, code: str, name: str) -> dict[str, tuple[str, int]] | None
                     | {p: ("output", a) for p, a in declared["output"]})
     if found := template_roles(node, name):
         return found
-    if (text := templates.library_templates(node).get(name)) is not None:
-        declared = templates.declared(text)
-        return {p: ("input", a) for p, a in declared["input"]} | {p: ("output", a) for p, a in declared["output"]}
     if name in templates.all_names(node):
         return {}
     return None

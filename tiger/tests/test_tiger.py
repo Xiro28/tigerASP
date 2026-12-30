@@ -175,7 +175,6 @@ def test_template_edge_cases(tree, tmp_path):
     guess = Node(tree.path / "sub" / "guess")
     guess.write_solution(guess.solution + "ok :- node(1).\n:- not ok.\n")  # a helper of arity 0
     assert "__ok :- node(1)." in templates.template_of(guess)
-    assert templates._doc("no documentation here") == ""
     bare = init(tmp_path / "bare", "Bare", [], [])
     with pytest.raises(ValueError, match="has no solution.lp: it cannot be a template"):
         templates.template_of(bare)

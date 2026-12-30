@@ -9,7 +9,6 @@
                                           count first, as the human's do at the root
       "contested": ["two_loops"]         examples the model wrote that the program passes and the independent
                                           encoding fails: they may be written again (the program may fit a wrong one)
-      "shared": {"name": "lib/deg", "attempt": 3}    the attempt put in the shared library (TIGER_LIBRARY)
       "accepted": 2,                      the attempt chosen as done although it fails only examples the model wrote
                                           and kept against it (it passes every example of the human)
       "splits_checked": {"8": "..."}      a split that did not replace the solution, compared with it again once its
@@ -43,7 +42,6 @@ class State:
     model_written: list[str] = field(default_factory=list)
     disputed: list[str] = field(default_factory=list)
     counterexamples: dict[str, list[str]] = field(default_factory=dict)
-    shared: dict = field(default_factory=dict)  # {"name": "lib/...", "attempt": N}: in the shared library
     accepted: int | None = None  # the attempt accepted (done) although it fails examples kept against it
     splits_checked: dict[str, str] = field(default_factory=dict)  # split attempt -> its subproblems, when compared
     unused: list[str] = field(default_factory=list)  # subproblems set aside at done: not applied (tree.set_aside)

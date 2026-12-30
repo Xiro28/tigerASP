@@ -21,8 +21,7 @@ def _code(program: str) -> str:
 
 
 def in_programs(programs: list[str]) -> dict:
-    """What the programs of a run (its solution, those of its subproblems) do with templates: library (dumbo-asp's and
-    the shared library's), own (defined in the program) and subproblems (@tiger/...): name -> times applied; defined:
+    """What the programs of a run (its solution, those of its subproblems) do with templates: library (dumbo-asp's), own (defined in the program) and subproblems (@tiger/...): name -> times applied; defined:
     how many own templates; reused: the own ones applied twice or more in one program; step_lines: the `% step:`
     lines."""
     library, own, subproblems, reused = Counter(), Counter(), Counter(), []

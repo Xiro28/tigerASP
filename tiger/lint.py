@@ -513,7 +513,7 @@ def _hidden(root: Node, issues: list[Issue]) -> None:
         return
     if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
         issues.append(Issue(ERROR, "problem.md", f"{templates.HIDE}: expected a list of template names or patterns, "
-                                                 f'e.g. ["@dumbo/reachable nodes", "lib/*"]'))
+                                                 f'e.g. ["@dumbo/reachable nodes", "@dumbo/guess*"]'))
         return
     names = templates.all_names(root)
     for pattern in value:

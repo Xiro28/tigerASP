@@ -10,9 +10,7 @@ The template of a node is its solution.lp, wrapped:
 
 Its interface is the input and output predicates of its problem.md; the parent applies it with
     __apply_template__("@tiger/<path>", (template_predicate, parent_predicate), ...).
-The templates available to a node: dumbo-asp's ("@dumbo/..."), those of the shared library ("lib/<name>",
-tiger/library.py)
-and those of its descendants. Only the ones applied are defined, each after the templates it applies.
+The templates available to a node: dumbo-asp's ("@dumbo/...") and those of its descendants. Only the ones applied are defined, each after the templates it applies.
 """
 
 import fnmatch
@@ -267,12 +265,6 @@ def undeclared_reads(code: str) -> list[tuple[str, tuple[str, int]]]:
     return found
 
 
-def library_templates(node: Node, shared: bool = True) -> dict[str, str]:
-    """name -> definition, the templates of the shared library (tiger/library.py), when shared."""
-    from tiger import library
-    return library.definitions() if shared else {}
-
-
 CALLED = re.compile(r'__apply_template__\(\s*"([^"]+)"')  # the name of an applied template
 
 
@@ -295,7 +287,7 @@ def hidden_by_default() -> tuple[str, ...]:
 
 
 def hidden_patterns(node: Node) -> list[str]:
-    """The names (or glob patterns: @dumbo/reachable*, lib/*) of the templates hidden in node's tree: dumbo-asp's
+    """The names (or glob patterns: @dumbo/reachable*) of the templates hidden in node's tree: dumbo-asp's
     utilities, and those the root's problem.md or the environment names."""
     value = node.root.meta.get(HIDE) or []
     found = list(hidden_by_default())
@@ -315,9 +307,9 @@ def hidden_error(name: str, by: str = "") -> ValueError:
 
 def definitions(node: Node, code: str, tests: bool = False) -> str:
     """The definitions of the templates code applies, also through other templates, each after those it applies:
-    from the library and the subproblems of node (dumbo-asp's are known to dumbo-asp). Others are not looked at, so
+    from the subproblems of node (dumbo-asp's are known to dumbo-asp). Others are not looked at, so
     a broken subproblem that code does not apply does not matter."""
-    known = {name: (lambda text=text: text) for name, text in library_templates(node).items()}
+    known = {}
     unsolved = set()
     for d in node.descendants():
         if d.solution is None:
@@ -492,13 +484,10 @@ def _short(error: Exception) -> str:
     return text if len(text) < 300 else text[:300] + "..."
 
 
-def available(node: Node, shared: bool = True) -> list[tuple[str, str]]:
-    """(name, documentation) of every template node's solution may apply (with shared, those of the shared library
-    too): the hidden ones left out."""
+def available(node: Node) -> list[tuple[str, str]]:
+    """(name, documentation) of every template node's solution may apply: the hidden ones left out."""
     found = [(str(name), Template.core_template(name).documentation or "")
              for name in Template.core_template_names()]
-    for name, text in library_templates(node, shared).items():
-        found.append((name, _doc(text)))
     for d in node.descendants():
         if d.solution is not None and not state.aside(d):  # set aside: not applied, not offered (tree.set_aside)
             found.append((d.template_name, f"{d.title}  (input {', '.join(d.inputs)}; output {', '.join(d.outputs)})"))
@@ -507,15 +496,8 @@ def available(node: Node, shared: bool = True) -> list[tuple[str, str]]:
 
 def all_names(node: Node) -> list[str]:
     """Every template of node's tree, the hidden ones included."""
-    return ([str(n) for n in Template.core_template_names()] + list(library_templates(node))
+    return ([str(n) for n in Template.core_template_names()]
             + [d.template_name for d in node.descendants() if d.solution is not None])
-
-
-def _doc(text: str) -> str:
-    for line in text.splitlines():
-        if line.strip().startswith("__doc__("):
-            return line.strip()[len('__doc__("'):].rstrip(").").rstrip('"')
-    return ""
 
 
 @dataclass(frozen=True)
@@ -541,7 +523,6 @@ class Info:
         return self.members or (self.name,)
 
 
-LIBRARY_TOPIC = "shared library"
 TREE_TOPIC = "this tree"
 
 
@@ -556,7 +537,7 @@ def _applied_by(node: Node) -> dict[str, list[str]]:
 
 def catalogue(node: Node, hidden: bool = False) -> list[Info]:
     """Every template node's solution may apply, with what is known of each: dumbo-asp's by topic (in its order),
-    then the shared library's, then the tree's solved subproblems; with hidden, the hidden ones too (marked)."""
+    then the tree's solved subproblems; with hidden, the hidden ones too (marked)."""
     used = _applied_by(node)
     found = []
     for e in Template.catalogue_entries():
@@ -569,13 +550,6 @@ def catalogue(node: Node, hidden: bool = False) -> list[Info]:
                   if p.role == "output"),
             e.example or "", members, e.guaranteed or "", e.description or "",
             all(is_hidden(node, n) for n in names), tuple(b for n in names for b in used.get(n, []))))
-    from tiger import library
-    for entry in library.entries():
-        n = entry.node
-        found.append(Info(entry.template_name, "lib", str(n.meta.get("topic") or LIBRARY_TOPIC), n.title,
-                          tuple(n.inputs), tuple(n.outputs), description=n.description,
-                          hidden=is_hidden(node, entry.template_name),
-                          applied_by=tuple(used.get(entry.template_name, []))))
     for d in node.root.descendants():
         if d.solution is None or state.aside(d):
             continue

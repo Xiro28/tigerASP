@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Annotated
 
 from mcp.server.mcpserver import Context, MCPServer
-from pydantic import Field
+from pydantic import AliasChoices, Field
 
 from tiger import context, results, running, skills, submit, texts
 from tiger.judging import Judgings
@@ -117,8 +117,10 @@ def server(path: Path) -> MCPServer:
 
     @mcp.tool()
     def edit_solution(old_text: Annotated[str, Field(description="text of solution.lp, copied exactly, that occurs "
-                                                                 "once in it")],
-                      new_text: Annotated[str, Field(description="what replaces it; empty to delete it")],
+                                                                 "once in it",
+                                                   validation_alias=AliasChoices("old_text", "oldString", "old_string"))],
+                      new_text: Annotated[str, Field(description="what replaces it; empty to delete it",  # also as Kilo's own tool says
+                                                   validation_alias=AliasChoices("new_text", "newString", "new_string"))],
                       ctx: Context) -> str:
         """Replace one piece of solution.lp and run it on every example. Answers with the results. To add rules, replace
         a line with itself and the new rules."""

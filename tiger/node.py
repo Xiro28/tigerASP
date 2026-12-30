@@ -11,7 +11,7 @@
     holdout/                the same, never shown to the agent: checked by `tiger check` and tiger bench, to see
                             whether a solution generalizes beyond the examples it was written for
     solution.lp         the current candidate encoding (optional); it may apply the templates of its subproblems,
-                        __apply_template__("@tiger/<name>", ...), the ones of dumbo-asp ("@dumbo/...") and of the library
+                        __apply_template__("@tiger/<name>", ...), the ones of dumbo-asp ("@dumbo/...")
     sub/<name>/         a subproblem, with the same layout (its own sub/ for its subproblems)
     _tiger/             what tiger writes, apart from the solution:
         .trace/         tiger's working files:

@@ -1,8 +1,9 @@
 """What a result says of a node, and the search of the templates."""
 
+import re
 from pathlib import Path
 
-from tiger import checks, library, semantic, templates
+from tiger import checks, semantic, templates
 from tiger.node import Node
 from tiger.lazy import Lazy
 
@@ -60,7 +61,7 @@ PLAIN_WORDS = {
 
 def _candidates(node: Node, topics: tuple[str, ...] = ()) -> list[tuple[str, str, str]]:
     """The templates a search may find, as (name, summary, text embedded): dumbo-asp's catalogue (but the topics
-    left out of the index and the hidden ones), the shared library, the solved subproblems of the tree. topics:
+    left out of the index and the hidden ones), the solved subproblems of the tree. topics:
     only dumbo-asp's templates of these topics."""
     found = [(e.name, e.short_summary(200),
               f"{e.name.removeprefix('@dumbo/')} ({e.topic}): {e.description} "
@@ -71,23 +72,28 @@ def _candidates(node: Node, topics: tuple[str, ...] = ()) -> list[tuple[str, str
              and (not topics or e.topic in topics)]
     if topics:
         return found
-    found += [(f'"{e.template_name}"', e.summary(), f"{e.template_name}: {e.summary()}") for e in library.entries()
-              if not templates.is_hidden(node, e.template_name)]
-    found += [(f'"{name}"', doc, f"{name}: {doc}") for name, doc in templates.available(node, shared=False)
+    found += [(f'"{name}"', doc, f"{name}: {doc}") for name, doc in templates.available(node)
               if not name.startswith("@dumbo/")]
     return found
 
 
+WORD = re.compile(r"[a-z][a-z0-9]+")
+STOP = set("""a an and are as at be by each every for from given has have if in into is it its may must no not of on
+one or that the their them then there these this to two which with without what when where who""".split())
+
+
+def words_of(text: str) -> set[str]:
+    return {w for w in WORD.findall(text.lower()) if w not in STOP}
+
+
 def _by_words(node: Node, query: str, limit: int) -> list[tuple[str, str]]:
-    """dumbo-asp's search (words in name, topic, description), the shared library's, the tree's (shared words)."""
-    words = library.words(query)
+    """dumbo-asp's search (words in name, topic, description), the tree's (shared words)."""
+    words = words_of(query)
     found = [(e.name, e.short_summary(200)) for e in Template.search_entries(query, limit=30)
              if e.topic not in INDEX_LEFT_OUT
              and not all(templates.is_hidden(node, n) for n in e.templates or (e.name,))][:limit]
-    found += [(f'"{e.template_name}"', e.summary()) for e in library.search(query, limit)
-              if not templates.is_hidden(node, e.template_name)]
-    found += [(f'"{name}"', doc) for name, doc in templates.available(node, shared=False)
-              if not name.startswith("@dumbo/") and words & library.words(f"{name} {doc}")][:limit]
+    found += [(f'"{name}"', doc) for name, doc in templates.available(node)
+              if not name.startswith("@dumbo/") and words & words_of(f"{name} {doc}")][:limit]
     return found
 
 
@@ -96,7 +102,7 @@ def matching(node: Node, query: str, limit: int = FOUND, similar: float | None =
     """The templates that best match query, as (name, summary), best first: by meaning (tiger/semantic.py: at most
     limit, those at least similar when it is given), else, with no semantic search, by words (at most limit from
     each source). topics: only dumbo-asp's templates of these topics."""
-    if not library.words(query):
+    if not words_of(query):
         return []
     found = _candidates(node, topics)
     scores = semantic.rank(query, [text for _, _, text in found])
@@ -118,7 +124,7 @@ def seed_search(node: Node, cache: Path) -> None:
 def find_templates(node: Node, query: str) -> str:
     """The templates that best match query (find_templates): by meaning, and the best by words that meaning
     missed; by words alone without semantic search."""
-    if not library.words(query):
+    if not words_of(query):
         return "Give some words: what the part computes or checks (e.g. nodes reachable from a start)."
     found = matching(node, query)
     names = {name for name, _ in found}
