@@ -296,11 +296,9 @@ def hidden_by_default() -> tuple[str, ...]:
 
 def hidden_patterns(node: Node) -> list[str]:
     """The names (or glob patterns: @dumbo/reachable*, lib/*) of the templates hidden in node's tree: dumbo-asp's
-    utilities, those the root's problem.md or the environment names, and tiger's generated ones unless they are
-    visible (tiger/generated.py)."""
-    from tiger import generated
+    utilities, and those the root's problem.md or the environment names."""
     value = node.root.meta.get(HIDE) or []
-    found = list(hidden_by_default()) + ([] if generated.visible() else list(generated.names()))
+    found = list(hidden_by_default())
     found += [value] if isinstance(value, str) else [str(v) for v in value] if isinstance(value, list) else []
     found += [p.strip() for p in os.environ.get(HIDE_ENV, "").split(",") if p.strip()]
     return found
@@ -429,23 +427,6 @@ def origins(node: Node, code: str | None = None) -> dict[int, tuple[str, int]]:
         if k is not None:
             found[number] = (calls_[k - 1][3], calls_[k - 1][2])
     return found
-
-
-def expanded_view(node: Node, code: str | None = None) -> str:
-    """The program as clingo gets it, its templates expanded, each call's rules under a comment that names it."""
-    code = node.solution if code is None else code
-    full, where, last = expand(node, code).splitlines(), origins(node, code), None
-    shown = []
-    for number, line in enumerate(full, 1):
-        origin = where.get(number)
-        if origin and origin != last:
-            shown.append(f"% {origin[0]}, applied at line {origin[1]}:")
-        elif not origin and last and line.strip() and not line.startswith("#program"):
-            shown.append("% your rules:")
-        if line.strip() and not line.startswith("#program"):
-            last = origin
-        shown.append(line)
-    return "\n".join(shown)
 
 
 def option_conflicts(node: Node, code: str) -> tuple[str, ...]:

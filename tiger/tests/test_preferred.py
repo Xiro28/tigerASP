@@ -1,7 +1,7 @@
 """A program that declares `__preferred__.`: its answer sets are the preferred ones of its #heuristic directives
 (dumbo-asp 0.18's tests, clingo's --heuristic=Domain --enum-mode=domRec), in every check, run and holdout."""
 
-from tiger import asp, checks, lint
+from tiger import asp, lint
 from tiger.tests.test_checks import example, node, outcome
 
 # a(1), a(2) or both cover the requirement; subset-minimal: a(1) alone, a(2) alone

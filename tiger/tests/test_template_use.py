@@ -44,14 +44,3 @@ def test_the_template_tools_of_a_kilo_log_with_their_errors(tmp_path):
     text = bench.summary([run], {})
     assert "| 1 / 2 (1) |" in text and text.splitlines()[4].count("|") == text.splitlines()[5].count("|") \
         == text.splitlines()[6].count("|")
-
-
-def test_the_template_tools_of_a_conversation_of_tiger():
-    counts: dict = {}
-    template_use.in_conversation(counts, {"messages": [
-        {"parts": [{"part_kind": "tool-call", "tool_name": "find_templates", "tool_call_id": "a"},
-                   {"part_kind": "tool-call", "tool_name": "template", "tool_call_id": "b"}]},
-        {"parts": [{"part_kind": "tool-return", "tool_call_id": "a", "content": "The best matches"},
-                   {"part_kind": "retry-prompt", "tool_call_id": "b", "content": "wrong arguments"}]}]})
-    assert counts == {"find_templates": 1, "template": 1, "errors": 1}
-    assert "0 of 0 runs" in template_use.total([{}], [counts]) and "1 failed" in template_use.total([{}], [counts])

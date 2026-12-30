@@ -82,13 +82,8 @@ def test_plain_words_are_embedded_with_their_template_and_never_shown(embedding,
     ("cells enclosed by barriers", "cells enclosed in grid"),
     ("chosen edges form a forest", "undirected forest"),
 ])
-def test_a_step_a_generated_template_does_finds_it_only_when_they_are_visible(guess, monkeypatch, query, name):
-    """In the round of 23 Dec find_templates seemed to rank these low: they were hidden, not candidates at all."""
-    from tiger import generated
-    monkeypatch.setenv(generated.ENV, "1")
+def test_a_step_finds_the_template_that_does_it(guess, query, name):
     assert f"@dumbo/{name}:" in context.find_templates(guess, query)
-    monkeypatch.delenv(generated.ENV)
-    assert f"@dumbo/{name}:" not in context.find_templates(guess, query)
 
 
 def test_searches_at_once_embed_the_catalogue_once(embedding, monkeypatch):

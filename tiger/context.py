@@ -23,10 +23,6 @@ def cut(text: str, limit: int = EXAMPLE_CHARS) -> str:
     return text if len(text) <= limit else text[:limit] + f"\n... ({len(text) - limit} more characters)"
 
 
-def fenced(text: str, kind: str = "") -> str:
-    return f"```{kind}\n{text.strip()}\n```"
-
-
 def interface(n: Node) -> str:
     return f"input {', '.join(n.inputs) or '(none)'}; output {', '.join(n.outputs) or '(none: a check)'}"
 

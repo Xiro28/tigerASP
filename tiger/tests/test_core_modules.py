@@ -23,9 +23,6 @@ def test_running(tmp_path):
     assert running.run(n, GOOD + ":- color(1,1).\n:- color(1,2).\n:- color(1,3).\n", "pair").startswith(
         "No answer set (on example pair).")
     assert running.rejecting(n, GOOD + ":- node(1).\n", "pair") == ["`#false :- node(1).`"]
-    n.write_solution(GOOD + ":- edge(1,2).\n")
-    assert running.told_apart(n, ["#false :- edge(1,2)."], ["node(1..2). edge(1,2)."]) == [
-        ("#false :- edge(1,2).", "node(1..2). edge(1,2).")]
 
 
 def test_mistakes(tmp_path):

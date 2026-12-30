@@ -88,11 +88,6 @@ def human(node: Node) -> set[str]:
     return {e.name for e in node.examples} - model_written(node)
 
 
-def trusted_words(node: Node) -> str:
-    """How the examples of human() are said to the model, after "example" ("every example of the human")."""
-    return "of the human" if node.parent is None else "taken from the parent's examples"
-
-
 def unused(node: Node) -> bool:
     """Whether node is a subproblem set aside: its parent's done found it not applied, and the parent's solution does
     not apply it now (an attempt restored that applies it takes it back)."""

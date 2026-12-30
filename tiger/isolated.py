@@ -72,7 +72,7 @@ def restrict(read: list[str], write: list[str]) -> None:
 
 
 _system = ("/usr", "/lib", "/lib64", "/bin", "/sbin", "/etc", "/proc", "/sys", "/run/systemd/resolve")
-_clingo = """import sys, tempfile
+_clingo = r"""import sys, tempfile
 sys.path.insert(0, {lib!r})
 import clingo
 from dumbo_asp.primitives.scripts import SandboxedPython
@@ -100,17 +100,52 @@ if not any(a in ("--version", "-v", "--help", "-h") or a.startswith("--help=") f
             sys.exit(f"{{args[i]}}: error: {{said}}")
 problem = {problem!r}  # with tiger's templates: the programs that apply some are expanded first
 if problem:
-    import json, subprocess
-    using = [i for i in files if "__apply_template__" in open(args[i], errors="replace").read()]
+    import json, os, re, shutil, subprocess, threading
+
+    def applies(file):
+        try:
+            return "__apply_template__" in open(file, errors="replace").read()
+        except OSError:
+            return False  # clingo says it
+    using = [i for i in files if applies(args[i])]
     if using:
         done = subprocess.run([{tigers!r}, "-P", "-m", "tiger.drafts", problem, *(args[i] for i in using)],
                               capture_output=True, text=True)
         if done.returncode:
             sys.exit("*** ERROR: (clingo): " + (done.stderr.strip() or "the templates could not be expanded"))
         new, options = json.loads(done.stdout)
+        first, names = args[files[0]], {{}}
         for i, file in zip(using, new):
-            args[i] = file
+            names[file], args[i] = args[i], file
         args += [o for o in options if not any(a.split("=")[0] == o.split("=")[0] for a in args)]
+        # clingo on the expanded programs, its messages about the agent's own files; the expanded ones go at the end
+        place = re.compile("(" + "|".join(map(re.escape, names)) + r")(?::(\d+))?")
+
+        def say(line):
+            if line.startswith("Reading from "):
+                return f"Reading from {{first}}{{' ...' if len(files) > 1 else ''}}\n"
+            at = place.match(line)
+            shown = place.sub(lambda m: names[m[1]] + (" (templates expanded), line " + m[2] if m[2] else ""), line)
+            if at and at[2]:
+                rules = open(at[1]).read().splitlines()
+                shown += f"  in: {{rules[int(at[2]) - 1].strip()[:300]}}\n" if int(at[2]) <= len(rules) else ""
+            return shown
+
+        def pass_on(source, to):
+            for line in source:
+                to.write(say(line))
+                to.flush()
+        try:
+            process = subprocess.Popen([sys.executable, "-I", os.path.abspath(__file__), *args], text=True, errors="replace",
+                                       stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            both = [threading.Thread(target=pass_on, args=p) for p in ((process.stdout, sys.stdout), (process.stderr, sys.stderr))]
+            for t in both:
+                t.start()
+            for t in both:
+                t.join()
+            sys.exit(process.wait())
+        finally:
+            shutil.rmtree(os.path.dirname(new[0]), ignore_errors=True)
 SandboxedPython.install(trusted=False)
 
 

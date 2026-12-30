@@ -27,7 +27,6 @@ EMBED_MODEL = "qwen3-embedding:8b"  # TIGER_EMBED_MODEL (off: none, search by wo
 # qwen3-embedding reads a query with an instruction (the texts it is compared with go as they are); other models
 # take the query alone
 INSTRUCTION = "Instruct: Given a step of an answer set program, retrieve the template that does it\nQuery: "
-SIMILAR = 0.62  # a template this similar to a step may do it (qwen3-embedding: a fitting one is 0.65 and more, the
 # rest of the catalogue below 0.6)
 BATCH = 64  # texts embedded in one call
 TIMEOUT = 120.0  # seconds for one call (the first loads the model)

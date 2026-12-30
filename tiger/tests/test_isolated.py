@@ -93,6 +93,12 @@ def test_the_clingo_of_the_arm_with_templates_expands_them(run, monkeypatch):
     run(True, "sh", "-c", "printf -- '---\\ntitle: N\\ninput: [p/1]\\noutput: [at/2]\\n---\\nN\\n' > problem.md")
     done = run(True, "sh", "-c", f"mkdir -p scratch; cat > scratch/d.lp <<'E'\n{DRAFT}E\nclingo scratch/d.lp 0 --quiet=2")
     assert "Models       : 8" in done.stdout, done.stderr
+    assert "Reading from scratch/d.lp" in done.stdout and "expanded" not in done.stdout + done.stderr
+    assert "expanded-" not in run(True, "sh", "-c", "ls -R $TMPDIR").stdout  # nothing left
+    done = run(True, "sh", "-c", f"cat > scratch/e.lp <<'E'\n{DRAFT}bad(X) :- at(Y,_).\nE\nclingo scratch/e.lp")
+    assert "scratch/e.lp (templates expanded), line " in done.stderr and "in: bad(X) :- at(Y,_)." in done.stderr, done.stderr
+    assert done.returncode and "expanded-" not in done.stderr
+    assert "none.lp" in run(True, "clingo", "scratch/none.lp").stderr
     assert "Models       : 4" in run(True, "clingo", "-", "0", stdin="{a(1..2)}.").stdout
     done = run(True, "clingo", "-", stdin='__apply_template__("@dumbo/no such template").')
     assert done.returncode and "o such template" in done.stderr

@@ -63,7 +63,7 @@ def run_written(node: Node, code: str | None = None, timeout: float | None = Non
     paths are relative to node's folder."""
     from dumbo_asp.primitives.programs import SymbolicProgram
     from tiger import checks, templates
-    Template = templates.Template  # with tiger's generated templates
+    Template = templates.Template
     code = node.solution if code is None else code
     blocks = written(code)
     if not blocks:

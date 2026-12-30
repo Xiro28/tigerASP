@@ -59,25 +59,6 @@ def count_call(counts: dict, tool: str, answer: str, failed: bool = False) -> No
         counts["missing"] = counts.get("missing", 0) + 1
 
 
-def in_conversation(counts: dict, saved: dict) -> None:
-    """The template tool calls of a conversation tiger saved, with their answers."""
-    parts = [p for m in saved.get("messages") or [] for p in m.get("parts") or []]
-    answers = {p.get("tool_call_id"): p for p in parts if p.get("part_kind") in ("tool-return", "retry-prompt")}
-    for part in parts:
-        if part.get("part_kind") == "tool-call":
-            answer = answers.get(part.get("tool_call_id")) or {}
-            count_call(counts, str(part.get("tool_name", "")), str(answer.get("content", "")),
-                       answer.get("part_kind") == "retry-prompt")
-
-
-def in_shell(command: str) -> str | None:
-    """The template tool that a shell command of tiger stands for (Claude Code: `tiger templates . --search WORDS`,
-    `tiger templates . NAME`), or None."""
-    if not re.search(r"\btiger templates\b", command):
-        return None
-    return "find_templates" if "--search" in command else "template"
-
-
 def said(use: dict) -> str:
     """The cell of a run in the summary: library templates applied, own ones (those applied twice or more)."""
     if not use:

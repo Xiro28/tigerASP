@@ -566,20 +566,3 @@ def lint(node: Node, code: str | None = None, holdout: bool = False) -> list[Iss
 def solution_errors(node: Node, code: str) -> list[Issue]:
     """The errors of code as node's solution (not those of the examples)."""
     return [i for i in lint(node, code) if i.level == ERROR and i.where == "solution.lp"]
-
-
-def uncommented(code: str) -> str:
-    """The code without its comments and blank lines (a `%` in a string is no comment)."""
-    code = re.sub(r"%\*.*?\*%", "", code, flags=re.S)
-    kept = []
-    for line in code.splitlines():
-        out, quoted = [], False
-        for ch in line:
-            if ch == '"':
-                quoted = not quoted
-            elif ch == "%" and not quoted:
-                break
-            out.append(ch)
-        if "".join(out).strip():
-            kept.append(" ".join("".join(out).split()))
-    return "\n".join(kept)

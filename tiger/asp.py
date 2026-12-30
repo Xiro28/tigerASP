@@ -597,42 +597,6 @@ def _no_main():
             main.__file__ = path
 
 
-def _effort_child(program: str, options: list[str], conn, steps: int = MAX_STEPS) -> None:
-    try:
-        ctl = clingo.Control(options, logger=lambda code, text: None)
-        _add(ctl, program)
-        _ground(ctl, program, steps)
-        ctl.solve()
-        solvers = ctl.statistics["solving"]["solvers"]
-        conn.send(int(solvers["conflicts"] + solvers["choices"]))
-    except Exception:  # a program that does not run: no effort to compare
-        conn.send(None)
-    finally:
-        conn.close()
-
-
-EFFORT_TIMEOUT = 10.0  # seconds for the whole search of an example, with or without a constraint
-
-
-def effort(program: str, timeout: float = EFFORT_TIMEOUT, options: tuple[str, ...] = ()) -> int | float | None:
-    """The size of the whole search of program (every answer set, every optimal one when it optimizes): clingo's
-    conflicts and choices; inf when it does not end within timeout, None when the program does not run."""
-    receive, send = _CONTEXT.Pipe(duplex=False)
-    mine = [o for o in requested(program) if option_name(o) not in {option_name(t) for t in options}]
-    child = _CONTEXT.Process(target=_effort_child, args=(program, [*mine, "0", *options], send, max_steps()), daemon=True)
-    with _STARTING, _no_main():
-        child.start()
-    send.close()
-    try:
-        return receive.recv() if receive.poll(timeout) else float("inf")
-    except EOFError:
-        return None
-    finally:
-        if child.is_alive():
-            child.kill()
-        child.join()
-
-
 def _consequences(result: Result, brave: bool) -> Result:
     """The brave (in some) or cautious (in all) atoms of the answer sets of result, as clingo gives them: one model
     (domRec, which keeps the preferred answer sets, cannot be combined with clingo's consequence modes)."""

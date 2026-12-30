@@ -8,7 +8,9 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from tiger import asp, checks, lint, mistakes, mutants, templates
+from clingo import ast
+
+from tiger import asp, checks, lint, mistakes, templates
 from tiger import debug as debugging
 from tiger.context import reminder
 from tiger.node import Node
@@ -17,7 +19,6 @@ RUN_MODELS = 3  # answer sets shown by run
 RUN_CHARS = 1500  # of each one
 RUN_TIMEOUT = 10.0
 REJECTING_SECONDS = 30.0  # the search for the constraints that reject every answer, at most
-HAS_ANSWER = re.compile(r"\d+\+? answer sets?\b")  # what run_program says when there is one
 
 
 def predicates(show) -> list[str] | None:
@@ -59,6 +60,17 @@ def run(node: Node, program: str, given: str, show=None, judge: bool = False) ->
     return said
 
 
+def removable(statement) -> bool:
+    """An integrity constraint (`:- body.`) or a weak constraint / #minimize element."""
+    if statement.ast_type == ast.ASTType.Minimize:
+        return True
+    if statement.ast_type != ast.ASTType.Rule:
+        return False
+    head = statement.head
+    return head.ast_type == ast.ASTType.Literal and head.atom.ast_type == ast.ASTType.BooleanConstant \
+        and not head.atom.value
+
+
 def rejecting(node: Node, code: str, given: str, rules: str = "", seconds: float = REJECTING_SECONDS) -> list[str]:
     """The constraints of code whose removal gives an answer set on given (with rules), up to a few, tried for at
     most seconds in all (one clingo run each)."""
@@ -68,36 +80,13 @@ def rejecting(node: Node, code: str, given: str, rules: str = "", seconds: float
         return []
     found, start = [], time.monotonic()
     for i, s in enumerate(statements):
-        if not mutants.removable(s) or len(found) >= 3:
+        if not removable(s) or len(found) >= 3:
             continue
         if time.monotonic() - start > seconds:
             break
         rest = "\n".join(str(t) for j, t in enumerate(statements) if j != i)
         if not run_program(node, rest + "\n" + rules, given, None).startswith("No answer set"):
             found.append(f"`{s}`")
-    return found
-
-
-def told_apart(node: Node, untested: list[str], ran: list[str]) -> list[tuple[str, str]]:
-    """The untested constraints of the solution that an input of ran tells apart (the solution has no answer set on
-    it, without the constraint it has some), each with the latest such input (ran: the latest last)."""
-    code = node.solution
-    if not untested or not ran or code is None:
-        return []
-    try:
-        statements = templates.statements(code)
-    except ValueError:
-        return []
-    found = []
-    for constraint in untested:
-        rest = [str(s) for s in statements if str(s) != constraint]
-        if len(rest) == len(statements):
-            continue
-        for given in reversed(ran):
-            if (run_program(node, code, given, None).startswith("No answer set")
-                    and HAS_ANSWER.match(run_program(node, "\n".join(rest) + "\n", given, None))):
-                found.append((constraint, given))
-                break
     return found
 
 

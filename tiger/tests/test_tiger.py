@@ -171,21 +171,6 @@ def test_what_the_child_process_sends(program, status, costs):
         assert "syntax error" in result.error
 
 
-def test_mutants_edge_cases(tmp_path):
-    from tiger import mutants
-    n = init(tmp_path / "n", "N", ["p/1"], ["a/1"])
-    assert mutants.untested(n) == []  # no solution
-    n.write_solution("{ a(1) }.\n#minimize { X : a(X) }.\n:- not a(1).\n")
-    (n.path / "examples" / "e.in.lp").write_text("p(1).\n")
-    (n.path / "examples" / "e.expect.yaml").write_text("contains: \"a(2).\"\n")
-    assert mutants.untested(n) == []  # it does not pass: nothing to say
-    (n.path / "examples" / "e.expect.yaml").write_text("all: [\"a(1).\"]\n")
-    # a(1) is forced anyway: the cost does not matter (the constraint does: without it, the optimum is no a(1))
-    assert mutants.untested(n) == [":~ a(X). [X@0]"]  # the #minimize, as clingo prints it
-    n.write_solution('__apply_template__("@tiger/nothing").\n')
-    assert mutants._key(n, n.solution)  # an expansion that fails still has a key
-
-
 def test_template_edge_cases(tree, tmp_path):
     guess = Node(tree.path / "sub" / "guess")
     guess.write_solution(guess.solution + "ok :- node(1).\n:- not ok.\n")  # a helper of arity 0
@@ -373,21 +358,6 @@ def test_a_profile_that_does_not_end_says_so():
     assert not found.ended and "growing" in found.lines()[0]
 
 
-def test_an_implied_constraint_that_cuts_the_search_is_not_untested(tmp_path):
-    from tiger import mutants
-    n = init(tmp_path / "n", "N", ["pigeon/1", "hole/1"], ["in/2"])
-    n.write_solution("1 { in(P,H) : hole(H) } 1 :- pigeon(P).\n"
-                     ":- hole(H), #count { P : in(P,H) } > 1.\n"
-                     ":- #count { P : pigeon(P) } > N, N = #count { H : hole(H) }.\n")  # implied: pigeonhole
-    (n.path / "examples" / "e.in.lp").write_text("pigeon(1..8). hole(1..7).\n")
-    (n.path / "examples" / "e.expect.yaml").write_text("sat: false\n")
-    untested, cuts = mutants._split(n)
-    assert list(cuts) == ["#false :- N < #count { P: pigeon(P) }; N = #count { H: hole(H) }."]
-    assert re.fullmatch(r"e: \d+ conflicts and choices without it, 1 with it", cuts[next(iter(cuts))])
-    assert untested == ["#false :- hole(H); 1 < #count { P: in(P,H) }."]  # implied by the other, and cuts nothing
-    assert mutants.untested(n) == untested
-
-
 CLOSURE = """node(1..40).
 link(X,Y) :- node(X), node(Y), X != Y.
 __apply_template__("@dumbo/transitive closure", (relation, link), (closure, reach)).
@@ -399,11 +369,7 @@ def test_the_rules_a_template_adds_are_shown_expanded_with_their_call(tmp_path):
     n.write_solution(CLOSURE)
     where = templates.origins(n)
     assert where and set(where.values()) == {("@dumbo/transitive closure", 3)}
-    view = templates.expanded_view(n)
-    assert "% @dumbo/transitive closure, applied at line 3:" in view and "reach(" in view
     found = asp.profile(templates.expand(n), 20, CLOSURE, where)
     line = found.lines()[0]
     assert "reach/2" in line and "expanded from @dumbo/transitive closure, applied at line 3: `reach(" in line
     assert templates.origins(n, "a.\n") == {}
-
-

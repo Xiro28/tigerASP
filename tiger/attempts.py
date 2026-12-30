@@ -198,13 +198,6 @@ def restore(node: Node, number: int) -> Attempt:
     return attempt
 
 
-def timeouts_only(node: Node) -> list[checks.Outcome]:
-    """The failing examples of the best attempt, when it fails only by timeouts (else [])."""
-    top = best(node)
-    failing = [o for o in top.outcomes if not o.ok and o.status != checks.SKIP] if top is not None else []
-    return failing if failing and all(o.status == checks.TIMEOUT for o in failing) else []
-
-
 def summary(node: Node, at_most: int = 6) -> str:
     """The attempts on node, the latest at_most, one line each, and which is the best (the solution)."""
     found = all_of(node)
