@@ -69,15 +69,16 @@ def test_the_end_of_a_run_ends_the_judging(root, tmp_path, monkeypatch):
     assert service.current.done.is_set() and len((tmp_path / "log.jsonl").read_text().splitlines()) == 1
 
 
-def test_every_arm_reads_the_same_about_submit(tmp_path, monkeypatch):
+def test_what_each_arm_reads_about_submit(tmp_path, monkeypatch):
+    """The same, but for how the late verdicts come: tiger adds them to its next answers, a command cannot."""
     n = init(tmp_path / "n", "N", ["p/1"], ["a/1"])
     monkeypatch.setenv(submit.Submit.ENV, "http://127.0.0.1:9/")
     tool = next(t for t in asyncio.run(mcp_server.server(n.path).list_tools()) if t.name == "submit")
-    for text in (tool.description, submit.Submit.NOTE):
-        assert ("It answers within 10 seconds, with the verdicts known by then. Go on working, and call it again without "
-                "changing solution.lp to get the others. A changed program replaces the one being judged. Submit as soon as "
-                "the examples and one or two small inputs of your own come out right, before you work on speed, and again "
-                "after a change that matters.") in " ".join(text.split())
+    for text, late in ((tool.description, "Go on working: the others are added to the answers of your next calls."),
+                       (submit.Submit.NOTE, "Go on working, and call it again without changing solution.lp to get the others.")):
+        assert (f"It answers within 10 seconds, with the verdicts known by then. {late} A changed program replaces the one being "
+                "judged. Submit as soon as the examples and one or two small inputs of your own come out right, before you work "
+                "on speed, and again after a change that matters.") in " ".join(text.split())
 
 
 def test_the_tool_is_there_only_with_an_address(tmp_path, monkeypatch):

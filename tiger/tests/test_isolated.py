@@ -81,3 +81,25 @@ def test_the_text_and_the_shell_only_when_asked(monkeypatch):
     assert "python" not in before and "python3" not in shell
     monkeypatch.setenv(isolated.Isolated.ENV, "1")
     assert bench.bare_prompt() == before + isolated.Isolated.NOTE and bench.bare_shell() == (*shell, "python3", "python")
+
+
+DRAFT = """p(1..3). c(1..2).
+__apply_template__("@dumbo/guess total function", (domain, p), (codomain, c), (function, at)).
+"""
+
+
+def test_the_clingo_of_the_arm_with_templates_expands_them(run, monkeypatch):
+    monkeypatch.delenv("TIGER_TEMPLATES", raising=False)
+    run(True, "sh", "-c", "printf -- '---\\ntitle: N\\ninput: [p/1]\\noutput: [at/2]\\n---\\nN\\n' > problem.md")
+    done = run(True, "sh", "-c", f"mkdir -p scratch; cat > scratch/d.lp <<'E'\n{DRAFT}E\nclingo scratch/d.lp 0 --quiet=2")
+    assert "Models       : 8" in done.stdout, done.stderr
+    assert "Models       : 4" in run(True, "clingo", "-", "0", stdin="{a(1..2)}.").stdout
+    done = run(True, "clingo", "-", stdin='__apply_template__("@dumbo/no such template").')
+    assert done.returncode and "o such template" in done.stderr
+    for program in (LUA, MAIN):
+        assert "may only compute" in run(True, "clingo", "-", stdin=program).stderr
+
+
+def test_without_templates_clingo_is_the_plain_one(run, monkeypatch):
+    monkeypatch.setenv("TIGER_TEMPLATES", "off")
+    assert "Models       : 8" not in run(True, "clingo", "-", "0", stdin=DRAFT).stdout

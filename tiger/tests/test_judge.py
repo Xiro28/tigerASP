@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import yaml
 
-from tiger import bench, running
+from tiger import bench, judging, running
 from tiger.node import Node, init
 from tiger.tests.test_mcp_server import call as call_of
 
@@ -78,9 +78,13 @@ def test_judge_when_there_is_nothing_to_judge(tmp_path, monkeypatch):
     n = judged(tmp_path, ":- node(1).\n")
     call = caller(n)
     assert "no verdict" in call("judge", input="node(1). col(r).")  # no answer set
-    monkeypatch.setattr(running, "JUDGE_RUN_TIMEOUT", 1)
     (n.path / "solution.lp").write_text("p(1..13). h(1..12). { a(X,Y) : h(Y) } = 1 :- p(X). :- a(X,Y), a(Z,Y), X < Z.\n")
-    assert "timeout" in call("judge", input="node(1). col(r).")
+    monkeypatch.setattr(judging, "WAIT", 1)  # the answer; the judging has a process of its own
+    assert "no verdict yet" in call("judge", input="node(1). col(r).")
+    monkeypatch.setattr(running, "JUDGE_RUN_TIMEOUT", 1)
+    told = []
+    running.judge_each(n, n.solution, "node(1). col(r).", lambda *verdict: told.append(verdict))
+    assert [name for name, _ in told] == [running.OWN] and "timeout" in told[0][1]
     (n.path / "solution.lp").write_text("")
     assert "Nothing to judge" in call("judge")
     (n.path / "solution.lp").write_text("color(X,r) :- node(X).\n")

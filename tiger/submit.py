@@ -168,8 +168,8 @@ class Judging:
                 pass
             self.reader.join(10)
 
-    def answer(self) -> str:
-        self.done.wait(Submit.WAIT)
+    def answer(self, wait: float) -> str:
+        self.done.wait(wait)
         found = list(self.found)
         if self.done.is_set() and self.failed():
             return f"Submission {self.number} was not judged."
@@ -188,6 +188,9 @@ class Service:
             def log_message(self, *args):
                 pass
 
+            def do_GET(self):  # the current submission as it is now (late)
+                self._answer(service.current.answer(0) if service.current else "")
+
             def do_POST(self):
                 nonlocal count
                 program = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode()
@@ -197,7 +200,9 @@ class Service:
                         count += 1
                         service.current = Judging(count, root, program, log)
                     judging = service.current
-                answer = judging.answer()
+                self._answer(judging.answer(Submit.WAIT))
+
+            def _answer(self, answer: str):
                 try:
                     self.send_response(200)
                     self.end_headers()
@@ -224,6 +229,21 @@ def send(program: str) -> str:
             return r.read().decode()
     except (urllib.error.URLError, TimeoutError, OSError) as e:
         return f"The submission got no answer: {e}"
+
+
+def missing(answer: str) -> int:
+    """How many verdicts an answer still lacks."""
+    return answer.count(": no verdict yet, ")
+
+
+def late(before: int) -> str:
+    """The last submission as it is now, when it has verdicts that an answer lacking `before` of them did not; else ''."""
+    try:
+        with urllib.request.urlopen(os.environ[Submit.ENV], timeout=5) as r:
+            now = r.read().decode()
+    except (urllib.error.URLError, TimeoutError, OSError, KeyError):
+        return ""
+    return now if missing(now) < before else ""
 
 
 def main() -> None:

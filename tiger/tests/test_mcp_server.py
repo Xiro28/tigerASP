@@ -107,10 +107,12 @@ def test_bare_kilo_has_its_own_tools_and_clingo(tmp_path):
     from tiger import bench
     settings = SimpleNamespace(url="http://server:11434", model="m", num_ctx=8192)
     tied, bare = (bench.kilo_config(settings, tmp_path, 1000, b) for b in (False, True))
-    assert "mcp" in tied and tied["permission"]["edit"] == "deny"
+    assert "mcp" in tied and tied["permission"]["edit"] == {"*": "deny", "scratch/*": "allow", "*/scratch/*": "allow"}
     assert "mcp" not in bare and bare["permission"]["edit"] == "allow"
     assert bare["permission"]["bash"]["clingo *"] == "allow" and bare["permission"]["bash"]["*"] == "deny"
     assert not any("tiger" in c for c in bare["permission"]["bash"])
+    assert tied["permission"]["bash"] == bare["permission"]["bash"]  # the same shell, and it says that clingo is there
+    assert "command -v *" in tied["permission"]["bash"]
 
 
 def test_an_mcp_session_is_kept(tmp_path):

@@ -408,7 +408,7 @@ Stop when every example passes and small instances of your own come out right.""
 # The baseline's shell: clingo, and commands that only read (each part of a command with && ; | is checked on its own).
 # Not find, timeout, loops, echo or an interpreter: they can run or write anything.
 BARE_BASH = ("clingo", "time clingo", "cat", "ls", "head", "tail", "wc", "grep", "sort", "uniq", "diff", "which", "pwd",
-             "cd")
+             "cd", "command -v")
 OUTPUT_ENV = "TIGER_MAX_OUTPUT"  # tokens of one answer, reasoning included, the same for every arm (0: 32000)
 OUTPUT = "8000"
 
@@ -471,7 +471,6 @@ KILO_TOOLS_OFF = (  # Kilo's tools of no use here, left out of its prompt (quest
     "question", "task", "suggest", "goal_report", "goal", "board_read", "board_post", "kilo_local_recall",
     "background_process", "schedule_wakeup", "cancel_wakeup", "cron_create", "cron_list", "cron_delete",
     "agent_manager_models", "link_pr", "skill")
-KILO_BASH = ("clingo *", "cat *", "ls *", "head *", "tail *", "wc *", "grep *", "sort *", "diff *", "pwd")
 KILO_MCP_TIMEOUT = 600_000  # ms for a call of tiger's tools: Kilo's own limit is 60 s, and a result past it is lost
 KILO_SHELL_TIMEOUT = 210_000  # ms for a shell command: Kilo's own limit, 120 s, cut a submission (180 s an instance)
 KILO_PROMPT = """Write solution.lp: an answer set program for clingo 5.8 that solves the problem in problem.md and passes \
@@ -503,13 +502,13 @@ def kilo_command() -> str:
 
 def kilo_config(settings, work: Path, output: int, bare: bool = False) -> dict:
     """Kilo on the LLM server of settings (its OpenAI-compatible API), with tiger's MCP server on work, its own
-    editing tools denied (solution.lp is written through tiger's, which answer with the results) and a shell that
-    only reads. bare: no MCP server, its own editing tools, and bare_shell()."""
+    editing tools for scratch/ only (solution.lp is written through tiger's, which answer with the results) and
+    bare_shell(). bare: no MCP server, its own editing tools, and bare_shell()."""
     base = settings.url.rstrip("/")
     if not base.endswith("/v1"):
         base += "/v1"
-    shell = ([f"{c} *" for c in bare_shell()] + [*bare_shell()] if bare else
-             KILO_BASH + (tuple(f"{c} *" for c in isolated.Isolated.PYTHON) if isolated.on() else ()))
+    names = [c for c in bare_shell() if bare or c != "submit"]  # the same shell in every arm; submit is a tool of tiger's
+    shell = [f"{c} *" for c in names] + names
     return {"$schema": "https://app.kilo.ai/config.json",
             "provider": {"tiger": {"npm": "@ai-sdk/openai-compatible", "name": "tiger",
                                    "options": {"baseURL": base, "apiKey": "{env:TIGER_KILO_KEY}"},
@@ -519,7 +518,8 @@ def kilo_config(settings, work: Path, output: int, bare: bool = False) -> dict:
             "model": f"tiger/{settings.model}", "small_model": f"tiger/{settings.model}",
             **({} if bare else {"mcp": {"tiger": {"type": "local", "command": ["tiger", "mcp", str(work)],
                                                   "enabled": True, "timeout": KILO_MCP_TIMEOUT}}}),
-            "permission": {"edit": "allow" if bare else "deny", "webfetch": "deny",
+            "permission": {"edit": "allow" if bare else {"*": "deny", "scratch/*": "allow", "*/scratch/*": "allow"},
+                           "webfetch": "deny",
                            # isolated: its own temporary folder, where Kilo tells the model to put files
                            "external_directory": {"*": "deny", **({f"{work.parent / 'tmp'}/*": "allow"}
                                                                   if isolated.on() else {})},
@@ -557,9 +557,8 @@ def kilo(root: Node, settings, minutes: float, say: Callable[[str], None] = lamb
             run.submitted = submit.given(root)
             submissions = submit.Service(submit.copy(root, Path(apart) / "tree", run.submitted), root.path / submit.LOG)
         work, judging = agent_copy(root, Path(temporary))
-        if bare:
-            (work / "scratch").mkdir(exist_ok=True)
-        else:
+        (work / "scratch").mkdir(exist_ok=True)
+        if not bare:
             (work / "AGENTS.md").write_text(results.guide())
         home = Path(temporary) / "home"
         (home / "config" / "kilo").mkdir(parents=True)

@@ -2,7 +2,7 @@
 
     write_solution, edit_solution   change solution.lp; the answer has the results on every example
     run                             the answer sets on an example or on facts, with rules added if any
-    judge                           a verdict on facts of the agent's own, or on the examples
+    judge                           a verdict on facts of the agent's own, or on the examples (tiger/judging.py)
     submit                          a verdict on hidden instances, where someone judges them (tiger/submit.py)
     find_templates, template        the library of templates (not with TIGER_TEMPLATES=off)
     skill                           a note on a kind of problem or a symptom
@@ -11,6 +11,7 @@ Every call and its answer is kept in _tiger/.trace/conversations/mcp-TIME-PID.js
 as an attempt (tiger/attempts.py)."""
 import json
 import os
+import threading
 from datetime import datetime
 from pathlib import Path
 from typing import Annotated
@@ -19,6 +20,7 @@ from mcp.server.mcpserver import Context, MCPServer
 from pydantic import Field
 
 from tiger import context, results, running, skills, submit, texts
+from tiger.judging import Judgings
 from tiger.lazy import Lazy
 from tiger.node import CONVERSATIONS, Node
 
@@ -39,8 +41,26 @@ own; skill for a note on a kind of problem. Done when every example passes and i
 class Log:
     """The calls of an MCP session and their answers, one JSON object a line; the file is made at the first call."""
 
-    def __init__(self, node: Node):
+    def __init__(self, node: Node, judgings: Judgings | None = None):
         self.node, self.path, self.client = node, None, ""
+        self.judgings, self.lock = judgings or Judgings(), threading.Lock()
+        self.program, self.missing = "", 0  # the last submission, and the verdicts it lacked when last told
+
+    def submitted(self, program: str, missing: int) -> None:
+        with self.lock:
+            self.program, self.missing = program, missing
+
+    def late(self) -> list[str]:
+        """The verdicts of judge and submit that came after their answers."""
+        said = self.judgings.late()
+        with self.lock:
+            if self.missing and (now := submit.late(self.missing)):
+                self.missing = submit.missing(now)
+                solution = self.node.path / results.SOLUTION
+                same = solution.exists() and solution.read_text() == self.program
+                said.append("Late result of submit" + ("" if same else " (the program submitted, not solution.lp as it is now)")
+                            + ":\n" + now)
+        return said
 
     def open(self) -> str:
         """The file's name (made now if needed), for the attempts the calls record."""
@@ -52,6 +72,7 @@ class Log:
 
     def add(self, ctx: Context | None, tool: str, arguments: dict, answer: str) -> str:
         self.client = self.client or client_of(ctx)
+        answer = "\n\n".join([answer, *self.late()])
         self.open()
         with self.path.open("a") as file:
             file.write(json.dumps({"time": datetime.now().isoformat(timespec="seconds"), "client": self.client,
@@ -74,7 +95,8 @@ def server(path: Path) -> MCPServer:
     pushed: set[str] = set()  # the skills a result pushed already, in this server's life
     mcp = MCPServer("tiger", instructions=texts.shown(INSTRUCTIONS), log_level="WARNING")
     solution = node.path / results.SOLUTION
-    log = Log(node)
+    judgings = Judgings()
+    log = Log(node, judgings)
 
     def code() -> str:
         return solution.read_text() if solution.exists() else ""
@@ -90,6 +112,7 @@ def server(path: Path) -> MCPServer:
         """Write the whole of solution.lp, replacing what is there, and run it on every example. Answers with the
         results: which examples pass, and for each other one what is wrong. To change a part, use edit_solution."""
         solution.write_text(program.rstrip() + "\n")
+        judgings.changed(code())
         return log.add(ctx, "write_solution", {"program": program}, outcome(ctx, "write_solution"))
 
     @mcp.tool()
@@ -106,6 +129,7 @@ def server(path: Path) -> MCPServer:
                            f"old_text occurs {count} times in solution.lp, not once: copy it exactly, with enough "
                            f"lines around it to be unique.\nsolution.lp now:\n{code()}")
         solution.write_text(code().replace(old_text, new_text, 1))
+        judgings.changed(code())
         return log.add(ctx, "edit_solution", arguments, outcome(ctx, "edit_solution"))
 
     @mcp.tool()
@@ -130,21 +154,35 @@ def server(path: Path) -> MCPServer:
     @mcp.tool()
     def judge(ctx: Context, input: Annotated[str, Field(description="facts of your own (a whole input), the path of a file "
                                                                     "of them, or the name of an example; empty for "
-                                                                    "every example")] = "") -> str:
-        """Judge solution.lp on an input of your own or on the examples: pass, fail with what the judge says, or timeout,
-        and the seconds it took. An input of your own has at most 60 seconds."""
-        return log.add(ctx, "judge", {"input": input}, running.judge(Node(node.path), input))
+                                                                    "every example")] = "",
+              program: Annotated[str, Field(description="the path of a draft to judge instead of solution.lp, e.g. "
+                                                        "scratch/draft.lp; empty for solution.lp")] = "") -> str:
+        """Judge solution.lp, or a draft, on an input of your own or on the examples: pass, fail with what the judge says, or
+        timeout, and the seconds it took. An input of your own has at most 60 seconds. It answers within 10 seconds.
+        Results that take longer are added to the answers of your next calls. Go on working meanwhile."""
+        arguments = {"input": input} | ({"program": program} if program.strip() else {})
+        now = Node(node.path)
+        try:
+            judged = running.draft(now, program) if program.strip() else code()
+            given, names = running.to_judge(now, judged, input)
+        except ValueError as e:
+            return log.add(ctx, "judge", arguments, str(e))
+        shown = input.strip() if len(input) < 80 and "\n" not in input.strip() else "facts of your own"
+        label = f"{program.strip() or 'solution.lp'} on {shown or 'the examples'}"
+        return log.add(ctx, "judge", arguments, judgings.judge(node.path, judged, given, names, label, bool(program.strip())))
 
     if os.environ.get(submit.Submit.ENV):
         @mcp.tool(name="submit")
         def submit_solution(ctx: Context) -> str:
             """Submit solution.lp: it is judged on hidden instances, like those that score it, with 180 seconds for each,
             as in the scoring. Answers with the verdict and the seconds on each, and what the judge says of a wrong answer,
-            but not with the instance. It answers within 10 seconds, with the verdicts known by then. Go on working, and
-            call it again without changing solution.lp to get the others. A changed program replaces the one being judged.
+            but not with the instance. It answers within 10 seconds, with the verdicts known by then. Go on working:
+            the others are added to the answers of your next calls. A changed program replaces the one being judged.
             Submit as soon as the examples and one or two small inputs of your own come out right, before you work on
             speed, and again after a change that matters."""
-            return log.add(ctx, "submit", {}, submit.send(code()))
+            answer = submit.send(code())
+            log.submitted(code(), submit.missing(answer))
+            return log.add(ctx, "submit", {}, answer)
 
     if texts.templates_on():
         @mcp.tool()

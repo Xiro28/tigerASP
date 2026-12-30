@@ -52,6 +52,12 @@ before the next change.
 <!-- end -->
 | `skill` | read a note on a kind of problem or a symptom |
 
+Keep files of your own (drafts, small instances) in `scratch/`. The shell has clingo: use it to try a draft,
+`clingo scratch/draft.lp examples/e1.in.lp`. `judge` takes a draft too.
+<!-- with templates -->
+Drafts can use templates.
+<!-- end -->
+
 <!-- with templates -->
 ## Templates
 

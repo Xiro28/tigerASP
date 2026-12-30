@@ -98,6 +98,19 @@ if not any(a in ("--version", "-v", "--help", "-h") or a.startswith("--help=") f
             continue  # clingo says it
         if said:
             sys.exit(f"{{args[i]}}: error: {{said}}")
+problem = {problem!r}  # with tiger's templates: the programs that apply some are expanded first
+if problem:
+    import json, subprocess
+    using = [i for i in files if "__apply_template__" in open(args[i], errors="replace").read()]
+    if using:
+        done = subprocess.run([{tigers!r}, "-P", "-m", "tiger.drafts", problem, *(args[i] for i in using)],
+                              capture_output=True, text=True)
+        if done.returncode:
+            sys.exit("*** ERROR: (clingo): " + (done.stderr.strip() or "the templates could not be expanded"))
+        new, options = json.loads(done.stdout)
+        for i, file in zip(using, new):
+            args[i] = file
+        args += [o for o in options if not any(a.split("=")[0] == o.split("=")[0] for a in args)]
 SandboxedPython.install(trusted=False)
 
 
@@ -110,9 +123,9 @@ sys.exit(int(clingo.clingo_main(Clingo(), args)))
 """
 
 
-def commands(folder: Path) -> Path:
+def commands(folder: Path, problem: str = "") -> Path:
     """folder/bin, with the agents' clingo and python3; folder/lib has what clingo needs, and no more (no templates,
-    nothing of tiger)."""
+    nothing of tiger). problem: the agent's folder, for a clingo that expands tiger's templates first (tiger/drafts.py)."""
     import _cffi_backend
     import clingo
     from dumbo_asp.primitives import scripts
@@ -124,7 +137,7 @@ def commands(folder: Path) -> Path:
     shutil.copy(_cffi_backend.__file__, lib)
     shutil.copy(scripts.__file__, lib / "dumbo_asp" / "primitives" / "scripts.py")
     shutil.copy(script_rule.__file__, lib / "script_rule.py")
-    (folder / "clingo.py").write_text(_clingo.format(lib=str(lib)))
+    (folder / "clingo.py").write_text(_clingo.format(lib=str(lib), problem=problem, tigers=sys.executable))
     python = os.path.realpath(sys.executable)
     for name, line in {"clingo": f"'{python}' -I '{folder / 'clingo.py'}'", "python3": f"'{python}' -s",
                        "python": f"'{python}' -s"}.items():
@@ -145,7 +158,8 @@ def _program(command: str) -> list[str]:
 def wrap(command: str, temporary: Path, env: dict, tiger: bool) -> list[str]:
     """What to put before the agent's command line, and env changed for it: the agent in temporary only (its problem
     and home). tiger: tiger's tools run as its children, and read tiger's code and the judge."""
-    bin_ = commands(temporary / "commands")
+    from tiger import texts
+    bin_ = commands(temporary / "commands", str(temporary / "problem") if tiger and texts.templates_on() else "")
     tmp = temporary / "tmp"
     tmp.mkdir()
     # HOME: the run's own, or bash says at every command that it cannot read the user's .bashrc

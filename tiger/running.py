@@ -5,6 +5,7 @@ every answer there; the untested constraints that an input tells apart."""
 import os
 import re
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from tiger import asp, checks, lint, mistakes, mutants, templates
@@ -26,6 +27,10 @@ def predicates(show) -> list[str] | None:
     return show or None
 
 
+def _folders(node: Node) -> list[Path]:
+    return [node.path.resolve()] + ([Path(os.environ["TMPDIR"]).resolve() / "kilo"] if os.environ.get("TMPDIR") else [])
+
+
 def from_file(node: Node, given: str) -> str:
     """given, or what it names when it is a file of the agent's: the facts in it, or the example's name for the input of
     an example. Files are read in the problem's folder and in the agent's own temporary one ($TMPDIR/kilo, where Kilo
@@ -33,8 +38,7 @@ def from_file(node: Node, given: str) -> str:
     given = given.strip()
     if not re.fullmatch(r"[^\s()]+", given) or not (given.endswith(".lp") or "/" in given):
         return given  # facts, or the name of an example
-    folders = [node.path] + ([Path(os.environ["TMPDIR"]).resolve() / "kilo"] if os.environ.get("TMPDIR") else [])
-    for folder in folders:
+    for folder in _folders(node):
         file = (folder / given).resolve()
         if file.is_relative_to(folder) and file.is_file():
             names = {e.input.resolve(): e.name for e in node.examples}
@@ -137,43 +141,73 @@ VALID_ONLY = "valid; whether it is the best is not known"  # an optimization, on
 JUDGE_RUN_TIMEOUT = 60  # seconds, at most, of each clingo call of judge() on facts of the agent's own
 
 
-def judge(node: Node, given: str = "") -> str:
-    """The verdict on solution.lp, one line for each input, with the seconds it took: on every example (given empty),
-    on one (its name), or on facts of the agent's own, whose answer sets the problem's judge accepts or rejects. No
-    diagnosis: check and run give it."""
+OWN = "your facts"
+
+
+def draft(node: Node, path: str) -> str:
+    """The program in a file of the agent's, in the folders from_file reads: ValueError."""
+    file = next((f for folder in _folders(node) if (f := (folder / path.strip()).resolve()).is_relative_to(folder)
+                 and f.is_file()), None)
+    if file is None:
+        raise ValueError(f"there is no file {path.strip()} in the problem's folder: give the path of the draft, or leave "
+                         "it empty for solution.lp")
+    return file.read_text()
+
+
+def to_judge(node: Node, code: str, given: str) -> tuple[str, list[str]]:
+    """The input to judge code on, as from_file gives it, and the names of the verdicts to come; ValueError: what to
+    answer when there is nothing to judge."""
     try:
         given = from_file(node, given)
     except ValueError as e:
-        return f"Nothing judged: {e}."
-    if node.solution is None or not node.solution.strip():
-        return "Nothing to judge: solution.lp is empty."
-    chosen = [e for e in node.examples if given in ("", e.name)]
+        raise ValueError(f"Nothing judged: {e}.") from None
+    if not code.strip():
+        raise ValueError("Nothing to judge: the program is empty.")
+    chosen = [e.name for e in node.examples if given in ("", e.name)]
     if chosen:
-        lines = []
-        for example in chosen:
-            start = time.monotonic()
-            o = checks.check(node, example, diagnose=False)
-            lines.append(f"{o.example}: {o.status} in {time.monotonic() - start:.1f}s" + (f": {o.reason}" if o.reason else ""))
-        return "\n".join(lines)
+        return given, chosen
     if not given:
-        return "There are no examples: give facts."
+        raise ValueError("There are no examples: give facts.")
     if re.fullmatch(r"[A-Za-z_][\w-]*", given) and given not in node.inputs:
-        return (f"There is no example {given!r}: the examples are "
-                f"{', '.join(e.name for e in node.examples) or '(none)'}; or give facts.")
+        raise ValueError(f"There is no example {given!r}: the examples are "
+                         f"{', '.join(e.name for e in node.examples) or '(none)'}; or give facts.")
     if checks.judge_command(node) is None:
-        return "This problem has no judge: only its examples have a verdict. Use run to see the answer sets on your facts."
-    start = time.monotonic()
-    status, said = _judge_facts(node, given)
-    return f"your facts: {status} in {time.monotonic() - start:.1f}s: {said}"
+        raise ValueError("This problem has no judge: only its examples have a verdict. Use run to see the answer sets on "
+                         "your facts.")
+    return given, [OWN]
 
 
-def _judge_facts(node: Node, facts: str) -> tuple[str, str]:
+def judge_each(node: Node, code: str, given: str, tell) -> None:
+    """tell(name, verdict and seconds) for each input of to_judge, when it is known: code (its templates not expanded) on
+    every example (given empty), on one (its name), or on facts of the agent's own, whose answer sets the problem's judge
+    accepts or rejects. No diagnosis: check and run give it."""
+    chosen = [e for e in node.examples if given in ("", e.name)]
+    if not chosen:
+        start = time.monotonic()
+        status, said = _judge_facts(node, code, given)
+        return tell(OWN, f"{status} in {time.monotonic() - start:.1f}s: {said}")
+    try:
+        program = checks.expand(node, code)
+    except Exception as e:
+        for example in chosen:
+            tell(example.name, f"{checks.ERROR}: template expansion: {e}")
+        return
+
+    def one(example) -> None:
+        start = time.monotonic()
+        o = checks.check(node, example, program, diagnose=False)
+        tell(example.name, f"{o.status} in {time.monotonic() - start:.1f}s" + (f": {o.reason}" if o.reason else ""))
+    with ThreadPoolExecutor(4) as pool:
+        list(pool.map(one, chosen))
+
+
+def _judge_facts(node: Node, code: str, facts: str) -> tuple[str, str]:
     try:
         asp.parse_atoms(facts)
     except ValueError as e:
         return "no verdict", f"the input is not a set of facts: {e}"
     try:
-        program = checks.expand(node)
+        program = checks.expand(node, code)
     except Exception as e:
         return checks.ERROR, f"template expansion: {e}"
     try:
