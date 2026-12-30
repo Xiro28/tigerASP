@@ -55,20 +55,15 @@ PLAIN_WORDS = {
 }
 
 
-def _candidates(node: Node, topics: tuple[str, ...] = ()) -> list[tuple[str, str, str]]:
+def _candidates(node: Node) -> list[tuple[str, str, str]]:
     """The templates a search may find, as (name, summary, text embedded): dumbo-asp's catalogue (but the topics
-    left out of the index and the hidden ones). topics:
-    only dumbo-asp's templates of these topics."""
-    found = [(e.name, e.short_summary(200),
+    left out of the index and the hidden ones)."""
+    return [(e.name, e.short_summary(200),
               f"{e.name.removeprefix('@dumbo/')} ({e.topic}): {e.description} "
               + "; ".join(f"{p.name}: {p.description}" for p in e.interface)
               + (f" In plain words: {plain}." if (plain := PLAIN_WORDS.get(e.name.removeprefix('@dumbo/'))) else ""))
              for e in Template.catalogue_entries() if e.topic not in INDEX_LEFT_OUT
-             and not all(templates.is_hidden(node, n) for n in e.templates or (e.name,))
-             and (not topics or e.topic in topics)]
-    if topics:
-        return found
-    return found
+             and not all(templates.is_hidden(node, n) for n in e.templates or (e.name,))]
 
 
 WORD = re.compile(r"[a-z][a-z0-9]+")
@@ -87,28 +82,21 @@ def _by_words(node: Node, query: str, limit: int) -> list[tuple[str, str]]:
              and not all(templates.is_hidden(node, n) for n in e.templates or (e.name,))][:limit]
 
 
-def matching(node: Node, query: str, limit: int = FOUND, similar: float | None = None,
-             topics: tuple[str, ...] = ()) -> list[tuple[str, str]]:
+def matching(node: Node, query: str) -> list[tuple[str, str]]:
     """The templates that best match query, as (name, summary), best first: by meaning (tiger/semantic.py: at most
-    limit, those at least similar when it is given), else, with no semantic search, by words (at most limit from
-    each source). topics: only dumbo-asp's templates of these topics."""
+    FOUND), else, with no semantic search, by words."""
     if not words_of(query):
         return []
-    found = _candidates(node, topics)
+    found = _candidates(node)
     scores = semantic.rank(query, [text for _, _, text in found])
     if scores is None:
-        words = _by_words(node, query, limit * 4)
-        if topics:
-            names = {name for name, _, _ in found}
-            return [(n, s) for n, s in words if n in names][:limit]
-        return words
-    ranked = sorted(zip(scores, range(len(found))), reverse=True)
-    return [found[i][:2] for score, i in ranked if similar is None or score >= similar][:limit]
+        return _by_words(node, query, FOUND * 4)
+    return [found[i][:2] for _, i in sorted(zip(scores, range(len(found))), reverse=True)][:FOUND]
 
 
 def seed_search(node: Node, cache: Path) -> None:
     """What the search of templates needs, in the empty cache of a run (semantic.seed)."""
-    semantic.seed(cache, [text for _, _, text in _candidates(node, None)])
+    semantic.seed(cache, [text for _, _, text in _candidates(node)])
 
 
 def find_templates(node: Node, query: str) -> str:

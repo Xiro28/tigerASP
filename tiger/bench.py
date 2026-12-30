@@ -313,9 +313,8 @@ class Run:
     folder: str
     agent: str = "kilo"
     status: str = ""  # solved, failing, untested, open
-    stopped: str = ""  # done, waiting, sessions, minutes, error
-    steps: int = 0  # turns of the model (tiger: in all its sessions)
-    sessions: int = 0
+    stopped: str = ""  # done, minutes, error
+    steps: int = 0  # turns of the model
     seconds: float = 0.0
     examples: str = ""  # passed/total
     holdout_passed: int = 0
@@ -330,7 +329,6 @@ class Run:
     llm_calls: int = 0
     prompt_tokens: int = 0
     tokens: int = 0
-    llm_seconds: float = 0.0
     tools: dict = field(default_factory=dict)  # its tool calls, by tool 
     error: str = ""
     started: str = ""  # when the run began (ISO time)

@@ -14,7 +14,7 @@ def notes(node: Node, program: str) -> list[str]:
     return empty_template_inputs(node, program) + endless(program)
 
 
-def template_roles(node: Node, name: str) -> dict[str, tuple[str, int]]:
+def template_roles(name: str) -> dict[str, tuple[str, int]]:
     """The predicates of a template, by name: ("input" or "output", arity); {} when unknown."""
     if name.startswith("@dumbo/"):
         try:
@@ -30,7 +30,7 @@ def template_roles(node: Node, name: str) -> dict[str, tuple[str, int]]:
 OPTIONAL = re.compile(r'__input__\s*\(\s*"?([a-z_][A-Za-z0-9_\']*)[^.]*?(?:,\s*optional\s*\)|,\s*"optional\b)')
 
 
-def optional_inputs(node: Node, name: str, code: str = "") -> set[str]:
+def optional_inputs(name: str, code: str = "") -> set[str]:
     """The inputs of the template name that it works without (dumbo-asp's `__input__(..., optional)`): a call may
     leave them out. Of dumbo-asp's templates, or a template of the program in code."""
     if name.startswith("@dumbo/"):
@@ -70,7 +70,7 @@ def empty_template_inputs(node: Node, program: str) -> list[str]:
     except Exception:
         return []
     given = {(n, int(a)) for n, _, a in (s.partition("/") for s in node.inputs) if a.isdigit()}
-    roles = [(name, pairs, template_roles(node, name or "")) for name, pairs in found]
+    roles = [(name, pairs, template_roles(name or "")) for name, pairs in found]
     made = {(b, role[a][1]) for _, pairs, role in roles for a, b in pairs if a and b and a in role
             and role[a][0] == "output"}
     defined = set(heads) | given | made
@@ -89,7 +89,7 @@ def empty_template_inputs(node: Node, program: str) -> list[str]:
                         + (": " + "; ".join(f"write ({b}, {a}), not ({a}, {b})" for a, b in backwards)
                            if backwards else "") + ".")
         mapped = {a for a, _ in pairs if a}
-        optional = optional_inputs(node, name or "", program)
+        optional = optional_inputs(name or "", program)
         for a in sorted(p for p in role if role[p][0] == "input" and p not in mapped and p not in optional
                         and (p, role[p][1]) not in defined):
             said.append(f"`{name}` reads {signature(a)}, which the call does not map and nothing defines: the "
@@ -147,7 +147,7 @@ def roles(node: Node, code: str, name: str) -> dict[str, tuple[str, int]] | None
             declared = templates.declared(m.group(3))
             return ({p: ("input", a) for p, a in declared["input"]}
                     | {p: ("output", a) for p, a in declared["output"]})
-    if found := template_roles(node, name):
+    if found := template_roles(name):
         return found
     if name in templates.all_names():
         return {}

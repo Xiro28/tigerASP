@@ -31,6 +31,6 @@ def test_mistakes(tmp_path):
     assert mistakes.notes(n, GOOD) == []
     [said] = mistakes.notes(n, wrong)
     assert "reads its start from nowhere, which nothing defines" in said
-    assert mistakes.template_roles(n, "@dumbo/reachable nodes")["start"] == ("input", 1)
+    assert mistakes.template_roles("@dumbo/reachable nodes")["start"] == ("input", 1)
 
 

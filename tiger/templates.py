@@ -334,7 +334,7 @@ def origins(node: Node, code: str | None = None) -> dict[int, tuple[str, int]]:
     return found
 
 
-def option_conflicts(node: Node, code: str) -> tuple[str, ...]:
+def option_conflicts(code: str) -> tuple[str, ...]:
     """The clingo options that the program and the templates it applies suggest with equally good values (left to
     clingo's default), as dumbo-asp resolves `__clingo_option__`."""
     code = testblocks_free(code)

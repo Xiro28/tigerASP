@@ -223,7 +223,7 @@ def _solution(node: Node, code: str | None, inputs: set, outputs: set, issues: l
         if found:
             issues.append(Issue(WARNING, "solution.lp", f"`%! clingo:{line}` is the older way: write each option as a "
                                                         f"fact, " + " ".join(_as_suggestion(o) for o in found)))
-    for conflict in templates.option_conflicts(node, code):
+    for conflict in templates.option_conflicts(code):
         issues.append(Issue(WARNING, "solution.lp", f"clingo option {conflict} (by the program and the templates it "
                                                     f"applies): left to clingo's default. Suggest the one you want "
                                                     f"at a higher priority, as `__clingo_option__(\"--opt-strategy\", "

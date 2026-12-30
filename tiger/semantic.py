@@ -129,10 +129,10 @@ def _embed(model: str, texts: list[str]) -> list[list[float]]:
     return found
 
 
-def seed(folder: Path, texts: list[str], model: str | None = None) -> None:
+def seed(folder: Path, texts: list[str]) -> None:
     """The vectors of texts in the cache of folder (a run's TIGER_CACHE, empty at first), taken from this process's own
     cache, or embedded now: a run then embeds its queries only, not the whole catalogue (a minute, 30 Dec 2026)."""
-    model = model_from_env() if model is None else model
+    model = model_from_env()
     if (found := vectors(texts, model)) is None:
         return
     path = folder / "embeddings" / cache_file(model).name
@@ -181,14 +181,13 @@ def _add(model: str, missing: list[str]) -> bool:
     return True
 
 
-def rank(query: str, texts: list[str], model: str | None = None, instruction: str = INSTRUCTION) -> list[float] | None:
+def rank(query: str, texts: list[str]) -> list[float] | None:
     """The similarity of query to each of texts (cosine, -1 to 1), or None when there is no semantic search (the
-    caller searches by words). instruction: what the query is for (qwen3-embedding reads it; others take the query
-    alone)."""
-    model = model_from_env() if model is None else model
+    caller searches by words). qwen3-embedding reads INSTRUCTION, what the query is for; others take the query alone."""
+    model = model_from_env()
     if not model or not texts:
         return None
-    asked = (instruction if "qwen" in model.lower() else "") + " ".join(query.split())
+    asked = (INSTRUCTION if "qwen" in model.lower() else "") + " ".join(query.split())
     found = vectors([asked] + texts, model)
     if found is None:
         return None

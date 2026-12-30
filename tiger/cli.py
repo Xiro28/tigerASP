@@ -88,7 +88,7 @@ def templates(path: PathArg = Path("."),
     elif search:
         plain(context.find_templates(node, search))
     else:
-        plain("\n".join(n for n in known.all_names(node) if not known.is_hidden(node, n)))
+        plain("\n".join(n for n in known.all_names() if not known.is_hidden(node, n)))
 
 
 @app.command()

@@ -269,4 +269,6 @@ def test_the_command(tmp_path):
     assert done.exit_code == 0 and "examples: 3/3" in done.output and "hidden: " in done.output
     assert "assign(" in invoke("run", root.path, root.path / "solution.lp", "example").output
     assert "@dumbo/reachable nodes" in invoke("templates", root.path, "--search", "reachable nodes").output
+    assert "@dumbo/reachable nodes" in invoke("templates", root.path).output
+    assert "Topic: " in invoke("templates", root.path, "@dumbo/reachable nodes").output
     assert invoke("bench", "-p", "nonexistent").exit_code == 2 and invoke("bench", "--agent", "x").exit_code == 2

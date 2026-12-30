@@ -57,13 +57,11 @@ def test_no_model_or_a_failing_server_is_no_semantic_search(embedding, monkeypat
     assert semantic.rank("a cycle", ["a cycle"]) is None and len(embedding) == 1  # not asked again for a while
 
 
-def test_templates_are_matched_by_meaning_with_a_threshold_and_by_words_without(embedding, guess, monkeypatch):
-    found = [name for name, _ in context.matching(guess, "every line of the grid", 3)]
-    assert len(found) == 3 and all("grid" in n or "line" in n for n in found)
-    close = [name for name, _ in context.matching(guess, "a colouring of the graph", 10, similar=0.9)]
-    assert "@dumbo/graph coloring" in close and len(close) < 10  # the rest is less similar
+def test_templates_are_matched_by_meaning_and_by_words_without(embedding, guess, monkeypatch):
+    found = [name for name, _ in context.matching(guess, "every line of the grid")]
+    assert len(found) == context.FOUND and all("grid" in n or "line" in n for n in found[:3])
     monkeypatch.setenv("TIGER_EMBED_MODEL", "off")  # by words: dumbo-asp's search
-    assert context.matching(guess, "hamiltonian cycle", 3)[0][0] == "@dumbo/hamiltonian cycle"
+    assert context.matching(guess, "hamiltonian cycle")[0][0] == "@dumbo/hamiltonian cycle"
 
 
 def test_plain_words_are_embedded_with_their_template_and_never_shown(embedding, guess):

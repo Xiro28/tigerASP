@@ -1,5 +1,4 @@
-"""Checking a solution on the examples of its node. The same checks run under pytest (tiger/pytest_plugin.py), in
-`tiger check` and in the feedback given to the agent.
+"""Checking a solution on the examples of its node. The same checks run in `tiger check` and in the feedback given to the agent.
 
 An example is examples/NAME.in.lp (input facts) with its expectations in examples/NAME.expect.yaml, any of:
 
@@ -24,7 +23,6 @@ constraints, #minimize), "answer set" means optimal answer set everywhere: an ex
 rejected one may be an answer set that is not optimal, models/all/brave/cautious/never count optimal ones only.
 """
 
-import contextvars
 import copy
 import functools
 import hashlib
@@ -48,8 +46,6 @@ from tiger import asp
 from tiger.node import ACCEPTED, Example, Node
 from tiger.templates import expand, origins
 
-PROGRESS = contextvars.ContextVar("progress", default=None)  # check_all's progress when its caller gives none: a
-# session's display, so that what runs after a tool call is shown (set by the session, for its own tool calls)
 PASS, FAIL, ERROR, TIMEOUT, SKIP = "pass", "fail", "error", "timeout", "skip"
 KEYS = {"sat", "models", "contains", "rejects", "all", "optimum", "brave", "cautious", "never", "judge", "timeout"}
 JUDGED = 2  # answer sets a judge looks at
@@ -697,10 +693,10 @@ _remembered_lock = threading.Lock()
 
 
 def _check_key(node: Node, examples: list[Example], program: str, code: str, timeout, holdout: bool,
-               until_failure: bool, quick: float | None = None) -> str:
+               quick: float | None = None) -> str:
     """What a check's outcomes depend on: the program as run, the examples (inputs and expectations), the problem
     text (its defaults), the time limit and the largest horizon."""
-    digest = hashlib.sha256(repr((str(node.path), timeout, quick, holdout, until_failure, asp.max_steps(),
+    digest = hashlib.sha256(repr((str(node.path), timeout, quick, holdout, asp.max_steps(),
                                   os.environ.get(JUDGE_ROOT_ENV), _checker_version())).encode())
     root = Path(os.environ.get(JUDGE_ROOT_ENV) or node.path)  # a judge changed: its outcomes too
     for judge in [root / "judge.py", *sorted((root / ".judge").glob("*.py"))]:
@@ -786,17 +782,12 @@ _running: dict[str, threading.Event] = {}  # the checks running now, by key: the
 
 
 def check_all(node: Node, timeout: float | None = None, code: str | None = None, holdout: bool = False,
-              progress=None, until_failure: bool = False, fresh: bool = False,
-              quick: float | None = None) -> list[Outcome]:
+              fresh: bool = False, quick: float | None = None) -> list[Outcome]:
     """Every example (with holdout: every holdout instance), on node's solution (or on code, as if it were it).
-    progress(event, name): "start" and "done" of each example (done with its outcome as a third argument), and
-    "profile" when the grounding of a timed-out example is profiled: for a display that shows what runs.
-    until_failure: one example at a time, up to the first that fails (its outcomes only: whether the program passes
-    every example, as fast as it can be told). The same check asked again in the process is not run again; one kept
+    The same check asked again in the process is not run again; one kept
     on disk with an attempt neither (the holdout's even with a timeout: the end of a session and tiger status need
     not wait for it again), except with fresh, when it had a timeout (a score: maybe the machine's load then).
     quick: the seconds for the whole check of each example, for an answer the agent waits for (check)."""
-    tell = progress or PROGRESS.get() or (lambda *args: None)
     examples = node.holdout if holdout else node.examples
     code = node.solution if code is None else code
     if code is None:
@@ -807,7 +798,7 @@ def check_all(node: Node, timeout: float | None = None, code: str | None = None,
         return [Outcome(e_.name, ERROR, f"{expansion_error(code)}: {e}") for e_ in examples]
     from tiger import debug  # at check time only: an input of a template call with no facts
     program += "\n" + debug.call_checks(node, code)
-    key = _check_key(node, examples, program, code, timeout, holdout, until_failure, quick)
+    key = _check_key(node, examples, program, code, timeout, holdout, quick)
     while True:
         with _remembered_lock:
             known = _remembered.get(key)
@@ -819,24 +810,21 @@ def check_all(node: Node, timeout: float | None = None, code: str | None = None,
                 _running[key] = threading.Event()
                 break
         running.wait()  # the same check, running in another thread: its outcomes
-    if (known is None and not until_failure and (kept := _kept(node, code, key, holdout)) is not None
+    if (known is None and (kept := _kept(node, code, key, holdout)) is not None
             and not (fresh and any(o.status == TIMEOUT for o in kept))):  # fresh: a timeout kept is checked again
         known = kept
         with _remembered_lock:
             _remembered[key] = copy.deepcopy(known)
             _running.pop(key).set()
     if known is not None:
-        for o in known:
-            tell("start", o.example)
-            tell("done", o.example, o)
         return copy.deepcopy(known)
     try:
-        outcomes = _check_all(node, examples, program, code, timeout, holdout, tell, until_failure, quick)
+        outcomes = _check_all(node, examples, program, code, timeout, holdout, quick)
     except BaseException:
         with _remembered_lock:
             _running.pop(key).set()
         raise
-    if not until_failure and (holdout or not any(o.status == TIMEOUT for o in outcomes)):  # an example's timeout:
+    if holdout or not any(o.status == TIMEOUT for o in outcomes):  # an example's timeout:
         _keep(node, code, key, outcomes, holdout)  # maybe the machine's load, and the agent would read it
     with _remembered_lock:
         _remembered[key] = copy.deepcopy(outcomes)
@@ -847,29 +835,17 @@ def check_all(node: Node, timeout: float | None = None, code: str | None = None,
 
 
 def _check_all(node: Node, examples: list[Example], program: str, code: str, timeout: float | None, holdout: bool,
-               tell, until_failure: bool, quick: float | None = None) -> list[Outcome]:
+               quick: float | None = None) -> list[Outcome]:
     from tiger import lint  # lint imports this module
     # a recursion lint suspects of growing without bound: its note says why if it times out (no profile, no test
     # blocks then), but it gets its whole time: a walk that cannot go round a cycle ends, and lint cannot tell
     endless = bool(lint.unbounded_recursion(code))
     def one(e: Example) -> Outcome:
-        tell("start", e.name)
         began = time.monotonic()
         outcome = check(node, e, program, timeout, diagnose=not holdout, quick=quick)
         outcome.seconds = time.monotonic() - began
-        tell("done", e.name, outcome)
         return outcome
 
-    if until_failure:
-        outcomes = []
-        for e in examples:
-            outcomes.append(one(e))
-            if not (outcomes[-1].ok or outcomes[-1].status == SKIP):
-                return outcomes
-        if not endless:
-            from tiger import testblocks
-            outcomes += testblocks.run_written(node, code, timeout)
-        return outcomes
     if len(examples) < 2 or PARALLEL < 2:
         outcomes = [one(e) for e in examples]
     else:
@@ -879,13 +855,12 @@ def _check_all(node: Node, examples: list[Example], program: str, code: str, tim
     if not holdout and not endless and (slow := next((o for o in outcomes if o.status == TIMEOUT), None)):
         # where the grounding goes, on the first example that timed out: once per check, for the model
         given = next(e for e in examples if e.name == slow.example)
-        tell("profile", slow.example)
         seconds = min(asp.PROFILE_SECONDS, timeout or spec_of(given).timeout or asp.PROFILE_SECONDS,
                       asp.PROFILE_SECONDS if quick is None else QUICK_DIAGNOSIS)
         slow.details += asp.profile(program + "\n" + given.input.read_text() + "\n", seconds, code,
                                     origins(node, code)).lines()
     elif not holdout and not endless:
-        _warn_slow(examples, outcomes, program, timeout, tell, code, lambda: origins(node, code))
+        _warn_slow(examples, outcomes, program, timeout, code, lambda: origins(node, code))
     if not holdout and not endless:  # the test blocks written in the solution, dumbo-asp's: checks too
         from tiger import testblocks
         outcomes += testblocks.run_written(node, code, timeout or quick)
@@ -898,7 +873,7 @@ BLOWUP_RULES = 100_000  # ... when they are this many at least
 SLOW = "slow:"  # the start of the warning, a detail of the passing example
 
 
-def _warn_slow(examples: list[Example], outcomes: list[Outcome], program: str, timeout: float | None, tell,
+def _warn_slow(examples: list[Example], outcomes: list[Outcome], program: str, timeout: float | None,
                code: str = "", where=lambda: {}) -> None:
     """A passing example near its time limit: the instances a program is scored on can be larger, and time out
     there. The slowest such example gets a warning: its grounding profile when some predicate has far more ground
@@ -911,7 +886,6 @@ def _warn_slow(examples: list[Example], outcomes: list[Outcome], program: str, t
     limit = timeout or spec_of(given).timeout
     if slowest.seconds < SLOW_SHARE * limit:
         return
-    tell("profile", slowest.example)
     found = asp.profile(program + "\n" + given.input.read_text() + "\n", min(asp.PROFILE_SECONDS, limit), code, where())
     took = f"{SLOW} it passes, but its check took {slowest.seconds:.0f}s against a limit of {limit:g}s per clingo call"
     if heavy := found.heavy(BLOWUP, BLOWUP_RULES):
@@ -1077,7 +1051,10 @@ def judge_facts(node: Node, facts: str, atoms: list[str]) -> tuple[bool | None, 
     return done.returncode == 0, judge_said(done.stdout + done.stderr) or f"exit code {done.returncode}"
 
 
-def judge_said(text: str, limit: int = 600) -> str:
+SAID = 600  # characters of what a judge printed
+
+
+def judge_said(text: str) -> str:
     """What a judge printed, short: a line printed again and again once, with its count; the beginning and the end
     when it is still long (in fortress, the end alone was kept, and it started in the middle of a word)."""
     lines, counts = [], {}
@@ -1087,9 +1064,9 @@ def judge_said(text: str, limit: int = 600) -> str:
                 lines.append(line)
             counts[line] = counts.get(line, 0) + 1
     shown = " | ".join(f"{line} (x{counts[line]})" if counts[line] > 1 else line for line in lines)
-    if len(shown) <= limit:
+    if len(shown) <= SAID:
         return shown
-    return shown[:limit // 2].rsplit(" ", 1)[0] + " ... " + shown[-limit // 2:].split(" ", 1)[-1]
+    return shown[:SAID // 2].rsplit(" ", 1)[0] + " ... " + shown[-SAID // 2:].split(" ", 1)[-1]
 
 
 def explain(messages: str, program: str, expanded: str | None = None) -> list[str]:
@@ -1197,11 +1174,11 @@ def unended_calls(code: str) -> list[int]:
     return found
 
 
-def status(node: Node, outcomes: list[Outcome] | None = None) -> str:
+def status(node: Node) -> str:
     """open (no solution), solved, failing, untested (no examples)."""
     if node.solution is None:
         return "open"
-    outcomes = check_all(node) if outcomes is None else outcomes
+    outcomes = check_all(node)
     if not [o for o in outcomes if o.status != SKIP]:
         return "untested"
     return "solved" if all(o.ok or o.status == SKIP for o in outcomes) else "failing"
