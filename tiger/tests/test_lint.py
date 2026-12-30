@@ -39,8 +39,6 @@ def test_solution(tmp_path):
     errors, warnings = texts(n, ERROR), texts(n, WARNING)
     assert "defines p/1, an input" in errors
     assert "q/1 is used but never defined" in warnings and "the output b/1 is never defined" in warnings
-    init(n.path / "sub" / "s", "S", ["p/1"], ["a/1"])
-    assert "the subproblem @tiger/s is not applied" in texts(n, WARNING)
     n.write_solution("a(X) :- p(X)\n")
     assert "syntax error" in texts(n, ERROR)
 
@@ -49,18 +47,6 @@ def test_choice_conditions_are_not_definitions(tmp_path):
     n = init(tmp_path / "n", "N", ["p/1"], ["a/1"])
     n.write_solution("{ a(X) : p(X), r(X) }.\nr(1).\n")
     assert texts(n, ERROR) == "" and "used but never defined" not in texts(n, WARNING)
-
-
-def test_unmapped_output_of_an_applied_template(tmp_path):
-    root = init(tmp_path / "r", "R", ["node/1", "cycle/2"], [])
-    root.write_solution('__apply_template__("@tiger/c").\n')
-    c = init(root.path / "sub" / "c", "C", ["node/1", "cycle/2"], [])
-    c.write_solution('first(X) :- X = #min { Y : node(Y) }.\n'
-                     '__apply_template__("@dumbo/reachable nodes", (start, first), (link, cycle)).\n'
-                     ':- node(X), not reach(X).\n')  # reach/1: not mapped
-    assert "reach/1 is read as local but defined by an applied template" in texts(c, ERROR)
-    c.write_solution(c.solution.replace("(link, cycle))", "(link, cycle), (reach, reached))").replace("not reach", "not reached"))
-    assert texts(c, ERROR) == ""
 
 
 def test_pools_define_their_predicate(tmp_path):
@@ -82,17 +68,9 @@ def test_an_interface_that_is_not_a_list(tmp_path):
     assert issues(n) == {(ERROR, "problem.md", "input: expected a list of predicates, e.g. [node/1, edge/2]")}
 
 
-def test_a_predicate_never_defined_breaks_the_template(tmp_path):
-    root = init(tmp_path / "r", "R", ["p/1"], ["a/1"])
-    n = init(root.path / "sub" / "n", "N", ["p/1"], ["a/1"])  # only a subproblem is a template
-    n.write_solution("a(X) :- p(X), h(X).\n")
-    assert "h/1 is used but never defined" in texts(n, WARNING)
-    assert "as a template, h/1 is never defined" in texts(n, ERROR)
-
-
 def test_size_and_long_programs(tmp_path):
     from tiger import lint as linting
-    code = '% a comment\n__apply_template__("@tiger/x", (a, b)).\nb(X) :- p(X).\n:- b(1).\n:~ b(X). [1,X]\n#show b/1.\n'
+    code = '% a comment\n__apply_template__("@dumbo/x", (a, b)).\nb(X) :- p(X).\n:- b(1).\n:~ b(X). [1,X]\n#show b/1.\n'
     assert linting.size(code) == (3, 1, 2)  # b, p; not the comment, #show, nor the call
     n = init(tmp_path / "n", "N", ["p/1"], ["a/1"])
     n.write_solution("".join(f"a({i}) :- p({i}).\n" for i in range(linting.LONG + 1)))
@@ -116,21 +94,6 @@ def test_rules_commented_out_are_found_and_those_left_out_for_now_told_apart():
 """
     from tiger.lint import commented_rules
     assert commented_rules(code) == [(":- clue(L, N, _), not run_num(L, N, _, _).", True), ("p(X) :- q(X).", False)]
-
-
-def test_a_subproblem_whose_outputs_the_program_never_reads_is_an_error(tmp_path):
-    # in nono, a check of runs output line_ok/1 and the root never read it: every grid was an answer
-    from tiger import lint
-    from tiger.node import Node, init
-    root = init(tmp_path / "p", "p", ["item/1"], ["pick/1"], "Pick the good items.")
-    child = init(root.path / "sub" / "check", "check", ["thing/1"], ["ok/1"], "The good things.")
-    child.write_solution("ok(X) :- thing(X), X > 1.\n")
-    root.write_solution('{ pick(X) } :- item(X).\n__apply_template__("@tiger/check", (thing, pick), (ok, good)).\n')
-    said = [i for i in lint.lint(Node(root.path)) if "never reads" in i.text]
-    assert len(said) == 1 and said[0].level == lint.ERROR and "@tiger/check computes ok/1 (here good/1)" in said[0].text
-    root.write_solution('{ pick(X) } :- item(X).\n__apply_template__("@tiger/check", (thing, pick), (ok, good)).\n'
-                        ':- pick(X), not good(X).\n')
-    assert not [i for i in lint.lint(Node(root.path)) if "never reads" in i.text]
 
 
 def test_a_rule_that_only_copies_a_predicate_is_found():

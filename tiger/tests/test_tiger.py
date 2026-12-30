@@ -20,28 +20,19 @@ def tree(tmp_path) -> Node:
     return Node(tmp_path / "hamiltonian")
 
 
-def test_tree_layout(tree):
-    assert [c.path.name for c in tree.children] == ["connected", "guess"]
-    assert all(c.path.parent == tree.path / "sub" for c in tree.children)
-    assert tree.children[1].template_name == "@tiger/guess"
-    assert tree.children[1].root == tree
+def test_a_problem_folder(tree):
     assert tree.inputs == ["node/1", "edge/2"] and tree.outputs == ["cycle/2"]
     assert [e.name for e in tree.examples] == ["no_way_back", "square", "triangle"]
 
 
-def test_demo_is_solved(tree):
-    for node in [*tree.descendants(), tree]:
-        assert checks.status(node) == "solved", [o.text() for o in checks.check_all(node)]
-
-
-def test_helpers_become_local(tree):
-    text = templates.template_of(Node(tree.path / "sub" / "connected"))
-    assert "__first(X)" in text and "(reach,__reached)" in text and "#false :- node(X); not __reached(X)." in text
-    assert "(link,cycle)" in text  # interface predicates keep their name
+@pytest.mark.parametrize("name", ["hamiltonian", "exams", "nonogram"])
+def test_a_demo_is_solved(name):
+    node = Node(DEMO.parent / name)
+    assert checks.status(node) == "solved", [o.text() for o in checks.check_all(node)]
 
 
 def test_failures_are_reported(tree):
-    tree.write_solution('__apply_template__("@tiger/guess").\n')  # the connectivity check left out
+    tree.write_solution(tree.solution.replace(":- node(X), not reached(X).", ""))  # the connectivity check left out
     outcomes = {o.example: o for o in checks.check_all(tree)}
     assert outcomes["triangle"].ok
     assert outcomes["no_way_back"].status == checks.FAIL
@@ -53,16 +44,8 @@ def test_syntax_error_is_an_error(tree):
     assert {o.status for o in checks.check_all(tree)} == {checks.ERROR}
 
 
-def test_open_and_decomposed(tmp_path):
-    root = init(tmp_path / "p", "P", ["a/1"], ["b/1"])
-    assert checks.status(root) == "open"
-    init(tmp_path / "p" / "notes", "Not a subproblem", [], [])  # outside sub/: not a child
-    assert checks.status(root) == "open" and Node(tmp_path / "p" / "notes").parent is None
-    part = init(tmp_path / "p" / "sub" / "part", "Part", ["a/1"], ["b/1"])
-    deep = init(tmp_path / "p" / "sub" / "part" / "sub" / "deep", "Deep", ["a/1"], ["b/1"])
-    assert checks.status(root) == "decomposed"
-    assert root.children == [part] and part.children == [deep] and deep.root == root
-    assert part.template_name == "@tiger/part" and deep.template_name == "@tiger/part/deep"
+def test_open(tmp_path):
+    assert checks.status(init(tmp_path / "p", "P", ["a/1"], ["b/1"])) == "open"
 
 
 def test_timeout():
@@ -76,28 +59,28 @@ def test_forcing_is_exact():
 
 def test_manual_solution_becomes_an_attempt(tree):
     from tiger import attempts
-    guess = Node(tree.path / "sub" / "guess")
+    guess = tree
     assert attempts.all_of(guess) == []
     first = attempts.sync(guess)
-    assert first.number == 1 and first.info["action"] == "manual" and (first.passed, first.total) == (2, 2)
+    assert first.number == 1 and first.info["action"] == "manual" and (first.passed, first.total) == (3, 3)
     assert attempts.sync(guess).number == 1  # nothing new
-    assert "## Attempt 1: manual, 2/2 passed" in guess.attempts
+    assert "## Attempt 1: manual, 3/3 passed" in guess.attempts
 
 
 def test_a_result_cut_short_is_written_again(tree):
     from tiger import attempts
-    guess = Node(tree.path / "sub" / "guess")
+    guess = tree
     first = attempts.sync(guess)
     (first.path / "result.json").write_text("")  # a write cut short (Ctrl-C), before results were written aside
-    assert first.outcomes == [] and attempts.sync(guess).passed == 2
-    assert len(first.outcomes) == 2 and not list(first.path.glob(".result.json.*"))
+    assert first.outcomes == [] and attempts.sync(guess).passed == 3
+    assert len(first.outcomes) == 3 and not list(first.path.glob(".result.json.*"))
 
 
 def test_a_worse_attempt_does_not_replace_the_solution(tree):
     from tiger import attempts
     good = tree.solution
     attempts.sync(tree)
-    worse = attempts.record(tree, '__apply_template__("@tiger/guess").\n#show cycle/2.\n', "refine",
+    worse = attempts.record(tree, good.replace(":- node(X), not reached(X).", ""), "refine",
                             reason="no connectivity", conversation="_tiger/.trace/conversations/001-refine.json")
     assert (worse.number, worse.passed) == (2, 1) and "from" not in worse.info
     assert tree.solution == good and attempts.current(tree).number == 1
@@ -107,18 +90,16 @@ def test_a_worse_attempt_does_not_replace_the_solution(tree):
 
     same = attempts.record(tree, good + "% the same, again\n", "refine")
     assert tree.solution.endswith("% the same, again\n")  # as good as the best: the latest wins
-    attempts.restore(tree, 2)
-    assert attempts.current(tree).number == 2 and same.number == 3
+    assert attempts.current(tree).number == same.number == 3
 
 
 def test_hand_edit_after_attempts_is_recorded(tree):
     from tiger import attempts
     attempts.sync(tree)
-    tree.write_solution('__apply_template__("@tiger/guess").\n')
-    attempts.restore(tree, 1)  # restore first keeps the hand-written solution as an attempt
+    tree.write_solution(tree.solution.replace(":- node(X), not reached(X).", ""))
+    assert attempts.sync(tree).number == 2 and [a.passed for a in attempts.all_of(tree)] == [3, 1]
     assert [a.info["action"] for a in attempts.all_of(tree)] == ["manual", "manual"]
-    assert attempts.current(tree).number == 1
-    assert "not kept" not in tree.attempts  # the hand-written one was the solution until the restore
+    assert "not kept" not in tree.attempts  # written by hand: the solution, even when worse
 
 
 def test_changed_examples_refresh_the_current_attempt(tree):
@@ -130,9 +111,9 @@ def test_changed_examples_refresh_the_current_attempt(tree):
 
 
 def test_expansion_is_deterministic(tree):
-    first, second = templates.expand(tree), templates.expand(tree)
-    assert first == second and re.search(r"__reached_tiger_\d+\(X\)", first)  # local names: the node's prefix
-    assert templates.prefix(Node(tree.path / "sub" / "guess")) == "tiger_guess"
+    assert templates.expand(tree) == templates.expand(tree)
+    rows = Node(DEMO.parent / "nonogram")
+    assert templates.expand(rows) == templates.expand(rows) and re.search(r"__run_tiger_\d+\(", templates.expand(rows))
 
 
 def test_holdout_is_checked_but_never_shown_to_the_agent(tree):
@@ -171,26 +152,9 @@ def test_what_the_child_process_sends(program, status, costs):
         assert "syntax error" in result.error
 
 
-def test_template_edge_cases(tree, tmp_path):
-    guess = Node(tree.path / "sub" / "guess")
-    guess.write_solution(guess.solution + "ok :- node(1).\n:- not ok.\n")  # a helper of arity 0
-    assert "__ok :- node(1)." in templates.template_of(guess)
-    bare = init(tmp_path / "bare", "Bare", [], [])
-    with pytest.raises(ValueError, match="has no solution.lp: it cannot be a template"):
-        templates.template_of(bare)
+def test_a_problem_with_no_solution(tmp_path):
     with pytest.raises(ValueError, match="has no solution"):
-        templates.expand(bare)
-
-
-def test_templates_applying_each_other(tmp_path):
-    root = init(tmp_path / "r", "R", [], [])
-    a = init(root.path / "sub" / "a", "A", [], [])
-    b = init(root.path / "sub" / "b", "B", [], [])
-    a.write_solution('__apply_template__("@tiger/b").\n')
-    b.write_solution('__apply_template__("@tiger/a").\n')
-    root.write_solution('__apply_template__("@tiger/a").\n')
-    with pytest.raises(ValueError, match="templates applying each other: @tiger/a -> @tiger/b -> @tiger/a"):
-        templates.expand(root)
+        templates.expand(init(tmp_path / "bare", "Bare", [], []))
 
 
 def test_node_basics(tmp_path):
@@ -231,23 +195,19 @@ def hide(root: Node, *patterns: str) -> Node:
 
 def test_hidden_templates_cannot_be_applied(tree, monkeypatch):
     from tiger import context, lint
-    connected = Node(tree.path / "sub" / "connected")
-    search = lambda n: context.find_templates(n, "reachable nodes")
-    assert "@dumbo/reachable nodes" in search(tree)
+    assert "@dumbo/reachable nodes" in context.find_templates(tree, "reachable nodes")
     tree = hide(tree, "@dumbo/reachable*")
-    assert "@dumbo/reachable nodes" not in search(tree) + search(connected)
-    with pytest.raises(ValueError, match='the template "@dumbo/reachable nodes", which is hidden in this tree'):
-        templates.expand(connected)
-    with pytest.raises(ValueError, match='@tiger/connected applies the template "@dumbo/reachable nodes"'):
-        templates.expand(tree)  # through a subproblem
-    assert "which is hidden" in " ".join(i.text for i in lint.lint(connected) if i.level == lint.ERROR)
-    assert [o.status for o in checks.check_all(connected)] == [checks.ERROR, checks.ERROR]
+    assert "@dumbo/reachable nodes" not in context.find_templates(tree, "reachable nodes")
+    with pytest.raises(ValueError, match='the template "@dumbo/reachable nodes" is hidden'):
+        templates.expand(tree)
+    assert "is hidden" in " ".join(i.text for i in lint.lint(tree) if i.level == lint.ERROR)
+    assert {o.status for o in checks.check_all(tree)} == {checks.ERROR}
 
 
 def test_hidden_templates_from_the_environment(tree, monkeypatch):
-    monkeypatch.setenv("TIGER_HIDE_TEMPLATES", "lib/*, @dumbo/reachable nodes")
-    assert templates.hidden_patterns(tree)[-2:] == ["lib/*", "@dumbo/reachable nodes"]
-    assert templates.is_hidden(Node(tree.path / "sub" / "guess"), "@dumbo/reachable nodes")
+    monkeypatch.setenv("TIGER_HIDE_TEMPLATES", "@dumbo/guess*, @dumbo/reachable nodes")
+    assert templates.hidden_patterns(tree)[-2:] == ["@dumbo/guess*", "@dumbo/reachable nodes"]
+    assert templates.is_hidden(tree, "@dumbo/reachable nodes")
     assert not templates.is_hidden(tree, "@dumbo/symmetric closure")
 
 
@@ -295,7 +255,6 @@ def test_find_templates_searches():
     found = context.find_templates(nonogram, "no cycle among the chosen edges")
     assert any(line.startswith("- @dumbo/cycle detection") for line in found.splitlines()[1:4])  # among the first
     assert "@dumbo/runs in line" not in context.find_templates(nonogram, "runs in a line")  # hidden
-    assert '"@tiger/line/runs"' in context.find_templates(nonogram, "runs")
     assert "Give some words" in context.find_templates(nonogram, "  ")
     assert "No template matches" in context.find_templates(nonogram, "zzzz qqqq")
 
@@ -321,18 +280,9 @@ def test_an_all_of_single_atoms_is_a_warning(tree):
     assert any("2 answer sets of one atom each" in i.text for i in lint.lint(tree))
 
 
-def test_template_names_start_with_at_and_old_trees_are_read_as_they_are_now(tmp_path):
-    from tiger import templates
-    from tiger.node import init
-    root = init(tmp_path / "r", "R", ["node/1"], ["out/1"])
-    sub = init(root.path / "sub" / "copy", "Copy", ["a/1"], ["b/1"])
-    sub.write_solution("b(X) :- a(X).\n")
-    assert sub.template_name == "@tiger/copy" and root.template_name == "@tiger"
-    (root.path / "solution.lp").write_text('__apply_template__("tiger/copy", (a, node), (b, out)).\n')  # written before
-    assert root.solution.startswith('__apply_template__("@tiger/copy"')
-    assert "out(X)" in templates.expand(root, None).replace(" ", "")
+def test_the_name_of_a_template_starts_with_at(tree):
     with pytest.raises(ValueError, match='Did you mean "@dumbo/reachable nodes"'):
-        templates.expand(root, '__apply_template__("dumbo/reachable nodes", (link, node)).\n')
+        templates.expand(tree, '__apply_template__("dumbo/reachable nodes", (link, node)).\n')
 
 
 def test_a_timeout_says_whether_grounding_or_the_search_did_not_end():

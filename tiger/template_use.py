@@ -21,10 +21,11 @@ def _code(program: str) -> str:
 
 
 def in_programs(programs: list[str]) -> dict:
-    """What the programs of a run (its solution, those of its subproblems) do with templates: library (dumbo-asp's), own (defined in the program) and subproblems (@tiger/...): name -> times applied; defined:
+    """What the programs of a run do with templates: library (dumbo-asp's), own (defined in the program): name -> times
+    applied; defined:
     how many own templates; reused: the own ones applied twice or more in one program; step_lines: the `% step:`
     lines."""
-    library, own, subproblems, reused = Counter(), Counter(), Counter(), []
+    library, own, reused = Counter(), Counter(), []
     defined = steps = 0
     for program in programs:
         code = _code(program)
@@ -37,11 +38,9 @@ def in_programs(programs: list[str]) -> dict:
                 own[name] += times
                 if times > 1:
                     reused.append(name)
-            elif name.startswith("@tiger/"):
-                subproblems[name] += times
             else:
                 library[name] += times
-    return {"library": dict(library), "own": dict(own), "subproblems": dict(subproblems), "defined": defined,
+    return {"library": dict(library), "own": dict(own), "defined": defined,
             "reused": sorted(reused), "step_lines": steps}
 
 

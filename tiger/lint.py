@@ -1,8 +1,8 @@
-"""Mistakes in a node that no test would point at: its interface, its examples, its solution, its subproblems.
+"""Mistakes in a node that no test would point at: its interface, its examples, its solution.
 
 Errors make the examples meaningless (an input atom of a predicate that is not an input, an expected atom that is
 not an output, a solution that defines its own input); warnings are likely mistakes (a predicate used and never
-defined, a subproblem not applied, examples that cannot reject a solution that accepts too much).
+defined, examples that cannot reject a solution that accepts too much).
 """
 
 import re
@@ -12,7 +12,7 @@ from dataclasses import dataclass
 import clingo
 from clingo import ast
 
-from tiger import asp, checks, state, templates
+from tiger import asp, checks, templates
 from tiger.node import EXAMPLES, HOLDOUT, Node
 
 ERROR, WARNING = "error", "warning"
@@ -66,20 +66,6 @@ def defined_and_used(code: str) -> tuple[set, set]:
             heads |= {p for p in templates.predicates(str(s.atom) + ".") if p[1] is not None}
         everything |= {p for p in templates.predicates(str(s)) if p[1] is not None}
     return heads, everything - heads
-
-
-def read_predicates(code: str) -> set:
-    """The predicates code reads: those in the bodies of its statements (a head's own atoms left out)."""
-    found = set()
-    for s in templates.statements(code):
-        here = {p for p in templates.predicates(str(s)) if p[1] is not None}
-        if s.ast_type == ast.ASTType.Rule:
-            mine = {p for p in map(_predicate, _head_atoms(s.head)) if p}
-            body = {p for p in templates.predicates(":- " + "; ".join(str(b) for b in s.body) + ".")
-                    if p[1] is not None} if s.body else set()
-            here = body | (here - mine)
-        found |= here
-    return found
 
 
 def _interface(node: Node, issues: list[Issue]) -> tuple[set, set] | None:
@@ -151,22 +137,12 @@ def _examples(node: Node, inputs: set, outputs: set, issues: list[Issue], kind: 
             _atoms_of(getattr(spec, key), outputs, f"{where} ({key})", "an output", issues, WARNING)
     if kind == EXAMPLES and (never := sorted(inputs - given)):
         # in nono, compute_domains given the clues as inputs late, its examples none: what it does with them untested
-        level = ERROR if node.parent is not None else WARNING
-        issues.append(Issue(level, EXAMPLES, f"no example gives facts of {', '.join(_sig(p) for p in never)}: what "
-                                             f"the node does with {'it' if len(never) == 1 else 'them'} is untested"
-                                             + (": add an example that gives some, so that the node is solved"
-                                                if level == ERROR else "")))
+        issues.append(Issue(WARNING, EXAMPLES, f"no example gives facts of {', '.join(_sig(p) for p in never)}: what "
+                                               f"the program does with {'it' if len(never) == 1 else 'them'} is untested"))
     if not rejecting and kind == EXAMPLES:
-        if node.parent is not None:  # a subproblem's examples are the model's: ones that cannot fail test nothing,
-            # and its parent trusts it (in nono, five examples of sat: true each, and constraints that did nothing)
-            issues.append(Issue(ERROR, EXAMPLES, "no example can reject a solution that accepts too much, so the "
-                                                 "examples test nothing and the node is not solved: add one that a "
-                                                 "wrong answer fails (sat: false, rejects, models with a maximum, all, "
-                                                 "optimum, cautious or never)"))
-        else:
-            issues.append(Issue(WARNING, EXAMPLES, "no example can reject a solution that accepts too much: add sat: "
-                                                   "false, rejects, models (with a maximum), all, optimum, cautious or "
-                                                   "never"))
+        issues.append(Issue(WARNING, EXAMPLES, "no example can reject a solution that accepts too much: add sat: "
+                                               "false, rejects, models (with a maximum), all, optimum, cautious or "
+                                               "never"))
 
 
 LONG = 30  # rules: more than this in one solution is hard to read at once
@@ -226,14 +202,6 @@ def commented_rules(code: str) -> list[tuple[str, bool]]:
     return found
 
 
-def _inputs_above(node: Node) -> set:
-    """The inputs (name, arity) of the nodes above node."""
-    found = set()
-    while (node := node.parent) is not None:
-        found |= {asp.signature(s) for s in node.inputs}
-    return found
-
-
 def _solution(node: Node, code: str | None, inputs: set, outputs: set, issues: list[Issue]) -> None:
     if code is None:
         return
@@ -242,8 +210,7 @@ def _solution(node: Node, code: str | None, inputs: set, outputs: set, issues: l
         rules, _, _ = size(code)
         if rules > LONG:
             issues.append(Issue(WARNING, "solution.lp", f"{rules} rules: long to read at once; a part said twice "
-                                                        f"(for rows and for columns, say) or a separate concern "
-                                                        f"could be a subproblem, applied where it is needed"))
+                                                        f"(for rows and for columns, say) could be a template of the program"))
         program = templates.expand(node, code)
         heads, used = defined_and_used(program)
     except ValueError as e:
@@ -265,7 +232,7 @@ def _solution(node: Node, code: str | None, inputs: set, outputs: set, issues: l
         issues += [Issue(ERROR, "solution.lp", why) for why in preferred_errors(program)]
     for rule, unfinished in commented_rules(code):
         if unfinished:
-            issues.append(Issue(ERROR if node.parent is not None else WARNING, "solution.lp",
+            issues.append(Issue(WARNING, "solution.lp",
                                 f"`{rule}` is commented out, by its comment for now (debugging, to do): the program "
                                 f"is not finished. Put it back, or remove it with its comment if it is wrong; then add "
                                 f"an example that tells which"))
@@ -285,18 +252,10 @@ def _solution(node: Node, code: str | None, inputs: set, outputs: set, issues: l
                                                         f"it directly), and remove the rule"))
     for p in sorted(heads & inputs):
         issues.append(Issue(ERROR, "solution.lp", f"defines {_sig(p)}, an input: the examples give it"))
-    above = _inputs_above(node) - outputs
-    for p in sorted((heads & above) - inputs):  # in nono: row_clue(R,I,K) :- row(R), I = 1..0, K = 1..0.
-        issues.append(Issue(ERROR, "solution.lp", f"defines {_sig(p)}, an input of the problem this node is part "
-                                                  f"of: what this node needs from outside is its input, never "
-                                                  f"defined here (empty rules hide that the interface lacks it): "
-                                                  f"add it to its input (interface)"))
     for p in sorted(used - heads - inputs):
         if not p[0].startswith("__"):
-            hint = (" (data from outside is an input: add it to the interface, never define it as empty)"
-                    if node.parent is not None else "")
             issues.append(Issue(WARNING, "solution.lp", f"{_sig(p)} is used but never defined (nor an input)"
-                                                        + _other_arity(p, inputs | heads) + hint))
+                                                        + _other_arity(p, inputs | heads)))
     for p in sorted(outputs - heads):
         issues.append(Issue(WARNING, "solution.lp", f"the output {_sig(p)} is never defined"))
     for name, p in templates.undeclared_reads(code):
@@ -305,43 +264,6 @@ def _solution(node: Node, code: str | None, inputs: set, outputs: set, issues: l
                                                     f"interface, every other predicate is its own, so nothing "
                                                     f"defines it there. Declare it __input__ (what the program or "
                                                     f"another step defines), or define it inside"))
-    if node.parent is not None:
-        _as_template(node, code, inputs, issues)
-    _outputs_read(node, code, read_predicates(program), outputs, issues)
-    applied = set(templates.CALLED.findall(code))
-    for child in node.children:
-        if child.template_name not in applied and not state.unused(child):  # set aside at done: tree.set_aside
-            issues.append(Issue(WARNING, "solution.lp", f"the subproblem {child.template_name} is not applied"))
-
-
-def _outputs_read(node: Node, code: str, used: set, outputs: set, issues: list) -> None:
-    """The subproblems applied whose outputs this program never reads (nor gives as its own output): their work is
-    lost. In nono, a check of runs output line_ok/1 for the lines that passed, and the root applied it without
-    `:- line(L), not line_ok(L).`: every grid was an answer."""
-    children = {c.template_name: c for c in node.children}
-    try:
-        found = templates.calls(code)
-    except ValueError:
-        return
-    for name, pairs in found:
-        child = children.get(name or "")
-        if child is None or not child.outputs:
-            continue
-        mapped = dict(pairs)
-        lost = []
-        for s in child.outputs:
-            own, arity = asp.signature(s)
-            here = (mapped.get(own) or own, arity)
-            if here not in used and here not in outputs:
-                lost.append(f"{s} (here {_sig(here)})" if here[0] != own else s)
-        if not lost:
-            continue
-        none = len(lost) == len(child.outputs)
-        issues.append(Issue(ERROR if none else WARNING, "solution.lp",
-                            f"{name} computes {', '.join(lost)}, which this program never reads"
-                            + (": what it computes is lost. Read it (a check that marks what passes is read by a "
-                               "constraint: `:- item(X), not ok(X).`), or make the subproblem a check with no "
-                               "output, whose constraints reject" if none else "")))
 
 
 SUM = re.compile(r"#sum\+?\s*\{([^{}]*)\}")
@@ -485,29 +407,8 @@ def _other_arity(p: tuple[str, int], known: set) -> str:
             f"arguments)") if others else ""
 
 
-def _as_template(node: Node, code: str, inputs: set, issues: list[Issue]) -> None:
-    """The solution as its parent gets it: its helpers made local. A predicate that only a template it applies defines,
-    and that the call does not map, keeps its name there while the solution reads it as local: never defined."""
-    try:
-        heads, used = defined_and_used(templates.expand(node, templates.template_body(node, code)))
-    except ValueError as e:
-        issues.append(Issue(ERROR, "solution.lp", f"as a template: {e}"))
-        return
-    for p in sorted(used - heads - inputs):
-        if p[0].startswith("__") and (p[0][2:], p[1]) in heads:
-            issues.append(Issue(ERROR, "solution.lp", f"as a template, {_sig((p[0][2:], p[1]))} is read as local but "
-                                                      f"defined by an applied template under its own name: map it in "
-                                                      f"the call, e.g. ({p[0][2:]}, {p[0][2:]}_)"))
-        elif p[0].startswith("__"):
-            q = (p[0][2:], p[1])
-            issues.append(Issue(ERROR, "solution.lp", f"as a template, {_sig(q)} is never defined"
-                                                      + _other_arity(q, inputs | {(h[0].lstrip("_"), h[1]) for h in heads})
-                                                      + (": data from outside is an input (interface), never "
-                                                         "defined here" if q in _inputs_above(node) else "")))
-
-
 def _hidden(root: Node, issues: list[Issue]) -> None:
-    """The hidden templates of the tree: a list of names or patterns, each matching some template."""
+    """The hidden templates: a list of names or patterns, each matching some template."""
     value = root.meta.get(templates.HIDE)
     if value is None:
         return
@@ -515,7 +416,7 @@ def _hidden(root: Node, issues: list[Issue]) -> None:
         issues.append(Issue(ERROR, "problem.md", f"{templates.HIDE}: expected a list of template names or patterns, "
                                                  f'e.g. ["@dumbo/reachable nodes", "@dumbo/guess*"]'))
         return
-    names = templates.all_names(root)
+    names = templates.all_names()
     for pattern in value:
         if not any(fnmatch.fnmatchcase(n, pattern) for n in names):
             issues.append(Issue(WARNING, "problem.md", f"{templates.HIDE}: {pattern!r} matches no template "
@@ -551,8 +452,7 @@ def lint(node: Node, code: str | None = None, holdout: bool = False) -> list[Iss
     interface = _interface(node, issues)
     if interface is None:
         return issues
-    if node.parent is None:
-        _hidden(node, issues)
+    _hidden(node, issues)
     given = node.meta.get("clingo")
     for why in asp.parse_options(" ".join(map(str, given)) if isinstance(given, list) else str(given or ""))[1]:
         issues.append(Issue(ERROR, "problem.md", f"clingo: {why}"))

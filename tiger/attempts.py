@@ -8,8 +8,7 @@
 
 Every action that writes code records an attempt; so does a solution.lp edited by hand (action "manual"), the next
 time a command looks at the node. solution.lp is the best attempt: a new attempt replaces it when it passes at least as
-many examples as every earlier one (a solution written by hand stays, even when worse). `tiger attempts --restore` puts any attempt back as the
-solution.
+many examples as every earlier one (a solution written by hand stays, even when worse).
 """
 
 import json
@@ -21,7 +20,7 @@ from pathlib import Path
 
 import yaml
 
-from tiger import checks, state
+from tiger import checks
 from tiger.node import ATTEMPT_FOLDER, Node
 
 FOLDER = ATTEMPT_FOLDER
@@ -77,27 +76,9 @@ def all_of(node: Node) -> list[Attempt]:
     return [Attempt(d) for d in sorted(folder.iterdir()) if d.is_dir() and d.name.isdigit()]
 
 
-def get(node: Node, number: int) -> Attempt:
-    for a in all_of(node):
-        if a.number == number:
-            return a
-    raise KeyError(f"{node.template_name} has no attempt {number}")
-
-
-def score_of(node: Node, outcomes: list[checks.Outcome]) -> tuple[int, int]:
-    """How good outcomes are: the human's examples passed first, then all the examples passed. An example the model
-    wrote may be wrong, so it never outweighs one of the human's."""
-    human = state.human(node)
-    return sum(o.ok for o in outcomes if o.example in human), sum(o.ok for o in outcomes)
-
-
-def score(node: Node, attempt: Attempt) -> tuple[int, int]:
-    return score_of(node, attempt.outcomes)
-
-
 def best(node: Node) -> Attempt | None:
-    """The attempt with the best score (score_of: the human's examples first); the latest among equals."""
-    return max(reversed(all_of(node)), key=lambda a: score(node, a), default=None)
+    """The attempt that passed the most examples; the latest among equals."""
+    return max(reversed(all_of(node)), key=lambda a: a.passed, default=None)
 
 
 def current(node: Node) -> Attempt | None:
@@ -109,10 +90,9 @@ def current(node: Node) -> Attempt | None:
 
 
 def record(node: Node, code: str, action: str, outcomes: list[checks.Outcome] | None = None, *, reason: str = "",
-           model: str = "", conversation: str = "", replace: bool = False) -> Attempt:
+           model: str = "", conversation: str = "") -> Attempt:
     """A new attempt with code: checked (unless outcomes are given), saved, logged in attempts.md; it becomes the
-    solution when no earlier attempt has a better score (the human's examples first, score_of), or always with
-    replace (a decomposition: a new way to solve the node, which passes nothing until its subproblems are solved)."""
+    solution when no earlier attempt passed more examples."""
     if outcomes is None:
         outcomes = checks.check_all(node, code=code)
     earlier = best(node)
@@ -136,7 +116,7 @@ def record(node: Node, code: str, action: str, outcomes: list[checks.Outcome] | 
     (path / "info.md").write_text(f"---\n{yaml.safe_dump(info, sort_keys=False)}---\n{reason.strip()}\n")
     attempt = Attempt(path)
     already = node.solution is not None and same(node.solution, code)  # a hand-written one: kept as it is
-    replaces = replace or already or earlier is None or score_of(node, outcomes) >= score(node, earlier)
+    replaces = already or earlier is None or passed >= earlier.passed
     if replaces:
         node.write_solution(code)
     node.log(_summary(attempt, outcomes, replaces))
@@ -187,28 +167,3 @@ def sync(node: Node, outcomes: list[checks.Outcome] | None = None, action: str =
         (attempt.path / "info.md").write_text(f"---\n{yaml.safe_dump(info, sort_keys=False)}---\n{attempt.reason}\n")
         attempt = Attempt(attempt.path)
     return attempt
-
-
-def restore(node: Node, number: int) -> Attempt:
-    """Put attempt number back as solution.lp (a hand-written solution is first kept as an attempt)."""
-    attempt = get(node, number)
-    sync(node)
-    node.write_solution(attempt.code)
-    node.log(f"## Restored attempt {number} as the solution, {datetime.now().isoformat(timespec='seconds').replace('T', ' ')}")
-    return attempt
-
-
-def summary(node: Node, at_most: int = 6) -> str:
-    """The attempts on node, the latest at_most, one line each, and which is the best (the solution)."""
-    found = all_of(node)
-    if not found:
-        return ""
-    now = current(node)
-    lines = []
-    for a in found[-at_most:]:
-        reason = " ".join(a.reason.split())[:160]
-        lines.append(f"- attempt {a.number} ({a.info.get('action', '?')}): {a.passed} of {a.total} pass"
-                     + (" (the solution, the best so far)" if now is not None and a.number == now.number else "")
-                     + (f"; {reason}" if reason else ""))
-    return (f"Attempts so far ({len(found)}" + (f", the latest {at_most}" if len(found) > at_most else "") + "):\n"
-            + "\n".join(lines))

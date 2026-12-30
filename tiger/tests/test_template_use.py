@@ -15,15 +15,15 @@ __apply_template__("rota", (duty, cleans)).
 __apply_template__("once"). __template__("once"). a. __end__.
 % __apply_template__("@dumbo/clique").
 %* __apply_template__("@dumbo/clique"). *%
-b("50% off"). __apply_template__("@tiger/part").  % step 2: the rest -> own rule
+b("50% off"). __apply_template__("@dumbo/part").  % step 2: the rest -> own rule
 '''
 
 
 def test_the_templates_of_a_program_are_told_apart_and_counted():
     use = template_use.in_programs([PROGRAM, '__apply_template__("lib/x").\n'])
-    assert use == {"library": {"@dumbo/reachable nodes": 1, "lib/x": 1}, "own": {"rota": 2, "once": 1},
-                   "subproblems": {"@tiger/part": 1}, "defined": 2, "reused": ["rota"], "step_lines": 1}
-    assert template_use.said(use) == "2 / 2 (1)" and template_use.said({}) == "-"
+    assert use == {"library": {"@dumbo/reachable nodes": 1, "@dumbo/part": 1, "lib/x": 1}, "own": {"rota": 2, "once": 1},
+                   "defined": 2, "reused": ["rota"], "step_lines": 1}
+    assert template_use.said(use) == "3 / 2 (1)" and template_use.said({}) == "-"
 
 
 def test_the_template_tools_of_a_kilo_log_with_their_errors(tmp_path):
@@ -42,5 +42,5 @@ def test_the_template_tools_of_a_kilo_log_with_their_errors(tmp_path):
     assert run.template_tools == {"find_templates": 2, "template": 3, "errors": 1, "missing": 2}
     run.templates = template_use.in_programs([PROGRAM])
     text = bench.summary([run], {})
-    assert "| 1 / 2 (1) |" in text and text.splitlines()[4].count("|") == text.splitlines()[5].count("|") \
+    assert "| 2 / 2 (1) |" in text and text.splitlines()[4].count("|") == text.splitlines()[5].count("|") \
         == text.splitlines()[6].count("|")

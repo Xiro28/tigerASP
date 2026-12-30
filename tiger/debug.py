@@ -3,7 +3,7 @@
 A rule with a `__debug__("text", term, ...)` head says that something unexpected holds; dumbo-asp's debugging
 templates (`@dumbo/debug expected some instances (arity N)`, ...) and the guaranteed variants of its closures derive
 them, and a program may write its own. Template expansion keeps the name `__debug__` (every other local predicate
-gets a prefix), so an assertion written in a subproblem fires in the parent that applies it: feedback across levels.
+gets a prefix), so an assertion written in a template fires in the program that applies it.
 
 tiger reads them in every check (each example's messages, shown with its outcome), in run, and on an example with no
 answer set in the answer set of the rules without their constraints (with the expected output when there is one).
@@ -62,7 +62,7 @@ def call_checks(node: Node, code: str) -> str:
     if not calls:
         return ""
     known = {}
-    for i in templates.catalogue(node, hidden=True):  # once: it reads the whole tree
+    for i in templates.catalogue(node, hidden=True):
         for n_ in (*i.names, i.guaranteed):
             if n_:
                 known[n_] = i

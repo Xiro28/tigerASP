@@ -32,8 +32,6 @@ def test_the_problem_gives_the_default_and_the_program_overrides_it(tmp_path):
     root = init(tmp_path / "r", "R", ["x/1"], ["a/0"])
     text = (root.path / "problem.md").read_text()
     (root.path / "problem.md").write_text(text.replace("---\n", "---\nclingo: [--opt-strategy=usc, --seed=2]\n", 1))
-    child = init(root.path / "sub" / "c", "C", ["x/1"], ["a/0"])
-    assert templates.problem_options(child) == ["--opt-strategy=usc", "--seed=2"]  # the root's, for the tree
     expanded = templates.expand(root, "%! clingo: --opt-strategy=bb\na.\n")
     assert asp.requested(expanded) == ["--seed=2", "--opt-strategy=bb"]
     assert templates.expand(root, "a.\n").startswith("%! clingo: --opt-strategy=usc --seed=2\n")

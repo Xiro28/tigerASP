@@ -43,7 +43,7 @@ class ExampleItem(pytest.Item):
         return super().repr_failure(excinfo, style)
 
     def reportinfo(self):
-        return self.path, None, f"{self.node.template_name} :: {self.name}"
+        return self.path, None, f"{self.node.path.name} :: {self.name}"
 
 
 class ExampleFailure(Exception):

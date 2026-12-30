@@ -92,7 +92,7 @@ Environment variables, or `.env`.
 | `checks.py`, `asp.py` | an example checked; clingo in a process of its own, with a limit |
 | `templates.py`, `context.py`, `semantic.py`, `drafts.py` | templates: expanded, described, searched, used in drafts |
 | `mistakes.py`, `lint.py`, `debug.py`, `skills.py` | what tiger finds or says by itself |
-| `node.py`, `attempts.py`, `state.py` | the folder and its record |
+| `node.py`, `attempts.py` | the folder and its record |
 | `bench.py`, `isolated.py`, `template_use.py` | the benchmark |
 
 ## Tests

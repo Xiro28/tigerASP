@@ -46,7 +46,7 @@ from clingo import ast
 
 from tiger import asp
 from tiger.node import ACCEPTED, Example, Node
-from tiger.templates import CALLED, expand, origins
+from tiger.templates import expand, origins
 
 PROGRESS = contextvars.ContextVar("progress", default=None)  # check_all's progress when its caller gives none: a
 # session's display, so that what runs after a tool call is shown (set by the session, for its own tool calls)
@@ -667,7 +667,7 @@ def check(node: Node, example: Example, program: str | None = None, timeout: flo
             if getattr(spec, mode):
                 run.consequences(mode, getattr(spec, mode))
         if spec.judge is not None:
-            run.judged(spec.judge, node.root.path)
+            run.judged(spec.judge, node.path)
             if run.accepted is not None and not run.problems:
                 _keep_accepted(node, example, run.accepted)
     except _Failed as e:
@@ -702,7 +702,7 @@ def _check_key(node: Node, examples: list[Example], program: str, code: str, tim
     text (its defaults), the time limit and the largest horizon."""
     digest = hashlib.sha256(repr((str(node.path), timeout, quick, holdout, until_failure, asp.max_steps(),
                                   os.environ.get(JUDGE_ROOT_ENV), _checker_version())).encode())
-    root = Path(os.environ.get(JUDGE_ROOT_ENV) or node.root.path)  # a judge changed: its outcomes too
+    root = Path(os.environ.get(JUDGE_ROOT_ENV) or node.path)  # a judge changed: its outcomes too
     for judge in [root / "judge.py", *sorted((root / ".judge").glob("*.py"))]:
         if judge.is_file():
             digest.update(judge.name.encode() + judge.read_bytes())
@@ -1032,7 +1032,7 @@ def judged_outputs(node: Node, program: str, facts: str, timeout: float) -> list
 def best_known(node: Node) -> bool:
     """Whether the judge asks for the best answer by the costs it knows of its instances: of another input, it knows
     none."""
-    root = Path(os.environ.get(JUDGE_ROOT_ENV) or node.root.path)
+    root = Path(os.environ.get(JUDGE_ROOT_ENV) or node.path)
     judging = root / ".judge"
     return (judging / "optimum.txt").exists() or any((judging / "instances").glob("*.best"))
 
@@ -1058,7 +1058,7 @@ def judge_facts(node: Node, facts: str, atoms: list[str]) -> tuple[bool | None, 
         written = asp.parse_atoms(facts)  # one ground fact each: p(1..3) is three, which a judge does not read
     except ValueError as e:
         return None, f"the input is not a set of facts: {e}"
-    root = Path(os.environ.get(JUDGE_ROOT_ENV) or node.root.path)
+    root = Path(os.environ.get(JUDGE_ROOT_ENV) or node.path)
     output = sorted(asp.project(atoms, node.outputs))
     with tempfile.NamedTemporaryFile("w", suffix=".lp") as given:
         given.write("".join(f"{a}.\n" for a in written))
@@ -1198,14 +1198,9 @@ def unended_calls(code: str) -> list[int]:
 
 
 def status(node: Node, outcomes: list[Outcome] | None = None) -> str:
-    """open (no solution), decomposed (subproblems, and no solution yet or one applying a subproblem that is not
-    solved yet), solved, failing, untested (no examples)."""
+    """open (no solution), solved, failing, untested (no examples)."""
     if node.solution is None:
-        return "decomposed" if node.children else "open"
-    waiting = [c for c in node.children if c.template_name in CALLED.findall(node.solution)
-               and status(c) != "solved"]
-    if waiting:
-        return "decomposed"
+        return "open"
     outcomes = check_all(node) if outcomes is None else outcomes
     if not [o for o in outcomes if o.status != SKIP]:
         return "untested"

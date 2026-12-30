@@ -312,7 +312,7 @@ class Run:
     run: int
     folder: str
     agent: str = "kilo"
-    status: str = ""  # of the root: solved, failing, decomposed, open
+    status: str = ""  # solved, failing, untested, open
     stopped: str = ""  # done, waiting, sessions, minutes, error
     steps: int = 0  # turns of the model (tiger: in all its sessions)
     sessions: int = 0
@@ -325,8 +325,6 @@ class Run:
     holdout_times: dict = field(default_factory=dict)  # instance -> [status, seconds of its check]
     submitted: list = field(default_factory=list)  # the hidden instances it could submit on: not in the score
     submissions: int = 0
-    nodes: int = 1
-    depth: int = 0
     attempts: int = 0
     actions: dict = field(default_factory=dict)  # action of every attempt in the tree, counted
     llm_calls: int = 0
@@ -784,15 +782,15 @@ def first_passing(root: Node, snapshots: list[tuple[float, str]]) -> float | Non
 
 def summary(runs: list[Run], settings: dict) -> str:
     lines = ["# tiger benchmark", "", " ".join(f"{k}: {v}." for k, v in settings.items() if v not in (None, "")), "",
-             "| problem | agent | run | holdout | examples | status | stopped | first pass (min) | turns | nodes | depth | "
+             "| problem | agent | run | holdout | examples | status | stopped | first pass (min) | turns | "
              "attempts | actions | templates: library / own (reused) | LLM calls | tokens out | minutes |",
-             "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+             "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for r in runs:
         mark = " ✓" if r.holdout_correct else ""
         actions = "; ".join(", ".join(f"{k} {v}" for k, v in sorted(d.items())) for d in (r.actions, r.tools) if d)
         lines.append(f"| {r.problem} | {r.agent} | {r.run} | {r.holdout_passed}/{r.holdout_total}{mark} | {r.examples} | {r.status} "
                      f"| {r.stopped}{' (' + r.error[:60] + ')' if r.error else ''} "
-                     f"| {'-' if r.first_pass is None else f'{r.first_pass / 60:.1f}'} | {r.steps} | {r.nodes} | {r.depth} "
+                     f"| {'-' if r.first_pass is None else f'{r.first_pass / 60:.1f}'} | {r.steps} "
                      f"| {r.attempts} | {actions} | {template_use.said(r.templates)} | {r.llm_calls} | {r.tokens} | {r.seconds / 60:.1f} |")
     for agent in dict.fromkeys(r.agent for r in runs):
         mine = [r for r in runs if r.agent == agent]
@@ -801,13 +799,12 @@ def summary(runs: list[Run], settings: dict) -> str:
             continue
         correct = sum(r.holdout_correct for r in scored)
         instances = sum(r.holdout_passed for r in scored), sum(r.holdout_total for r in scored)
-        decomposed = sum(r.nodes > 1 for r in mine)
         passes = sorted(r.first_pass for r in mine if r.first_pass is not None)
         first = (f"passed every example in {len(passes)} of {len(mine)} runs, after {passes[len(passes) // 2] / 60:.1f} "
                  f"min (median); " if passes else "never passed every example; ")
         lines += ["", f"{agent}: {first}holdout all correct in {correct} of {len(scored)} runs; holdout instances: "
                       f"{instances[0]} of {instances[1]}, finished in time: "
-                      f"{sum(r.holdout_finished for r in scored)}. Runs that decomposed: {decomposed} of {len(mine)}. Tokens "
+                      f"{sum(r.holdout_finished for r in scored)}. Tokens "
                       f"generated: {sum(r.tokens for r in mine)}; read: {sum(r.prompt_tokens for r in mine)}; minutes: "
                       f"{sum(r.seconds for r in mine) / 60:.1f}. "
                       + template_use.total([r.templates for r in mine], [r.template_tools for r in mine])]

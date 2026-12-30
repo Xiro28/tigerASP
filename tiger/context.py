@@ -24,10 +24,6 @@ def cut(text: str, limit: int = EXAMPLE_CHARS) -> str:
     return text if len(text) <= limit else text[:limit] + f"\n... ({len(text) - limit} more characters)"
 
 
-def interface(n: Node) -> str:
-    return f"input {', '.join(n.inputs) or '(none)'}; output {', '.join(n.outputs) or '(none: a check)'}"
-
-
 def outcome_lines(outcomes: list[checks.Outcome]) -> str:
     return "\n".join(f"- {o.text()}" for o in outcomes) or "- (no examples)"
 
@@ -61,7 +57,7 @@ PLAIN_WORDS = {
 
 def _candidates(node: Node, topics: tuple[str, ...] = ()) -> list[tuple[str, str, str]]:
     """The templates a search may find, as (name, summary, text embedded): dumbo-asp's catalogue (but the topics
-    left out of the index and the hidden ones), the solved subproblems of the tree. topics:
+    left out of the index and the hidden ones). topics:
     only dumbo-asp's templates of these topics."""
     found = [(e.name, e.short_summary(200),
               f"{e.name.removeprefix('@dumbo/')} ({e.topic}): {e.description} "
@@ -72,8 +68,6 @@ def _candidates(node: Node, topics: tuple[str, ...] = ()) -> list[tuple[str, str
              and (not topics or e.topic in topics)]
     if topics:
         return found
-    found += [(f'"{name}"', doc, f"{name}: {doc}") for name, doc in templates.available(node)
-              if not name.startswith("@dumbo/")]
     return found
 
 
@@ -87,14 +81,10 @@ def words_of(text: str) -> set[str]:
 
 
 def _by_words(node: Node, query: str, limit: int) -> list[tuple[str, str]]:
-    """dumbo-asp's search (words in name, topic, description), the tree's (shared words)."""
-    words = words_of(query)
-    found = [(e.name, e.short_summary(200)) for e in Template.search_entries(query, limit=30)
+    """dumbo-asp's search (words in name, topic, description)."""
+    return [(e.name, e.short_summary(200)) for e in Template.search_entries(query, limit=30)
              if e.topic not in INDEX_LEFT_OUT
              and not all(templates.is_hidden(node, n) for n in e.templates or (e.name,))][:limit]
-    found += [(f'"{name}"', doc) for name, doc in templates.available(node)
-              if not name.startswith("@dumbo/") and words & words_of(f"{name} {doc}")][:limit]
-    return found
 
 
 def matching(node: Node, query: str, limit: int = FOUND, similar: float | None = None,
@@ -137,15 +127,14 @@ def find_templates(node: Node, query: str) -> str:
 
 def template_doc(node: Node, name: str) -> str:
     """The documentation of a template (the template tool): what it does, the shape of each predicate, an example
-    call; for a subproblem, its text and interface. Never its rules: a template is used by what it reads and gives."""
+    call. Never its rules: a template is used by what it reads and gives."""
     import difflib
     if not name:
         return "Give the name of a template."
     if templates.is_hidden(node, name):
         return str(templates.hidden_error(name))
     known = templates.info(node, name)
-    where = "" if known is None else (f"\n\nTopic: {known.topic}" + (
-        f". Applied by {', '.join(known.applied_by)}." if known.applied_by else "."))
+    where = "" if known is None else f"\n\nTopic: {known.topic}."
     for entry in Template.catalogue_entries() if name.startswith("@dumbo/") else ():
         if name == entry.name or name in entry.templates:
             text = Template.format_entry(entry, with_descriptions=True, max_summary_length=10_000)
@@ -154,10 +143,6 @@ def template_doc(node: Node, name: str) -> str:
             return text + where
     docs = dict(templates.available(node))
     if name in docs:
-        sub = next((d for d in node.root.descendants() if d.template_name == name), None)
-        if sub is not None:
-            return f"{name}: {sub.title}\n\nInterface: {interface(sub)}\n\n{cut(sub.description, 2500)}" + (
-                f"\n\nApplied by {', '.join(known.applied_by)}." if known and known.applied_by else "")
         return f"{name}: {docs[name]}" + where
     close = difflib.get_close_matches(name, list(docs), 5, 0.5)
     return f"There is no template {name!r}." + (f" Close names: {', '.join(close)}." if close else "")

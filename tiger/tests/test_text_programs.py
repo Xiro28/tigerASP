@@ -6,6 +6,8 @@ import re
 from pathlib import Path
 
 import pytest
+from dumbo_asp.primitives.programs import SymbolicProgram
+from dumbo_asp.primitives.templates import Template
 
 from tiger import asp, bench, checks, mcp_server, results, skills, templates, testblocks, texts
 from tiger.node import init
@@ -32,16 +34,16 @@ def test_a_program_in_the_text_does_what_it_says(program, tmp_path):
     else:
         atoms = set(claim.removeprefix("has ").split())
         assert claim.startswith("has ") and all(atoms <= set(m.atoms) for m in result.models)
-    for m in templates.OWN_TEMPLATE.finditer(program):
-        outcomes = testblocks.run_template(node, program, m.group(2))
-        assert outcomes and all(o.ok for o in outcomes)
+    own = {m.group(2) for m in templates.OWN_TEMPLATE.finditer(program)}
+    tested = list(Template.test_program(SymbolicProgram.parse(program), lint=False)) if own else []
+    assert own <= {o.template for o in tested} and all(o.passed for o in tested), [str(o) for o in tested]
 
 
 def test_every_template_named_in_the_texts_exists(tmp_path):
     node = init(tmp_path / "n", "N", [], [])
     read = [f.read_text() for f in TEXTS] + [mcp_server.INSTRUCTIONS, bench.KILO_PROMPT]
     named = {" ".join(n.split()) for t in read for n in re.findall(r"@dumbo/[A-Za-z0-9][\w\s-]*?(?=[`\"])", t)}
-    known = set(templates.all_names(node))
+    known = set(templates.all_names())
     assert len(named) > 30 and not {n for n in named if n not in known or templates.is_hidden(node, n)}
 
 

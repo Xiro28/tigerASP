@@ -21,13 +21,14 @@ def test_messages_read_as_text():
 
 
 def test_an_input_of_a_template_call_with_no_atoms_is_said_on_a_failing_example(tmp_path):
-    node = nonogram(tmp_path)
-    assert "@tiger/line reads its on/2 from filled_down/2" in debug.call_checks(node, node.solution)
+    shutil.copytree(NONOGRAM.parent / "hamiltonian", tmp_path / "h")
+    node = Node(tmp_path / "h")
+    assert "@dumbo/reachable nodes reads its link/2 from cycle/2" in debug.call_checks(node, node.solution)
     assert all(o.ok and not o.debug for o in checks.check_all(node))  # the solution: nothing to say
-    broken = node.solution.replace("filled_down(C,R) :- filled(R,C).", "filled_down(C,R) :- filed(R,C).")
-    heart = next(o for o in checks.check_all(node, code=broken) if o.example == "heart")
-    assert not heart.ok and ("debug: tiger: @tiger/line reads its on/2 from filled_down/2, which has no atom on this "
-                             "input") in heart.text()
+    broken = node.solution.replace("(link, cycle)", "(link, step)") + "step(X,Y) :- cycel(X,Y).\n"
+    square = next(o for o in checks.check_all(node, code=broken) if o.example == "square")
+    assert not square.ok and ("debug: tiger: @dumbo/reachable nodes reads its link/2 from step/2, which has no atom on "
+                              "this input") in square.text()
 
 
 def test_the_programs_own_assertions_are_shown_with_passing_examples_and_in_run(tmp_path):
@@ -41,12 +42,10 @@ def test_the_programs_own_assertions_are_shown_with_passing_examples_and_in_run(
         .split("Without the constraints there is one")[1]
 
 
-def test_an_assertion_in_a_subproblem_fires_in_the_parent(tmp_path):
+def test_an_assertion_in_a_template_of_the_program_fires(tmp_path):
     node = nonogram(tmp_path)
-    line = Node(node.path / "sub" / "line")
-    line.write_solution(line.solution + '\n__debug__("a clue of line ", L, " starts at ", I) :- clue(L,I,_), '
-                                        'I < 1.\n')
+    code = node.solution.replace("__end__.", '    __debug__("a clue of line ", L, " starts at ", I) :- clue(L,I,_), I < 1.\n__end__.')
     with_zero = (node.path / "examples" / "heart.in.lp").read_text() + "row_clue(1,0,1).\n"
     (node.path / "examples" / "heart.in.lp").write_text(with_zero)
-    heart = next(o for o in checks.check_all(node) if o.example == "heart")
+    heart = next(o for o in checks.check_all(node, code=code) if o.example == "heart")
     assert "debug: a clue of line 1 starts at 0" in heart.text()

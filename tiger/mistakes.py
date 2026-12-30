@@ -22,14 +22,7 @@ def template_roles(node: Node, name: str) -> dict[str, tuple[str, int]]:
             return {i.name: (i.role, i.arity) for i in Template.core_template(name).metadata.interface}
         except Exception:
             return {}
-    sub = next((d for d in node.root.descendants() if d.template_name == name), None)
-    if sub is None:
-        return {}
-    def split(s: str) -> tuple[str, int]:
-        n, _, a = s.partition("/")
-        return n, int(a or 0)
-    return ({split(s)[0]: ("input", split(s)[1]) for s in sub.inputs}
-            | {split(s)[0]: ("output", split(s)[1]) for s in sub.outputs})
+    return {}
 
 
 # an optional input in a definition: `optional` after its description (dumbo-asp 0.27), or a description starting
@@ -148,7 +141,7 @@ def run_errors(node: Node, code: str, outcomes: list[checks.Outcome]) -> list[st
 
 def roles(node: Node, code: str, name: str) -> dict[str, tuple[str, int]] | None:
     """The predicates of the template name, by name: ("input" or "output", arity): a template of the program in code
-    (what it declares), or one of dumbo-asp or of a subproblem (template_roles). {} for a template whose predicates are not known; None when there is no such template."""
+    (what it declares), or one of dumbo-asp (template_roles). {} for a template whose predicates are not known; None when there is no such template."""
     for m in templates.OWN_TEMPLATE.finditer(code):
         if m.group(2) == name:
             declared = templates.declared(m.group(3))
@@ -156,6 +149,6 @@ def roles(node: Node, code: str, name: str) -> dict[str, tuple[str, int]] | None
                     | {p: ("output", a) for p, a in declared["output"]})
     if found := template_roles(node, name):
         return found
-    if name in templates.all_names(node):
+    if name in templates.all_names():
         return {}
     return None

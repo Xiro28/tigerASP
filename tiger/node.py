@@ -1,4 +1,4 @@
-"""A node: the folder of a problem or of a subproblem. Every node has the same layout:
+"""A node: the folder of a problem:
 
     problem.md          the text of the problem; front matter with its interface:
                             ---
@@ -10,21 +10,15 @@
                                 rejects, all, optimum, brave, cautious, never, timeout
     holdout/                the same, never shown to the agent: checked by `tiger check` and tiger bench, to see
                             whether a solution generalizes beyond the examples it was written for
-    solution.lp         the current candidate encoding (optional); it may apply the templates of its subproblems,
-                        __apply_template__("@tiger/<name>", ...), the ones of dumbo-asp ("@dumbo/...")
-    sub/<name>/         a subproblem, with the same layout (its own sub/ for its subproblems)
+    solution.lp         the current candidate encoding (optional); it may apply dumbo-asp's templates,
+                        __apply_template__("@dumbo/...", ...)
     _tiger/             what tiger writes, apart from the solution:
         .trace/         tiger's working files:
             attempts/NNN/   every version of solution.lp, with its results (tiger/attempts.py)
             attempts.md     the log: one entry per attempt
-            state.json      what tiger remembers about the node (tiger/state.py)
             conversations/  the calls to tiger's tools and their answers (not in git)
-
-The root of a tree is the node that is not inside the sub/ folder of another node. A node's template is named after
-the names of the subproblems from the root: @tiger/<name>/<name>.
 """
 
-import re
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
@@ -37,12 +31,10 @@ TRACE = f"{TIGER}/.trace"  # tiger's working files
 SOLUTION = "solution.lp"
 ATTEMPTS = f"{TRACE}/attempts.md"
 ATTEMPT_FOLDER = f"{TRACE}/attempts"  # attempts/NNN/ (attempts.py)
-STATE = f"{TRACE}/state.json"  # state.py
 CONVERSATIONS = f"{TRACE}/conversations"  # the calls to tiger's tools (out of git)
 ACCEPTED = f"{TRACE}/accepted"  # NAME.lp: the output of an answer set the judge accepted for example NAME (checks.py)
 EXAMPLES = "examples"
 HOLDOUT = "holdout"
-SUB = "sub"  # subproblems: sub/<name>/, each one a node
 
 
 @dataclass(frozen=True)
@@ -103,7 +95,7 @@ class Node:
     @property
     def solution(self) -> str | None:
         file = self.path / SOLUTION
-        return current_names(file.read_text()) if file.exists() else None
+        return file.read_text() if file.exists() else None
 
     def place(self, relative: str) -> Path:
         """The path of one of tiger's files in the node (relative), its folder made: for writing."""
@@ -139,58 +131,6 @@ class Node:
             expect = folder / f"{name}.expect.yaml"
             found.append(Example(name, file, expect if expect.exists() else None))
         return found
-
-    # ---------------------------------------------------------------- the tree
-    @property
-    def parent(self) -> "Node | None":
-        """The node whose sub/ folder holds this one."""
-        if self.path.parent.name != SUB:
-            return None
-        up = self.path.parent.parent
-        return Node(up) if (up / PROBLEM).exists() else None
-
-    @property
-    def root(self) -> "Node":
-        node = self
-        while (up := node.parent) is not None:
-            node = up
-        return node
-
-    @property
-    def children(self) -> list["Node"]:
-        folder = self.path / SUB
-        if not folder.is_dir():
-            return []
-        return [Node(d) for d in sorted(folder.iterdir()) if d.is_dir() and (d / PROBLEM).exists()]
-
-    def descendants(self) -> list["Node"]:
-        """Every node below this one, deepest first (the order their templates must be defined in)."""
-        found = []
-        for child in self.children:
-            found += child.descendants() + [child]
-        return found
-
-    @property
-    def template_name(self) -> str:
-        """@tiger/<name>/<name>/...: the names of the subproblems from the root (sub/ left out); the root is @tiger.
-        Every template name starts with @ (@dumbo/..., @tiger/...), so that none is written without it."""
-        names = []
-        node = self
-        while (up := node.parent) is not None:
-            names.append(node.path.name)
-            node = up
-        return "/".join([ROOT_TEMPLATE, *reversed(names)])
-
-
-ROOT_TEMPLATE = "@tiger"  # the template name of a root; a subproblem's is @tiger/<name>/...
-OLD_NAMES = re.compile(r'(__(?:apply_)?template__\(\s*")tiger(?=[/"])')  # "tiger/...": the names before @tiger
-
-
-def current_names(code: str) -> str:
-    """code with the template names of a tree written before they started with @ ("tiger/x") as they are now
-    ("@tiger/x")."""
-    return OLD_NAMES.sub(r"\1@tiger", code)
-
 
 def init(path: Path, title: str, inputs: list[str], outputs: list[str], text: str = "") -> Node:
     """A new node with a problem.md skeleton and an empty examples folder."""

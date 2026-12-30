@@ -159,48 +159,39 @@ def test_errors_and_timeouts(tmp_path):
     assert outcome(n).status == checks.TIMEOUT
 
 
+PENALTY = '__template__("{0}").\n    __input__(a, 1, "chosen").\n    :~ a(X). [1@1,X]\n__end__.\n'
+
+
 def test_costs_of_two_templates_add_up(tmp_path):
-    root = init(tmp_path / "r", "R", ["p/1"], ["a/1"])
-    for name in ("x", "y"):  # both penalize the tuple (1)
-        sub = init(root.path / "sub" / name, name, ["a/1"], [])
-        sub.write_solution(":~ a(X). [1@1,X]\n")
-    root.write_solution('a(1).\n__apply_template__("@tiger/x").\n__apply_template__("@tiger/y").\n')
-    example(root, optimum=2)
-    assert outcome(root).ok, outcome(root).text()
+    n = init(tmp_path / "n", "N", ["p/1"], ["a/1"])  # both penalize the tuple (1)
+    n.write_solution(PENALTY.format("x") + PENALTY.format("y")
+                     + 'a(1).\n__apply_template__("x").\n__apply_template__("y").\n')
+    example(n, optimum=2)
+    assert outcome(n).ok, outcome(n).text()
 
 
-def test_helpers_are_renamed_by_arity(tmp_path):
-    root = init(tmp_path / "r", "R", [], [])
-    sub = init(root.path / "sub" / "s", "S", ["p/1"], ["q/1"])
-    sub.write_solution("p(X,X) :- p(X).\nq(X) :- p(X,_).\n")  # p/2 is a helper, p/1 the input
-    text = templates.template_of(sub)
+def test_helpers_are_renamed_by_arity():
+    text = templates.localized('__template__("s").\n__input__(p, 1, "in").\n__output__(q, 1, "out").\n'
+                               "p(X,X) :- p(X).\nq(X) :- p(X,_).\n__end__.\n")  # p/2 is a helper, p/1 the input
     assert "__p(X,X) :- p(X)." in text and "q(X) :- __p(X,_)." in text
 
 
-def test_errors_name_the_subproblem(tmp_path):
-    root = init(tmp_path / "r", "R", [], ["a/1"])
-    init(root.path / "sub" / "broken", "B", [], ["a/1"]).write_solution("a(1) :-\n")
-    root.write_solution('__apply_template__("@tiger/broken").\n')
-    example(root, sat=True)
-    o = outcome(root)
-    assert o.status == checks.ERROR and "@tiger/broken" in o.reason
-    root.write_solution('__apply_template__("@tiger/missing").\n')  # the broken one is not applied: not looked at
-    o = outcome(root)
-    assert o.status == checks.ERROR and "expanding the templates of @tiger" in o.reason
-    init(root.path / "sub" / "todo", "T", [], ["a/1"])
-    root.write_solution('__apply_template__("@tiger/todo").\n')
-    assert "@tiger/todo is applied, but it has no solution.lp yet" in outcome(root).reason
+def test_an_unknown_template_is_an_error(tmp_path):
+    n = init(tmp_path / "n", "N", [], ["a/1"])
+    n.write_solution('__apply_template__("@dumbo/missing").\n')
+    example(n, sat=True)
+    o = outcome(n)
+    assert o.status == checks.ERROR and "expanding the templates: Unknown template: @dumbo/missing" in o.reason
 
 
 def test_costs_of_each_application_add_up(tmp_path):
-    root = init(tmp_path / "r", "R", ["p/1"], ["a/1"])
-    init(root.path / "sub" / "x", "x", ["a/1"], []).write_solution(":~ a(X). [1@1,X]\n")
-    pair = init(root.path / "sub" / "pair", "pair", ["a/1"], [])  # applies x twice
-    pair.write_solution('__apply_template__("@tiger/x").\n__apply_template__("@tiger/x").\n')
-    root.write_solution('a(1).\n:~ a(X). [1@1,X]\n'  # its own, same tuple: once more
-                        '__apply_template__("@tiger/x").\n__apply_template__("@tiger/pair").\n')
-    example(root, optimum=4)
-    assert outcome(root).ok, outcome(root).text()
+    n = init(tmp_path / "n", "N", ["p/1"], ["a/1"])
+    pair = ('__template__("pair").\n    __input__(a, 1, "chosen").\n    __apply_template__("x").\n'
+            '    __apply_template__("x").\n__end__.\n')
+    n.write_solution(PENALTY.format("x") + pair + 'a(1).\n:~ a(X). [1@1,X]\n'  # its own, same tuple: once more
+                     '__apply_template__("x").\n__apply_template__("pair").\n')
+    example(n, optimum=4)
+    assert outcome(n).ok, outcome(n).text()
 
 
 @pytest.mark.parametrize("expect, contradiction", [
@@ -222,11 +213,9 @@ def test_no_contradictions():
     assert checks.contradictions(checks.spec_of_data(expect)) == []
 
 
-def test_pools_are_renamed_in_templates(tmp_path):
-    root = init(tmp_path / "r", "R", [], [])
-    sub = init(root.path / "sub" / "s", "S", ["p/1"], ["q/2"])
-    sub.write_solution("dir(u;d).\nq(X,D) :- p(X), dir(D).\n")
-    text = templates.template_of(sub)
+def test_pools_are_renamed_in_templates():
+    text = templates.localized('__template__("s").\n__input__(p, 1, "in").\n__output__(q, 2, "out").\n'
+                               "dir(u;d).\nq(X,D) :- p(X), dir(D).\n__end__.\n")
     assert "__dir(u;d)." in text or "__dir((u;d))." in text, text
 
 
