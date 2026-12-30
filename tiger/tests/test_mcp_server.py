@@ -58,12 +58,10 @@ def test_an_edit_does_not_wait_for_a_slow_program(tmp_path, monkeypatch):
     assert time.monotonic() - began < 15
 
 
-def test_the_constraints_not_reached_in_time_are_not_named(tmp_path):
-    from tiger import checks, mutants
-    n = problem(tmp_path)
-    (n.path / "solution.lp").write_text("a(X) :- p(X).\n:- a(9).\n:- a(8).\n")
-    outcomes = checks.check_all(n)
-    assert len(mutants._split(n, outcomes, 60)[0]) == 2 and mutants._split(n, outcomes, 0) == ([], {})
+def test_a_program_that_passes_is_taken_as_it_is(tmp_path):
+    """No constraint is taken out to see whether the examples notice: a program that passes gets that answer, no more."""
+    said = call(problem(tmp_path), "write_solution", program="a(X) :- p(X).\n:- a(9).\n:- a(8).\n")
+    assert "all 1 examples pass" in said and "a(9)" not in said
 
 
 def test_an_unfinished_diagnosis_says_nothing(tmp_path):
