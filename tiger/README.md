@@ -4,8 +4,6 @@ Tools for a coding agent that writes answer set programs (clingo 5.8), and the b
 help. The agent is [Kilo](https://kilo.ai); tiger is an MCP server it calls. The core is a **judge**: every change of the
 program is run on the examples, and the answer says what is wrong.
 
-The package is self-contained: it imports nothing from `core/`, `support/` or `agent.py`.
-
 ## A problem folder
 
     problem.md              front matter (title, input and output predicates), then the text

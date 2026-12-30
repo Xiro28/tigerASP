@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from core.asp import run  # noqa: E402
+from tiger.asp import project, solve  # noqa: E402
 
 FOLDER = Path(__file__).resolve().parent / "problems" / "centered_door"
 # name: (seed, entrance chips, extra entrance wires, exit chips, the door opens, the distance equals the cable)
@@ -89,7 +89,7 @@ def main() -> None:
     reference = (FOLDER / "reference.lp").read_text()
     for name, spec in INSTANCES.items():
         facts, door = instance(*spec)
-        got = run(reference + facts, models=2, timeout=60)["answers"]
+        got = [project(m.atoms, ["opens/1"]) for m in solve(reference + facts, 2, 60, ("--opt-mode=optN",)).optimal]
         assert {tuple(a) for a in got} == {(f"opens({door})",)}, (name, door, got)
         (FOLDER / "instances" / f"{name}.lp").write_text(facts)
         print(name, "opens", door)

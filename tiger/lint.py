@@ -145,61 +145,6 @@ def _examples(node: Node, inputs: set, outputs: set, issues: list[Issue], kind: 
                                                "never"))
 
 
-LONG = 30  # rules: more than this in one solution is hard to read at once
-
-
-def size(code: str) -> tuple[int, int, int]:
-    """(rules, template calls, predicates) of a program as written, not expanded; ValueError when it does not
-    parse. A rule is any statement but #show and a template call: a fact, a rule, a constraint, a weak one."""
-    rules = calls = 0
-    for s in templates.statements(code):
-        if s.ast_type not in (ast.ASTType.Rule, ast.ASTType.Minimize):
-            continue  # comments, #show, #program, ...
-        if s.ast_type == ast.ASTType.Rule and s.head.ast_type == ast.ASTType.Literal \
-                and s.head.atom.ast_type == ast.ASTType.SymbolicAtom \
-                and s.head.atom.symbol.ast_type == ast.ASTType.Function and s.head.atom.symbol.name == templates.APPLY:
-            calls += 1
-        else:
-            rules += 1
-    named = {p for p in templates.predicates(code) if p[0] != templates.APPLY and p[1] is not None}
-    return rules, calls, len(named)
-
-
-UNFINISHED = re.compile(r"\b(temporar\w*|debug\w*|todo|fixme|xxx|disabled?|removed?|commented out|for now)\b",
-                        re.IGNORECASE)
-
-
-def commented_rules(code: str) -> list[tuple[str, bool]]:
-    """The rules in the comments of code (`% :- clue(L,N,_), not run(L,N).`), each with whether the comment above it
-    says it is left out for now (debug, todo, temporarily): in nono, verify_line_runs was solved with "Every clue
-    should correspond to a run - TEMPORARILY REMOVED TO DEBUG" commented out, and its examples never missed it."""
-    found, said, buffer = [], [], []
-
-    def parses(text: str) -> bool:
-        if ":-" not in text:
-            return False
-        try:
-            ast.parse_string(text, lambda statement: None, logger=lambda code, message: None)  # parsed
-            # only: a Control would run the top-level code of a #script in it, in this process
-            return True
-        except RuntimeError:
-            return False
-    for line in code.splitlines() + [""]:
-        stripped = line.strip()
-        if not stripped.startswith("%"):
-            said, buffer = [], []
-            continue
-        text = stripped.lstrip("%").strip()
-        if not text.endswith("."):
-            buffer.append(text)
-            continue
-        rule = next((r for r in (" ".join(buffer[i:] + [text]) for i in range(len(buffer) + 1)) if parses(r)), None)
-        if rule:
-            found.append((rule, any(UNFINISHED.search(s) for s in said + buffer)))
-        else:
-            said.append(" ".join(buffer + [text]))
-        buffer = []
-    return found
 
 
 def _solution(node: Node, code: str | None, inputs: set, outputs: set, issues: list[Issue]) -> None:
@@ -207,10 +152,6 @@ def _solution(node: Node, code: str | None, inputs: set, outputs: set, issues: l
         return
     try:
         templates.statements(code)
-        rules, _, _ = size(code)
-        if rules > LONG:
-            issues.append(Issue(WARNING, "solution.lp", f"{rules} rules: long to read at once; a part said twice "
-                                                        f"(for rows and for columns, say) could be a template of the program"))
         program = templates.expand(node, code)
         heads, used = defined_and_used(program)
     except ValueError as e:
@@ -230,26 +171,12 @@ def _solution(node: Node, code: str | None, inputs: set, outputs: set, issues: l
                                                     f"\"usc\", 1, 1).`"))
     if asp.preferred(program):
         issues += [Issue(ERROR, "solution.lp", why) for why in preferred_errors(program)]
-    for rule, unfinished in commented_rules(code):
-        if unfinished:
-            issues.append(Issue(WARNING, "solution.lp",
-                                f"`{rule}` is commented out, by its comment for now (debugging, to do): the program "
-                                f"is not finished. Put it back, or remove it with its comment if it is wrong; then add "
-                                f"an example that tells which"))
-        else:
-            issues.append(Issue(WARNING, "solution.lp", f"`{rule}` is commented out: no example checks it. Put it "
-                                                        f"back, or remove it (comments say what the rules do)"))
     for element in sums_of_one_term(code):
         issues.append(Issue(WARNING, "solution.lp", f"`#sum {{ {element} }}` adds each distinct value once: two elements "
                                                     f"with the same weight count once. Write `#sum {{ "
                                                     f"{distinct(element)} }}`: after the weight, the variables of the "
                                                     f"condition that tell the elements apart (never a variable that "
                                                     f"is not in the condition: it would be unsafe)"))
-    for rule, p, q in copies(code):
-        if p not in outputs:  # an output may have to be a copy
-            issues.append(Issue(WARNING, "solution.lp", f"`{rule}` only copies {_sig(q)} into {_sig(p)}: read "
-                                                        f"{_sig(q)} where {_sig(p)} is read (in a template call, map "
-                                                        f"it directly), and remove the rule"))
     for p in sorted(heads & inputs):
         issues.append(Issue(ERROR, "solution.lp", f"defines {_sig(p)}, an input: the examples give it"))
     for p in sorted(used - heads - inputs):
@@ -367,36 +294,6 @@ def sums_of_one_term(code: str) -> list[str]:
             terms = element.split(":")[0].strip()
             if terms and "," not in terms and (e := " ".join(element.split())) not in found:
                 found.append(e)
-    return found
-
-
-def copies(code: str) -> list[tuple[str, tuple[str, int], tuple[str, int]]]:
-    """The rules that only copy one predicate into another, `p(X,Y) :- q(X,Y).` (the same distinct variables in the
-    same order), for a p no other rule defines: (the rule, p, q). p adds nothing: read q where p is read."""
-    found, defined = [], {}
-    rules = [s for s in templates.statements(code) if s.ast_type == ast.ASTType.Rule]
-    for rule in rules:
-        for p in filter(None, map(_predicate, _head_atoms(rule.head))):
-            defined[p] = defined.get(p, 0) + 1
-    for rule in rules:
-        head = rule.head
-        if head.ast_type != ast.ASTType.Literal or head.atom.ast_type != ast.ASTType.SymbolicAtom \
-                or len(rule.body) != 1:
-            continue
-        body = rule.body[0]
-        if body.ast_type != ast.ASTType.Literal or body.sign != ast.Sign.NoSign \
-                or body.atom.ast_type != ast.ASTType.SymbolicAtom:
-            continue
-        h, b = head.atom.symbol, body.atom.symbol
-        if h.ast_type != ast.ASTType.Function or b.ast_type != ast.ASTType.Function or not h.arguments:
-            continue
-        names = [a.name if a.ast_type == ast.ASTType.Variable else None for a in h.arguments]
-        if None in names or "_" in names or len(set(names)) != len(names) \
-                or [a.name if a.ast_type == ast.ASTType.Variable else None for a in b.arguments] != names:
-            continue
-        p, q = (h.name, len(h.arguments)), (b.name, len(b.arguments))
-        if p != q and defined.get(p) == 1 and not p[0].startswith("__"):
-            found.append((str(rule), p, q))
     return found
 
 
