@@ -20,7 +20,7 @@ def root(tmp_path):
 
 def test_a_submission_gets_verdicts_and_never_an_instance(root, tmp_path, monkeypatch):
     log = tmp_path / "log.jsonl"
-    monkeypatch.setenv(submit.Submit.ENV, submit.serve(root, log))
+    monkeypatch.setenv(submit.Submit.ENV, submit.Service(root, log).address)
     assert submit.send(" ").startswith("Nothing to submit")
     assert submit.send("a(X) :- p(X).").startswith("Submission 1: right on all 2 hidden instances.")
     said = submit.send("a(1) :- p(_).")
@@ -28,6 +28,56 @@ def test_a_submission_gets_verdicts_and_never_an_instance(root, tmp_path, monkey
     assert "error" in submit.send("a(X :- p(X).")
     kept = [json.loads(line) for line in log.read_text().splitlines()]
     assert [sum(v["ok"] for v in k["verdicts"]) for k in kept] == [2, 1, 0] and kept[1]["program"] == "a(1) :- p(_)."
+
+
+SLOW = """a(X) :- p(X), X < 10.
+{ in(X,H) : h(H) } = 1 :- x(X), p(Y), Y > 10.
+:- in(X,H), in(Y,H), X < Y.
+a(X) :- p(X), X > 10, in(1,H).
+x(1..13). h(1..12).
+"""  # right at once on h1, a pigeonhole on h2: clingo does not end
+
+
+def test_the_answer_does_not_wait_for_every_verdict(root, tmp_path, monkeypatch):
+    import subprocess
+    import time
+    monkeypatch.setattr(submit.Submit, "WAIT", 6)
+    log = tmp_path / "log.jsonl"
+    service = submit.Service(root, log)
+    monkeypatch.setenv(submit.Submit.ENV, service.address)
+    began = time.monotonic()
+    said = submit.send(SLOW)
+    assert time.monotonic() - began < 12
+    assert said.startswith("Submission 1: right on 1 of 2 hidden instances so far, 1 still being judged.")
+    assert "instance 1: pass" in said and "instance 2: no verdict yet" in said
+    first = service.current
+    assert submit.send(SLOW).startswith("Submission 1:") and service.current is first  # the same: not judged again
+    assert submit.send("a(X) :- p(X).").startswith("Submission 2: right on all 2")  # another one replaces it ...
+    group = subprocess.run(["pgrep", "-g", str(first.process.pid)], capture_output=True, text=True).stdout
+    assert first.done.is_set() and not group.strip()  # ... and its clingo has ended
+    kept = [json.loads(line) for line in log.read_text().splitlines()]
+    assert [(k["submission"], len(k["verdicts"]), k.get("replaced", False)) for k in kept] == [(1, 1, True), (2, 2, False)]
+
+
+def test_the_end_of_a_run_ends_the_judging(root, tmp_path, monkeypatch):
+    monkeypatch.setattr(submit.Submit, "WAIT", 3)
+    service = submit.Service(root, tmp_path / "log.jsonl")
+    monkeypatch.setenv(submit.Submit.ENV, service.address)
+    submit.send(SLOW)
+    service.stop()
+    service.stop()
+    assert service.current.done.is_set() and len((tmp_path / "log.jsonl").read_text().splitlines()) == 1
+
+
+def test_every_arm_reads_the_same_about_submit(tmp_path, monkeypatch):
+    n = init(tmp_path / "n", "N", ["p/1"], ["a/1"])
+    monkeypatch.setenv(submit.Submit.ENV, "http://127.0.0.1:9/")
+    tool = next(t for t in asyncio.run(mcp_server.server(n.path).list_tools()) if t.name == "submit")
+    for text in (tool.description, submit.Submit.NOTE):
+        assert ("It answers within 10 seconds, with the verdicts known by then. Go on working, and call it again without "
+                "changing solution.lp to get the others. A changed program replaces the one being judged. Submit as soon as "
+                "the examples and one or two small inputs of your own come out right, before you work on speed, and again "
+                "after a change that matters.") in " ".join(text.split())
 
 
 def test_the_tool_is_there_only_with_an_address(tmp_path, monkeypatch):

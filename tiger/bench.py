@@ -552,10 +552,10 @@ def kilo(root: Node, settings, minutes: float, say: Callable[[str], None] = lamb
     output = int(os.environ.get(OUTPUT_ENV, OUTPUT) or 0) or 32000
     with tempfile.TemporaryDirectory(prefix="tiger-kilo-") as temporary, \
             tempfile.TemporaryDirectory(prefix="tiger-judged-") as apart:  # out of the agent's folder
-        address = ""
+        submissions = None
         if submit.on():
             run.submitted = submit.given(root)
-            address = submit.serve(submit.copy(root, Path(apart) / "tree", run.submitted), root.path / submit.LOG)
+            submissions = submit.Service(submit.copy(root, Path(apart) / "tree", run.submitted), root.path / submit.LOG)
         work, judging = agent_copy(root, Path(temporary))
         if bare:
             (work / "scratch").mkdir(exist_ok=True)
@@ -572,8 +572,8 @@ def kilo(root: Node, settings, minutes: float, say: Callable[[str], None] = lamb
         snapshots: list[tuple[float, str]] = []
         message = bare_prompt() if bare else texts.shown(KILO_PROMPT) + (isolated.Isolated.NOTE if isolated.on() else "")
         before = isolated.wrap(command, Path(temporary), env, tiger=not bare) if isolated.on() else []
-        if address:
-            env[submit.Submit.ENV] = address
+        if submissions:
+            env[submit.Submit.ENV] = submissions.address
             if bare:
                 submit.command(Path(temporary) / "commands" / "submit", env)
         session, nudges, seen = None, 0, 0
@@ -607,6 +607,8 @@ def kilo(root: Node, settings, minutes: float, say: Callable[[str], None] = lamb
             nudges += 1
             say(f"asked again: {message.splitlines()[0][:100]}")
         run.seconds = round(time.monotonic() - start, 1)
+        if submissions:
+            submissions.stop()  # before its folder goes; its verdicts so far are in the log
         end_left_in(Path(temporary))
         if (work / "solution.lp").exists():
             shutil.copy(work / "solution.lp", root.path / "solution.lp")

@@ -140,8 +140,10 @@ def server(path: Path) -> MCPServer:
         def submit_solution(ctx: Context) -> str:
             """Submit solution.lp: it is judged on hidden instances, like those that score it, with 180 seconds for each,
             as in the scoring. Answers with the verdict and the seconds on each, and what the judge says of a wrong answer,
-            but not with the instance. Submit as soon as the examples and one or two small inputs of your own come out
-            right, before you work on speed, and again after a change that matters."""
+            but not with the instance. It answers within 10 seconds, with the verdicts known by then. Go on working, and
+            call it again without changing solution.lp to get the others. A changed program replaces the one being judged.
+            Submit as soon as the examples and one or two small inputs of your own come out right, before you work on
+            speed, and again after a change that matters."""
             return log.add(ctx, "submit", {}, submit.send(code()))
 
     if texts.templates_on():
