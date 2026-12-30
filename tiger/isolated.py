@@ -8,7 +8,8 @@ scripts that solve the problem in Lua: right with the machine's clingo, refused 
   (Landlock: a rule of the kernel a process sets on itself and its children; no administrator needed). Agents with
   tiger's tools read tiger's code and the judge too, for the tools run as the agent's children: never the benchmarks,
   the results or the hidden instances. The network is not limited (the LLM server).
-- `clingo` is the clingo that scores, with the scoring's rule on scripts (script_rule.py);
+- `clingo` is the clingo that scores, with the scoring's rule on scripts (script_rule.py), and answers soon
+  (shell_clingo.py);
 - the shell has python3, to write inputs: the prompt says what for (Isolated.NOTE), and the logs show what it did.
 
 This file is also the launcher, run on its own: isolated.py SPEC.json COMMAND... (it imports nothing of tiger then)."""
@@ -158,13 +159,13 @@ sys.exit(int(clingo.clingo_main(Clingo(), args)))
 """
 
 
-def commands(folder: Path, problem: str = "") -> Path:
+def commands(folder: Path, work: Path, templates: bool = False) -> Path:
     """folder/bin, with the agents' clingo and python3; folder/lib has what clingo needs, and no more (no templates,
-    nothing of tiger). problem: the agent's folder, for a clingo that expands tiger's templates first (tiger/drafts.py)."""
+    nothing of tiger). work: the agent's folder. templates: a clingo that expands tiger's first (tiger/drafts.py)."""
     import _cffi_backend
     import clingo
     from dumbo_asp.primitives import scripts
-    from tiger import script_rule
+    from tiger import script_rule, shell_clingo
     lib, bin_ = folder / "lib", folder / "bin"
     (lib / "dumbo_asp" / "primitives").mkdir(parents=True)
     bin_.mkdir()
@@ -172,9 +173,11 @@ def commands(folder: Path, problem: str = "") -> Path:
     shutil.copy(_cffi_backend.__file__, lib)
     shutil.copy(scripts.__file__, lib / "dumbo_asp" / "primitives" / "scripts.py")
     shutil.copy(script_rule.__file__, lib / "script_rule.py")
-    (folder / "clingo.py").write_text(_clingo.format(lib=str(lib), problem=problem, tigers=sys.executable))
+    shutil.copy(shell_clingo.__file__, folder / "shell_clingo.py")
+    (folder / "clingo.py").write_text(_clingo.format(lib=str(lib), problem=str(work) if templates else "", tigers=sys.executable))
     python = os.path.realpath(sys.executable)
-    for name, line in {"clingo": f"'{python}' -I '{folder / 'clingo.py'}'", "python3": f"'{python}' -s",
+    for name, line in {"clingo": f"'{python}' -I '{folder / 'shell_clingo.py'}' '{work}' '{python}' -I '{folder / 'clingo.py'}'",
+                       "python3": f"'{python}' -s",
                        "python": f"'{python}' -s"}.items():
         (bin_ / name).write_text(f'#!/bin/sh\nexec {line} "$@"\n')
         (bin_ / name).chmod(0o755)
@@ -194,7 +197,7 @@ def wrap(command: str, temporary: Path, env: dict, tiger: bool) -> list[str]:
     """What to put before the agent's command line, and env changed for it: the agent in temporary only (its problem
     and home). tiger: tiger's tools run as its children, and read tiger's code and the judge."""
     from tiger import texts
-    bin_ = commands(temporary / "commands", str(temporary / "problem") if tiger and texts.templates_on() else "")
+    bin_ = commands(temporary / "commands", temporary / "problem", templates=tiger and texts.templates_on())
     tmp = temporary / "tmp"
     tmp.mkdir()
     # HOME: the run's own, or bash says at every command that it cannot read the user's .bashrc
