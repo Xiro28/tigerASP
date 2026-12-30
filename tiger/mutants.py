@@ -11,6 +11,7 @@ Only the solution's own statements are removed, not the rules of the templates i
 
 import hashlib
 import json
+import time
 
 from clingo import ast
 
@@ -39,17 +40,27 @@ def untested(node: Node) -> list[str]:
     return _split(node)[0]
 
 
-def _pruning(node: Node, code: str, statements, constraints: list[str]) -> dict[str, str]:
-    """Of constraints (untested), those that cut the search of some example: each with how much, as text."""
+def _pruning(node: Node, code: str, statements, constraints: list[str],
+             deadline: float | None = None) -> tuple[dict[str, str], set[str]]:
+    """Of constraints (untested), those that cut the search of some example: each with how much, as text; and those
+    that could not be compared before deadline (time.monotonic), of which nothing can be said."""
+    def left() -> float:
+        return asp.EFFORT_TIMEOUT if deadline is None else min(asp.EFFORT_TIMEOUT, deadline - time.monotonic())
     if not constraints:
-        return {}
+        return {}, set()
     inputs = [(e.name, e.input.read_text()) for e in node.examples if e.input is not None and e.input.exists()]
     try:
         whole = templates.expand(node, code)
     except ValueError:
-        return {}
-    efforts = {name: asp.effort(whole + "\n" + facts + "\n", options=checks.OPTN) for name, facts in inputs}
-    found = {}
+        return {}, set()
+    efforts, took, short = {}, {}, set()  # short: the inputs on which the time was cut
+    for name, facts in inputs:
+        seconds, began = left(), time.monotonic()
+        efforts[name] = asp.effort(whole + "\n" + facts + "\n", seconds, checks.OPTN) if seconds > 0 else float("inf")
+        took[name] = time.monotonic() - began
+        if efforts[name] == float("inf") and seconds < asp.EFFORT_TIMEOUT:
+            short.add(name)
+    found, unknown = {}, set()
     for constraint in constraints:
         if ":~" in constraint or constraint.startswith("#minimize"):  # a preference: no part of the search to cut
             continue
@@ -60,28 +71,36 @@ def _pruning(node: Node, code: str, statements, constraints: list[str]) -> dict[
             continue
         for name, facts in inputs:
             with_it = efforts[name]
+            if name in short:
+                unknown.add(constraint)
             if with_it is None or with_it == float("inf"):
                 continue
-            without = asp.effort(program + "\n" + facts + "\n", options=checks.OPTN)
+            seconds = left()
+            without = asp.effort(program + "\n" + facts + "\n", seconds, checks.OPTN) if seconds > 0 else float("inf")
+            if without == float("inf") and seconds < max(PRUNES * took[name], 1.0):  # stopped too early to tell
+                unknown.add(constraint)
+                continue
             if without is None or without < LEAST_EFFORT or without < PRUNES * max(with_it, 1):
                 continue
-            found[constraint] = (f"{name}: the search does not end in {asp.EFFORT_TIMEOUT:g}s without it, "
+            found[constraint] = (f"{name}: the search does not end in {round(seconds, 1):g}s without it, "
                                  f"{with_it} conflicts and choices with it" if without == float("inf") else
                                  f"{name}: {without} conflicts and choices without it, {with_it} with it")
             break
-    return found
+    return found, unknown - set(found)
 
 
 MUTANT_FACTOR = 5  # a mutant's time limit on an example: this many times the solution's slowest example ...
 MUTANT_FLOOR = 3.0  # ... and never less than this (seconds)
 
 
-def _split(node: Node) -> tuple[list[str], dict[str, str]]:
-    """The untested constraints of node's solution, and the ones that cut the search (with how much)."""
+def _split(node: Node, outcomes: list | None = None, seconds: float | None = None) -> tuple[list[str], dict[str, str]]:
+    """The untested constraints of node's solution, and the ones that cut the search (with how much). outcomes: those of
+    the examples, when known. seconds: for all of it; a constraint not reached by then is in neither."""
+    deadline = None if seconds is None else time.monotonic() + seconds
     code = node.solution
     if code is None:
         return [], {}
-    outcomes = checks.check_all(node)
+    outcomes = checks.check_all(node) if outcomes is None else outcomes
     if not any(o.ok for o in outcomes) or not all(o.ok or o.status == checks.SKIP for o in outcomes):
         return [], {}
     try:
@@ -97,12 +116,16 @@ def _split(node: Node) -> tuple[list[str], dict[str, str]]:
     for i, s in enumerate(statements):
         if not removable(s):
             continue
+        if deadline is not None:
+            if (left := deadline - time.monotonic()) <= 0:
+                break
+            limit = min(limit, left)
         mutant = "\n".join(str(t) for j, t in enumerate(statements) if j != i) + "\n"
         if all(o.ok or o.status == checks.SKIP
                for o in checks.check_all(node, code=mutant, until_failure=True, timeout=limit)):
             found.append(str(s))
-    cuts = _pruning(node, code, statements, found)
-    return [c for c in found if c not in cuts], cuts
+    cuts, unknown = _pruning(node, code, statements, found, deadline)
+    return [c for c in found if c not in cuts and c not in unknown], cuts
 
 
 def _key(node: Node, code: str) -> str:

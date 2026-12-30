@@ -38,6 +38,42 @@ def test_writing_and_editing_answer_with_the_results(tmp_path):
     assert call(n, "judge").startswith("e: pass in ")
 
 
+HARD = """{ in(X,H) : h(H) } = 1 :- x(X).
+:- in(X,H), in(Y,H), X < Y.
+x(1..12). h(1..11).
+"""  # a pigeonhole: clingo does not end
+
+
+def test_an_edit_does_not_wait_for_a_slow_program(tmp_path, monkeypatch):
+    """The whole answer has results.SECONDS, whatever the limit of an example; judge keeps the example's own."""
+    import time
+    from tiger import checks, results
+    monkeypatch.setattr(results, "SECONDS", 2.0)
+    monkeypatch.setattr(checks, "QUICK_DIAGNOSIS", 1.0)
+    n = problem(tmp_path)
+    (n.path / "examples" / "e.expect.yaml").write_text(yaml.safe_dump({"all": ["a(1). a(2)."], "timeout": 60}))
+    began = time.monotonic()
+    said = call(n, "write_solution", program="a(X) :- p(X).\n" + HARD)
+    assert "0 of 1 examples pass" in said and "timeout" in said
+    assert time.monotonic() - began < 15
+
+
+def test_the_constraints_not_reached_in_time_are_not_named(tmp_path):
+    from tiger import checks, mutants
+    n = problem(tmp_path)
+    (n.path / "solution.lp").write_text("a(X) :- p(X).\n:- a(9).\n:- a(8).\n")
+    outcomes = checks.check_all(n)
+    assert len(mutants._split(n, outcomes, 60)[0]) == 2 and mutants._split(n, outcomes, 0) == ([], {})
+
+
+def test_an_unfinished_diagnosis_says_nothing(tmp_path):
+    """Out of time is not impossible: without the time to tell, no reason is given."""
+    from tiger import checks
+    n = problem(tmp_path)
+    run = checks._Run(n, "a(X) :- p(X).\n:- a(1).\n" + HARD, "p(1).", 1.0, solved=False, quick=1.0)
+    assert run.why_not(["a(1)"]) == []
+
+
 def test_run_with_and_without_the_solution(tmp_path):
     n = problem(tmp_path)
     call(n, "write_solution", program="a(X) :- p(X).")

@@ -248,6 +248,7 @@ def _has_weak_constraints(program: str) -> bool:
 
 DIAGNOSE_CONSTRAINTS = 60  # a program with more constraints is not diagnosed
 DIAGNOSE_TIMEOUT = 5.0  # seconds for each clingo call of a diagnosis
+QUICK_DIAGNOSIS = 5.0  # seconds for the diagnosis of a timeout in a quick check, and for its grounding profile
 FORCED_TIMEOUT = 20.0  # seconds, at most, of the solve with the expected output fixed, after a timeout
 
 
@@ -292,11 +293,17 @@ def _pooled(constraints: list[str]) -> list[str]:
     return said
 
 
+class _OutOfTime(Exception):
+    """The time of a quick check ended in the middle of a diagnosis."""
+
+
 class _Run:
     """The checks of one example: every clingo call on the program with its input."""
 
     def __init__(self, node: Node, program: str, facts: str, timeout: float, judged: bool = False,
-                 solved: bool = True):
+                 solved: bool = True, quick: float | None = None):
+        # quick: the seconds for all the clingo calls of this example together, for an answer that must not wait
+        self.deadline = None if quick is None else time.monotonic() + quick
         self.outputs = node.outputs
         self.program, self.facts = program, facts
         self.base = program + "\n" + facts + "\n"
@@ -321,16 +328,21 @@ class _Run:
         from tiger import debug
         self.debug = debug.messages(best.atoms) if best else []
 
+    def left(self, seconds: float) -> float:
+        """seconds, or what is left of the example's time when that is less (never under a second)."""
+        return seconds if self.deadline is None else min(seconds, max(round(self.deadline - time.monotonic(), 1), 1.0))
+
     def solve(self, extra: str, models: int = 1, options: tuple[str, ...] = (), best_found: bool = False) -> asp.Result:
         """best_found: a timeout of a program that optimizes gives the best answer set found so far (taken as optimal,
         and said so), for a judge that does not require the optimum."""
-        result = asp.solve(self.base + extra, models, self.timeout, OPTN + options, horizon=self.horizon)
+        seconds = self.left(self.timeout)
+        result = asp.solve(self.base + extra, models, seconds, OPTN + options, horizon=self.horizon)
         if result.status == "ERROR":
             raise _Failed(ERROR, result.error)
         if result.status == "TIMEOUT" and best_found and result.models:
             best = min(result.models, key=lambda m: m.cost)
             self.unproven = True
-            self.details.append(f"not proven optimal within {self.timeout:g}s: the best answer set found (cost "
+            self.details.append(f"not proven optimal within {round(seconds, 1):g}s: the best answer set found (cost "
                                 f"{best.cost}) is the one judged")
             return asp.Result("SAT", [asp.Model(best.atoms, best.cost, True)], result.messages)
         if result.status == "TIMEOUT":
@@ -348,6 +360,19 @@ class _Run:
             return []  # once per example: it costs a solve per constraint
         self.diagnosed = True
         try:
+            return self._why_not(output)
+        except _OutOfTime:
+            return []
+
+    def _try(self, text: str, models: int, seconds: float, *args, **options) -> asp.Result:
+        """A solve of a diagnosis. In a quick check, one stopped by the time ends the diagnosis: it tells nothing."""
+        result = asp.solve(text, models, self.left(seconds), *args, **options)
+        if result.status == "TIMEOUT" and self.deadline is not None:
+            raise _OutOfTime
+        return result
+
+    def _why_not(self, output: list[str] | None) -> list[str]:
+        try:
             rules, constraints = _constraints(self.program)
         except RuntimeError:
             return []
@@ -358,11 +383,11 @@ class _Run:
 
         def possible(kept: list[str]) -> bool | None:
             text = "\n".join(rules + kept) + "\n" + self.facts + "\n" + wanted
-            result = asp.solve(text, 1, timeout, OPTN, horizon=self.horizon)
+            result = self._try(text, 1, timeout, OPTN, horizon=self.horizon)
             return {"SAT": True, "UNSAT": False}.get(result.status)
 
         what = "the expected answer set" if output is not None else "an answer set"
-        relaxed = asp.solve("\n".join(rules) + "\n" + self.facts + "\n" + wanted, 1, timeout, OPTN, horizon=self.horizon)
+        relaxed = self._try("\n".join(rules) + "\n" + self.facts + "\n" + wanted, 1, timeout, OPTN, horizon=self.horizon)
         if relaxed.status == "SAT" and not self.debug:  # the rules alone, on what the example expects: the
             from tiger import debug  # assertions they break (a helper wrong on the expected grid)
             self.debug = [f"{m} (with {what}, without the constraints)"
@@ -390,7 +415,7 @@ class _Run:
     def _forced(self, rules: list[str], output: list[str], timeout: float) -> list[str]:
         """Without constraints, what keeps the rules from producing output: atoms never derived, or atoms forced."""
         base = "\n".join(rules) + "\n" + self.facts + "\n"
-        brave = asp.solve(base, 0, timeout, OPTN + ("--enum-mode=brave",), horizon=self.horizon)
+        brave = self._try(base, 0, timeout, OPTN + ("--enum-mode=brave",), horizon=self.horizon)
         if brave.status != "SAT":
             return []
         derivable = set(brave.optimal[-1].atoms)
@@ -399,7 +424,7 @@ class _Run:
             return [f"  never derived by any rule: {_facts_text(never)}",
                     "  so the constraints are not the cause: the rules that derive or choose these atoms (and the "
                     "helper predicates in their bodies) never produce them on this input"]
-        pinned = asp.solve(base + "".join(f":- not {a}.\n" for a in output), 1, timeout, OPTN, horizon=self.horizon)
+        pinned = self._try(base + "".join(f":- not {a}.\n" for a in output), 1, timeout, OPTN, horizon=self.horizon)
         if pinned.status == "SAT":
             extra = sorted(set(asp.project(pinned.optimal[0].atoms, self.outputs)) - set(output))
             if extra:
@@ -411,7 +436,7 @@ class _Run:
         """After a timeout: is the expected answer set (its output atoms fixed by constraints, no enumeration) an
         answer set of the program? Yes: the search space holds it and the rules accept it, finding it is what takes
         the time. No: the constraints that reject it (why_not), so the example would fail with any time."""
-        seconds = min(self.timeout, FORCED_TIMEOUT)
+        seconds = round(self.left(min(self.timeout, FORCED_TIMEOUT)), 1)
         forced = asp.solve(self.base + forcing(expected, self.outputs), 1, seconds, ("--opt-mode=ignore",))
         if forced.status == "SAT":
             return [f"with its output fixed to {source}, the program has it as an answer set: the rules generate "
@@ -519,7 +544,12 @@ class _Run:
         if self.unproven:
             found = {frozenset(asp.project(self.first.models[0].atoms, self.outputs))}
         else:
-            found, _ = self.outputs_of_all(JUDGED)
+            try:
+                found, _ = self.outputs_of_all(JUDGED)
+            except _Failed as e:
+                if e.status != TIMEOUT or self.deadline is None:
+                    raise
+                found = {frozenset(self.sample)}  # the quick check has no time for the others: the first one is judged
         return sorted(sorted(o) for o in found)
 
     def judged(self, command: list[str], root) -> None:
@@ -585,21 +615,23 @@ def _keep_accepted(node: Node, example: Example, output: list[str]) -> None:
     (folder / f"{example.name}.lp").write_text("".join(f"{a}.\n" for a in output))
 
 
-def _timeout_details(node: Node, example: Example, program: str, facts: str, spec, timeout: float) -> list[str]:
+def _timeout_details(node: Node, example: Example, program: str, facts: str, spec, timeout: float,
+                     quick: float | None = None) -> list[str]:
     """After a timeout of an example: whether its expected answer set is one of the program (_Run.timed_out)."""
     if asp.incremental(program):  # its horizon unknown: the expected output cannot be fixed at a step
         return []
     found = expected_output(node, example, spec)
     if found is None:
         return []
-    run = _Run(node, program, facts, timeout, solved=False)
+    run = _Run(node, program, facts, timeout, solved=False, quick=quick)
     return run.timed_out(*found)
 
 
 def check(node: Node, example: Example, program: str | None = None, timeout: float | None = None,
-          diagnose: bool = True) -> Outcome:
+          diagnose: bool = True, quick: float | None = None) -> Outcome:
     """Check one example, on the expanded solution of node (or on program, already expanded); diagnose: after a
-    timeout, whether its expected answer set is one of the program."""
+    timeout, whether its expected answer set is one of the program. quick: the seconds for the whole check, instead of
+    a time for each clingo call (a diagnosis has QUICK_DIAGNOSIS more)."""
     try:
         spec = spec_of(example)
         facts = example.input.read_text()
@@ -617,7 +649,8 @@ def check(node: Node, example: Example, program: str | None = None, timeout: flo
             return Outcome(example.name, ERROR, f"template expansion: {e}")
     try:
         run = _Run(node, program, facts, timeout or spec.timeout,
-                   judged=spec.judge is not None and spec.optimum is None)  # a judge: the optimum not required
+                   judged=spec.judge is not None and spec.optimum is None,  # a judge: the optimum not required
+                   quick=quick)
         if spec.sat is not None:
             run.sat(spec.sat)
         if spec.optimum is not None:
@@ -640,7 +673,8 @@ def check(node: Node, example: Example, program: str | None = None, timeout: flo
     except _Failed as e:
         details = str(e).splitlines()[1:]
         if e.status == TIMEOUT and diagnose:
-            details += _timeout_details(node, example, program, facts, spec, timeout or spec.timeout)
+            details += _timeout_details(node, example, program, facts, spec, timeout or spec.timeout,
+                                        None if quick is None else QUICK_DIAGNOSIS)
         return Outcome(example.name, e.status, str(e).splitlines()[0] if str(e) else e.status, details)
     if run.problems:
         return Outcome(example.name, FAIL, run.problems[0], run.problems[1:] + run.details, run.debug)
@@ -695,10 +729,10 @@ _remembered_lock = threading.Lock()
 
 
 def _check_key(node: Node, examples: list[Example], program: str, code: str, timeout, holdout: bool,
-               until_failure: bool) -> str:
+               until_failure: bool, quick: float | None = None) -> str:
     """What a check's outcomes depend on: the program as run, the examples (inputs and expectations), the problem
     text (its defaults), the time limit and the largest horizon."""
-    digest = hashlib.sha256(repr((str(node.path), timeout, holdout, until_failure, asp.max_steps(),
+    digest = hashlib.sha256(repr((str(node.path), timeout, quick, holdout, until_failure, asp.max_steps(),
                                   os.environ.get(JUDGE_ROOT_ENV), _checker_version())).encode())
     root = Path(os.environ.get(JUDGE_ROOT_ENV) or node.root.path)  # a judge changed: its outcomes too
     for judge in [root / "judge.py", *sorted((root / ".judge").glob("*.py"))]:
@@ -793,14 +827,16 @@ def holdout_ahead(node: Node, code: str) -> None:
 
 
 def check_all(node: Node, timeout: float | None = None, code: str | None = None, holdout: bool = False,
-              progress=None, until_failure: bool = False, fresh: bool = False) -> list[Outcome]:
+              progress=None, until_failure: bool = False, fresh: bool = False,
+              quick: float | None = None) -> list[Outcome]:
     """Every example (with holdout: every holdout instance), on node's solution (or on code, as if it were it).
     progress(event, name): "start" and "done" of each example (done with its outcome as a third argument), and
     "profile" when the grounding of a timed-out example is profiled: for a display that shows what runs.
     until_failure: one example at a time, up to the first that fails (its outcomes only: whether the program passes
     every example, as fast as it can be told). The same check asked again in the process is not run again; one kept
     on disk with an attempt neither (the holdout's even with a timeout: the end of a session and tiger status need
-    not wait for it again), except with fresh, when it had a timeout (a score: maybe the machine's load then)."""
+    not wait for it again), except with fresh, when it had a timeout (a score: maybe the machine's load then).
+    quick: the seconds for the whole check of each example, for an answer the agent waits for (check)."""
     tell = progress or PROGRESS.get() or (lambda *args: None)
     examples = node.holdout if holdout else node.examples
     code = node.solution if code is None else code
@@ -812,7 +848,7 @@ def check_all(node: Node, timeout: float | None = None, code: str | None = None,
         return [Outcome(e_.name, ERROR, f"{expansion_error(code)}: {e}") for e_ in examples]
     from tiger import debug  # at check time only: an input of a template call with no facts
     program += "\n" + debug.call_checks(node, code)
-    key = _check_key(node, examples, program, code, timeout, holdout, until_failure)
+    key = _check_key(node, examples, program, code, timeout, holdout, until_failure, quick)
     while True:
         with _remembered_lock:
             known = _remembered.get(key)
@@ -836,7 +872,7 @@ def check_all(node: Node, timeout: float | None = None, code: str | None = None,
             tell("done", o.example, o)
         return copy.deepcopy(known)
     try:
-        outcomes = _check_all(node, examples, program, code, timeout, holdout, tell, until_failure)
+        outcomes = _check_all(node, examples, program, code, timeout, holdout, tell, until_failure, quick)
     except BaseException:
         with _remembered_lock:
             _running.pop(key).set()
@@ -852,7 +888,7 @@ def check_all(node: Node, timeout: float | None = None, code: str | None = None,
 
 
 def _check_all(node: Node, examples: list[Example], program: str, code: str, timeout: float | None, holdout: bool,
-               tell, until_failure: bool) -> list[Outcome]:
+               tell, until_failure: bool, quick: float | None = None) -> list[Outcome]:
     from tiger import lint  # lint imports this module
     # a recursion lint suspects of growing without bound: its note says why if it times out (no profile, no test
     # blocks then), but it gets its whole time: a walk that cannot go round a cycle ends, and lint cannot tell
@@ -860,7 +896,7 @@ def _check_all(node: Node, examples: list[Example], program: str, code: str, tim
     def one(e: Example) -> Outcome:
         tell("start", e.name)
         began = time.monotonic()
-        outcome = check(node, e, program, timeout, diagnose=not holdout)
+        outcome = check(node, e, program, timeout, diagnose=not holdout, quick=quick)
         outcome.seconds = time.monotonic() - began
         tell("done", e.name, outcome)
         return outcome
@@ -885,14 +921,15 @@ def _check_all(node: Node, examples: list[Example], program: str, code: str, tim
         # where the grounding goes, on the first example that timed out: once per check, for the model
         given = next(e for e in examples if e.name == slow.example)
         tell("profile", slow.example)
-        seconds = min(asp.PROFILE_SECONDS, timeout or spec_of(given).timeout or asp.PROFILE_SECONDS)
+        seconds = min(asp.PROFILE_SECONDS, timeout or spec_of(given).timeout or asp.PROFILE_SECONDS,
+                      asp.PROFILE_SECONDS if quick is None else QUICK_DIAGNOSIS)
         slow.details += asp.profile(program + "\n" + given.input.read_text() + "\n", seconds, code,
                                     origins(node, code)).lines()
     elif not holdout and not endless:
         _warn_slow(examples, outcomes, program, timeout, tell, code, lambda: origins(node, code))
     if not holdout and not endless:  # the test blocks written in the solution, dumbo-asp's: checks too
         from tiger import testblocks
-        outcomes += testblocks.run_written(node, code, timeout)
+        outcomes += testblocks.run_written(node, code, timeout or quick)
     return outcomes
 
 
