@@ -89,3 +89,25 @@ def test_a_step_a_generated_template_does_finds_it_only_when_they_are_visible(gu
     assert f"@dumbo/{name}:" in context.find_templates(guess, query)
     monkeypatch.delenv(generated.ENV)
     assert f"@dumbo/{name}:" not in context.find_templates(guess, query)
+
+
+def test_searches_at_once_embed_the_catalogue_once(embedding, monkeypatch):
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+    slow = semantic._embed
+    monkeypatch.setattr(semantic, "_embed", lambda model, texts: (time.sleep(0.2), slow(model, texts))[1])
+    texts = ["the rows of a grid", "a hamiltonian cycle", "nodes reached from a start"]
+    with ThreadPoolExecutor(4) as pool:
+        scores = list(pool.map(lambda q: semantic.rank(q, texts), ["a cycle", "a grid", "a line", "a group"]))
+    assert all(len(s) == 3 for s in scores)
+    assert sum("a hamiltonian cycle" in call for call in embedding) == 1
+
+
+def test_a_run_starts_with_the_catalogue_embedded(embedding, guess, monkeypatch, tmp_path):
+    context.find_templates(guess, "a cycle")  # this process's cache: the catalogue, and a query
+    context.seed_search(guess, tmp_path / "run")
+    embedding.clear()
+    monkeypatch.setenv("TIGER_CACHE", str(tmp_path / "run"))
+    monkeypatch.setattr(semantic, "_vectors", {})  # the run's own process
+    context.find_templates(guess, "nodes of one group")
+    assert [len(call) for call in embedding] == [1]  # the query only

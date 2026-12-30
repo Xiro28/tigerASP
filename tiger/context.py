@@ -114,6 +114,11 @@ def matching(node: Node, query: str, limit: int = FOUND, similar: float | None =
     return [found[i][:2] for score, i in ranked if similar is None or score >= similar][:limit]
 
 
+def seed_search(node: Node, cache: Path) -> None:
+    """What the search of templates needs, in the empty cache of a run (semantic.seed)."""
+    semantic.seed(cache, [text for _, _, text in _candidates(node, None)])
+
+
 def find_templates(node: Node, query: str) -> str:
     """The templates that best match query (find_templates): by meaning, and the best by words that meaning
     missed; by words alone without semantic search."""

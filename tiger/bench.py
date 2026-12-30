@@ -45,7 +45,7 @@ from typing import Callable
 
 import yaml
 
-from tiger import asp, attempts, checks, isolated, submit, template_use, texts
+from tiger import asp, attempts, checks, context, isolated, submit, template_use, texts
 from tiger.node import ATTEMPT_FOLDER, ATTEMPTS, CONVERSATIONS, EXAMPLES, HOLDOUT, Node
 
 PROBLEMS = Path(__file__).resolve().parent.parent / "benchmarks" / "problems"
@@ -572,6 +572,8 @@ def kilo(root: Node, settings, minutes: float, say: Callable[[str], None] = lamb
         snapshots: list[tuple[float, str]] = []
         message = bare_prompt() if bare else texts.shown(KILO_PROMPT) + (isolated.Isolated.NOTE if isolated.on() else "")
         before = isolated.wrap(command, Path(temporary), env, tiger=not bare) if isolated.on() else []
+        if before and not bare and texts.templates_on() and "TIGER_CACHE" in env:
+            context.seed_search(root, Path(env["TIGER_CACHE"]))
         if submissions:
             env[submit.Submit.ENV] = submissions.address
             if bare:

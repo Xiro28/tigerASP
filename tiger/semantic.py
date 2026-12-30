@@ -35,6 +35,7 @@ RETRY = 300.0  # seconds after a failure before the server is asked again
 
 _lock = threading.Lock()
 _vectors: dict[str, dict[str, list[float]]] = {}  # model -> key -> unit vector (the disk cache, loaded)
+_catalogue = threading.Lock()  # one embedding of many texts at a time
 _failed: dict[str, float] = {}  # model -> when it last failed
 
 
@@ -129,26 +130,56 @@ def _embed(model: str, texts: list[str]) -> list[list[float]]:
     return found
 
 
+def seed(folder: Path, texts: list[str], model: str | None = None) -> None:
+    """The vectors of texts in the cache of folder (a run's TIGER_CACHE, empty at first), taken from this process's own
+    cache, or embedded now: a run then embeds its queries only, not the whole catalogue (a minute, 30 Dec 2026)."""
+    model = model_from_env() if model is None else model
+    if (found := vectors(texts, model)) is None:
+        return
+    path = folder / "embeddings" / cache_file(model).name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({_key(model, t): _pack(v) for t, v in zip(texts, found)}))
+
+
 def vectors(texts: list[str], model: str | None = None) -> list[list[float]] | None:
     """The unit vectors of texts (cached), or None (no model, or the server failed)."""
     model = model_from_env() if model is None else model
     if not model or time.monotonic() - _failed.get(model, -RETRY) < RETRY:
         return None
+    keys = [_key(model, t) for t in texts]
+
+    def unknown() -> list[str]:
+        with _lock:
+            known = _load(model)
+            return list(dict.fromkeys(t for t, k in zip(texts, keys) if k not in known))
+    missing = unknown()
+    if len(missing) > 1:  # the catalogue: embedded by the first of the searches made at once, the others wait for it
+        with _catalogue:
+            missing = unknown()
+            if len(missing) > 1 and not _add(model, missing):
+                return None
+        missing = unknown()
+    if missing and not _add(model, missing):
+        return None
     with _lock:
         known = _load(model)
-        keys = [_key(model, t) for t in texts]
-        missing = list(dict.fromkeys(t for t, k in zip(texts, keys) if k not in known))
+        return [known[k] for k in keys]
+
+
+def _add(model: str, missing: list[str]) -> bool:
+    """The vectors of missing, from the server, kept; False when it failed."""
     if missing:
         try:
             embedded = _embed(model, missing)
         except (httpx.HTTPError, OSError, ValueError, KeyError, TypeError):
             _failed[model] = time.monotonic()
-            return None
+            return False
         with _lock:
+            known = _load(model)
             for text, vector in zip(missing, embedded):
                 known[_key(model, text)] = _unit(vector)
             _save(model)
-    return [known[k] for k in keys]
+    return True
 
 
 def rank(query: str, texts: list[str], model: str | None = None, instruction: str = INSTRUCTION) -> list[float] | None:
