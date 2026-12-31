@@ -11,6 +11,7 @@ valid output (one of many), the run says whether the encoding admits it, its opt
 The outcome: error (it cannot run: not an attempt), wrong (wrong, too large or too slow somewhere: an attempt), correct."""
 
 import re
+import time
 from collections import Counter
 
 from clingo import ast
@@ -23,6 +24,7 @@ from core.folder import Folder
 from core.library import hidden_error, hidden_patterns
 from core.templater import OWN, expand, located, own_part
 from core.validate import example_errors, expected_constraints, output_asked, output_errors
+from core.python_first import encoding_text, reference
 from support import progress
 
 INSTANCE = "instance"  # the origin of the facts of an instance
@@ -40,15 +42,18 @@ def run_encoding(folder: Folder, k: int) -> dict:
     else:
         code = folder.encoding(k)
         rules, own, form = own_rules(code), own_part(code), output_errors(program, output_asked(folder.problem()))
+        given = inputs(folder)
         instances = {}
         for name, facts in folder.instances().items():
             progress.step("instance", f"encoding {k} on {name}: running", instance=name, status="running")
-            instances[name] = on_instance(program, facts, folder.expected(name), origins, rules, own, form)
+            instances[name] = on_instance(program, facts, folder.expected(name), origins, rules, own, form, given)
             progress.step("instance", f"encoding {k} on {name}: {'wrong' if instances[name]['errors'] else 'right'}", instance=name,
                           status="wrong" if instances[name]["errors"] else "right")
         result = {"encoding": k, "status": outcome(instances), "error": first_error(instances), "instances": instances, "optimum": optimum_note(program),
                   "causes": next((i["causes"] for i in instances.values() if i["status"] == "ERROR"), []),
                   "by_origin": dict(sum((Counter(i["by_origin"]) for i in instances.values()), Counter()).most_common())}
+        if result["status"] == "wrong" and (known := reference(folder)):  # the outputs the Python program left (core/python_first.py)
+            result["conditions"] = encoding_text(program, folder.instances()[known["instance"]], known)
         if HINTS:
             if unsat := first_unsat(instances, folder.instances()):
                 progress.step("instance", f"encoding {k} is UNSAT on {unsat}: its constraints removed one at a time", instance=unsat, status="unsat")
@@ -70,14 +75,20 @@ def run_encoding(folder: Folder, k: int) -> dict:
     return result
 
 
+def inputs(folder: Folder) -> set[str]:
+    """The predicates (name/arity) of the input of the problem: those of the facts of any instance of the folder. An instance may have
+    none of one (no obstacle): the encoding that reads it there has no wrong name."""
+    return set().union(*(analyze(facts).heads for facts in folder.instances().values())) if folder.instances() else set()
+
+
 def on_instance(program: str, facts: str, expected, origins: dict[str, str], rules: dict | None = None, own: str = "",
-                form: list[str] | None = None) -> dict:
+                form: list[str] | None = None, given: set[str] | None = None) -> dict:
     """The run on one instance: its outcome and its measurements, with the heaviest own rules, and what in the encoding's
     own rules (own) is never true, doubtful or unsafe (core/causes.py, core/doubtful.py). form: what is wrong in the form of its output
     (core/validate.py output_errors), an error where it has answer sets."""
     optimize = "#minimize" in program or "#maximize" in program or ":~" in program
     result = run_limited(program + "\n" + facts, models=0 if optimize else 3, timeout=SOLVE_EXAMPLE, ground_limit=EXAMPLE_GROUND,
-                         own=(own, facts))
+                         own=(own, facts, sorted(given or ())))
     found = {"status": result["status"], "answer": (result["answers"] or [[]])[-1][:60], "ground_s": result.get("times", {}).get("ground"),
              "solve_s": result.get("times", {}).get("solve"), "rules": result.get("rules", 0), "stats": result.get("stats", ""), "causes": result.get("causes", [])}
     if result["error"]:
@@ -106,6 +117,7 @@ def answer_errors(program: str, facts: str, expected, result: dict, form: list[s
 
 
 UNSAT_SECONDS = 10  # seconds of grounding and of solving of each of those runs
+UNSAT_BUDGET = 180  # seconds of all the runs of unsat_causes on an encoding: they are taken from the time of the agent
 UNPROVEN = "answers were found, but none is proven the best one, and an answer counts only when it is"
 OPTIMIZES = ("this program optimizes (#minimize, #maximize or :~). Keep that only when the problem asks for the least or the most: when any "
              "solution is accepted, take it out, because clingo must also prove that no other solution is better.")
@@ -130,6 +142,7 @@ def unsat_causes(program: str, facts: str, origins: dict[str, str], rules: dict)
     constraint alone does it, the choices whose numbers of atoms (1 { ... } 1), taken away, give it one: choices; when none
     does, every two constraints removed together: pairs, the two without which it has one; of, the constraints."""
     statements, constraints = constraints_of(program)
+    end, undecided = time.time() + UNSAT_BUDGET, []  # the runs that were stopped, or not made: they do not say UNSAT
 
     def sat_without(*out: int) -> bool:
         return sat([s for j, s in enumerate(statements) if j not in out])
@@ -138,8 +151,14 @@ def unsat_causes(program: str, facts: str, origins: dict[str, str], rules: dict)
         return sat(statements[:i] + [other] + statements[i + 1:])
 
     def sat(kept: list) -> bool:
+        if time.time() > end:
+            undecided.append(None)
+            return False
         rest = "\n".join(map(str, kept))
-        return run_limited(rest + "\n" + facts, models=1, timeout=UNSAT_SECONDS, ground_limit=UNSAT_SECONDS)["status"] == "SAT"
+        status = run_limited(rest + "\n" + facts, models=1, timeout=UNSAT_SECONDS, ground_limit=UNSAT_SECONDS)["status"]
+        if status not in ("SAT", "UNSAT"):
+            undecided.append(status)
+        return status == "SAT"
 
     def said(i: int) -> dict:
         return constraint_said(statements[i], origins, rules)
@@ -150,7 +169,7 @@ def unsat_causes(program: str, facts: str, origins: dict[str, str], rules: dict)
             found.append(said(i) | (missing(statements, i, facts) if len(found) < UNSAT_TRACED else {}))
     choices = [] if found else [said(i) for i in range(len(statements)) if (free := without_bounds(statements[i])) and sat_with(i, free)]
     pairs = [] if found or choices else [[said(i), said(j)] for n, i in enumerate(constraints) for j in constraints[n + 1:] if sat_without(i, j)]
-    return {"found": found, "choices": choices, "pairs": pairs, "of": len(constraints)}
+    return {"found": found, "choices": choices, "pairs": pairs, "of": len(constraints), "undecided": len(undecided)}
 
 
 def statements_of(code: str) -> list:
@@ -312,16 +331,20 @@ def unsat_text(unsat: dict) -> str:
             return f"in the template {c['template']}, line {c['template_line']} of templates/{c['template']}.lp: {c['template_rule'][:200]}"
         return (f"in the template {c['template']}: " if c.get("template") and not c.get("line") else "") + c["rule"][:200]
     head = f"On {unsat['instance']}, its {unsat['of']} constraints removed one at a time"
+    still = "no answer set was found" if unsat.get("undecided") else "it is still UNSAT"
+    unsure = f" ({unsat['undecided']} of these runs were stopped or not made, for the time they take: they say nothing)" if unsat.get("undecided") else ""
     if unsat["found"]:
         traces = [trace_text(c) for c in unsat["found"] if c.get("violated") is not None]
         return f"{head}: without one of these it has an answer set: " + "; ".join(one(c) for c in unsat["found"]) + \
             ("".join("\n" + t for t in traces) if traces else "")
     if unsat.get("choices"):
-        return (f"{head}: without any one of them it is still UNSAT. It has an answer set when one of these choices may take any number of atoms, so its "
+        return (f"{head}: without any one of them {still}{unsure}. It has an answer set when one of these choices may take any number of atoms, so its "
                 "numbers ask for too many or too few: " + "; ".join(one(c) for c in unsat["choices"]))
     if unsat.get("pairs"):
-        return (f"{head}: without any one of them it is still UNSAT. Removed two at a time, it has an answer set without "
+        return (f"{head}: without any one of them {still}{unsure}. Removed two at a time, it has an answer set without "
                 "these two together: " + "; ".join(f"{one(a)} and {one(b)}" for a, b in unsat["pairs"]))
+    if unsat.get("undecided"):
+        return f"{head}, then two at a time: no answer set was found{unsure}."
     return f"{head}, then two at a time: it is still UNSAT, so no constraint and no two of them make it UNSAT."
 
 
@@ -379,8 +402,8 @@ def need_text(n: dict, complete: bool) -> str:
 
 def trace_text(c: dict) -> str:
     """What a violated constraint lacks, as the agent reads it (missing)."""
-    values = ", ".join(f"{k}={v}" for k, v in c["violated"].items()) or "no variables"
-    lines = [f"Without the constraint {plain(c['rule'])[:160]}, an answer set violates it with {values}."]
+    values = ", ".join(f"{k}={v}" for k, v in c["violated"].items())
+    lines = [f"Without the constraint {plain(c['rule'])[:160]}, an answer set violates it{f' with {values}' if values else ''}."]
     return plain("\n".join(lines + [need_text(n, c.get("complete")) for n in c.get("needed", [])]))
 
 
@@ -546,7 +569,7 @@ def report(result: dict, statistics: bool = True) -> str:
         return f"The encoding does not run: {re.sub(NUMBERED, '', result['error'])}" + "".join(f"\nwhy: {c}" for c in result.get("causes", []))
     lines = [f"Outcome: {summary(result)}"] + ([f"note: {result['optimum']}"] if result.get("optimum") else []) + ([unsat_text(result["unsat"])] if result.get("unsat") else []) \
         + ([rejection_text(result["rejection"])] if result.get("rejection", {}).get("kind") else []) \
-        + ([admission_text(result["admission"])] if result.get("admission", {}).get("kind") else [])
+        + ([admission_text(result["admission"])] if result.get("admission", {}).get("kind") else []) + ([result["conditions"]] if result.get("conditions") else [])
     told = set()  # causes already said of an instance before
     for name, i in result["instances"].items():
         origins = ", ".join(f"{o} {n}" for o, n in list(i.get("by_origin", {}).items())[:8])

@@ -1,2 +1,0 @@
-The clingo reminder:
-{clingo}

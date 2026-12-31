@@ -15,7 +15,7 @@ def causes(code: str, facts: str = "size(3).") -> list[str]:
 def test_a_lowercase_name_written_for_a_variable_is_said():
     first, then = causes("pos(1..N) :- size(N).\n\nnext(i) :- pos(i), pos(I), I = i + 1.\ngoal(i) :- next(i).")
     assert first.startswith("i is a constant, not a variable") and "pos(i)" in first and "(i+1)" in first and "\n    next(i) :- pos(i), pos(I), I = i + 1.\n    goal(i) :- next(i)." in first
-    assert "write I (but I is already used" in first and then == "never true here, though they have rules: next/1, goal/1"
+    assert "write I (I is already a variable of some of these rules" in first and then == "never true here, though they have rules: next/1, goal/1"
 
 
 @pytest.mark.parametrize("code", [
@@ -78,3 +78,27 @@ def test_a_case_this_instance_has_not_is_not_said():
     assert any("kind(X,2) matches no atom" in c for c in causes("cost(X,9) :- kind(X,2).", facts))  # nothing else gives cost
     assert any("kind(X,2) matches no atom" in c for c in causes(cases + "\n:- kind(X,2).", facts))  # a constraint that never holds
     assert any("matches no atom" in c for c in causes("cost(X,5) :- kind(X,1).\ncost(X,9) :- kind((X,Y),2).", facts))  # another form, not another case
+
+
+def test_a_name_where_the_atoms_have_names_is_a_value_the_instance_has_not():
+    from core.asp import run
+    code, facts = "blocked(X) :- cell(X), move(X,up).\nfree(X) :- cell(X), not blocked(X).", "cell(1..3). move(1,down)."
+    assert not any("is a constant" in c for c in run(code + "\n" + facts, own=(code, facts))["causes"])
+    code, facts = "r(X) :- q(X), edge(x,Y).", "q(1..3). edge(1,2)."
+    said = run(code + "\n" + facts, own=(code, facts))["causes"][0]
+    assert said.startswith("x is a constant, not a variable") and "take another name only when it is another value" in said
+
+
+def test_a_predicate_of_the_input_that_an_instance_has_not_is_no_wrong_name(tmp_path):
+    from core.asp import run
+    from core.folder import Folder
+    from support import runner
+    code, facts = "size(3).\nfree(X) :- X = 1..3, not obstacle(X,_).\n:- free(X), obstcle(X,_).", "start(1,1)."
+    wrong = run(code + "\n" + facts, own=(code, facts))["causes"]
+    assert sum("has no rule and no fact here" in c for c in wrong) == 2
+    said = run(code + "\n" + facts, own=(code, facts, ["obstacle/2", "start/2"]))["causes"]
+    assert len(said) == 1 and said[0].startswith("obstcle/2 has no rule and no fact here")
+    (tmp_path / "instances").mkdir()
+    (tmp_path / "instances" / "c1.lp").write_text("start(1,1).")
+    (tmp_path / "instances" / "c2.lp").write_text("start(1,1). obstacle(2,2).")
+    assert runner.inputs(Folder(tmp_path)) == {"start/2", "obstacle/2"}

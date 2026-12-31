@@ -95,3 +95,29 @@ def test_a_total_of_the_numbers_of_the_elements_is_said(rule, first, value):
 ])
 def test_a_total_of_values_is_not_said(rule):
     assert not any("first term of its tuple" in text for text in doubtful(rule, "SAT", [["a"]]))
+
+
+def test_a_tuple_that_counts_each_value_once_is_not_said():
+    code = "1 { color(X,C) : col(C) } 1 :- node(X).\n#minimize{ 1,C : color(X,C) }."
+    facts = "node(1..4). col(1..2)."
+    assert not any("equal tuples once" in c for c in run(code + "\n" + facts, own=(code, facts))["causes"])
+    code = "1 { color(X,C) : col(C) } 1 :- node(X).\n#minimize{ W,C : color(X,C), price(C,W) }."
+    assert not any("equal tuples once" in c for c in run(code + "\n" + facts + " price(1..2,5).", own=(code, facts))["causes"])
+
+
+def test_a_total_of_what_is_chosen_is_not_said_to_add_the_number_of_an_element():
+    code = "1 { end(J,T) : time(T) } 1 :- job(J).\n#minimize{ T,J : end(J,T), time(T) }."
+    assert not any("first term of its tuple" in text for text in doubtful(code, "SAT", [["a"]]))
+    code = "{ in(I) } :- item(I,_).\n#maximize{ I,V : in(I), item(I,V) }."  # the number of what is chosen, in place of its value
+    assert any("adds I, the first term of its tuple" in text for text in doubtful(code, "SAT", [["a"]]))
+
+
+def test_runs_that_were_stopped_do_not_say_unsat(monkeypatch):
+    from support import runner
+    monkeypatch.setattr(runner, "run_limited", lambda *_, **__: {"status": "UNKNOWN", "answers": []})
+    unsat = unsat_causes("{ q(X) : p(X) }.\n:- q(1).\n:- not q(1).", "p(1..3).", {}, {})
+    said = unsat_text(unsat | {"instance": "a"})
+    assert unsat["undecided"] == 3 and "still UNSAT" not in said and "no answer set was found (3 of these runs were stopped or not made" in said
+    monkeypatch.undo()
+    unsat = unsat_causes("{ q(X) : p(X) }.\n:- q(1).\n:- not q(1).", "p(1..3).", {}, {})
+    assert unsat["undecided"] == 0 and len(unsat["found"]) == 2

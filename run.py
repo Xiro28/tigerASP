@@ -1,6 +1,5 @@
 """The commands of the agent on the folder of a problem (core/folder.py): solve, code, run. The command line
-(cli.py: tiger solve FOLDER, ...) and the console (tiger chat) call execute(); the console runs them in the background,
-as tiger COMMAND FOLDER."""
+(cli.py: tiger solve FOLDER, ...) calls execute()."""
 
 import logging
 import os
@@ -25,18 +24,25 @@ class Options:
     """The settings every command shares (tiger COMMAND --help)."""
     model: str | None = None  # overrides MODEL_NAME
     env: Path | None = None  # the settings file (default: env_file())
-    no_stream: bool = False  # Ollama answers in one piece (LLM_STREAM=0)
+    no_stream: bool = False  # the server answers in one piece (LLM_STREAM=0)
     workers: Path | None = None  # JSON file of the workers (LLM servers) and the strategy (workers.example.json)
-
-    def flags(self) -> list[str]:
-        """The options as the command line takes them (the console gives them to the commands it starts)."""
-        found = [f"--{n}={v}" for n, v in (("workers", self.workers), ("model", self.model), ("env", self.env)) if v]
-        return found + (["--no-stream"] if self.no_stream else [])
 
 
 def env_file() -> Path | None:
     """tigerASP/.env, else the .env of agentic-asp-solver (same LLM settings)."""
     return next((p for p in (ROOT / ".env", ROOT.parent / "agentic-asp-solver" / ".env") if p.exists()), None)
+
+
+def load_settings(env: Path | None = None) -> None:
+    """Load the settings file (env, else env_file()), without overriding the environment. The .env of agentic-asp-solver gives
+    no MODEL_NAME and no TEMPERATURE: its own are not tigerASP's, which keeps its default model and the sampling of the model's family
+    (core/llm.py) unless its .env or the environment says them."""
+    file = env or env_file()
+    not_shared = [k for k in ("MODEL_NAME", "TEMPERATURE") if k not in os.environ]
+    load_dotenv(file)
+    if not env and file and file.parent != ROOT:
+        for name in not_shared:
+            os.environ.pop(name, None)
 
 
 def setup_logging(file: Path | None = None, threads: bool = True, terminal: bool = True) -> None:
@@ -49,13 +55,15 @@ def setup_logging(file: Path | None = None, threads: bool = True, terminal: bool
 
 def setup(options: Options) -> tuple[LLM, workers_of.Workers]:
     """The settings of the command line: the .env, the LLM and the workers (the agent uses the first one)."""
-    load_dotenv(options.env or env_file())
+    load_settings(options.env)
     if options.no_stream:
         os.environ["LLM_STREAM"] = "0"
     llm = LLM.from_env()
     llm.model = options.model or llm.model
     found = workers_of.load(options.workers, llm)
     ready(found)
+    for one in found.llms:
+        one.find_reasoning()
     return found.llms[0], found
 
 
@@ -116,11 +124,12 @@ def running(folder: Folder, command: str):
         (folder.path / "running.json").unlink(missing_ok=True)
 
 
-def execute(folder: Folder, command: str, llm: LLM, k: int | None = None, heard=None) -> dict:
+def execute(folder: Folder, command: str, llm: LLM, k: int | None = None, heard=None, trying=None) -> dict:
     """Run a command on a folder; what it gave: the encoding and its run. heard: the notes of the user, asked before every
-    turn (Agent.heard)."""
+    turn (Agent.heard); trying: told the programs run with clingo (Agent.trying). solve and code run in a session with its time
+    (session.py)."""
     agent = Agent(folder, llm)
-    agent.heard = heard or agent.heard
+    agent.heard, agent.trying = heard or agent.heard, trying or agent.trying
     with running(folder, command + (f" --encoding-n={k}" if k else "")):
         try:
             if command == "run":

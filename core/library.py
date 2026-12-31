@@ -88,9 +88,9 @@ NO_EFFECT = ("@dumbo/incremental *", "@dumbo/subset-minimal *")  # those that ne
 # preferred answer sets: the runs of tigerASP have neither
 FROM_BENCHMARKS = ("@dumbo/tree centroids", "@dumbo/undirected forest", "@dumbo/cells enclosed in grid", "@dumbo/no repeated state",
                    "@dumbo/running total along sequence", "@dumbo/rectangular regions of grid cells")  # written from runs on
-# the benchmark's own problems (tiger/generated.py of branch tiger-pydantic-ai): never proposed
+# problems of the benchmark: never proposed, so that the library favours none of them
 TYPICAL = re.compile(r"\s*Typical uses?\b.*?(?:(?<!e\.g)(?<!i\.e)\.(?=\s+[A-Z])|$)|\s*\((?:Masyu|Slitherlink)\b[^)]*\)")  # what names
-# the puzzles a template is for, some of them in the benchmark: left out of its description
+# the puzzles a template is for: left out of its description
 
 
 def load_dumbo() -> list[Template]:

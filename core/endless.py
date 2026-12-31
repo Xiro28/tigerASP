@@ -1,6 +1,6 @@
 """Why a grounding never ends, said from the parsed rules (AST), without the LLM: a rule that makes atoms with a larger (or
-smaller) number from atoms of its own recursion, with nothing that limits the number, as in(I,B,T) :- in(I,B,T-1), not
-moved(I,T). It is asked only of a program whose grounding was stopped. 
+smaller) number from atoms of its own recursion, with nothing that limits the number, as p(X,N) :- p(X,N-1), not
+q(X,N). It is asked only of a program whose grounding was stopped. 
 Each argument of a predicate has a rank: how far it can be from the numbers of the facts, going up and going down. A variable
 takes the lowest rank of what limits it (an atom of the body, a comparison), an argument the highest one of its rules. An
 argument whose rank keeps growing has no limit."""
@@ -10,7 +10,7 @@ from math import inf
 
 from clingo import ast
 
-from core.causes import ORDERS, C, T, body_of, cause, head_atoms, number_of
+from core.causes import ORDERS, C, T, body_of, cause, head_atoms, number_of, reads
 
 UP, DOWN = 1, -1
 SAID = 3  # variables said
@@ -112,7 +112,7 @@ def grown_ranks(rules: list[_Rule], stops: list[bool]) -> dict:
 
 def limited(rule: _Rule, reach: dict, known: dict) -> bool:
     """Whether a recursive rule can be used only so many times in a row: one of its numbers moves at each use, and has a limit
-    (N in cnt(B,T,N) :- dst(B,T), cnt(B,T-1,N-1): T moves too, and dst limits it)."""
+    (N in r(X,M,N) :- p(X,M), r(X,M-1,N-1): M moves too, and p limits it)."""
     ranks = {way: rule.ranks(known, way) for way in (UP, DOWN)}
     return any(ranks[way].get(name, 0) < inf for name, _, _, way, _ in moves(rule, reach))
 
@@ -153,7 +153,7 @@ def reachable(rules: list[_Rule]) -> dict:
 
 
 def arguments(term, place: tuple = ()):
-    """The arguments of an atom that are not a tuple or a function, each with its place: assign((R,C),V) has R at (0,0)."""
+    """The arguments of an atom that are not a tuple or a function, each with its place: p((X,Y),Z) has X at (0,0)."""
     for k, a in enumerate(term.arguments if term.ast_type == T.Function else []):
         if a.ast_type == T.Function and a.arguments:
             yield from arguments(a, place + (k,))
@@ -168,7 +168,7 @@ def alone(term) -> tuple[str, int] | None:
 
 def numbers(term) -> list[tuple[str, int]]:
     """The variable a term follows, with how much more than it the term is: X+1 gives (X, 1). Empty for any other term: a sum
-    of two variables may grow, but often on something that ends (the inputs of a gate), so nothing is said of it."""
+    of two variables may grow, but often on something that ends, so nothing is said of it."""
     if term.ast_type == T.Variable:
         return [(term.name, 0)]
     if term.ast_type != T.BinaryOperation or term.operator_type not in (ast.BinaryOperator.Plus, ast.BinaryOperator.Minus):
@@ -187,15 +187,34 @@ def said(name: str, places: list, rules: list[_Rule], reach: dict, known: dict, 
     source = "itself" if sig == head else f"{sig[0]}/{sig[1]}, which comes from {head[0]}/{head[1]}"
     domain = domain_of(name, rules, known)
     through = sorted({f"{s[0]}/{s[1]}" for r, h, *_ in places for s, args in r.atoms if args and (h not in reach.get(s, ()) or s not in reach.get(h, ()))})
-    ends = f"the grounding does not end when {', '.join(through)} can bring back to the same values, as in a cycle" if through else "the grounding never ends"
+    if stops := stoppers(name, places, rules, reach):
+        return cause(f"nothing limits {name} but not {', '.join(stops)}, so the grounding goes on until {'it is' if len(stops) == 1 else 'they are'} true", [r.statement for r, *_ in places], own,
+                     f"{head[0]}/{head[1]} is made from {source}, with a {'larger' if way == UP else 'smaller'} number each time: it stops only at a value of {name} "
+                     f"for which {', '.join(stops)} is true, and never when there is none or it is not reached. When that value is far, the atoms are too many: add to the body"
+                     f"{' of each' if len(places) > 1 else ''} {f'{domain}, that your other rules use' if domain else f'a positive atom with all the values {name} can take, or a comparison that stops it'}")
+    ends = f"the grounding does not end when {', '.join(through)} can bring back to the same values" if through else "the grounding never ends"
     return cause(f"nothing limits {name}, so {ends}", [r.statement for r, *_ in places], own,
                  f"{head[0]}/{head[1]} is made from {source}, with a {'larger' if way == UP else 'smaller'} number each time, and what is after not does not "
-                 "stop it. A smaller horizon or a smaller instance does not help: add to the body"
+                 "stop it. A smaller range or a smaller instance does not help: add to the body"
                  f"{' of each' if len(places) > 1 else ''} {f'{domain}, that your other rules use' if domain else f'a positive atom with all the values {name} can take, or a comparison that stops it'}")
 
 
+def stoppers(name: str, places: list, rules: list[_Rule], reach: dict) -> list[str]:
+    """The predicates after not, with the variable that grows, that are known when the rule is grounded: no choice decides them
+    and they do not come from the head. clingo leaves out the rule where one is true, so the recursion ends there."""
+    from core.asp import variables  # here: core.asp imports core.causes
+    from core.heavy import decided
+    chosen = decided(rules)
+    found = []
+    for rule, head, *_ in places:
+        for lit in body_of(rule.statement):
+            if lit.ast_type == T.Literal and lit.sign == ast.Sign.Negation and lit.atom.ast_type == T.SymbolicAtom and name in variables(lit):
+                found += [f"{sig[0]}/{sig[1]}" for sig, _ in reads([lit]).atoms if sig not in chosen and sig != head and sig not in reach.get(head, ())]
+    return list(dict.fromkeys(found))
+
+
 def domain_of(name: str, rules: list[_Rule], known: dict) -> str:
-    """The atom that gives the values of a variable in the other rules, step(T), when one is used and has a limit; "" without one."""
+    """The atom that gives the values of a variable in the other rules, p(N), when one is used and has a limit; "" without one."""
     found = Counter()
     for rule in rules:
         for sig, args in rule.atoms:

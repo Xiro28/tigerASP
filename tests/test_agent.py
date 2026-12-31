@@ -15,7 +15,6 @@ from core.drafts import drafted, squeezed
 from core.folder import Folder
 from core.llm import LLM
 from support import runner, stats
-from support.heat import heats
 from core.templater import expand
 
 PROBLEM = "Given edge(X,Y) and start(S), compute reach(X): the nodes reached from S following the edges.\nOutput: reach/1."
@@ -54,7 +53,7 @@ def results(messages: list[dict], tool: str = "") -> list[str]:
     return found
 
 
-MARKS = {"This is the step ANALYZE": "ANALYZE", "This is the step PLAN": "PLAN", "Write the code now": "WRITE", "Fix the error": "WRITE",
+MARKS = {"Step ANALYZE.": "ANALYZE", "Step PLAN.": "PLAN", "Write the code now": "WRITE", "Fix the error": "WRITE",
          "Write the rules that take the place": "WRITE", "Find the rule at fault": "DIAGNOSE", "Find how to make its grounding smaller": "DIAGNOSE"}
 
 
@@ -65,6 +64,11 @@ def task_of(messages: list[dict]) -> str:
     """The last message of a conversation with the subject of a step (the first one when none has)."""
     return next((m["content"] for m in reversed(messages) if m["role"] == "user" and any(s in m["content"] for s in SUBJECTS)),
                 messages[1]["content"])
+
+
+def plain(text: str) -> bool:
+    """Whether a message asks a step in plain words, ANALYZE or PLAN."""
+    return "Step ANALYZE." in text or "Step PLAN." in text
 
 
 def current(messages: list[dict]) -> str:
@@ -102,12 +106,12 @@ class FakeLLM:
         """The agent's steps: ANALYZE reads problem.md and moves to PLAN, which answers the plan; the encoding runs clingo
         once before answering."""
         task, last = task_of(messages), messages[-1]["content"]
-        if "This is the step ANALYZE" in last:
+        if "Step ANALYZE." in last:
             return call("cat", "PLAN", path="problem.md")
-        if "This is the step PLAN" in last:
+        if "Step PLAN." in last:
             return answer("PLAN", plan=ANALYSIS)
         if "cause" in fields:  # DEBUG, GROUND: every rule may change
-            return answer(cause="the cause found", rules=[task.split("Its code:\n")[1].split("\n\nIt must be right")[0]], change="what it must say")
+            return answer(cause="the cause found", rules=[task.split("Its code:\n")[1].split("\n\n")[0]], change="what it must say")
         writes = "This step writes the encoding of the problem" in task or "This step changes a part" in task
         if writes and last not in results(messages, "clingo"):
             return call("clingo", current(messages), code=self.codes[0], instance=self.on)
@@ -175,15 +179,15 @@ def test_after_the_plan_the_code_starts_from_the_plan_alone(folder):
     Agent(folder, FakeLLM()).solve()
     analysis = folder.read(str(next((folder.path / "conversations").glob("*_direct_plan_1.json")).relative_to(folder.path)))
     users = [m["content"] for m in analysis if m["role"] == "user"]
-    assert "This is the step ANALYZE" in users[0] and "The problem to understand is in problem.md." in users[0] and "DECOMPOSE" not in users[0]
-    assert users[1] == results(analysis, "cat")[0] and users[1].startswith(folder.problem().rstrip()) and "This is the step PLAN" in users[2]  # PLAN still has what was read
+    assert "Step ANALYZE." in users[0] and "Read the problem (problem.md)" in users[0] and "DECOMPOSE" not in users[0]
+    assert users[1] == results(analysis, "cat")[0] and users[1].startswith(folder.problem().rstrip()) and "Step PLAN." in users[2]  # PLAN still has what was read
     write = saved(folder, 1)  # after the plan: the system prompt, then the step, with the plan as text
     assert [m["role"] for m in write][:2] == ["system", "user"]
     assert not results(write, "cat")  # not the analysis
-    assert not any("This is the step PLAN" in m["content"] or m["content"].startswith('{"tool": "answer", "plan"') for m in write)
+    assert not any("Step PLAN." in m["content"] or m["content"].startswith('{"tool": "answer", "plan"') for m in write)
     step = write[1]["content"]
-    assert "This step writes the encoding" in step and "Your plan (saved in" in step and ANALYSIS in step and "Write the code now" in step
-    assert "Writing an encoding, step by step" in step and folder.encoding_info(1)["state"] == "WRITE"
+    assert "This step writes the encoding" in step and "Your plan, saved in" in step and ANALYSIS in step and "Write the code now" in step
+    assert "1. Read what the instance gives and what the solution must show." in step and folder.encoding_info(1)["state"] == "WRITE"
 
 
 class ReplanningLLM(FakeLLM):
@@ -200,7 +204,7 @@ def test_after_the_plan_there_is_no_way_back_to_analyze(folder):
     assert Agent(folder, llm).solve() == 1
     write = saved(folder, 1)
     assert results(write, "grep")
-    assert not any("This is the step ANALYZE" in m["content"] for m in write)  # it stayed in WRITE
+    assert not any("Step ANALYZE." in m["content"] for m in write)  # it stayed in WRITE
     steps = [s["anyOf"][0]["properties"]["next_step"]["enum"] for s in llm.schemas]
     assert steps[:2] == [["ANALYZE", "PLAN"], ["PLAN"]]
     assert all("ANALYZE" not in e and "PLAN" not in e for e in steps[2:]) and "DONE" in steps[-1]
@@ -246,19 +250,19 @@ def test_debug_says_what_to_change_and_write_changes_it(folder):
     debug, = looks(folder)  # the attempt failed: DEBUG starts clean, not from the conversation of WRITE
     task = debug[1]["content"]
     assert [m["role"] for m in debug[:2]] == ["system", "user"] and sum(m["role"] == "system" for m in debug) == 1
-    assert "The files of the problem folder" in task and "Your plan (saved in" in task and ANALYSIS in task
-    assert "Finding why an encoding is wrong, step by step" in task and "runs but gives wrong results" in task and "{" not in task.split("Then answer")[1]
+    assert "The files of the problem folder" in task and "Your plan, saved in" in task and ANALYSIS in task
+    assert "1. Take the smallest instance with a wrong result." in task and "gives wrong results" in task and "{" not in task.split("Answer with")[1]
     assert "F1: encoding 1, a try -> wrong" in task and "Its code:\n" + WRONG in task  # what was tried, and the code to change
     change = saved(folder, 2)
     asked = change[1]["content"]
-    assert [m["role"] for m in change[:2]] == ["system", "user"] and "Your plan (saved in" in asked  # clean too: what DEBUG found, not its runs
+    assert [m["role"] for m in change[:2]] == ["system", "user"] and "Your plan, saved in" in asked  # clean too: what DEBUG found, not its runs
     assert "What was found wrong:\nthe cause found" in asked and "The rules to change:\n" + WRONG in asked and "what it must say" in asked
-    assert "Changing a part of an encoding, step by step" in asked and "only the rules that change" in asked and "Writing an encoding, step by step" not in asked
+    assert "2. Write only the new rules." in asked and "only the rules that change" in asked and "1. Read what the instance gives and what the solution must show." not in asked
     fix = saved(folder, 3)  # a clingo error is not an attempt: WRITE goes on with its history
     written, answered = fix[1]["content"], json.loads(fix[2]["content"])
-    assert "Your plan (saved in" in written and "The files of the problem folder" not in written and "This is the step" not in written
+    assert "Your plan, saved in" in written and "The files of the problem folder" not in written and not plain(written)
     assert answered["tool"] == "answer" and answered["code"] == BROKEN and not results(fix[:4])  # its answer, not its tool calls
-    assert "Fixing a clingo error, step by step" in fix[3]["content"] and "Fix the error, changing only what it needs" in fix[3]["content"]
+    assert "1. Read the error and find the rule it is about." in fix[3]["content"] and "Fix the error, changing only what it needs" in fix[3]["content"]
 
 
 class Parting(FakeLLM):
@@ -279,7 +283,7 @@ def test_write_changes_only_the_rules_named(folder):
     assert Agent(folder, llm).solve() == 2 and folder.run(2)["status"] == "correct"
     assert folder.encoding(2).strip() == "reach(X) :- start(X).\nreach(Y) :- reach(X), edge(X,Y).  % backwards\n#show reach/1."  # the rest to the letter, nothing twice
     asked = next(q for q in llm.asked if "This step changes a part" in q)
-    assert "The rules to change:\nreach(Y) :- reach(X),\n   edge(Y,X).\n" in asked and "stays as it is:\nreach(X) :- start(X)." in asked
+    assert "The rules to change:\nreach(Y) :- reach(X),\n   edge(Y,X).\n" in asked and "which does not change:\nreach(X) :- start(X)." in asked
     assert any(q.startswith("These rules are not in the encoding") and "reach(Y) :- edge(Y,X)." in q for q in llm.asked)
     assert any("it is run on all of them" in e["text"] for e in events(folder, "decision"))  # the tool ran them with the rest: right
 
@@ -327,20 +331,21 @@ def test_nothing_before_the_code_names_asp_or_code(folder):
     problem = (folder.path / "problem.md").read_text()
     given = " ".join(m["content"].replace(problem.strip(), "") for m in analysis if m["role"] in ("system", "user"))
     given += json.dumps([s for s in llm.schemas if '"clingo"' not in json.dumps(s)])
-    assert "This is the step ANALYZE" in given and "This is the step PLAN" in given
+    assert "Step ANALYZE." in given and "Step PLAN." in given
     found = re.findall(r"\bASP\b|answer set|clingo|encod|UNSAT|predicate|template|\bcode\b|\bfacts?\b|ground", given, re.I) + re.findall("WRITE|DEBUG", given)
     assert found == []
 
 
-def test_every_turn_reasons_at_think_and_there_is_no_think_tool(folder, one_attempt):
+def test_every_turn_after_analyze_reasons_at_think_and_there_is_no_think_tool(folder, one_attempt):
     llm = FakeLLM()
     llm.think = "high"
     k = Agent(folder, llm).solve()
-    assert k == 1 and set(llm.turn_thinks) == {"high"} and not any('"think"' in json.dumps(s) for s in llm.schemas)
+    assert {think for (state, _), think in zip(llm.limits, llm.turn_thinks) if state != "ANALYZE"} == {"high"}
+    assert k == 1 and not any('"think"' in json.dumps(s) for s in llm.schemas)
     system = folder.read(folder.encoding_info(1)["conversation"])[0]["content"]
-    assert "Before each message you may reason" in system and "call think first" not in system
+    assert "call think first" not in system
     assert not any(w in system for w in ("ASP", "clingo", "__apply_template__", "dumbo"))  # no ASP before a code step
-    for step in ("This is the step ANALYZE", "This is the step PLAN"):  # reasoned in plain words, without ASP
+    for step in ("Step ANALYZE.", "Step PLAN."):  # reasoned in plain words, without ASP
         assert any("in plain words" in q for q in llm.asked if step in q)
     analyze = [json.dumps(s) for s in llm.schemas if '"ANALYZE"' in json.dumps(s)]
     assert analyze and not any('"clingo"' in s or '"search_templates"' in s for s in analyze)  # ANALYZE: read only
@@ -374,17 +379,6 @@ def test_the_unsat_trace_says_which_atom_the_goal_needs_and_what_its_rules_read(
     said = runner.unsat_text({"instance": "c1"} | unsat)
     assert "- it needs reached(3), which is never derived in any answer set. reached derives 1 atoms: reached(1)." in said
     assert "The rules defining it read step/1: 1 atoms: step(0)." in said
-
-
-def test_the_heat_counts_the_changes_of_each_part_through_the_ast():
-    first = "p(X) :- q(X).\n:- p(X), r(X)."
-    renamed = "p(Y) :- q(Y).\n:- p(Y), r(Y)."  # only the variables: no change
-    changed = "p(X) :- q(X), s(X).\n:- p(X), r(X).\nt(1)."
-    again = "p(X) :- q(X).\n:- p(X), r(X).\nt(1).\n%broken\nu(X :- ."  # does not parse: skipped
-    found = heats([first, renamed, changed, again, "p(X) :- q(X).\n:- p(X), r(X).\nt(2)."])
-    assert found[1]["lines"] == {} and found[2]["lines"] == {1: 1, 3: 1} and found[3] == {"lines": {}, "hottest": [], "compared": 3}
-    assert found[4]["lines"] == {1: 2, 3: 2} and [h["part"] for h in found[4]["hottest"]] == ["p", "t"]
-    assert all(h["changes"] == 2 for h in found[4]["hottest"]) and found[4]["compared"] == 4
 
 
 def test_the_command_run_runs_an_encoding_again(folder):
@@ -451,26 +445,6 @@ def test_after_the_limit_of_tool_calls_only_the_answer(folder, monkeypatch):
     assert 'Its "code" is the whole encoding, as clingo reads it: your best so far, not a program that tests a part of it.' in llm.last
 
 
-class LateLLM(FakeLLM):
-    """It answers only when the time is up: the plan, then a wrong encoding."""
-
-    def agent(self, messages, fields):
-        last = messages[-1]["content"]
-        if last.startswith("The time for this problem is up"):
-            return answer(strategy="late", code=WRONG) if '"code"' in last else answer("PLAN", plan=ANALYSIS)
-        return super().agent(messages, fields)
-
-
-def test_when_the_time_is_up_the_step_answers_once_and_stops(folder, monkeypatch):
-    monkeypatch.setattr(loop, "TIME_LIMIT", 1)
-    llm = LateLLM()
-    agent = Agent(folder, llm, started=time.time() - 61)
-    assert agent.solve() == 1 and folder.encodings() == [1] and folder.run(1)["status"] != "correct"
-    assert all([o["properties"]["tool"]["const"] for o in s["anyOf"]] == ["answer"] for s in llm.schemas)
-    assert any("1 minutes are up: stop" in e["text"] for e in events(folder, "decision"))
-    assert 'your best so far' in llm.asked[-1]
-
-
 class RepeatingLLM(FakeLLM):
     """A clingo call made twice, then the right encoding."""
 
@@ -492,9 +466,9 @@ def test_a_repeated_call_runs_again(folder):
 
 
 def test_the_clingo_reminder_is_in_write_debug_and_ground_only(folder):
-    agent, reminder = Agent(folder, FakeLLM()), "- Names:"
+    agent, reminder = Agent(folder, FakeLLM()), "clingo syntax:\n"
     assert reminder not in agent.system("WRITE") + agent.system("PLAN")
-    assert all(reminder in agent.decide("direct", s) and "The clingo reminder" in agent.decide("direct", s) for s in ("WRITE", "DIAGNOSE"))
+    assert all(reminder in agent.decide("direct", s) for s in ("WRITE", "DIAGNOSE"))
     assert all(reminder not in agent.decide("direct", s) for s in ("ANALYZE", "PLAN"))
 
 
@@ -557,50 +531,16 @@ def test_the_comparisons_of_prolog_are_corrected_in_the_encoding(folder):
     assert "X != Y" in folder.encoding(k) and folder.run(k)["status"] == "correct"
 
 
-def test_debug_reads_the_wrong_encoding_in_words(folder, monkeypatch):
-    monkeypatch.setattr(loop, "CNL", True)
-    agent = Agent(folder, FakeLLM())
-    words = "For every X: reach(X) is true when start(X) is true."
-    folder.add_encoding(WRONG, {"phase": "direct", "strategy": "the start only", "state": "WRITE", "templates": []})
-    runner.run_encoding(folder, 1)
-    assert words in agent.decide("direct", "DIAGNOSE") and "encodings/encoding_1.lp says" in agent.decide("direct", "DIAGNOSE")
-    assert all(words not in agent.decide("direct", s) for s in ("WRITE",))
-    assert words not in agent.subject("direct", "DIAGNOSE")  # not in the history
-
-
 def test_debug_reads_how_a_constraint_comes_to_be_violated_and_the_history_does_not_keep_it(folder):
     code = RIGHT + "\n3 { stop(X) : reach(X) }.\nhalt(X) :- stop(X), start(X).\n:- not halt(b)."
     agent = Agent(folder, FakeLLM(codes=[code, RIGHT]))
     assert agent.solve() == 2 and folder.run(1)["unsat"]["found"][0]["blame"]
-    told = [m["content"] for m in looks(folder)[0] if "come to be violated" in m["content"]]
+    told = [m["content"] for m in looks(folder)[0] if "How the violated constraints come about" in m["content"]]
     assert len(told) == 1 and "halt(b) is not true: halt(X) :- stop(X); start(X) lacks only start(b)" in told[0]
     assert "{blame" not in told[0] and "{explosion" not in told[0]
     kept = "\n".join(m["content"] for m in agent.histories["direct"])
-    assert "Find the rule at fault" not in kept and "come to be violated" not in kept and "without one of these it has an answer set" in told[0]
-    assert all("come to be violated" not in agent.decide("direct", s) for s in ("WRITE",))
-
-
-def test_without_cnl_debug_reads_no_words_and_the_reminder_is_the_plain_one(folder, monkeypatch):
-    agent = Agent(folder, FakeLLM())
-    folder.add_encoding(WRONG, {"phase": "direct", "strategy": "the start only", "state": "WRITE", "templates": []})
-    runner.run_encoding(folder, 1)
-    assert loop.CNL is False  # the default
-    monkeypatch.setattr(loop, "CNL", True)
-    with_words = agent.decide("direct", "DIAGNOSE")
-    monkeypatch.setattr(loop, "CNL", False)
-    without = agent.decide("direct", "DIAGNOSE")
-    assert "is true when" in with_words and "put in words" in with_words
-    assert "is true when" not in without and "What each rule of your encoding" not in without and "- Names:" in without
-    assert agent.system("DIAGNOSE") == Agent(folder, FakeLLM()).system("DIAGNOSE")
-
-
-def test_debug_reads_the_description_of_a_template_applied(folder, monkeypatch):
-    monkeypatch.setattr(loop, "CNL", True)
-    agent = Agent(folder, FakeLLM())
-    folder.add_encoding(REACH + "\n:- reach(c).", {"phase": "direct", "strategy": "a template", "state": "WRITE", "templates": []})
-    assert runner.run_encoding(folder, 1)["status"] == "wrong"
-    described = next(t.description for t in agent.library if t.call == "@lib/reachability")
-    assert "What it does: " + " ".join(described.split()) in agent.decide("direct", "DIAGNOSE")
+    assert "Find the rule at fault" not in kept and "How the violated constraints come about" not in kept and "without one of these it has an answer set" in told[0]
+    assert all("How the violated constraints come about" not in agent.decide("direct", s) for s in ("WRITE",))
 
 
 def test_a_file_read_again_says_how_many_times_the_step_read_it(folder):
@@ -676,14 +616,14 @@ def test_cat_gives_a_file_whole_and_cuts_only_a_very_long_one(folder):
 def test_the_procedure_of_a_step_is_in_its_message_and_there_are_no_skills(folder):
     agent = Agent(folder, FakeLLM())
     system = agent.system("WRITE")
-    assert "read_skill" not in system and "Skills" not in system and "Fixing a clingo error" not in system
-    assert "Write the code now" in agent.decide("direct", "WRITE") and "Writing an encoding, step by step" in agent.decide("direct", "WRITE")
-    assert "Applying a template, step by step" in agent.decide("direct", "WRITE")
-    assert "Finding why an encoding is wrong" in agent.decide("direct", "DIAGNOSE")
-    assert "Finding why the grounding or the solving is too slow" in loop.procedure_text(["ground"])
+    assert "read_skill" not in system and "Skills" not in system and "Read the error" not in system
+    assert "Write the code now" in agent.decide("direct", "WRITE") and "1. Read what the instance gives and what the solution must show." in agent.decide("direct", "WRITE")
+    assert "Using a template of the library:" in agent.decide("direct", "WRITE")
+    assert "1. Take the smallest instance with a wrong result." in agent.decide("direct", "DIAGNOSE")
+    assert "1. Find whether the time goes in the grounding or in the solving." in loop.procedure_text(["ground"])
     k = folder.add_encoding(BROKEN, {"phase": "direct"})
     runner.run_encoding(folder, k)
-    assert "Fixing a clingo error" in agent.decide("direct", "WRITE") and "Writing an encoding" not in agent.decide("direct", "WRITE")
+    assert "1. Read the error and find the rule it is about." in agent.decide("direct", "WRITE") and "1. Read what the instance gives and what the solution must show." not in agent.decide("direct", "WRITE")
 
 
 def test_the_templates_close_to_the_sentences_of_the_plan_come_under_it(folder, monkeypatch):
@@ -704,7 +644,7 @@ def test_the_templates_close_to_the_sentences_of_the_plan_come_under_it(folder, 
     agent.library = [t for t in agent.library if t.call in ("@lib/reachability", "@lib/every node reached")]
     opening = agent.told("direct", "WRITE", "S")
     assert '- "@lib/reachability": ' in opening and '- "@lib/every node reached": ' in opening  # two parts, two templates
-    assert "several can work together" in opening and "search another with search_templates" in opening and "close to parts of it" not in agent.told("direct", "WRITE", "S", plan=False)
+    assert "Templates of the library that may be useful:" in opening and "Templates of the library" not in agent.told("direct", "WRITE", "S", plan=False)
     searches = len(asked)
     agent.told("direct", "WRITE", "S")
     assert len(asked) == searches  # once for a plan
@@ -768,7 +708,7 @@ def test_the_procedures_of_a_step(folder):
     assert loop.error_procedures({"error": "line 3: error: unsafe variables in: ..."}) == ["fix"]
     assert loop.error_procedures({"error": "x", "templates": ["@lib/reachability"]}) == ["fix", "templates"]
     assert loop.error_procedures({"error": "these __apply_template__ calls are not ended by a full stop ..."}) == ["templates"]
-    assert loop.procedure_text(["write"]).startswith("Writing an encoding, step by step") and loop.procedure_text([]) == ""
+    assert loop.procedure_text(["write"]).startswith("1. Read what the instance gives and what the solution must show.") and loop.procedure_text([]) == ""
 
 
 def test_the_direct_task_does_not_ask_to_search_again_what_gave_nothing(folder):
@@ -777,9 +717,9 @@ def test_the_direct_task_does_not_ask_to_search_again_what_gave_nothing(folder):
     path = folder.save_conversation("code", [{"role": "assistant", "content": json.dumps(searched)}])
     folder.add_encoding(WRONG, {"phase": "direct", "conversation": path, "templates": []})
     task = agent.code_text("DIAGNOSE")
-    assert "Find the templates" not in task and "(keywords: graph, reachability)" in task
+    assert "Templates already searched, and not used: graph, reachability." in task
     folder.add_encoding(WRONG, {"phase": "direct", "conversation": path, "templates": ["@dumbo/reachability"]})
-    assert "keywords" not in agent.code_text("DIAGNOSE")
+    assert "already searched" not in agent.code_text("DIAGNOSE")
 
 
 # ---------------------------------------------------------------- runs and templates
@@ -934,11 +874,11 @@ def test_a_clingo_error_made_before_in_the_same_rule_is_shown_as_repeated(folder
         line = code.splitlines().index(unsafe) + 1
         folder.save_run(n, {"encoding": n, "status": "error", "error": f"line {line}: error: unsafe variables in: node(X)", "instances": {}})
     text = agent.subject("direct", "WRITE")
-    assert "This is the same error, in the same rule, as in 2 earlier encodings" in text
+    assert "The same error was already in 2 encodings" in text
     assert "encodings/encoding_1.lp, encodings/encoding_2.lp" in text and unsafe in text
     other = folder.add_encoding("p(X) :- q(Y).", {"phase": "direct"})
     folder.save_run(other, {"encoding": other, "status": "error", "error": "line 1: error: unsafe variables in: p(X)", "instances": {}})
-    assert "same error" not in agent.subject("direct", "WRITE")  # another error: nothing repeated
+    assert "The same error" not in agent.subject("direct", "WRITE")  # another error: nothing repeated
 
 
 def test_a_call_sent_as_a_native_tool_call_is_read_as_the_text():
@@ -990,8 +930,8 @@ def test_a_grounding_too_long_goes_to_ground_told_the_rules_that_ground_most(fol
     assert portion["code"] == "big(X,Y,Z) :- n(X), n(Y), n(Z).\nfar(X) :- big(X,_,_), reach(a)."
     told = looks(folder)[0][1]["content"]
     assert "Find how to make its grounding smaller" in told
-    assert "The grounding of encodings/encoding_1.lp takes too long on i1" in told and "These rules make most of its ground rules" in told and "line" not in told.split("Their ground rules")[0]
-    assert "define far/1" in told and "Look at these\nrules first" in told
+    assert "The grounding of encodings/encoding_1.lp takes too long on i1" in told and "The rules that weigh most:" in told and "line" not in told.split("Their ground rules")[0]
+    assert "They define: far/1" in told
     assert folder.run(1)["explosion"]["instance"] == "i1" and "Where the grounding grows on i1" in told
     assert "1. big, " in told and "It joins n/1 (400 atoms) with n/1 (400 atoms) with n/1 (400 atoms)" in told
     assert "They grow from: big (" in told and "Where the grounding grows" not in "\n".join(m["content"] for m in agent.histories["direct"])
@@ -1004,9 +944,9 @@ def test_ground_reads_how_to_write_the_heavy_rules_again_and_the_history_does_no
     agent = Agent(folder, FakeLLM(codes=[heavy, RIGHT]))
     assert agent.solve() == 2 and len(folder.run(1)["shrink"]) == 1
     told = looks(folder)[0][1]["content"]
-    assert "How to write again what grounds too much" in told and "in place of  far(X)" in told and "pair(Z,_)" in told and "{shrink" not in told
-    assert "How to write again" not in "\n".join(m["content"] for m in agent.histories["direct"])
-    assert all("How to write again" not in agent.decide("direct", s) for s in ("WRITE", "DIAGNOSE"))
+    assert "How the heavy rules can be written again" in told and "in place of  far(X)" in told and "pair(Z,_)" in told and "{shrink" not in told
+    assert "How the heavy rules" not in "\n".join(m["content"] for m in agent.histories["direct"])
+    assert all("How the heavy rules" not in agent.decide("direct", s) for s in ("WRITE", "DIAGNOSE"))
 
 
 def test_a_grounding_too_long_goes_to_ground_and_a_wrong_instance_goes_to_debug_first(folder):
@@ -1046,7 +986,7 @@ def test_a_plan_without_text_is_asked_again(folder):
     class Blank(FakeLLM):
         """Its first plan is empty."""
         def agent(self, messages, fields):
-            if "This is the step PLAN" in messages[-1]["content"] and not self.__dict__.get("blank"):
+            if "Step PLAN." in messages[-1]["content"] and not self.__dict__.get("blank"):
                 self.blank = True
                 return answer("PLAN", plan=" ")
             return super().agent(messages, fields)
@@ -1065,6 +1005,19 @@ def test_only_the_turns_of_write_debug_and_ground_reason_up_to_a_limit(folder):
     assert set(loop.LIMITED) == {"WRITE", "DIAGNOSE"}
 
 
+def test_analyze_answers_without_reasoning_unless_asked(folder, monkeypatch):
+    llm = FakeLLM()
+    for level in ("true", "high"):
+        llm.think = level
+        assert loop.level_of(llm, "ANALYZE") == "false" and loop.level_of(llm, "PLAN") == loop.level_of(llm, "WRITE") == level
+    Agent(folder, llm).solve()
+    steps = [state for state, _ in llm.limits]
+    assert len(steps) == len(llm.turn_thinks) and "ANALYZE" in steps and "PLAN" in steps
+    assert all((think == "false") == (state == "ANALYZE") for state, think in zip(steps, llm.turn_thinks))
+    monkeypatch.setattr(loop, "THINK_ANALYZE", True)
+    assert loop.level_of(llm, "ANALYZE") == "high"
+
+
 def test_an_empty_answer_is_asked_again_at_once_without_reasoning(folder):
     class Empty(FakeLLM):
         """Its first answer in WRITE is empty (all reasoning), unless it may not reason."""
@@ -1077,11 +1030,11 @@ def test_an_empty_answer_is_asked_again_at_once_without_reasoning(folder):
     llm = Empty()
     assert Agent(folder, llm).solve() == 1 and folder.run(1)["status"] == "correct"
     assert "false" in llm.turn_thinks  # the turn again, without reasoning again
-    asked = next(q for q in llm.asked if q.startswith("You reasoned as follows"))  # but from the reasoning it did
-    assert "the reach of the start, then along the edges" in asked and "without reasoning again" in asked
+    asked = next(q for q in llm.asked if q.startswith("Your reasoning ended, or was stopped"))  # but from the reasoning it did
+    assert "the reach of the start, then along the edges" in asked and "Write now the message" in asked
     conversation = saved(folder, 1)
     assert not any(m["role"] == "assistant" and not m["content"] for m in conversation)  # the empty one is not kept
-    assert not any(m["role"] == "user" and m["content"].startswith("You reasoned as follows") for m in conversation)
+    assert not any(m["role"] == "user" and m["content"].startswith("Your reasoning ended") for m in conversation)
     assert any(m.get("thinking") == "the reach of the start, then along the edges" for m in conversation)  # its reasoning, kept
     assert any("an empty answer, asked again from its reasoning" in e["text"] for e in events(folder, "error"))
     assert len(folder.encodings()) == 1 and not folder.failures()  # neither an encoding nor an attempt
@@ -1099,7 +1052,7 @@ def test_a_reasoning_stopped_by_the_limit_is_not_said_finished(folder):
     llm = Stopped()
     assert Agent(folder, llm).solve() == 1 and folder.run(1)["status"] == "correct"
     asked = next(q for q in llm.asked if "the reach of the start" in q)
-    assert asked.startswith("Your reasoning was stopped here") and "You reasoned as follows" not in asked and "{" not in asked
+    assert asked.startswith("Your reasoning ended, or was stopped") and "{" not in asked
 
 
 def test_the_statistics_of_a_run_are_told_only_when_an_instance_is_slow(folder):
@@ -1111,7 +1064,7 @@ def test_the_statistics_of_a_run_are_told_only_when_an_instance_is_slow(folder):
     run["instances"]["i1"]["errors"] = ["the solving takes more than 120 s and is stopped"]
     folder.save_run(1, run)
     slow = agent.subject("direct", "DIAGNOSE")
-    assert "ground rules" in slow and "The statistics of the run" in slow
+    assert "ground rules" in slow
 
 
 def test_the_notes_are_written_and_never_read_again(folder):
@@ -1144,7 +1097,7 @@ def test_a_file_read_in_the_conversation_is_out_of_reach(folder):
     assert {"", "instances", "problem.md", "instances/i1.lp"} <= set(paths[2]["grep"])  # grep reaches every other file
     assert loop.read_in([call("cat", "PLAN", path="./problem.md"), {"role": "user", "content": "x"}]) == {"problem.md": 1}
     opening = saved(folder, 1)[1]["content"]
-    assert opening.index(loop.PROBLEM + PROBLEM) < opening.index("Your plan (saved in") < opening.index("This step writes the encoding")
+    assert opening.index(loop.PROBLEM + PROBLEM) < opening.index("Your plan, saved in") < opening.index("This step writes the encoding")
 
 
 def test_the_name_of_a_file_given_as_the_code_runs_the_file(folder):
@@ -1183,8 +1136,8 @@ def test_after_a_worse_change_the_next_step_works_on_the_best_encoding(folder):
     assert [runner.right(folder.run(k)) for k in (1, 2, 3)] == [1, 0, 2]
     assert [folder.encoding_info(k)["state"] for k in (1, 2, 3)] == ["WRITE"] * 3
     debug = task_of(looks(folder)[1])  # the step after the worse change
-    assert "Encoding 2, your last change, was right on fewer instances than encoding 1" in debug
-    assert "Your last encoding, encodings/encoding_1.lp, runs but gives wrong results" in debug
+    assert "Encoding 2 was right on fewer instances than encoding 1: this step starts from encoding 1." in debug
+    assert "The last encoding, encodings/encoding_1.lp, gives wrong results" in debug
     assert any("encoding 2 is right on fewer instances than encoding 1" in e["text"] for e in events(folder, "decision"))
     assert folder.kept() == 3
 
@@ -1220,6 +1173,19 @@ def test_a_round_that_stops_ends_with_the_fastest_of_the_best(folder):
     assert folder.kept() == 4  # the steps go on from the newest
     agent.keep_fastest()
     assert folder.kept() == 3 and "the round ends with encoding 3" in events(folder, "decision")[-1]["text"]
+
+
+def test_the_failed_attempts_have_no_limit_unless_one_is_set(folder):
+    assert loop.MAX_ATTEMPTS == 0  # only the time ends the round (session.py)
+    tries = [f"{WRONG}\n% {k}" for k in range(12)]
+    assert Agent(folder, FakeLLM([*tries, RIGHT])).solve() == 13 and len(folder.failures()) == 12
+    assert not any("attempts failed: stop" in e["text"] for e in events(folder, "decision"))
+
+
+def test_max_attempts_stops_the_round_when_it_is_set(folder, monkeypatch):
+    monkeypatch.setattr(loop, "MAX_ATTEMPTS", 2)
+    Agent(folder, FakeLLM([f"{WRONG}\n% {k}" for k in range(5)])).solve()
+    assert len(folder.failures()) == 2 and any("2 attempts failed: stop" in e["text"] for e in events(folder, "decision"))
 
 
 def test_the_fastest_is_not_looked_for_when_no_instance_is_right(folder, one_attempt):
@@ -1269,9 +1235,9 @@ class Trying(FakeLLM):
         self.tried = tried
 
     def agent(self, messages, fields):
-        if "This is the step" not in messages[-1]["content"] and not any(json.loads(m["content"]).get("tool") == "clingo" for m in messages if m["role"] == "assistant"):
+        if not plain(messages[-1]["content"]) and not any(json.loads(m["content"]).get("tool") == "clingo" for m in messages if m["role"] == "assistant"):
             return call("clingo", current(messages), code=self.tried, instance="i1")
-        return super().agent(messages, fields) if "This is the step" in messages[-1]["content"] else answer(strategy="a try", code=self.codes[0])
+        return super().agent(messages, fields) if plain(messages[-1]["content"]) else answer(strategy="a try", code=self.codes[0])
 
 
 def second_instance(folder):
@@ -1327,7 +1293,7 @@ class Drafting(FakeLLM):
 def test_a_reasoning_that_writes_code_is_stopped_and_clingo_is_asked(folder):
     llm = Drafting()
     assert Agent(folder, llm).solve() == 1
-    k = next(i for i, q in enumerate(llm.asked) if q.startswith("Your reasoning was stopped here because it began to write code"))
+    k = next(i for i, q in enumerate(llm.asked) if q.startswith("Your reasoning was stopped because it began to write code"))
     assert "reach(X) :- start(X)." in llm.asked[k] and llm.turn_thinks[k] == "false"
     assert [o["properties"]["tool"]["const"] for o in llm.schemas[k]["anyOf"]] == ["clingo"]  # nothing else can be answered
     assert any("the reasoning began to write code" in e["text"] for e in events(folder, "step"))
@@ -1368,7 +1334,7 @@ class Insisting(FakeLLM):
         self.programs = list(programs)
 
     def agent(self, messages, fields):
-        if self.programs and "This is the step" not in messages[-1]["content"]:
+        if self.programs and not plain(messages[-1]["content"]):
             return call("clingo", current(messages), code=self.programs.pop(0), instance="i1")
         return super().agent(messages, fields)
 
@@ -1433,17 +1399,6 @@ def test_the_hints_of_the_parsed_code_can_be_off(folder, monkeypatch):
     assert run["status"] == "wrong" and not run.get("unsat") and not any(i.get("heaviest") for i in run["instances"].values())
 
 
-def test_the_model_alone_answers_once(folder):
-    import baseline
-
-    class Alone(FakeLLM):
-        def agent(self, messages, fields):
-            assert PROBLEM in messages[1]["content"] and FACTS in messages[1]["content"] and EXPECTED in messages[1]["content"]
-            return answer(strategy="reach", code=RIGHT)
-    llm = Alone()
-    assert baseline.solve(folder, llm) == 1 and llm.calls == 1 and folder.run(folder.kept())["status"] == "correct"
-
-
 # ---------------------------------------------------------------- a run of clingo that goes on while the model has the word
 
 SLOW = "{ in(P,H) : H = 1..11 } = 1 :- P = 1..12.\n:- in(P,H), in(Q,H), P < Q.\nreach(X) :- start(X)."  # pigeons: minutes of solving
@@ -1494,7 +1449,7 @@ def test_another_run_or_the_end_of_the_step_stops_a_run(folder, looking):
     class Impatient(FakeLLM):
         def agent(self, messages, fields):
             last = messages[-1]["content"]
-            if "This is the step" in last:
+            if plain(last):
                 return super().agent(messages, fields)
             if "clingo is still running" in last:
                 self.offered = [o["properties"]["tool"].get("const") for o in self.schemas[-1]["anyOf"]]

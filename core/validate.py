@@ -14,7 +14,6 @@ from core.asp import EXAMPLE_GROUND, SOLVE_EXAMPLE, analyze, atoms_of, run_limit
 
 _ATOM = re.compile(r"\b([a-z_][A-Za-z0-9_']*\([^()]*\))")
 WRONG_ATOMS = 40  # atoms shown of an answer set the checker does not accept
-PAIR = re.compile(r"\(\s*([\w']+)\s*,\s*([\w']+)\s*\)")  # (template predicate, new name) in an __apply_template__ call
 
 
 def text_of(value) -> str:
@@ -46,7 +45,7 @@ _ASKED = re.compile(r"^\s*(?:[-*]\s+)?(?:Output format:\s*)?`?([a-z]\w*)\(([A-Z]
 
 
 def output_asked(problem: str) -> dict[str, str]:
-    """The atoms a problem asks for, name/arity -> as its text writes them (assign(R,C,V)): those that open a line of its
+    """The atoms a problem asks for, name/arity -> as its text writes them (p(X,Y,Z)): those that open a line of its
     section on the output, or follow "Output format:". {} when the text has no such line."""
     parts = _HEADING.split(problem)  # text, heading, text, heading, text...
     about = [body for title, body in zip(parts[1::2], parts[2::2]) if title.lower().startswith("output")]
@@ -84,7 +83,7 @@ _VARIABLE = re.compile(r"(?<![\w'])_*(?:[A-Z]|(?<=_)(?!\w))")
 
 def gives_output(program: str, asked: dict[str, str], expected=None) -> bool:
     """Whether a program writes down atoms of the output, in place of finding them, as to test its rules on a known solution: as
-    facts, or each one required by a constraint (:- not reach(c).). One constraint alone may only choose among equal
+    facts, or each one required by a constraint (:- not p(a).). One constraint alone may only choose among equal
     solutions: it counts when it requires the whole expected output."""
     facts, required = set(), set()
     for s in statements(program)[0]:
@@ -148,7 +147,7 @@ def other_answer(code: str, expected: str, output: list[str], report: dict) -> l
 
 
 def judged(judge, result: dict, report: dict) -> list[str]:
-    """Errors of a run judged by a function of an answer set (the contest's checker of a problem with many solutions:
+    """Errors of a run judged by a function of an answer set (the checker of a problem with many solutions:
     "" when it accepts the answer set, else why not), with the answer set it does not accept: its atoms of the output
     (judge.shown), or that it has none; sets report["match"]."""
     if result["status"] != "SAT":

@@ -94,14 +94,14 @@ def rule_causes(rule: list[Word]) -> list[str]:
     if len(rule) == 4 and rule[0].kind == "name" and text[1] == "/" and rule[2].kind == "number":
         return [f"each predicate to show needs its own #show: #show {''.join(text)}"]
     if rule and rule[0].kind == "variable" and text[1:2] == [":-"]:
-        return [f"the head of a rule is an atom, and {directive} alone is a variable: write value({directive}) :- ..."]
+        return [f"the head of a rule is an atom, and {directive} alone is a variable: write p({directive}) :- ..."]
     if text.count(":-") > 1:
         return ["a rule has one :- only: a second rule needs its own head and a period before it"]
     if directive == ":~" and "]" in text and text[-1] == ".":
-        return ["a weak constraint has its period before the weight, and none after it: :~ late(J). [1@2,J]"]
+        return ["a weak constraint has its period before the weight, and none after it: :~ p(X). [1@2,X]"]
     said = []
     if directive in ("#minimize", "#maximize") and ("[" in text or "@" in text[partner(rule, 1):] if len(text) > 1 else False):
-        said.append(f"the weight and its level are inside the braces, before the other terms: {directive}{{ W@2,J : late(J,W) }}")
+        said.append(f"the weight and its level are inside the braces, before the other terms: {directive}{{ W@2,X : p(X,W) }}")
     return said + capital_causes(rule) + operator_causes(rule) + group_causes(rule) + aggregate_causes(rule) + element_causes(rule)
 
 
@@ -124,12 +124,14 @@ def operator_causes(rule: list[Word]) -> list[str]:
     for before, w, then in zip(rule, rule[1:], rule[2:]):
         if before.text in (",", ";", ":", ":-") or then.text in (",", ".", ";"):
             continue
+        if then.text == "(" and before.text != ")" and before.kind not in ("variable", "number"):
+            continue  # a predicate with this name, as in not in(X) or { in(X) : ... }: an operator comes after a term
         if w.text in OPERATORS:
             said.append(operator_text(w.text, f"{before.text} {OPERATORS[w.text][0]} {then.text}" if {before.text, then.text}.isdisjoint("()") else ""))
         elif w.text in ("<<", ">>"):
             said.append(f"clingo has no {w.text}: X {w.text} N is X {'*' if w.text == '<<' else '/'} 2**N")
         elif w.text == "in":
-            said.append("clingo has no in: a range is X = 1..N, and a choice among names needs a predicate that lists them, kind(a). kind(b). and then kind(X)")
+            said.append("clingo has no in: a range is X = 1..N, and a choice among names needs a predicate that lists them, p(a). p(b). and then p(X)")
     return list(dict.fromkeys(said))
 
 
@@ -154,10 +156,10 @@ def group_causes(rule: list[Word]) -> list[str]:
         if before and before.text in ARITHMETIC and compared:
             said.append("a comparison is a condition, not a number (1 or 0), so it is not part of an operation: write one rule for each case")
         elif before and before.text == "not" and ("," in level or ";" in level or compared or partner(rule, i) + 1 < len(rule) and rule[partner(rule, i) + 1].text in ".,;"):
-            said.append("not is for one atom, never for a group in parentheses: name the group with a rule of its own, both(X) :- a(X), b(X). and then write not both(X)")
+            said.append("not is for one atom, never for a group in parentheses: name the group with a rule of its own, r(X) :- p(X), q(X). and then write not r(X)")
         elif (";" in level or "or" in level) and (compared or "or" in level or atoms_in(inside)):
             said.append("a body has no \"or\" and no parentheses around conditions: name what the parentheses say with one rule for each case, "
-                        "either(X,Y) :- dom(X), dom(Y), X < Y. and either(X,Y) :- dom(X), dom(Y), X = Y, p(Y). (dom: an atom that gives the values), and then write either(X,Y) in their place"
+                        "r(X,Y) :- p(X), p(Y), X < Y. and r(X,Y) :- p(X), p(Y), X = Y, q(Y). (p: an atom that gives the values), and then write r(X,Y) in their place"
                         + (". Two pairs compare as they are: (A,B) != (C,D) when they differ in A or in B, (A,B) < (C,D) when A < C, or A = C and B < D" if compared else ""))
             inner = partner(rule, i)
         elif compared and "," in level:
@@ -176,10 +178,10 @@ def aggregate_causes(rule: list[Word]) -> list[str]:
         end = partner(rule, i + 1)
         before, then = rule[i - 1].text if i else "", rule[end + 1].text if end + 1 < len(rule) else ""
         if i < reach:
-            said.append(f"an aggregate cannot be inside the braces of another: give its value to a predicate first, size(G,N) :- group(G), N = {w.text}{{ ... }}. and then use size(G,N) inside")
+            said.append(f"an aggregate cannot be inside the braces of another: give its value to a predicate first, q(X,N) :- p(X), N = {w.text}{{ ... }}. and then use q(X,N) inside")
         elif before in ARITHMETIC or then in ARITHMETIC:
             said.append(f"an aggregate is never part of an operation (no 1 + {w.text}{{ ... }}, no sum of two): give it a variable, N = {w.text}{{ ... }}, and compute after it, M = N + 1. "
-                        "The sum of two aggregates is also one, with the elements of both: #sum{ W,I : a(I,W) ; W,I,b : b(I,W) }")
+                        "The sum of two aggregates is also one, with the elements of both: #sum{ W,X : p(X,W) ; W,X,q : q(X,W) }")
         elif then in COMPARED and end + 2 < len(rule) and rule[end + 2].text in AGGREGATES:
             said.append("two aggregates are not compared directly: give each a variable, N = #count{ ... }, M = #count{ ... }, and then compare N and M")
         reach = max(reach, end)
@@ -197,8 +199,8 @@ def element_causes(rule: list[Word]) -> list[str]:
         for element in parted(inside, ";"):
             side = parted(element, ":")
             if kind not in AGGREGATES + ("#minimize", "#maximize") and len(side) > 1 and side[0] and side[0][0].kind == "variable" and (len(side[0]) == 1 or side[0][1].text == ","):
-                said.append("inside { } alone, what is chosen is an atom, before the colon: { pick(X) : num(X) }. To count, or to say that none exists, "
-                            "write #count in front: #count{ X : num(X) } = 0")
+                said.append("inside { } alone, what is chosen is an atom, before the colon: { q(X) : p(X) }. To count, or to say that none exists, "
+                            "write #count in front: #count{ X : p(X) } = 0")
             for x in [c[0].text for part in side[1:2] for c in parted(part, ",") if len(c) == 1 and c[0].kind == "variable"]:
                 said.append(f"{x} stands alone after the colon, where each part is an atom or a comparison: "
                             + (f"a variable that only tells the elements apart goes before the colon, {kind}{{ W,{x} : ... }}" if kind in AGGREGATES else "write the atom that gives its values"))

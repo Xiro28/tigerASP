@@ -20,8 +20,7 @@ COVER = 0.8  # the heaviest rules taken until they make this share of the ground
 KEYS = 3  # at most this many of them (a predicate's rules, or the constraints on a predicate)
 HEAVY = 100_000  # ground rules counted, at least, to take a portion: under it the count (stopped after GROUND_COUNT s)
 # has not reached the rules that explode (a component still grounding prints nothing, choice rules are not counted),
-# and the rules it names are not what grounds too much (in the runs up to 2026-12-21 such portions counted 3,000-31,000
-# ground rules, the right ones 240,000 or more)
+# and the rules it names are not what grounds too much
 SHOW = re.compile(r"#show\s+(-?[a-z_][\w']*)\s*/\s*(\d+)\s*\.")
 
 

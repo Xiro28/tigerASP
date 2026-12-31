@@ -29,8 +29,8 @@ INSTRUCTION = ("Instruct: Given keywords of a piece of a combinatorial problem, 
                "template that implements it\nQuery: ")  # what qwen3-embedding puts before a query (none before a document)
 PLAN_INSTRUCTION = ("Instruct: Given a sentence that explains a part of a combinatorial problem, retrieve the Answer Set "
                     "Programming template that implements it\nQuery: ")
-DESCRIPTION = ("Search the library of tested ASP templates: give keywords of the piece you need, comma separated "
-               "(e.g. \"graph, reachability, acyclic\" or \"assignment, all different\"); it returns the closest "
+DESCRIPTION = ("Search the library of tested ASP templates: give keywords of the piece you need, comma separated; "
+               "it returns the closest "
                "templates, with their name, description and predicates.")
 PARTS = ("Search the parts already solved, common to many problems: give keywords of the part of the problem, comma "
          "separated; it returns the closest ones, each with its name and what it does.")  # the same search, as PLAN sees it
@@ -41,7 +41,7 @@ _lock = threading.Lock()
 
 def catalogue(templates: list) -> str:
     """The templates as search_templates shows them and as they come under the plan: name, description, and the predicates read and defined in the form
-    of the template's code (assign((Row,Col),Value): 2 arguments, the first a pair)."""
+    of the template's code (p((X,Y),Z): 2 arguments, the first a pair)."""
     return "\n".join(f'- "{getattr(t, "call", t.name)}": {t.description} Reads {written(t, t.inputs)}; defines {written(t, t.outputs)}.'
                      + made_of(t) for t in templates)
 
@@ -151,8 +151,7 @@ class Search(Embedder):
 
     def for_each(self, texts: list[str], instruction: str, top: int) -> list:
         """The PLAN_FOUND closest templates to each of the texts, only those close enough to it, each once: first the
-        closest of every text, the best before, then the second ones. (A plan searched whole gives templates all alike:
-        on a grid, those on grids.)"""
+        closest of every text, the best before, then the second ones. (A plan searched whole gives templates all alike.)"""
         if not texts or not self.templates:
             return []
         rows, least = self.by_meaning(texts, instruction), SIMILAR

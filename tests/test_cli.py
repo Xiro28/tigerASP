@@ -1,5 +1,5 @@
-"""The command line (cli.py, tiger) and the hidden templates: the commands that look and check, the options the
-console gives the commands it starts, a template the agent neither sees nor applies."""
+"""The command line (cli.py, tiger) and the hidden templates: the commands that look and check, a
+template the agent neither sees nor applies."""
 
 import pytest
 from rich.console import Console
@@ -7,13 +7,11 @@ from typer.testing import CliRunner
 
 import agent as loop
 import bench
-import chat
 import cli
 from agent import Agent
 from core.folder import Folder
 from core.library import HIDE_FILE, hidden_error, hidden_patterns, is_hidden
 from core.llm import LLM
-from run import Options
 from support import runner
 
 PROBLEM = "Given edge(X,Y) and start(S), compute reach(X): the nodes reached from S following the edges.\nOutput: reach/1."
@@ -38,7 +36,7 @@ def folder(tmp_path):
 
 def test_every_command_is_in_the_help():
     found = CliRunner().invoke(cli.app, ["--help"], terminal_width=200).output
-    for name in ("solve", "code", "run", "bench", "chat", "debugger", "ping", "templates", "template",
+    for name in ("solve", "code", "run", "bench", "ping", "templates", "template",
                  "expand", "status", "show"):
         assert f" {name} " in found
 
@@ -92,13 +90,6 @@ def test_the_bench_writes_the_hidden_templates_of_a_problem(tmp_path):
     assert hidden_patterns(found.path) == ["@dumbo/Sudoku"]
     assert not (bench.prepare_folder(bench.load_problems()["hashi"], tmp_path / "plain").path / HIDE_FILE).exists()
     assert "@dumbo/Sudoku" in bench.load_problems()["sudoku"]["hide_templates"]  # the library solves the whole problem
-
-
-def test_the_console_starts_the_commands_through_the_command_line():
-    assert Options(model="m", no_stream=True).flags() == ["--model=m", "--no-stream"]
-    assert chat.is_bench(b"/venv/bin/python\0/x/cli.py\0bench\0-p\0hashi\0")
-    assert chat.is_bench(b"/venv/bin/tiger\0bench\0") and chat.is_bench(b"python\0bench.py\0-p\0x\0")
-    assert not chat.is_bench(b"/venv/bin/python\0/x/cli.py\0solve\0/r/bench/x\0")
 
 
 def test_no_template_is_hidden_without_settings(folder, monkeypatch):

@@ -3,7 +3,8 @@
     {"strategy": "multi-problem",
      "workers": [{"url": "laia-1", "token": "$LAIA_API_KEY"}, {"url": "laia-3:0"}]}
 
-multi-problem: one problem per worker at a time (bench.py), the only strategy. url: an Ollama server, or a name in SERVERS; token: its key ("$NAME" from the environment). Without a file:
+multi-problem: one problem per worker at a time (bench.py), the only strategy. url: a server, or a name in SERVERS; provider: ollama (when missing) or openai, any compatible
+API, its url with /v1; token: its key ("$NAME" from the environment). Without a file:
 one worker, the LLM of the .env."""
 
 import json
@@ -68,8 +69,8 @@ def load(file: Path | None, base: LLM) -> Workers:
 
 
 def llm_of(worker: dict, base: LLM) -> LLM:
-    """The LLM of one worker: base on the worker's Ollama server, with its token."""
+    """The LLM of one worker: base on the worker's server (provider: ollama when missing), with its token."""
     token = str(worker.get("token") or "")
     token = os.getenv(token[1:], "") if token.startswith("$") else token
-    return replace(base, provider="ollama", base_url=SERVERS.get(worker["url"], worker["url"]), api_key=token or "ollama",
+    return replace(base, provider=worker.get("provider") or "ollama", base_url=SERVERS.get(worker["url"], worker["url"]), api_key=token or "ollama",
                    tokens=0, calls=0)

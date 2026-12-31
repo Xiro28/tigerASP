@@ -71,3 +71,12 @@ def test_a_pool_among_the_arguments_is_no_or():
 def test_each_cause_is_said_once():
     code = "\n".join(f"p{i}(X) :- a(X), X mod 2 = {i}." for i in range(5))
     assert len(causes(code)) == 1
+
+
+def test_a_predicate_with_the_name_of_an_operator_is_not_an_operator():
+    from core.asp import run
+    for code in ("ok(X) :- item(X), not in(X), X mod 2 = 0.", "1 { in(X) : item(X) } 2 :- item(Y), Y mod 2 = 0."):
+        said = run(code + "\nitem(1..3).", own=(code, "item(1..3)."))["causes"]
+        assert len(said) == 1 and said[0].startswith("clingo has no mod")
+    code = "ok(X) :- item(X), X in (1..3)."
+    assert run(code + "\nitem(1..3).", own=(code, "item(1..3)."))["causes"][0].startswith("clingo has no in")

@@ -1,0 +1,15 @@
+clingo syntax:
+- Predicates and constants start with a lowercase letter, variables with an uppercase letter. Every rule ends with a period.
+- Fact:         p(1).
+- Rule:         q(X) :- p(X), not r(X).
+- Range:        p(1..5).
+- Choice:       1 { q(X,Y) : r(Y) } 1 :- p(X).
+- Constraint:   :- q(X,Y), r(X).
+- Count:        N = #count{ X : p(X) }
+- Sum:          S = #sum{ W,X : q(X,W) }        (equal tuples count once)
+- Optimization: #minimize{ W,X : q(X,W) }.      (#maximize is the same)
+- Comparison:   =  !=  <  <=  >  >=
+- Arithmetic:   +  -  *  /  \ (modulo)
+- Output:       #show q/2.
+- Comment:      % text
+- Every variable of a rule must occur in a positive atom of its body.

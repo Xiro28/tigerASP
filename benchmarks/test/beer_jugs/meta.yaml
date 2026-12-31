@@ -1,2 +1,2 @@
 output: [action/2]
-score: checker  # optimization, optimum not required: any valid sequence is accepted by the contest's checker.py (bench.py, checked)
+score: checker  # optimization, the optimum is required: scored by checker.py, the contest's changed to ask for a longest sequence (optimum.txt); without it the empty sequence is right

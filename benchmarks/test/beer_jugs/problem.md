@@ -35,8 +35,7 @@ Both jugs are initially empty, and the actions are applied in order starting fro
 
 ## Evaluation
 
-Any sequence of actions satisfying all the rules above is accepted: an optimal (longest) sequence is not strictly required.
-Among accepted solutions, better ones have longer sequences of actions.
+The sequence must be a longest one: any one of the longest sequences is accepted; shorter sequences are not.
 
 
 ## Constraints

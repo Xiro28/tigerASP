@@ -9,7 +9,7 @@ import clingo
 from clingo import ast
 
 from core.asp import statements, variables
-from core.causes import C, T, cause, head_atoms, number_of
+from core.causes import C, T, cause, head_atoms, number_of, reads
 
 SAID = 4  # said of each kind
 SUMS = (ast.AggregateFunction.Sum, ast.AggregateFunction.SumPlus)
@@ -52,11 +52,15 @@ def doubtful(own: str, status: str, answers: list[list[str]]) -> list[str]:
 
 
 def added_numbers(code: list, own: str) -> list[str]:
-    """#sum{ I,S : at(I,P), score(I,S) } adds the I, not the S: its first term joins two atoms of the case, so it says which element
+    """#sum{ X,W : q(X,Y), p(X,W) } adds the X, not the W: its first term joins two atoms of the case, so it says which element
     it is, and another term is in one atom only, as a value is."""
     totals = [(s, "the #sum", list(e.terms), e.condition) for s in code if s.ast_type == T.Rule for lit in s.body
               if lit.ast_type == T.Literal and lit.atom.ast_type == T.BodyAggregate and lit.atom.function in SUMS for e in lit.atom.elements]
-    totals += [(s, "the #minimize, #maximize or :~", [s.weight, *s.terms], s.body) for s in code if s.ast_type == T.Minimize]
+    from core.causes import opposite  # the weight of a #maximize, that the parser gives with a minus
+    totals += [(s, "the #minimize, #maximize or :~", [opposite(s.weight)[0], *s.terms], s.body) for s in code if s.ast_type == T.Minimize]
+    from core.endless import _Rule  # here: they import core.asp, as this file does
+    from core.heavy import decided
+    chosen = decided([_Rule(s) for s in code if s.ast_type == T.Rule])
     said = []
     for s, what, terms, conditions in totals:
         atoms = [variables(lit) for lit in conditions if lit.ast_type == T.Literal and lit.sign == ast.Sign.NoSign and lit.atom.ast_type == T.SymbolicAtom]
@@ -65,6 +69,8 @@ def added_numbers(code: list, own: str) -> list[str]:
         if len(names) < 2 or terms[0].ast_type != T.Variable or sum(names[0] in a for a in atoms) < 2:
             continue
         values = [v for v in names[1:] if v != names[0] and sum(v in a for a in atoms) == 1 and not any(v in o for o in others)]
+        if values and any(sig in chosen for lit in conditions for sig, term in reads([lit]).atoms if values[0] in variables(term)):
+            continue  # the atom with it is chosen, so it is an element and the first term its number: #minimize{ T,J : end(J,T), time(T) }
         if len(values) == 1 and all(sum(v in a for a in atoms) > 1 for v in names if v != values[0]):
             said.append(cause(f"{what} adds {names[0]}, the first term of its tuple, and {names[0]} says which element it is; {values[0]} looks like its value", [s], own,
                               f"Only the first term is added, the others tell the cases apart: to add {values[0]} write {', '.join([values[0]] + [n for n in names if n != values[0]])}. "
@@ -103,17 +109,17 @@ def impossible(rule, own: str) -> str:
 
 
 def one_for_all(rule, own: str) -> str:
-    """{ pick(A,B,1) : pair(A,B) } 1: one pair in all, where one for each pair may be meant."""
+    """{ q(X,Y,1) : p(X,Y) } 1: one in all, where one for each X,Y may be meant."""
     _, most = bounds(rule.head)
     inside = set().union(*(variables(e.literal) for e in rule.head.elements))
     if not most or inside & variables(rule.body) or max((sig[1] for sig, _ in head_atoms(rule.head)), default=0) < 2:
-        return ""  # one number of all is what { n(N) : num(N) } 1 means
+        return ""  # one number of all is what { q(X) : p(X) } 1 means
     return cause(f"this choice takes at most {most} atom{'s' if most != 1 else ''} in all, over every value of {', '.join(sorted(inside))}, not for each of them", [rule], own,
                  f"When it is meant for each case, the case goes in the body: {{ ... }} {most} :- the atom that gives the case")
 
 
 def may_take_none(rule, own: str) -> str:
-    """{ n(N) : num(N) } 1: also no N."""
+    """{ q(X) : p(X) } 1: also no X."""
     guards = [g for g in (rule.head.left_guard, rule.head.right_guard) if g]
     if bounds(rule.head)[0] or any(number_of(g.term) is None for g in guards):
         return ""
@@ -136,12 +142,27 @@ def tuples(own: str) -> list[Tuple]:
     return [t for t in found if t.lost()]
 
 
+def loses_weight(t: Tuple) -> bool:
+    """Whether equal tuples may lose something that was meant: the tuple is the weight alone, or the weight is a variable that
+    an atom ties to a variable left out of the tuple (S in #sum{ S : score(I,S), in(I) }). A tuple with other terms and a
+    weight that does not depend on what is left out is a way to count each of them once: #minimize{ 1,C : color(X,C) }."""
+    if len(t.terms) == 1:
+        return True
+    if t.terms[0].ast_type != T.Variable:
+        return False
+    out = set(t.lost()) - {v for v in t.lost() if v.startswith("Any__")} | ({"_"} if any(v.startswith("Any__") for v in t.lost()) else set())
+    return any(t.terms[0].name in (names := variables(c)) and names & out for c in t.conditions
+               if c.ast_type == T.Literal and c.sign == ast.Sign.NoSign and c.atom.ast_type == T.SymbolicAtom)
+
+
 def equal_once(cases: list[Tuple], atoms: list[str], own: str) -> list[str]:
     """The tuples that really lose something: in an answer set (all its atoms), two cases give the same one, so it counts once."""
     if not cases or len(atoms) > ATOMS:
         return []
     said = []
     for t in cases:
+        if not loses_weight(t):
+            continue
         lost = t.lost()
         key = sorted((variables(t.terms) | t.outside) & variables(t.conditions))
         rule = f"__case(({','.join(key)},),({','.join(lost)},)) :- {'; '.join(t.texts())}."

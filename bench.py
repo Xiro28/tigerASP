@@ -2,10 +2,15 @@
 
     tiger bench                                        all problems of the test set, the agent, once
     tiger bench -p sudoku -c agent -n 3                some problems and configurations, 3 runs each
+    tiger bench --minutes 30 --n-step 2                each run: up to 2 attempts of 30 minutes (session.py)
     tiger bench --workers workers.json                 the LLM servers and the strategy
     tiger bench --list                                 problems and configurations
 
-Configurations: agent (solve on the folder of the problem, the default), baseline (the model alone, one answer: baseline.py).
+Configurations: agent (solve on the folder of the problem), model (the model alone: one question with the problem and the same
+instances, one answer, no tools and no corrections; it may take all the minutes of the run) and model_syntax (the same, with the clingo
+reminder the agent has). Three more take the loop apart: the question of model_syntax, asked for all the minutes of the run until an encoding is
+right on the seen instances, the best one kept. What the model is told of an encoding that is not right changes (TOLD): retry, nothing (every answer
+starts from the question alone); fix_errors, the errors of clingo; fix_answers, the wrong results too.
 
 The agent sees problem.md, the example and SEEN (2) instances, the smallest and the largest, each with what it must
 give (.expected, or .checker for the contest's checker). Every instance is scored on the encoding the round ends with
@@ -27,20 +32,23 @@ import sys
 import tempfile
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import yaml
 
-import baseline
-from support import progress, stats
-from core.asp import EXAMPLE_GROUND, SOLVE_EXAMPLE, names, run_limited
+from agent import CAT_CHARS
+from support import progress, runner, stats
+from core.asp import EXAMPLE_GROUND, SOLVE_EXAMPLE, names, run_limited, strip_think
+from core.explosion import explosion_text
 from core.folder import Folder
 from core.library import HIDE_FILE
-from core.llm import LLM, ROOT
+from core.llm import LLM, PROMPTS, ROOT, prompt
 from core.templater import applied_templates, expand
 from support.workers import Workers
-from run import Options, execute, setup, setup_logging
+from run import Options, setup, setup_logging
+from session import MINUTES, attempts, minutes_of
 
 BENCH = ROOT / "benchmarks"
 SETS = ["test", "validazione"]  # the folders of benchmarks/ with problems; with no --problems, only the test set runs
@@ -54,7 +62,10 @@ CRITERIA = {  # how the instances of a problem are scored: different properties,
     "checker": "the first answer set is accepted by the contest's checker (a valid solution; others are not checked)",
     "derby": "every answer set is an order whose entertainment is the optimal one of the official solution"}
 SEEN = 2  # instances of a problem the agent sees, with its example: the smallest and the largest; the others are hidden
-CONFIGS = ("agent", "baseline")  # the agent (the default), the model alone (baseline.py)
+TOLD = {"retry": (), "fix_errors": ("error",), "fix_answers": ("error", "wrong"), "fix_slow": ("error", "wrong", "slow")}  # configuration -> what the model is told of its encoding
+SEED_STEP = 100000  # between the seeds of the answers of a run
+CORRECTIONS = 8  # of an encoding, in a row; then the question is asked from the start
+CONFIGS = ("agent", "model", "model_syntax", *TOLD)  # the first is the default
 LOCK = threading.Lock()
 log = logging.getLogger("tigerasp")
 
@@ -67,6 +78,8 @@ class Choice:
     runs: int = 1  # runs of each problem
     label: str = ""  # a name for this benchmark, added to its folder and to each run
     options: Options = field(default_factory=Options)  # the settings every command shares
+    minutes: float | None = None  # of an attempt (default: TIME_LIMIT)
+    n_step: int = 1  # attempts of a run, until one is right
 
 
 def chosen(choice: Choice, problems: dict) -> tuple[list[str], list[str]]:
@@ -89,17 +102,29 @@ def new_output(label: str = "") -> Path:
     out = ROOT / "results" / "bench" / (time.strftime("%Y%m%d-%H%M%S") + (f"-{label}" if label else ""))
     out.mkdir(parents=True)
     setup_logging(out / "bench.log")
-    progress.to_file(out / "progress.jsonl")  # what each run is doing now, for the debugger page
+    progress.to_file(out / "progress.jsonl")  # what each run is doing now
     return out
 
 
 def run_all(problems: dict, chosen_problems: list[str], chosen_configs: list[str], choice: Choice,
             workers: Workers, out: Path) -> str:
-    """Run every configuration of every problem, one run per worker at a time; the summary."""
+    """Run every configuration of every problem, one run per worker at a time; the summary. The final scoring does not use
+    the LLM: it is made aside (one run at a time per worker), while the worker goes on with its next run."""
     items = [(p, k, c) for p in chosen_problems for k in range(1, choice.runs + 1) for c in chosen_configs]
     log.info("%d runs on %d workers, output in %s", len(items), len(workers.llms), out)
     records, report = [], lambda rs: summary(rs, chosen_configs, chosen_problems)
-    workers.map(items, lambda item, llm: keep(out, records, run_job(item, problems, llm, choice, out), report))
+    with ThreadPoolExecutor(max_workers=max(1, len(workers.llms))) as scorers:  # its end waits for the last scores
+
+        def run(item: tuple[str, int, str], llm: LLM) -> None:
+            scorers.submit(score_and_keep, run_job(item, problems, llm, choice, out))
+
+        def score_and_keep(ran: Ran) -> None:
+            try:
+                keep(out, records, score_job(ran, problems), report)
+            except Exception:  # noqa: BLE001 - nobody looks at the result of a submitted job
+                log.exception("the record of the run is lost")
+
+        workers.map(items, run)
     return report(records)
 
 
@@ -112,26 +137,161 @@ def keep(out: Path, records: list[dict], record: dict, report) -> None:
         (out / "summary.md").write_text(report(records), encoding="utf-8")
 
 
-def run_job(item: tuple[str, int, str], problems: dict, llm: LLM, choice: Choice, out: Path) -> dict:
+@dataclass
+class Ran:
+    """A run of the agent that is over, to be scored."""
+
+    item: tuple[str, int, str]
+    folder: Folder
+    llm: LLM
+    record: dict
+    seconds: float  # of the agent
+    error: Exception | None = None
+
+
+def run_job(item: tuple[str, int, str], problems: dict, llm: LLM, choice: Choice, out: Path) -> Ran:
     """One configuration of one problem and run, on the LLM of a worker (its seed + the run number)."""
     name, k, config = item
-    threading.current_thread().name = f"{name}#{k}/{config}"
+    threading.current_thread().name = lane(item)
     llm = with_seed(llm, k)
     start, folder = time.time(), prepare_folder(problems[name], out / name / f"run{k}" / config)
-    progress.step("component", f"{name} run {k} (agent)", node="run", status="running")
+    progress.step("component", f"{name} run {k} ({config})", node="run", status="running")
+    fields, error = {}, None
     try:
-        if config == "baseline":
-            baseline.solve(folder, llm)
+        if config == "agent":
+            made = attempts(folder, "solve", llm, choice.minutes, choice.n_step)["attempts"]
+        elif config in TOLD:
+            made = repeated(folder, llm, minutes_of(choice.minutes), TOLD[config])
         else:
-            execute(folder, "solve", llm)
-        fields, scores = agent_fields(folder), score(final_program(folder), problems[name])
+            made = answered(folder, llm, minutes_of(choice.minutes), config == "model_syntax")
+        fields = agent_fields(folder) | {"steps": made}
     except Exception as e:  # noqa: BLE001 - a crashed run is a result of the benchmark
         log.exception("run failed")
-        fields, scores = crashed(problems[name], e)
-    fields |= {"stats": run_stats(folder, llm)}
+        error = e
     record = base_record(name, config, k, llm, choice) | {"criterion": criterion_of(problems[name]), "seen": problems[name]["seen"],
                                                          "folder": str(folder.path.relative_to(out))}
-    return finished(record | fields, scores, llm, start)
+    return Ran(item, folder, llm, record | fields | {"stats": run_stats(folder, llm)}, time.time() - start, error)
+
+
+def answered(folder: Folder, llm: LLM, minutes: float, syntax: bool = False) -> int:
+    """The model alone: one question, one answer, whose code is the encoding as it is (none without code). The question has what
+    the agent finds in its folder, each file cut where its cat cuts it; with syntax, also the reminder of its code steps. The attempts made: 1."""
+    llm.timeout = 60 * minutes if minutes else 86400.0  # the llm of this run alone (with_seed)
+    messages = question(folder, syntax)
+    with llm.tagged(where="direct", state="MODEL"):
+        messages.append(llm.chat(messages))
+    path, code = folder.save_conversation("model", messages), code_of(messages[-1].get("content") or "")
+    folder.event("end", f"the model answered: {llm.calls} LLM calls, {llm.tokens} tokens")  # the LLM is free
+    if code:
+        k = folder.add_encoding(code, {"step": "code", "phase": "direct", "state": "MODEL", "conversation": path, "templates": []})
+        folder.keep(k)
+        runner.run_encoding(folder, k)
+    return 1
+
+
+def question(folder: Folder, syntax: bool) -> list[dict]:
+    """The question to the model alone; with syntax, the clingo reminder in it."""
+    reminder = "\n" + (PROMPTS / "clingo_syntax.md").read_text(encoding="utf-8").strip() + "\n\n" if syntax else ""
+    return [{"role": "user", "content": prompt("model", "alone", problem=folder.problem().strip(), examples=examples_text(folder), syntax=reminder)}]
+
+
+def repeated(folder: Folder, llm: LLM, minutes: float, told: tuple[str, ...]) -> int:
+    """The model alone, asked until an encoding is right on the instances of the folder or the minutes are up; the answers it gave. After an
+    encoding whose failure is one of told (failure_of) it reads how it ran and corrects it, up to CORRECTIONS times in a row; else the
+    question is asked again from the start. Every answer has a seed of its own, or the same question would have the same answer."""
+    until, seed, made, corrections = time.time() + 60 * (minutes or MINUTES), llm.seed, 0, 0
+    messages, best = question(folder, syntax=True), None
+    while (left := until - time.time()) > 1:
+        llm.timeout, llm.seed = left, seed + SEED_STEP * made
+        with llm.tagged(where="direct", state="MODEL"):
+            answer = llm.chat(messages)
+        made += 1
+        path, code = folder.save_conversation("model", messages + [answer]), code_of(answer.get("content") or "")
+        failure, run = "none", {}
+        if code:
+            k = folder.add_encoding(code, {"step": "code", "phase": "direct", "state": "MODEL", "conversation": path, "templates": []})
+            with llm.tagged(where="direct", state="MODEL"), llm.timed("run"):
+                run = runner.run_encoding(folder, k)
+            if best is None or better(run, folder.run(best)):
+                folder.keep(best := k)
+            failure = failure_of(run)
+        if failure == "":
+            break
+        if failure in told and corrections < CORRECTIONS:
+            corrections += 1
+            messages = messages + [{"role": "assistant", "content": answer["content"]}, {"role": "user", "content": prompt("model", "again", report=report_of(run, slow="slow" in told))}]
+        else:
+            corrections, messages = 0, question(folder, syntax=True)
+    folder.event("end", f"the model answered {made} times: {llm.calls} LLM calls, {llm.tokens} tokens")  # the LLM is free
+    return made
+
+
+def better(run: dict, kept: dict) -> bool:
+    """Whether a run takes the place of the one kept, by the rule of the agent (Agent.keep_best): right on more instances, or on as many
+    and not clearly slower."""
+    more = runner.right(run) - runner.right(kept)
+    return more > 0 or more == 0 and not (runner.right(run) > 0 and runner.slower(run, kept))
+
+
+def failure_of(run: dict) -> str:
+    """"" for a right encoding; error (it does not run), slow (only stopped by the time limits), wrong."""
+    if run["status"] != "wrong":
+        return "" if run["status"] == "correct" else "error"
+    return "slow" if runner.only_slow(run["instances"]) else "wrong"
+
+
+def report_of(run: dict, slow: bool = False) -> str:
+    """A run as the model reads it: as the agent does, without the statistics and the instances stopped by the time limits. slow: with
+    those instances too, and what the agent reads of them in its diagnosis (where the grounding grows, how to write the heavy rules
+    again: there only with AST_HINTS)."""
+    if not slow:
+        return runner.report(run | {"instances": {n: i for n, i in run["instances"].items() if not (i["errors"] and runner.only_slow({n: i}))}}, statistics=False)
+    text, grown = runner.report(run, statistics=False), run.get("explosion") or {}
+    if grown.get("chain"):
+        text += f"\nWhere the grounding grows on {grown.get('instance', '')}, counted for {runner.GROUND_COUNT} seconds:\n{runner.plain(explosion_text(grown['chain']))}"
+    if run.get("shrink"):
+        text += "\nHow the heavy rules can be written again:\n" + "\n".join(f"- {runner.plain(t)}" for t in run["shrink"])
+    return text
+
+
+def examples_text(folder: Folder) -> str:
+    """The instances of a folder and what each must give, as text."""
+    files = [f for name in folder.instances() for end in ("lp", "expected", "possible") if (f := folder.path / "instances" / f"{name}.{end}").exists()]
+    said = {".lp": "the facts", ".expected": "what it must give", ".possible": "one valid output, of many"}
+
+    def cut(text: str) -> str:
+        return text if len(text) <= CAT_CHARS else (text[:CAT_CHARS].rpartition("\n")[0] or text[:CAT_CHARS]) + "\n... (cut)"
+    return "\n\n".join(f"{f.stem}, {said[f.suffix]}:\n{cut(f.read_text(encoding='utf-8').strip())}" for f in files)
+
+
+def code_of(answer: str) -> str:
+    """The code of an answer: its last code block, else all of it."""
+    answer = strip_think(answer)
+    blocks = re.findall(r"^[ \t]*```[^\n]*\n(.*?)^[ \t]*```", answer, re.S | re.M)
+    return (blocks[-1] if blocks else re.sub(r"^[ \t]*```.*$", "", answer, flags=re.M)).strip()
+
+
+def score_job(ran: Ran, problems: dict) -> dict:
+    """The record of a run, with the scores of its final program; its seconds are those of the agent and of the scoring,
+    without the wait between them."""
+    problem = problems[ran.item[0]]
+    threading.current_thread().name = lane(ran.item)
+    start, fields = time.time() - ran.seconds, {}
+    try:
+        if ran.error:
+            raise ran.error
+        scores = score(final_program(ran.folder), problem)
+    except Exception as e:  # noqa: BLE001 - a crashed run is a result of the benchmark
+        if e is not ran.error:
+            log.exception("scoring failed")
+        fields, scores = crashed(problem, e)
+    return finished(ran.record | fields, scores, ran.llm, start)
+
+
+def lane(item: tuple[str, int, str]) -> str:
+    """The name of the thread of a run, in the log and in the events."""
+    name, k, config = item
+    return f"{name}#{k}/{config}"
 
 
 def with_seed(llm: LLM, k: int) -> LLM:
@@ -191,9 +351,10 @@ def agent_fields(folder: Folder) -> dict:
 
 def base_record(name: str, config: str, k: int, llm: LLM, choice: Choice) -> dict:
     """What identifies a run: problem, configuration, run number and LLM settings."""
-    return {"problem": name, "config": config, "run": k, "model": llm.model, "temperature": llm.temperature, "seed": llm.seed,
-            "think": getattr(llm, "think", ""), "num_ctx": getattr(llm, "num_ctx", 0), "version": VERSION, "server": llm.base_url,
-            "label": choice.label}
+    return {"problem": name, "config": config, "run": k, "model": llm.model, "temperature": llm.sampling.get("temperature"), "top_p": llm.sampling.get("top_p"), "top_k": llm.sampling.get("top_k"),
+            "provider": llm.provider, "seed": llm.seed,
+            "think": getattr(llm, "think", ""), "reasons_apart": getattr(llm, "reasons_apart", False), "num_ctx": getattr(llm, "num_ctx", 0), "version": VERSION, "server": llm.base_url,
+            "label": choice.label, "minutes": minutes_of(choice.minutes), "n_step": choice.n_step}
 
 
 def crashed(problem: dict, error: Exception) -> tuple[dict, dict]:
@@ -294,7 +455,7 @@ class Judge:
             (score == "derby" and (Path(folder) / "instances" / f"{instance}.expected").exists())
 
     def __str__(self) -> str:
-        return "any answer set that the checker of the contest accepts"
+        return "any answer set that the checker accepts"
 
 
 def score(program: str, problem: dict) -> dict[str, dict]:
@@ -371,7 +532,7 @@ def verdict(folder: Path, instance: str, atoms: list[str]) -> str:
     try:
         answer = convert.answer(atoms, given)
     except Exception as e:  # atoms that the contest's format cannot hold
-        return f"the answer set cannot be written in the contest's output format: {e!r}"
+        return f"the answer set cannot be written in the output format: {e!r}"
     with tempfile.TemporaryDirectory() as work:
         if (folder / "check.py").exists():
             (Path(work) / "in").write_text(given)

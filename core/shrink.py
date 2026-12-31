@@ -113,7 +113,7 @@ def in_template(rule: _Rule, chosen: set, reach: dict, program: str) -> str:
 
 
 def wide_choice(rule: _Rule, own: str) -> str:
-    """1 { at(K,X) : place(X) } 1 :- step(K): an atom for each step and each place."""
+    """1 { q(X,Y) : r(Y) } 1 :- p(X): an atom for each X and each Y."""
     each, among = sorted(variables(rule.statement.body) - {"_"}), sorted(seen(rule.statement.head) - variables(rule.statement.body))
     if not each or not among:
         return ""

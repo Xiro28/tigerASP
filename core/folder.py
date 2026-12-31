@@ -8,17 +8,17 @@
     runs/encoding_K.json        how encoding K ran (support/runner.py)
     kept.json                   the best encoding so far: the one the round ends with
     failures.json               the failed attempts: [{"id": "F1", "encoding", "phase", "text"}]
+    strategies/strategy_N.md    what attempt N did: how it ended, the strategy of its encoding, what it tried, its plan (session.py)
     portions/P<n>.json          the rules of an encoding that ground most, when its grounding took too long (core/portions.py)
     notes/                      the notes of the agent, which it writes and never reads again
     notes/direct.md             the plan of the encoding
     conversations/NNN_step.json every conversation with the LLM
-    history.jsonl               the commands and actions (the page and the console show them)
+    history.jsonl               the commands and actions
     live.jsonl                  the progress events of the LLM while a command runs
-    running.json                the command running now; terminal.log its output
-    Folders of older versions may also have subtasks/, templates/ and votes/ (the decomposition of the whole problem
-    and the votes): the page still shows them."""
+    running.json                the command running now; terminal.log its output"""
 
 import json
+import os
 import threading
 import time
 from pathlib import Path
@@ -28,7 +28,7 @@ from support import progress
 INTERNAL = {"history.jsonl", "live.jsonl", "running.json", "terminal.log", "conversations"}  # not shown to the agent
 NOTES = {"notes", "notes.md"}  # the notes and the plan: the agent writes there and never reads them again
 INPUTS = {"problem.md", "instances"}  # the inputs: the agent never writes them
-FRAMEWORK = {"encodings", "runs", "portions", "failures.json", "subtasks", "templates", "votes", "analysis.json"}  # written only
+FRAMEWORK = {"encodings", "runs", "portions", "strategies", "failures.json", "subtasks", "templates", "votes", "analysis.json"}  # written only
 # by the framework (the last four: of older versions)
 _lock = threading.Lock()
 
@@ -145,7 +145,22 @@ class Folder:
         """Save a portion (portions/<id>.json)."""
         self.write_json(f"portions/{portion['id']}.json", portion)
 
+    def strategies(self) -> int:
+        """The attempts that ended on this folder: each left its strategy."""
+        return len(list((self.path / "strategies").glob("strategy_*.md")))
+
+    def add_strategy(self, text: str) -> str:
+        """Save what an attempt did (strategies/strategy_N.md); its path in the folder."""
+        n = self.strategies() + 1
+        self.write(path := f"strategies/strategy_{n}.md", f"# Attempt {n}\n\n{text}")
+        return path
+
     # ------------------------------------------------------------ conversations and history
+
+    def history(self) -> list[dict]:
+        """The actions so far (history.jsonl)."""
+        file = self.path / "history.jsonl"
+        return [json.loads(line) for line in file.read_text(encoding="utf-8").splitlines() if line.strip()] if file.exists() else []
 
     def save_conversation(self, step: str, messages: list[dict]) -> str:
         """Save a conversation (conversations/NNN_step.json); its path in the folder."""
@@ -199,10 +214,12 @@ class Folder:
         return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
 
     def write(self, relative: str, text: str) -> None:
-        """Write a file of the folder (its folders made)."""
+        """Write a file of the folder (its folders made), whole or not at all: a session may be killed at any moment."""
         path = self.inside(relative)
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
+        part = path.with_name(f".{path.name}.part")
+        part.write_text(text, encoding="utf-8")
+        os.replace(part, path)
 
     def write_json(self, relative: str, value) -> None:
         """Write a json file of the folder."""

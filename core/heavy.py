@@ -40,7 +40,7 @@ def named(sig: tuple[str, int]) -> str:
 
 
 def total(rule: _Rule, chosen: set, own: str) -> str:
-    """tree_weight(W) :- W = #sum{ L,A,B : in_tree(A,B), wire(A,B,L) }: one atom for each total the choice can give."""
+    """r(S) :- S = #sum{ W,X : q(X), p(X,W) }: one atom for each total the choice can give."""
     for name, of in totals(rule, chosen) if rule.heads else ():  # a constraint keeps it in no atom (assigned)
         return cause(f"{name} is a total of {named(of)}, which a choice decides, kept in {named(rule.heads[0][0])}", [rule.statement], own,
                      "clingo works out every total the choice could give before solving, and they can be as many as the subsets. Keep the total in no atom: "
@@ -49,7 +49,7 @@ def total(rule: _Rule, chosen: set, own: str) -> str:
 
 
 def assigned(rule: _Rule, chosen: set, own: str) -> str:
-    """:- S = #sum{ L,A,B : in_tree(A,B), wire(A,B,L) }, S > M: the constraint once for each total the choice can give."""
+    """:- S = #sum{ W,X : q(X), p(X,W) }, S > M: the constraint once for each total the choice can give."""
     for name, of in totals(rule, chosen) if not rule.heads else ():
         return cause(f"{name} is a total of {named(of)}, which a choice decides, given to a variable of a constraint", [rule.statement], own,
                      f"clingo writes this constraint once for every value {name} could have, before solving. Compare the #sum itself, with no variable for it: "
@@ -69,7 +69,7 @@ def totals(rule: _Rule, chosen: set):
 
 
 def counter(rule: _Rule, chosen: set, reach: dict, own: str) -> str:
-    """pos(Y,P+1) :- next(X,Y), pos(X,P): every number for every link that could be chosen."""
+    """r(Y,N+1) :- q(X,Y), r(X,N): every number for every link that could be chosen."""
     moved = {v for name, _, _, _, source in moves(rule, reach) for v in (name, source)}
     if any(link in chosen and link not in reach.get(link, ()) and moved & variables([t for _, t in args]) for link, args in rule.atoms):
         return ""  # a step of time: what is chosen has the number too
@@ -77,14 +77,14 @@ def counter(rule: _Rule, chosen: set, reach: dict, own: str) -> str:
         for link, args in rule.atoms:
             if link in chosen and link not in reach.get(head, ()) and not any((term := alone(t)) and term[0] in (name, source) for _, t in args):
                 return cause(f"{name} counts along {named(link)}, which a choice decides", [rule.statement], own,
-                             f"clingo writes this rule for each {named(link)} that could be chosen times each value of {name}. When it only has to say what is reached, or "
-                             f"that there is one path or no cycle, leave {name} out (reached(Y) :- reached(X), and the link). When the number is needed, choose it once "
+                             f"clingo writes this rule for each {named(link)} that could be chosen times each value of {name}. When only the elements matter, "
+                             f"not their number, leave {name} out of the rule. When the number is needed, choose it once "
                              "for each element and compare the numbers of the two ends, and give each element only the values it can have")
     return ""
 
 
 def pairs(rule: _Rule, chosen: set, reach: dict, own: str) -> str:
-    """comp(X,Y) :- comp(X,Z), adj(Z,Y): what is reached from every X, when one start is enough to say it is connected."""
+    """r(X,Y) :- r(X,Z), q(Z,Y): what follows from every X, when one X may be enough."""
     if any(True for _ in moves(rule, reach)):
         return ""
     for head, args in rule.heads:
@@ -98,6 +98,6 @@ def pairs(rule: _Rule, chosen: set, reach: dict, own: str) -> str:
             if links and kept - linked and any(before.get(p) != t for p, t in after.items()):
                 start = ", ".join(sorted(kept - linked))
                 return cause(f"{named(head)} follows {named(links[0][0])}, which a choice decides, from every {start}", [rule.statement], own,
-                             "clingo makes an atom for each pair, and this rule for each pair and each link. To say that all is connected, or what one element reaches, "
-                             f"one start is enough: take {start} away and start from one element, the smallest")
+                             "clingo makes an atom for each pair, and this rule for each pair and each link. When what follows from one element is enough, "
+                             f"take {start} away and start from one fixed element")
     return ""

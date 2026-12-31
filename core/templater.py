@@ -16,8 +16,8 @@ OWN = "encoding"  # the origin of the encoding's own rules
 
 # dumbo-asp registers its core templates the first time one is asked for, and not safely for threads: the first thread
 # sets an empty registry and fills it, a second one finds it already set and fails on a template not yet there
-# ("Unknown template: @dumbo/collect arguments (arity 2)": the first benchmark of version 41 with two workers). They
-# are registered here, at import, before any thread starts.
+# ("Unknown template: ..."). They are
+# registered here, at import, before any thread starts.
 DumboTemplate.core_templates()
 
 

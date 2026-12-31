@@ -4,8 +4,8 @@ version = "4.0.0"
 description = "An LLM agent that writes ASP encodings for clingo from the text of a combinatorial problem."
 authors = ["grillo"]
 # plain modules, installed in place by poetry install for the command tiger (cli.py; or: python cli.py)
-packages = [{ include = "cli.py" }, { include = "agent.py" }, { include = "run.py" }, { include = "bench.py" },
-            { include = "chat.py" }, { include = "debugger.py" }, { include = "screen.py" }, { include = "core" }, { include = "support" }]
+packages = [{ include = "cli.py" }, { include = "agent.py" }, { include = "run.py" }, { include = "session.py" }, { include = "bench.py" },
+            { include = "screen.py" }, { include = "core" }, { include = "support" }]
 
 [tool.poetry.scripts]
 tiger = "cli:app"

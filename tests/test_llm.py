@@ -43,7 +43,7 @@ def test_tigerasp_does_not_start_without_its_server_its_model_or_its_embedder(mo
     from support.workers import Workers
     monkeypatch.delenv("EMBED_URL", raising=False)
     monkeypatch.delenv("EMBED_MODEL", raising=False)
-    served = {"models": [{"name": "gpt-oss:20b"}, {"name": "qwen3-embedding:8b"}]}
+    served = {"models": [{"name": "qwen3.8:27b"}, {"name": "qwen3-embedding:8b"}]}
 
     def answering(url, headers, timeout):
         asked.append(url)
@@ -53,7 +53,7 @@ def test_tigerasp_does_not_start_without_its_server_its_model_or_its_embedder(mo
     assert run.missing(Workers([LLM()])) == [] and asked == ["http://localhost:11434/api/tags"]  # asked once
     assert run.missing(Workers([LLM(model="nothing:1b")])) == [
         "the LLM: the server at http://localhost:11434 has no model nothing:1b; check PROVIDER_BASE_URL, PROVIDER and MODEL_NAME"]
-    served = {"models": [{"name": "gpt-oss:20b"}]}
+    served = {"models": [{"name": "qwen3.8:27b"}]}
     assert run.missing(Workers([LLM()])) == [
         "the embedder of the template search: the server at http://localhost:11434 has no model qwen3-embedding:8b; check EMBED_URL and EMBED_MODEL"]
 
@@ -89,7 +89,7 @@ def test_a_timeout_keeps_the_reasoning_streamed_until_then(monkeypatch):
 
     llm, message = served([{"thinking": "one "}, {"thinking": "two"}, {"content": '{"tool": "ans'}])
     assert message == {"role": "assistant", "content": "", "thinking": 'one two\n{"tool": "ans'}
-    assert llm.calls == 1 and llm.usage[0]["timeout"] is True
+    assert llm.calls == 1 and llm.usage[0]["timeout"] is True and llm.usage[0]["generated"] == 3  # not a fault of the server
     assert served([])[1] == {"role": "assistant", "content": ""}
 
 
@@ -134,3 +134,69 @@ def test_the_reasoning_of_a_step_stays_up_to_a_limit():
     assert with_reasoning_within(messages, 30) == messages
     assert kept(25) == ["", "1", "2"] and kept(5) == ["", "", "2"]
     assert messages[1]["thinking"] == "0" * 10  # the conversation itself is not changed
+
+
+def test_the_sampling_is_that_of_the_family_of_the_model_unless_set():
+    assert LLM(model="Qwen/Qwen3.8-27B").sampling == {"temperature": 0.6, "top_p": 0.95, "top_k": 20}
+    assert LLM(model="gpt-oss:20b", temperature=0.0).sampling == {"temperature": 0.0, "top_p": 1.0}
+    assert LLM(model="other:7b").sampling == {}  # that of the server
+    assert LLM(model="other:7b")._ollama_body([], "high")["options"].keys() == {"seed", "num_predict", "num_ctx"}
+
+
+def openai_served(monkeypatch, deltas, refuses=()):
+    """An OpenAI-compatible server that streams deltas, and refuses a request with any of the fields refuses; the requests, the lines read."""
+    import json
+    from contextlib import contextmanager
+    import httpx
+    bodies, read = [], []
+
+    @contextmanager
+    def stream(method, url, json=None, **kwargs):
+        bodies.append(json)
+        bad = [k for k in refuses if k in json]
+        request = httpx.Request(method, url)
+        if bad:
+            yield httpx.Response(400, json={"error": {"message": f"unknown field {bad[0]}"}}, request=request)
+        else:
+            yield Served()
+
+    class Served:
+        status_code = 200
+
+        def iter_lines(self):
+            yield ": keep-alive"
+            for d in deltas:
+                read.append(d)
+                yield "data: " + json.dumps({"choices": [{"delta": d}]})
+                yield ""
+            yield "data: " + json.dumps({"choices": [{"delta": {}, "finish_reason": "stop"}]})
+            yield "data: " + json.dumps({"choices": [], "usage": {"prompt_tokens": 7, "completion_tokens": 5}})
+            yield "data: [DONE]"
+    monkeypatch.setattr(httpx, "stream", stream)
+    return LLM(provider="openai", model="qwen", base_url="http://x/v1"), bodies, read
+
+
+def test_an_openai_server_is_streamed_and_its_reasoning_stops_as_with_ollama(monkeypatch):
+    for name in ("reasoning_content", "reasoning"):
+        llm, bodies, read = openai_served(monkeypatch, [{name: "a.\n"}, {name: "b :- a.\n"}, {name: "c"}, {"content": "x"}])
+        assert llm.chat([])["content"] == "x" and llm.counted == {"read": 7, "generated": 5, "cut": False, "empty": False} and llm.tokens == 12
+        read.clear()
+        assert llm.chat([], most=2)["thinking"] == "a.\nb :- a.\n" and len(read) == 2 and llm.cut
+        read.clear()
+        assert llm.chat([], until=lambda r: ":-" in r) == {"role": "assistant", "content": "", "thinking": "a.\nb :- a.\n"} and len(read) == 2
+    llm.chat([{"role": "assistant", "content": "x", "thinking": "t"}], think="false")
+    assert bodies[-1]["messages"] == [{"role": "assistant", "content": "x", "reasoning_content": "t"}]
+    assert bodies[-1]["chat_template_kwargs"] == {"enable_thinking": False} and bodies[-1]["top_k"] == 20
+
+
+def test_a_server_that_refuses_the_extra_fields_is_asked_without_them(monkeypatch):
+    llm, bodies, _ = openai_served(monkeypatch, [{"content": "x"}], refuses=("top_k",))
+    assert llm.chat([], think="false")["content"] == "x" and llm.chat([])["content"] == "x"
+    assert ["top_k" in b for b in bodies] == [True, False, False] and "chat_template_kwargs" not in bodies[1]
+
+
+def test_a_native_call_streamed_in_pieces_is_put_together(monkeypatch):
+    pieces = [{"tool_calls": [{"index": 0, "id": "1", "function": {"name": "cat", "arguments": ""}}]},
+              {"tool_calls": [{"index": 0, "function": {"arguments": '{"path": '}}]}, {"tool_calls": [{"index": 0, "function": {"arguments": '"a"}'}}]}]
+    call, = openai_served(monkeypatch, pieces)[0].chat([])["tool_calls"]
+    assert call["function"] == {"name": "cat", "arguments": '{"path": "a"}'}

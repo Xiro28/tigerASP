@@ -3,7 +3,7 @@
     tiger --help        (installed by poetry install; or: python cli.py --help)
 
 The agent's commands on the folder of a problem (core/folder.py): solve, code, run. The benchmark: bench.
-The console in the terminal: chat; the web page: debugger. To look and check, without the agent: ping (the LLM
+To look and check, without the agent: ping (the LLM
 servers), templates and template (the library), expand (an encoding as clingo reads it), status and show (a folder)."""
 
 import json
@@ -14,7 +14,6 @@ from typing import Annotated, Optional
 
 import httpx
 import typer
-from dotenv import load_dotenv
 from rich.console import Console
 from rich.markdown import Markdown
 from rich.panel import Panel
@@ -28,8 +27,10 @@ console = Console()
 FolderArg = Annotated[Path, typer.Argument(help="the folder of a problem (problem.md and instances/*.lp)")]
 ModelOpt = Annotated[Optional[str], typer.Option("--model", help="model name, overrides MODEL_NAME")]
 EnvOpt = Annotated[Optional[Path], typer.Option("--env", help="settings file (default: tigerASP/.env, else agentic-asp-solver/.env)")]
-StreamOpt = Annotated[bool, typer.Option("--no-stream", help="Ollama answers in one piece (no progress events while it comes; LLM_STREAM=0)")]
+StreamOpt = Annotated[bool, typer.Option("--no-stream", help="The server answers in one piece (no progress events and no limits on the reasoning; LLM_STREAM=0)")]
 WorkersOpt = Annotated[Optional[Path], typer.Option("--workers", help="JSON file of the workers (LLM servers) and of the strategy (workers.example.json)")]
+MinutesOpt = Annotated[Optional[float], typer.Option("--minutes", "-m", min=0, help="minutes of an attempt, e.g. 20, 30, 40, 60: then its session is killed and the best encoding is what it gives (default: TIME_LIMIT, 60; 0: no limit)")]
+NStepOpt = Annotated[int, typer.Option("--n-step", "-n-step", min=1, help="attempts, each of --minutes, until one is right: a new one remembers nothing, it reads the folder and decides how to proceed")]
 PlainOpt = Annotated[bool, typer.Option("--plain", help="the log on the terminal, not the screen (as when the output is not a terminal)")]
 EncodingOpt = Annotated[Optional[int], typer.Option("--encoding-n", "-k", help="the number of the encoding (default: the last one)")]
 
@@ -51,46 +52,50 @@ def folder_at(path: Path):
 
 def settings(env: Path | None = None) -> None:
     """Load the .env (tigerASP/.env, else agentic-asp-solver/.env), without overriding the environment."""
-    from run import env_file
-    load_dotenv(env or env_file())
+    from run import load_settings
+    load_settings(env)
 
 
 # ---------------------------------------------------------------- the agent's commands
 
 
-def command(name: str, path: Path, given, k: int | None = None, plain: bool = True) -> None:
+def command(name: str, path: Path, given, k: int | None = None, plain: bool = True, minutes: float | None = None, n: int = 1) -> None:
     """A command of the agent on a folder, on the screen (unless plain, or not at a terminal: then its log); at its end
-    one JSON line (what the console reads), then the report."""
+    one JSON line, then the report and the encoding. solve and code have their time and attempts (session.py)."""
     from run import execute, setup, setup_logging
+    from session import attempts
     on_screen = not plain and console.is_terminal and sys.stdin.isatty()
     folder = folder_at(path)
     setup_logging(folder.path / "terminal.log" if on_screen else None, threads=False, terminal=not on_screen)
     llm, _ = setup(given)
     logging.info("%s on %s: model %s", name, folder.path, llm.model)
+    work = (lambda heard: execute(folder, name, llm, k, heard)) if name == "run" else (lambda heard: attempts(folder, name, llm, minutes, n, heard))
     if on_screen:
         import screen
         try:
-            found = screen.show(lambda heard: execute(folder, name, llm, k, heard), folder, console, f"tiger {name} · {llm.model}")
+            found = screen.show(work, folder, console, f"tiger {name} · {llm.model}")
         except KeyboardInterrupt:
             console.print("[yellow]stopped[/yellow]: what it wrote is in the folder, the same command goes on from there")
             raise typer.Exit(130)
     else:
-        found = execute(folder, name, llm, k)
+        found = work(list)
     print(json.dumps({key: v for key, v in found.items() if key != "report"}), found.get("report", ""), sep="\n", flush=True)
+    if name != "run" and found["encoding"]:
+        print(f"\nencodings/encoding_{found['encoding']}.lp:\n{folder.encoding(found['encoding'])}", flush=True)
 
 
 @app.command()
 def solve(path: FolderArg, model: ModelOpt = None, env: EnvOpt = None, no_stream: StreamOpt = False, workers: WorkersOpt = None,
-          plain: PlainOpt = False):
-    """A whole round on the folder, up to an encoding (also wrong): the encoding is written and corrected whole."""
-    command("solve", path, options(model, env, no_stream, workers), plain=plain)
+          plain: PlainOpt = False, minutes: MinutesOpt = None, n_step: NStepOpt = 1):
+    """A whole round on the folder, up to an encoding (also wrong), within its minutes; its strategy in strategies/."""
+    command("solve", path, options(model, env, no_stream, workers), plain=plain, minutes=minutes, n=n_step)
 
 
 @app.command()
 def code(path: FolderArg, model: ModelOpt = None, env: EnvOpt = None, no_stream: StreamOpt = False, workers: WorkersOpt = None,
-         plain: PlainOpt = False):
+         plain: PlainOpt = False, minutes: MinutesOpt = None):
     """The encoding, once: until it runs, right or wrong."""
-    command("code", path, options(model, env, no_stream, workers), plain=plain)
+    command("code", path, options(model, env, no_stream, workers), plain=plain, minutes=minutes)
 
 
 @app.command()
@@ -101,31 +106,34 @@ def run(path: FolderArg, encoding_n: EncodingOpt = None, model: ModelOpt = None,
 
 
 @app.command()
+def convert(path: FolderArg, model: ModelOpt = None, env: EnvOpt = None, workers: WorkersOpt = None):
+    """Before solve: the instances written as in the statement (instances/*.in) to ASP facts. The model proposes the predicates and writes the conversion, in Python."""
+    from core.convert import Failed, convert as converted
+    from run import running, setup, setup_logging
+    folder = folder_at(path)
+    setup_logging()
+    llm, _ = setup(options(model, env, False, workers))
+    try:
+        with running(folder, "convert"):
+            found = converted(folder, llm)
+    except Failed as e:
+        console.print(f"[red]no conversion that works:[/red]\n{e}", markup=True)
+        raise typer.Exit(1)
+    console.print(Markdown(found["predicates"]))
+    console.print(f"[green]{found['instances']} instances converted[/green], {found['answers']} answer(s) of the model; now: tiger solve {path}")
+
+
+@app.command()
 def bench(problems: Annotated[str, typer.Option("--problems", "-p", help="comma-separated problems, of the test or validazione set (default: all of the test set)")] = "",
-          configs: Annotated[str, typer.Option("--configs", "-c", help="comma-separated configurations: agent, baseline (default: agent)")] = "",
+          configs: Annotated[str, typer.Option("--configs", "-c", help="comma-separated configurations: agent (default), model (the model alone, one answer), model_syntax (the same, with the clingo reminder), retry, fix_errors, fix_answers (the same asked again until the time is up, told nothing, the errors of clingo, the wrong results too)")] = "",
           runs: Annotated[int, typer.Option("--runs", "-n", help="runs of each problem")] = 1,
           listed: Annotated[bool, typer.Option("--list", help="list problems and configurations and exit")] = False,
           label: Annotated[str, typer.Option(help="a name for this benchmark, added to its folder and to each run")] = "",
+          minutes: MinutesOpt = None, n_step: NStepOpt = 1,
           model: ModelOpt = None, env: EnvOpt = None, no_stream: StreamOpt = False, workers: WorkersOpt = None):
     """The agent on the benchmark problems; results in results/bench/<time>-<label>/."""
     import bench as benchmark
-    benchmark.start(benchmark.Choice(problems, configs, runs, label, options(model, env, no_stream, workers)), listed)
-
-
-@app.command()
-def chat(path: Annotated[Optional[Path], typer.Argument(help="the folder to start in (default: where it is launched)")] = None,
-         model: ModelOpt = None, env: EnvOpt = None, no_stream: StreamOpt = False, workers: WorkersOpt = None):
-    """The console in the terminal: folders, the agent's commands in the background, what it does now."""
-    import chat as console_app
-    console_app.start(path, options(model, env, no_stream, workers))
-
-
-@app.command()
-def debugger(host: Annotated[str, typer.Option(help="bind address")] = "0.0.0.0",
-             port: Annotated[int, typer.Option(help="port")] = 8502):
-    """The web page: every folder of the agent as a graph of what it did (login with WEB_TOKEN)."""
-    import debugger as page
-    page.serve(host, port)
+    benchmark.start(benchmark.Choice(problems, configs, runs, label, options(model, env, no_stream, workers), minutes, n_step), listed)
 
 
 # ---------------------------------------------------------------- looking and checking, without the agent
@@ -145,8 +153,8 @@ def ping(model: ModelOpt = None, env: EnvOpt = None, workers: WorkersOpt = None)
         loaded, thinks = server_facts(one)
         context = f"{one.num_ctx} (NUM_CTX)" + (f", loaded with {loaded}" if loaded else ", not loaded now")
         console.print(f"[bold]{one.model}[/bold] on {one.base_url} ({one.provider}): think {one.think or 'unset'}"
-                      f"{' (the model can think)' if thinks else ''}, temperature "
-                      f"{one.temperature}, top_p {one.top_p}, top_k {one.top_k}, seed {one.seed}, context {context}, answer at "
+                      f"{' (the model can think)' if thinks else ''}, "
+                      f"{', '.join(f'{k} {v}' for k, v in one.sampling.items()) or 'the sampling of the server'}, seed {one.seed}, context {context}, answer at "
                       f"most {one.max_tokens or 'unlimited'} tokens, "
                       f"timeout {one.timeout:g} s", soft_wrap=True)
     problems = missing(found)

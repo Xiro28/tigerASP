@@ -16,6 +16,9 @@ from clingo import ast
 from core import causes
 from core.llm import env
 
+# clingo cuts its messages by bytes: one that splits a character that is not ASCII cannot be decoded, and its callback then ends the process.
+clingo.core._to_str = lambda text: clingo.core._ffi.string(text).decode(errors="replace")
+
 HINTS = env("AST_HINTS", "on") != "off"  # what the parsed code says of an error, a wrong answer or a heavy grounding ("off", an ablation: only what clingo and the check of the answers say)
 
 # What LLMs write in place of clingo's operators: typographic characters, and =< (Prolog) for <=
@@ -256,7 +259,8 @@ def _solve(code: str, models: int, timeout: float, result: dict, grounded, proje
     result["times"] = {"ground": round(time.time() - start, 3)}
     grounded()
     if own:
-        result["causes"] = causes.never_true(own[0], ctl.symbolic_atoms, own[1], analyze(code[:code.index(own[0])] if own[0] in code else "").heads)
+        given = set(own[2]) if len(own) > 2 else set()  # the predicates of the input: one that this instance has not is no wrong name
+        result["causes"] = causes.never_true(own[0], ctl.symbolic_atoms, own[1], analyze(code[:code.index(own[0])] if own[0] in code else "").heads | given)
     from core.doubtful import doubtful, equal_once, tuples  # here: it imports this file
     cases, last = tuples(own[0]) if own else [], []  # last: all the atoms of the last model, when a tuple is to be looked at
 
@@ -385,7 +389,7 @@ class _Atoms(ast.Transformer):
 
 
 def forms(code: str) -> dict[str, str]:
-    """The first atom of each predicate of some code, as written: assign((Row,Col),Value) for assign/2."""
+    """The first atom of each predicate of some code, as written: p((X,Y),Z) for p/2."""
     atoms = _Atoms()
     for statement in statements(code)[0]:
         atoms(statement)
@@ -452,9 +456,3 @@ def symbol_of(atom: str) -> clingo.Symbol:
 def predicate_of(atom: str) -> str:
     """The predicate name of an atom."""
     return symbol_of(atom).name
-
-
-def rename_atom(atom: str, mapping: dict[str, str]) -> str:
-    """An atom with its predicate renamed (old name -> new name); its arguments unchanged."""
-    s = symbol_of(atom)
-    return str(clingo.Function(mapping.get(s.name, s.name), s.arguments, s.positive))

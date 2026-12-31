@@ -18,7 +18,7 @@ def test_an_inertia_without_its_steps_is_said_with_the_domain_used_elsewhere():
     ("p(1).\np(Y) :- p(X), Y = X + 1.", "Y"),
     ("p(5).\np(X-1) :- p(X), X < 9.", "X"),
     ("a(0).\nb(X+1) :- a(X).\na(X) :- b(X).", "X"),
-    ("at((1,1),0).\nat((R,C),T+1) :- at((R,C),T), not gone(T).", "T"),
+    ("{ gone(3) }.\nat((1,1),0).\nat((R,C),T+1) :- at((R,C),T), not gone(T).", "T"),
 ])
 def test_a_number_that_only_grows_is_said(rules, name):
     said, = endless(rules)
@@ -44,3 +44,12 @@ def test_it_is_in_the_causes_of_a_grounding_that_is_stopped():
     code = "p(1).\np(X+1) :- p(X)."
     result = run_limited(code, ground_limit=2, own=(code, ""))
     assert result["status"] == "UNKNOWN" and result["causes"][0].startswith("nothing limits X")
+
+
+def test_a_not_on_what_no_choice_decides_is_said_to_stop_it_where_it_is_true():
+    said, = endless("at(0,0).\nat(X,N+1) :- at(X,N), not stop(N).")
+    assert said.startswith("nothing limits N but not stop/1, so the grounding goes on until it is true:") and "does not help" not in said
+    result = run_limited("at(0,0).\nat(X,N+1) :- at(X,N), not stop(N).\nstop(N) :- last(N). last(10).", ground_limit=20)
+    assert result["status"] == "SAT"  # it does end
+    said, = endless("{ stop(5) }.\nat(0,0).\nat(X,N+1) :- at(X,N), not stop(N).")
+    assert said.startswith("nothing limits N, so the grounding never ends")

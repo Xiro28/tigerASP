@@ -60,7 +60,7 @@ def tokens(count: int) -> str:
 
 
 def diff_lines(old: str, new: str) -> list[Text]:
-    """An edit as Claude Code shows it: the lines removed (red, -) and added (green, +), with the lines kept
+    """An edit: the lines removed (red, -) and added (green, +), with the lines kept
     between them (dim)."""
     a, b = old.rstrip("\n").splitlines(), new.rstrip("\n").splitlines()
     shown: list[Text] = []

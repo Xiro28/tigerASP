@@ -134,7 +134,7 @@ def never_true(own: str, atoms, facts: str, templates: set[str]) -> list[str]:
                 continue
             else:
                 names = [c for c in constants(term) if c not in set_by and not anywhere(c, atoms, sig)]
-            names = [c for c in names if VARIABLE.match(c)]
+            names = [c for c in names if VARIABLE.match(c) and not (sig in true and among_names(c, term, atoms, sig))]
             for c in names:
                 lower.setdefault(c, []).append((str(term), s))
             if not names and sig in true and not other_case(s, term, atoms, sig, set_by, true):
@@ -158,8 +158,8 @@ def never_true(own: str, atoms, facts: str, templates: set[str]) -> list[str]:
 
 
 def other_case(statement, term, atoms, sig, set_by: set[str], true: set) -> bool:
-    """Whether a condition that matches no atom is only a case this instance has not: its numbers are what no atom has (kind(X,2)
-    when all are kind(_,1)), and other rules make the predicates of the head true."""
+    """Whether a condition that matches no atom is only a case this instance has not: its numbers are what no atom has (p(X,2)
+    when all are p(_,1)), and other rules make the predicates of the head true."""
     heads = [head for head, _ in head_atoms(statement.head)] if statement.ast_type == T.Rule else []
     return bool(heads) and all(head in true for head in heads) and matched(_AnyValue()(term), atoms, sig, set_by)
 
@@ -182,7 +182,7 @@ def head_atoms(head) -> list:
 
 def is_value(name: str, code: list) -> bool:
     """Whether the code uses a lowercase name as a value: in a fact, or in the head of a rule that no variable of its body
-    could mean (state(1,open) :- ... is a value; next(i) :- pos(i) is not)."""
+    could mean (q(1,a) :- ... is a value; q(i) :- p(i) is not)."""
     for s in code:
         if s.ast_type != T.Rule:
             continue
@@ -205,6 +205,14 @@ def anywhere(name: str, atoms, sig) -> bool:
     return any(k >= SCAN or word.search(str(a.symbol)) for k, a in enumerate(atoms.by_signature(*sig)))
 
 
+def among_names(name: str, term, atoms, sig) -> bool:
+    """Whether a lowercase name is where the atoms of the predicate have names too (up in move(X,up), when all are
+    move(_,down)): a value this instance has not, not a variable."""
+    places = [k for k, a in enumerate(term.arguments) if constant(a) and str(a) == name]
+    return bool(places) and all(any(k >= SCAN or a.symbol.arguments[place].type == clingo.SymbolType.Function
+                                    for k, a in enumerate(atoms.by_signature(*sig))) for place in places)
+
+
 def lowercase_text(lower: dict[str, list], own: str) -> str:
     """The lowercase names that match nothing: what they are, and how to write a variable."""
     names = list(lower)
@@ -215,7 +223,7 @@ def lowercase_text(lower: dict[str, list], own: str) -> str:
     return cause(f"{', '.join(names)} {'is a constant' if len(names) == 1 else 'are constants'}, not {'a variable' if len(names) == 1 else 'variables'}: "
             f"a name that starts with a lowercase letter is one fixed value, and here nothing has it, so these never hold as meant: {shown}. "
             f"A variable starts with an uppercase letter: write {', '.join(c[0].upper() + c[1:] for c in names)}"
-            + (f" (but {', '.join(taken)} {'is' if len(taken) == 1 else 'are'} already used in some of these rules for something else: take another name there)" if taken else "")
+            + (f" ({', '.join(taken)} {'is' if len(taken) == 1 else 'are'} already a variable of some of these rules: the same name is the same value, so take another name only when it is another value)" if taken else "")
             + ", in the whole rule", held, own)
 
 
@@ -295,9 +303,29 @@ def short(node) -> str:
     return text if len(text) <= RULE else text[:RULE] + "..."
 
 
+def source(lines: list[str], begin, end) -> str:
+    """The text of a rule between two positions, on one line, without its comments."""
+    rows = lines[begin.line - 1:end.line]
+    rows[-1] = rows[-1].encode()[:end.column - 1].decode(errors="ignore")
+    rows[0] = rows[0].encode()[begin.column - 1:].decode(errors="ignore")
+    return " ".join(" ".join(row.split("%", 1)[0] for row in rows).split())
+
+
+def element(statement) -> str:
+    """An element of #minimize or #maximize as a statement of its own."""
+    weight, most = opposite(statement.weight)
+    terms = ",".join([f"{weight}" + (f"@{statement.priority}" if str(statement.priority) != "0" else ""), *map(str, statement.terms)])
+    return f"#{'maximize' if most else 'minimize'}{{ {terms} : {', '.join(map(str, statement.body))} }}."
+
+
+def opposite(weight) -> tuple:
+    """(the weight, whether the most is asked): the parser reads #maximize as #minimize of the opposite weight."""
+    most = weight.ast_type == T.UnaryOperation and weight.operator_type == ast.UnaryOperator.Minus
+    return (weight.argument, True) if most else (weight, False)
+
+
 def written(statement, own: str) -> str:
     """A rule as the encoding writes it, on one line."""
-    from core.cnl import element, source
     text = source(own.splitlines(), statement.location.begin, statement.location.end)
     if statement.ast_type == T.Minimize and not text.startswith(":~"):  # the parser gives one for each element
         text = element(statement)

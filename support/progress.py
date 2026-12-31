@@ -1,4 +1,4 @@
-"""Progress events for the page and the console: step(kind, text, **fields) logs to "tigerasp.progress"; with
+"""The progress events of a run: step(kind, text, **fields) logs to "tigerasp.progress"; with
 to_file() they go to a jsonl file, one json per line (time, who, kind, text, fields). An event never stops a run.
 
 Kinds: component (a role starts or ends), activity (what a role does), llm (waiting, streaming, answered), tool (a
@@ -24,6 +24,12 @@ def step(kind: str, text: str, whole: dict | None = None, **fields) -> None:
     if log.handlers:
         lane = _lane.get() or threading.current_thread().name
         log.info(" ".join(str(text).split())[:TEXT], extra={"step": {"kind": kind, **fields}, "lane": lane, "whole": whole or {}})
+
+
+def again(text: str, step: dict, lane: str, whole: dict) -> None:
+    """An event of another process (session.py), as it was sent there."""
+    if log.handlers:
+        log.info("%s", text, extra={"step": step, "lane": lane, "whole": whole})
 
 
 def bind() -> None:

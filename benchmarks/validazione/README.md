@@ -25,7 +25,7 @@ scores them.
 | nine_cells | LPCP 2023, 2 | 5 | `increments/4` | checker | any valid set of increments |
 | street_builder | LPCP 2023, 3 | 5 | `road/3` | checker | any valid street |
 | difference_game | LPCP 2023, 4 | 5 | `step/3` | checker | optimum required: `check.py` computes it by brute force |
-| remote_lights | LPCP 2023, 5 | 5 | `move/5` | checker | any valid sequence (optimum not required, as beer_jugs) |
+| remote_lights | LPCP 2023, 5 | 5 | `move/5` | checker | any valid sequence (optimum not required) |
 | discrete_tomography | LPCP 2025, 1 | 5 | `density/3` | checker | any valid slice |
 | campus_fence | LPCP 2025, 2 | 5 | `fence/4` | checker | any valid fence |
 | leaper_tours | LPCP 2025, 3 | 5 | `move/4` | checker | any valid tour |
@@ -57,8 +57,8 @@ The reference encodings and the scripts named here are in `benchmarks/tools/vali
 
 - difference_game and city_lifelines: their contest said that an optimal solution is not strictly required (the best
   answer got the point). Here the optimum is required, because otherwise any sequence of steps (difference_game) or
-  serving no request (city_lifelines) would be correct. remote_lights follows the beer_jugs rule instead (any valid
-  sequence, an `Evaluation` section in `problem.md`).
+  serving no request (city_lifelines) would be correct. In remote_lights any valid sequence is right (the empty
+  one is not: the goal must be reached; an `Evaluation` section in `problem.md`).
 - The `problem.md` texts keep the contest's story and add "The rules, precisely" where the contest left room for
   ambiguity. Interpretations made there: Aquarium, the water level of a block (checked against the official
   outputs); Masyu and Shingoki, coordinates from 1 instead of 0; Remote Lights, moves only between adjacent rooms (as
